@@ -33,6 +33,10 @@ import { sendEmail, escapeHtml } from '../_shared/resend.ts'
 import { FUEROS_SAE, FUEROS_BY_SLUG } from '../_shared/fueros.ts'
 import { classifyNotifPriority, type PriorityClassification } from '../_shared/notif-priority.ts'
 import { calcularVencimiento, cargarCalendarioJudicial, type CalendarioJudicial } from '../_shared/judicial-calendar.ts'
+// deno-lint-ignore no-explicit-any
+type Any = any
+// deno-lint-ignore no-explicit-any
+type AdminClient = any
 const BROWSER_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 const MAX_PAGES_PER_FUERO = 20  // safety cap
 const MAX_REDIRECT_HOPS = 20     // SSO puede encadenar 4-6 saltos; 20 da margen ante cambios
@@ -475,7 +479,116 @@ function renderEmailHtml(profile: ProfileRow, notif: PortalNotificacion, expedie
 
 // ─── HTTP handler ───────────────────────────────────────────────────────────
 
+// ─── Registro de controles, revinculación y clasificación pendiente ─────────
+
+/** numero_sae → expediente, solo cuando el número identifica un único expediente. */
+async function expedientesPorNumero(admin: AdminClient, numeros: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>()
+  const unicos = [...new Set(numeros.filter(Boolean))]
+  if (!unicos.length) return out
+  const { data } = await admin.from('expedientes').select('id, numero_sae').in('numero_sae', unicos).is('deleted_at', null)
+  const porNumero = new Map<string, string[]>()
+  for (const e of (data ?? []) as { id: string; numero_sae: string | null }[]) {
+    if (e.numero_sae) porNumero.set(e.numero_sae, [...(porNumero.get(e.numero_sae) ?? []), e.id])
+  }
+  for (const [n, ids] of porNumero) if (ids.length === 1) out.set(n, ids[0])
+  return out
+}
+
+/** Vincula las notificaciones que quedaron sin expediente (p. ej. la causa se cargó después). */
+async function revincular(admin: AdminClient, profileId: string): Promise<number> {
+  const { data } = await admin.from('sae_notificaciones').select('numero_expediente')
+    .eq('profile_id', profileId).is('expediente_id', null).not('numero_expediente', 'is', null).limit(1000)
+  const numeros = [...new Set(((data ?? []) as { numero_expediente: string }[]).map((r) => r.numero_expediente))]
+  if (!numeros.length) return 0
+  const porNumero = new Map<string, string>()
+  const { data: links } = await admin.from('expediente_sae_links').select('expediente_id, numero_sae')
+    .eq('profile_id', profileId).eq('provider', 'justucuman').in('numero_sae', numeros)
+  for (const l of (links ?? []) as { expediente_id: string; numero_sae: string | null }[]) {
+    if (l.numero_sae) porNumero.set(l.numero_sae, l.expediente_id)
+  }
+  for (const [n, id] of await expedientesPorNumero(admin, numeros.filter((n) => !porNumero.has(n)))) porNumero.set(n, id)
+  let total = 0
+  for (const [numero, expedienteId] of porNumero) {
+    const { data: upd } = await admin.from('sae_notificaciones').update({ expediente_id: expedienteId } as never)
+      .eq('profile_id', profileId).is('expediente_id', null).eq('numero_expediente', numero).select('id')
+    total += (upd ?? []).length
+  }
+  return total
+}
+
+/** Clasifica (prioridad y resumen) las que quedaron sin clasificar. No propone plazos: son viejas. */
+async function clasificarPendientes(admin: AdminClient, profileId: string, max = 60): Promise<number> {
+  const { data } = await admin.from('sae_notificaciones')
+    .select('id, tipo, titulo, caratula, oficina, raw_payload, expediente:expedientes(caratula, fuero, parte_estudio, parte_estudio_detalle, datos_plazos_confirmados_at)')
+    .eq('profile_id', profileId).is('prioridad', null).order('fecha_captura', { ascending: false }).limit(max)
+  const filas = (data ?? []) as Any[]
+  let hechas = 0
+  for (let i = 0; i < filas.length; i += 6) {
+    await Promise.all(filas.slice(i, i + 6).map(async (n) => {
+      const e = Array.isArray(n.expediente) ? n.expediente[0] : n.expediente
+      const cls = await classifyNotifPriority({
+        tipo: n.tipo, titulo: n.titulo, caratula: e?.caratula ?? n.caratula,
+        fuero: e?.fuero ?? n.raw_payload?.fuero ?? null, oficina: n.oficina,
+        parte: e?.parte_estudio ?? null, parte_detalle: e?.parte_estudio_detalle ?? null,
+        parte_confirmada: !!e?.datos_plazos_confirmados_at,
+      })
+      if (!cls) return
+      await admin.from('sae_notificaciones').update({
+        prioridad: cls.prioridad, plazo_estimado_dias: cls.plazo_estimado_dias,
+        ia_resumen: cls.resumen, ia_analyzed_at: new Date().toISOString(),
+      } as never).eq('id', n.id)
+      hechas++
+    }))
+  }
+  return hechas
+}
+
+async function avisarTelegram(texto: string) {
+  const chat = Number(Deno.env.get('TELEGRAM_MARCO_CHAT_ID'))
+  const token = Deno.env.get('TELEGRAM_ESCRITO_BOT_TOKEN')
+  if (!chat || !token) return
+  await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: chat, text: texto, parse_mode: 'HTML', disable_web_page_preview: true }),
+  }).catch(() => {})
+}
+
+interface Corrida {
+  origen: 'cron' | 'manual'; profile_id: string | null; inicio: string; ok: boolean
+  perfiles: number; nuevas: number; revinculadas: number; clasificadas: number
+  errores: unknown[]; salteados: unknown[]; nota: string | null
+}
+
+/** Deja constancia del control y, si fue del cron y falló, avisa a Marco por Telegram. */
+async function registrarCorrida(admin: AdminClient, c: Corrida) {
+  await admin.from('sae_notif_corridas').insert({ ...c, fin: new Date().toISOString() } as never)
+  if (c.origen === 'cron' && !c.ok) {
+    const detalle = [...c.errores, ...c.salteados].slice(0, 5)
+      .map((e) => `• ${escapeHtml(String((e as { error?: string; reason?: string }).error ?? (e as { reason?: string }).reason ?? JSON.stringify(e)))}`).join('\n')
+    await avisarTelegram(`<b>SAE · falló el control del casillero</b>\nLas notificaciones de esta pasada pueden no haber entrado.\n${detalle || escapeHtml(c.nota ?? '')}\n\nRevisá: https://app.marcorossi.com.ar/notificaciones-sae`)
+  }
+}
+
 Deno.serve(async (req) => {
+  const inicio = new Date().toISOString()
+  try {
+    return await manejar(req, inicio)
+  } catch (e) {
+    console.error('[sae-poll-notificaciones]', e)
+    const cronSecret = Deno.env.get('CRON_SECRET')
+    if (cronSecret && req.headers.get('x-cron-secret') === cronSecret) {
+      const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
+      await registrarCorrida(admin, {
+        origen: 'cron', profile_id: null, inicio, ok: false, perfiles: 0, nuevas: 0, revinculadas: 0, clasificadas: 0,
+        errores: [{ error: e instanceof Error ? e.message : String(e) }], salteados: [], nota: 'La función se cortó antes de terminar.',
+      }).catch(() => {})
+    }
+    return json(req, { error: e instanceof Error ? e.message : 'Error interno' }, 500)
+  }
+})
+
+async function manejar(req: Request, inicio: string): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders(req) })
 
   // Auth: dos modos
@@ -521,7 +634,8 @@ Deno.serve(async (req) => {
   } else if (body.only_profile_id) {
     profilesQuery = profilesQuery.eq('id', body.only_profile_id)
   }
-  if (isWeekend) {
+  // El fin de semana el cron solo revisa a quien lo pidió; "Sincronizar ahora" revisa siempre.
+  if (isWeekend && !forcedProfileId) {
     profilesQuery = profilesQuery.eq('sae_notif_weekend', true)
   }
   const { data: profiles, error: profErr } = await profilesQuery
@@ -698,20 +812,14 @@ Deno.serve(async (req) => {
       if (linksError && !legacyLinksUnavailable) {
         console.error('[sae-poll-notificaciones] links lookup error', linksError)
       }
-      if (links?.length) {
-        for (const link of (links ?? []) as { expediente_id: string; numero_sae: string | null }[]) {
-          if (link.numero_sae) expByNumero.set(link.numero_sae, link.expediente_id)
-        }
-      } else if (legacyLinksUnavailable) {
-        const { data: existingExps } = await admin
-          .from('expedientes')
-          .select('id, numero_sae')
-          .in('numero_sae', numerosExp)
-          .is('deleted_at', null)
-        for (const exp of (existingExps ?? []) as { id: string; numero_sae: string | null }[]) {
-          if (exp.numero_sae) expByNumero.set(exp.numero_sae, exp.id)
-        }
+      for (const link of (links ?? []) as { expediente_id: string; numero_sae: string | null }[]) {
+        if (link.numero_sae) expByNumero.set(link.numero_sae, link.expediente_id)
       }
+      // Sin vínculo propio para ese número: por el número SAE del expediente, solo si hay uno.
+      // (Antes esto corría solo si la tabla de vínculos no existía, y las causas cargadas sin
+      // vínculo quedaban sin expediente.)
+      const faltan = numerosExp.filter((n) => !expByNumero.has(n))
+      for (const [numero, id] of await expedientesPorNumero(admin, faltan)) expByNumero.set(numero, id)
     }
 
     // 7) Insertar nuevas. Si vienen YA leídas del portal (el usuario las
@@ -899,6 +1007,20 @@ Deno.serve(async (req) => {
     }
   }
 
+  // 8.5) Mantenimiento por perfil: vincular las que quedaron sin expediente y clasificar las pendientes.
+  let revinculadas = 0
+  let clasificadas = 0
+  if (!dryRun) {
+    for (const p of (profiles ?? []) as ProfileRow[]) {
+      try {
+        revinculadas += await revincular(admin, p.id)
+        clasificadas += await clasificarPendientes(admin, p.id)
+      } catch (e) {
+        console.warn('[sae-poll] mantenimiento:', e instanceof Error ? e.message : e)
+      }
+    }
+  }
+
   // 9) Procesar push diferidos vencidos (los que pasaron la quiet hour)
   if (!dryRun) {
     const { data: pendientes } = await admin
@@ -930,5 +1052,16 @@ Deno.serve(async (req) => {
     }
   }
 
-  return json(req, { ok: true, dry_run: dryRun, ...stats })
-})
+  if (!dryRun) {
+    const revisados = stats.profiles_checked - stats.profiles_skipped
+    const ok = stats.errores.length === 0 && (stats.profiles_checked === 0 ? isWeekend : revisados > 0)
+    await registrarCorrida(admin, {
+      origen: isCronAuth ? 'cron' : 'manual', profile_id: forcedProfileId, inicio, ok,
+      perfiles: revisados, nuevas: stats.notifs_nuevas, revinculadas, clasificadas,
+      errores: stats.errores, salteados: stats.skip_reasons,
+      nota: stats.profiles_checked === 0 ? (isWeekend ? 'Fin de semana: sin control.' : 'No hay perfiles con notificaciones activas.') : null,
+    }).catch((e) => console.warn('[sae-poll] registrar corrida:', e))
+  }
+
+  return json(req, { ok: true, dry_run: dryRun, ...stats, revinculadas, clasificadas })
+}

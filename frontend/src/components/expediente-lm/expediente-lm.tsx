@@ -62,6 +62,9 @@ export function ExpedienteLm({ expediente, onVistaClasica }: Props) {
   // Enlace a una actuación (?mid=): se abre resaltada.
   const mid = new URLSearchParams(location.search).get('mid')
   useEffect(() => { if (mid) irAFuente(null, { tipo: 'actuacion', id: mid }) }, [mid]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Desde la bandeja de notificaciones (?nid=): se abre esa notificación en el lector.
+  const nid = new URLSearchParams(location.search).get('nid')
+  useEffect(() => { if (nid) irAFuente(null, { tipo: 'notificacion', id: nid }) }, [nid]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const tareas = (e.tareas ?? []) as Any[]
   const audiencias = (e.audiencias ?? []) as Any[]

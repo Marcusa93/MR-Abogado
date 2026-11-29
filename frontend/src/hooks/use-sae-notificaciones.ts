@@ -347,3 +347,38 @@ export function useConfirmarVistaSae() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['sae-notificaciones'] }),
   })
 }
+
+// ── Estado del rastreador ───────────────────────────────────────
+// Cada control del casillero queda en sae_notif_corridas (lo escribe sae-poll-notificaciones).
+// El cron solo encola el pedido: esta tabla es la que dice si el control funcionó.
+
+export interface CorridaSae {
+  id: number
+  origen: 'cron' | 'manual'
+  inicio: string
+  fin: string
+  ok: boolean
+  perfiles: number
+  nuevas: number
+  revinculadas: number
+  clasificadas: number
+  errores: { error?: string }[]
+  salteados: { reason?: string }[]
+  nota: string | null
+}
+
+export function useCorridasSae() {
+  return useQuery<CorridaSae[]>({
+    queryKey: ['sae-notif-corridas'],
+    queryFn: async () => {
+      // La tabla es nueva y todavía no está en database.types.ts
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data, error } = await (supabase as any).from('sae_notif_corridas')
+        .select('id, origen, inicio, fin, ok, perfiles, nuevas, revinculadas, clasificadas, errores, salteados, nota')
+        .order('fin', { ascending: false }).limit(10)
+      if (error) throw error
+      return (data ?? []) as CorridaSae[]
+    },
+    refetchInterval: 5 * 60_000,
+  })
+}
