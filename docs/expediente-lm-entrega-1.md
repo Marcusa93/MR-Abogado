@@ -164,3 +164,19 @@ Medido:
 - Un PDF con texto: unos 17 s, entre la bajada del SAE y el resumen.
 - Un recurso escaneado de 14 páginas: 58 s, con transcripción completa (30.000 caracteres).
 - Costo estimado: US$ 0,01 a 0,02 por PDF con texto y unos US$ 0,06 por un escaneo de 14 páginas. Se paga una sola vez.
+
+## Foco de fuentes (29/11/2026)
+
+Como en NotebookLM, cada fuente de la columna Fuentes (actuación, notificación, escrito, documento)
+tiene su casilla. La elección se guarda por expediente en el dispositivo (`localStorage`
+`lm-foco:<id>`), como diferencia: `{ modo: 'todas', ids }` = todas menos esas (lo nuevo del SAE
+entra solo); `{ modo: 'solo', ids }` = solo esas. Lógica en `frontend/src/lib/expediente-lm/foco.ts`.
+
+El motor recibe `foco` en la acción `enviar`:
+- Sin foco: expediente entero con resúmenes (igual que antes).
+- Con foco: solo las tildadas. Si son hasta 40 actuaciones, van con el texto completo (cuerpo + PDF
+  leídos, hasta 60.000 caracteres por fuente y 200.000 en total); si son hasta 5 escritos del estudio,
+  con su texto. `leer_actuacion` rechaza las que quedaron afuera. Las referencias (A12…) no cambian.
+
+Prueba en producción (GONZALEZ NOEL, 2 de 233 fuentes): respondió los agravios sobre daño punitivo y
+costas, que antes no alcanzaba a leer; 25.272 tokens de entrada, USD 0,08, 15 s.
