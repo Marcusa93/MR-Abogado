@@ -44,7 +44,9 @@ function expedienteLabel(e: {
   numero?: string | null
   caratula?: string | null
   clientes?: { apellido?: string | null; nombre?: string | null } | null
-}): string {
+} | null | undefined): string {
+  // Tareas y audiencias pueden no tener expediente (o el join vuelve vacío).
+  if (!e) return 'Sin expediente'
   return e.caratula || e.numero || clienteLabel(e.clientes) || 'Expediente'
 }
 
@@ -580,7 +582,7 @@ export const TOOL_HANDLERS: Record<string, Handler> = {
 
     const { data: proxAud } = await admin
       .from('audiencias')
-      .select('id, fecha, hora, tipo, organismo')
+      .select('id, fecha, hora, estado, notas, tipo:catalogo_tipos_audiencia(nombre), organismo:organismos(nombre)')
       .eq('expediente_id', id)
       .gte('fecha', today)
       .neq('estado', 'CANCELADA')
@@ -613,7 +615,8 @@ export const TOOL_HANDLERS: Record<string, Handler> = {
           asignado: t.asignado ? `${t.asignado.nombre} ${t.asignado.apellido}` : null,
         })),
         proximas_audiencias: (proxAud ?? []).map((a: any) => ({
-          id: a.id, fecha: a.fecha, hora: a.hora, tipo: a.tipo, organismo: a.organismo,
+          id: a.id, fecha: a.fecha, hora: a.hora, estado: a.estado,
+          tipo: a.tipo?.nombre ?? null, organismo: a.organismo?.nombre ?? null, notas: a.notas,
         })),
       },
     }
@@ -818,7 +821,7 @@ export const TOOL_HANDLERS: Record<string, Handler> = {
 
     let q = admin
       .from('audiencias')
-      .select('id, fecha, hora, tipo, organismo, observaciones, expediente_id, expediente:expedientes!audiencias_expediente_id_fkey(numero, caratula, clientes:clientes(apellido, nombre))')
+      .select('id, fecha, hora, estado, notas, tipo:catalogo_tipos_audiencia(nombre), organismo:organismos(nombre), expediente_id, expediente:expedientes!audiencias_expediente_id_fkey(numero, caratula, clientes:clientes(apellido, nombre))')
       .neq('estado', 'CANCELADA')
       .gte('fecha', desde)
       .lte('fecha', hasta)
@@ -832,8 +835,9 @@ export const TOOL_HANDLERS: Record<string, Handler> = {
         count: (data ?? []).length,
         rango: { desde, hasta },
         items: (data ?? []).map((a: any) => ({
-          id: a.id, fecha: a.fecha, hora: a.hora, tipo: a.tipo, organismo: a.organismo,
-          observaciones: a.observaciones,
+          id: a.id, fecha: a.fecha, hora: a.hora, estado: a.estado,
+          tipo: a.tipo?.nombre ?? null, organismo: a.organismo?.nombre ?? null,
+          notas: a.notas,
           expediente: expedienteLabel(a.expediente),
         })),
       },
@@ -1092,7 +1096,7 @@ export const TOOL_HANDLERS: Record<string, Handler> = {
         .eq('user_id', user.user_id).eq('estado', 'indexado'),
       admin.from('jurisprudencia_documentos').select('id', { count: 'exact', head: true })
         .eq('user_id', user.user_id).eq('estado', 'indexado'),
-      admin.from('audiencias').select('fecha, hora, motivo')
+      admin.from('audiencias').select('fecha, hora, notas, tipo:catalogo_tipos_audiencia(nombre)')
         .eq('expediente_id', expedienteId).gte('fecha', new Date().toISOString().slice(0, 10))
         .order('fecha').limit(5),
       admin.from('tareas').select('id, titulo, fecha_vencimiento, prioridad')
@@ -1145,7 +1149,7 @@ export const TOOL_HANDLERS: Record<string, Handler> = {
           fijados: jurisFijList,
           corpus_total: jurisTotalCorpus,
         },
-        proximas_audiencias: audienciasProx,
+        proximas_audiencias: audienciasProx.map((a: any) => ({ fecha: a.fecha, hora: a.hora, tipo: a.tipo?.nombre ?? null, notas: a.notas })),
         tareas_pendientes: tareas,
         link_expediente: `/expedientes/${expedienteId}`,
       },
