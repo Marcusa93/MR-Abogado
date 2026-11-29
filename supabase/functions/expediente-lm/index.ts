@@ -33,13 +33,14 @@ import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
 import { MODELO, leerUso, sumarUso, type UsoLlm } from '../_shared/modelos-ia.ts'
 import { armarContexto, hoyTucuman, fechaAr, leerFoco, type Contexto, type Fuente } from './contexto.ts'
 import { HERRAMIENTAS, ejecutar, deshacer, type Accion } from './herramientas.ts'
-import { leerActuacion as leerDocumentos, type EntornoLectura, type ResultadoLectura } from './documentos.ts'
+import { MODELO_PDF, leerActuacion as leerDocumentos, type EntornoLectura, type ResultadoLectura } from './documentos.ts'
 import { cargarCalendarioJudicial } from '../_shared/judicial-calendar.ts'
 
 const FUNCTION_NAME = 'expediente-lm'
 const FUNCTION_NAME_PDF = 'expediente-lm-pdf'
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
-const MODEL = Deno.env.get('EXPEDIENTE_LM_MODEL') ?? MODELO.equilibrado
+// Haiku 5.5 (decisión de Marco, 29/11/2026: unas 20 veces más barato que Sonnet 5.5). Se cambia con EXPEDIENTE_LM_MODEL.
+const MODEL = Deno.env.get('EXPEDIENTE_LM_MODEL') ?? MODELO.liviano
 const MAX_VUELTAS = 5
 const MAX_TOKENS = 6000
 const MAX_HISTORIAL = 40
@@ -129,7 +130,6 @@ async function vueltaStream(apiKey: string, mensajes: Mensaje[], alTexto: (v: st
       messages: mensajes,
       tools: HERRAMIENTAS,
       max_tokens: MAX_TOKENS,
-      temperature: 0.2,
       stream: true,
       usage: { include: true },
       reasoning: razonamiento(),
@@ -296,7 +296,7 @@ Deno.serve(async (req) => {
         resultados.push({ movement_id: m.id, estado: 'error', archivos: 0, error: e instanceof Error ? e.message : String(e) })
       }
     }
-    if (resultados.some((r) => r.estado === 'leida')) logLlmCall(admin, user.id, FUNCTION_NAME_PDF, 0, { modelo: 'anthropic/claude-haiku-4.5' })
+    if (resultados.some((r) => r.estado === 'leida')) logLlmCall(admin, user.id, FUNCTION_NAME_PDF, 0, { modelo: MODELO_PDF })
     const [{ count: pendientes }, { count: leidas }] = await Promise.all([
       db.from('sae_movements').select('id', { count: 'exact', head: true })
         .eq('expediente_id', expedienteId).eq('tiene_documentos', true).is('docs_leidos_at', null),

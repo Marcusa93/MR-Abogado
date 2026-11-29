@@ -10,14 +10,18 @@ import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { extractText, getDocumentProxy } from 'npm:unpdf@0.12.1'
 import { PDFDocument } from 'https://esm.sh/pdf-lib@1.17.1'
 import { analyzeMovementWithAI } from '../_shared/sae-ai-analyzer.ts'
+import { MODELO } from '../_shared/modelos-ia.ts'
 import type { CalendarioJudicial } from '../_shared/judicial-calendar.ts'
 
 // deno-lint-ignore no-explicit-any
 type Any = any
 
-const MODELO_RESUMEN = 'anthropic/claude-haiku-4.5'
-// Transcripción de PDF escaneados: el modelo lee las páginas como imagen.
-const MODELO_OCR = 'anthropic/claude-haiku-4.5'
+// Resumen y transcripción de escaneados (el modelo lee las páginas como imagen): Haiku 5.5,
+// diez veces más barato que Haiku 4.5. Razonamiento al mínimo: es transcribir y resumir.
+export const MODELO_PDF = MODELO.liviano
+const MODELO_RESUMEN = MODELO_PDF
+const MODELO_OCR = MODELO_PDF
+const RAZONAMIENTO_PDF = { effort: 'low', exclude: true }
 const MAX_PAGINAS_OCR = 24
 // Se transcribe en tramos de pocas páginas, en paralelo: un PDF entero tarda más de lo que dura un pedido.
 const PAGINAS_POR_TRAMO = 4
@@ -113,8 +117,8 @@ async function transcribir(env: EntornoLectura, bytes: Uint8Array, fileName: str
     },
     body: JSON.stringify({
       model: MODELO_OCR,
-      temperature: 0,
-      max_tokens: 6000,
+      max_tokens: 8000,
+      reasoning: RAZONAMIENTO_PDF,
       provider: env.provider,
       plugins: [{ id: 'file-parser', pdf: { engine: 'native' } }],
       messages: [
@@ -202,7 +206,7 @@ export async function leerActuacion(env: EntornoLectura, mov: Any): Promise<Resu
       documentText: textos.map((t: Any) => `── ${t.file_name} ──\n${t.texto}`).join('\n\n'),
       documentFileNames: textos.map((t: Any) => t.file_name),
       feriaPeriods: env.calendario.ferias, feriados: env.calendario.feriados,
-      provider: env.provider,
+      provider: env.provider, reasoning: RAZONAMIENTO_PDF, temperature: null,
     })
     resumen = analisis.summary
     await env.admin.from('sae_movements').update({

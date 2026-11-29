@@ -180,3 +180,15 @@ El motor recibe `foco` en la acción `enviar`:
 
 Prueba en producción (GONZALEZ NOEL, 2 de 233 fuentes): respondió los agravios sobre daño punitivo y
 costas, que antes no alcanzaba a leer; 25.272 tokens de entrada, USD 0,08, 15 s.
+
+## Modelos y costo (29/11/2026)
+
+Por decisión de Marco, sin prueba comparativa previa, Expediente LM usa **Claude Haiku 5.5**
+(`MODELO.liviano`, OpenRouter `anthropic/claude-haiku-5.5`) para todo:
+- Conversación: antes Sonnet 5.5 (USD 2 / 10 por millón de tokens). Haiku 5.5 cuesta USD 0,10 / 0,50:
+  unas 20 veces menos. Se puede volver con el secreto `EXPEDIENTE_LM_MODEL=anthropic/claude-sonnet-5.5`.
+- Lectura de PDF (resumen y OCR de escaneados): antes Haiku 4.5 (USD 1 / 5), diez veces más caro.
+  Razonamiento en `low` y sin `temperature` (los modelos 5.x no aceptan valores distintos del default).
+
+Medido con Sonnet 5.5 (8 preguntas): USD 0,07 de promedio, 0,02 con caché, 0,14 la más cara.
+Si la calidad de alguna respuesta no alcanza, el primer paso es volver la conversación a Sonnet 5.5.

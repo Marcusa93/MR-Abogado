@@ -113,6 +113,10 @@ interface AnalyzeInput {
   feriados?: Set<string>
   /** Preferencias de proveedor de OpenRouter (p. ej. { data_collection: 'deny', zdr: true }). Opcional. */
   provider?: Record<string, unknown>
+  /** Razonamiento de OpenRouter (p. ej. { effort: 'low', exclude: true }). */
+  reasoning?: Record<string, unknown>
+  /** null: no mandar temperature (los modelos 5.x no aceptan valores distintos del default). */
+  temperature?: number | null
 }
 
 // Tope de caracteres del texto fuente que mandamos al LLM. Las actuaciones
@@ -159,9 +163,10 @@ ${cuerpo}${docSection}`
         { role: 'system', content: SYSTEM_PROMPT },
         { role: 'user', content: userMessage },
       ],
-      temperature: 0.1,
+      ...(input.temperature === null ? {} : { temperature: input.temperature ?? 0.1 }),
       max_tokens: 4000,
       ...(input.provider ? { provider: input.provider } : {}),
+      ...(input.reasoning ? { reasoning: input.reasoning } : {}),
     }),
   })
 
