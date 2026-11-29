@@ -479,6 +479,17 @@ function renderEmailHtml(profile: ProfileRow, notif: PortalNotificacion, expedie
 
 // ─── HTTP handler ───────────────────────────────────────────────────────────
 
+// ─── Tabla de plazos validada ───────────────────────────────────────────────
+interface FilaPlazo { fuero: string; tipo_acto: string; dias: number; es_habiles: boolean; base_legal: string | null }
+
+/** Fuero de la tabla de plazos: civil (CPCyC 9.531) o laboral (CPL 6.204). Otros, sin plazo. */
+function fueroDePlazos(fuero: string | null): 'civil' | 'laboral' | null {
+  const f = (fuero ?? '').toLowerCase()
+  if (/labor|trabaj/.test(f)) return 'laboral'
+  if (/civil|comercial|documento|locacion|cobro/.test(f)) return 'civil'
+  return null
+}
+
 // ─── Registro de controles, revinculación y clasificación pendiente ─────────
 
 /** numero_sae → expediente, solo cuando el número identifica un único expediente. */
@@ -662,6 +673,7 @@ async function manejar(req: Request, inicio: string): Promise<Response> {
   }
 
   let calendario: CalendarioJudicial | null = null
+  const tablaPlazos = new Map<string, FilaPlazo>()
   for (const p of (profiles ?? []) as ProfileRow[]) {
     stats.profiles_checked++
 
@@ -879,6 +891,10 @@ async function manejar(req: Request, inicio: string): Promise<Response> {
     //      Si falla, la notif queda sin clasificar.
     const priorities = new Map<string, PriorityClassification>()
     if (!calendario) calendario = await cargarCalendarioJudicial(admin)
+    if (!tablaPlazos.size) {
+      const { data: filas } = await admin.from('plazos_procesales').select('fuero, tipo_acto, dias, es_habiles, base_legal').eq('activo', true)
+      for (const f of (filas ?? []) as FilaPlazo[]) tablaPlazos.set(`${f.fuero}|${f.tipo_acto}`, f)
+    }
     const { ferias, feriados: extraHolidays } = calendario
 
     // Datos del expediente que cambian la lectura: de qué lado estamos y el fuero
@@ -907,13 +923,17 @@ async function manejar(req: Request, inicio: string): Promise<Response> {
       if (!cls) return
       priorities.set(n.sae_notif_id, cls)
 
-      // Calcular plazo procesal si el LLM identificó el acto con confianza suficiente
+      // Plazo procesal: el modelo identifica el acto; días y artículo salen de la tabla validada
+      // (plazos_procesales). Sin fila para ese fuero y acto, no se sugiere plazo.
       let plazoSugerido: Record<string, unknown> | null = null
-      if (cls.tipo_acto && cls.dias && cls.confianza !== 'baja') {
+      const fueroPlazo = fueroDePlazos(dx?.fuero ?? (n.raw as { fuero?: string }).fuero ?? null)
+      const fila = cls.tipo_acto && fueroPlazo ? tablaPlazos.get(`${fueroPlazo}|${cls.tipo_acto}`) : undefined
+      if (fila) { cls.dias = fila.dias; cls.es_habiles = fila.es_habiles; cls.base_legal = fila.base_legal }
+      if (fila && cls.confianza !== 'baja') {
         const fechaActuacion = (n as { fecha_emision?: string | null }).fecha_emision?.slice(0, 10)
           ?? new Date().toISOString().slice(0, 10)
         try {
-          const fechaVencimiento = calcularVencimiento(fechaActuacion, cls.dias, cls.es_habiles ?? true, ferias, extraHolidays, 'notificacion')
+          const fechaVencimiento = calcularVencimiento(fechaActuacion, fila.dias, fila.es_habiles, ferias, extraHolidays, 'notificacion')
           if (fechaVencimiento) {
             plazoSugerido = {
               tipo_acto: cls.tipo_acto,
@@ -928,7 +948,7 @@ async function manejar(req: Request, inicio: string): Promise<Response> {
             // Crear alerta PLAZO_PROPUESTO para el dueño del perfil
             await admin.from('alertas' as never).insert({
               tipo: 'PLAZO_PROPUESTO',
-              titulo: `Plazo propuesto: ${cls.tipo_acto.replace(/_/g, ' ')}`,
+              titulo: `Plazo propuesto: ${fila.tipo_acto.replace(/_/g, ' ')}`,
               mensaje: `${cls.base_legal ?? 'Plazo procesal'} · Vence ${fechaVencimiento}${n.caratula ? ` · ${n.caratula}` : n.numero_expediente ? ` · Exp. ${n.numero_expediente}` : ''}`,
               destinatario_id: p.id,
               prioridad: cls.confianza === 'alta' ? 'ALTA' : 'MEDIA',

@@ -122,7 +122,7 @@ function FilaPlazo({ p, vencido }: { p: PlazoPropuesto; vencido: boolean }) {
           <span className="font-normal text-zinc-500 dark:text-zinc-400"> · {plazo.dias} días {plazo.es_habiles ? 'hábiles' : 'corridos'} desde {dia(plazo.fecha_actuacion)}</span>
         </p>
         <p className="mt-0.5 truncate text-xs text-zinc-500 dark:text-zinc-400" title={caratula}>
-          {caratula}{plazo.base_legal ? ` · ${plazo.base_legal} (a verificar)` : ''}
+          {caratula}{plazo.base_legal ? ` · ${plazo.base_legal}` : ''}
         </p>
       </div>
       <div className="flex shrink-0 items-center gap-2">
@@ -173,8 +173,8 @@ function PlazosSugeridos() {
     <section className="mb-5 overflow-hidden rounded-xl border border-amber-200 bg-white dark:border-amber-500/20 dark:bg-white/[0.02]">
       <header className="flex items-center gap-2 border-b border-amber-100 bg-amber-50/70 px-4 py-2.5 dark:border-amber-500/10 dark:bg-amber-500/[0.06]">
         <Clock className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-        <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">Plazos sugeridos por la IA</h2>
-        <span className="text-xs text-zinc-500 dark:text-zinc-400">sin verificar: revisá el acto y el artículo antes de crear la tarea</span>
+        <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">Plazos sugeridos</h2>
+        <span className="text-xs text-zinc-500 dark:text-zinc-400">la IA identifica el acto; días y artículo salen de la tabla validada. Revisá que el acto sea el correcto.</span>
       </header>
       {vigentes.length > 0 && (
         <ul className="divide-y divide-zinc-100 dark:divide-white/[0.06]">
@@ -276,7 +276,7 @@ function Notificacion({ n, abierta, onAlternar }: { n: SaeNotificacion; abierta:
 
           {plazo && (
             <div className="rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/20 dark:bg-amber-500/[0.06] dark:text-amber-200">
-              <span className="font-semibold">Plazo sugerido por la IA (sin verificar):</span>{' '}
+              <span className="font-semibold">Plazo sugerido (acto identificado por la IA):</span>{' '}
               {TIPO_ACTO(plazo.tipo_acto)}, {plazo.dias} días {plazo.es_habiles ? 'hábiles' : 'corridos'} desde {dia(plazo.fecha_actuacion)} → vence {dia(plazo.fecha_vencimiento)}
               {plazo.base_legal ? ` · ${plazo.base_legal}` : ''}.
               {!deposito && ' Calculado desde la detección: no hay fecha de depósito.'}

@@ -12,9 +12,11 @@ import {
 import { toast } from '@/stores/toast-store'
 import { PageHeader } from '@/components/shared/page-header'
 import { cn } from '@/lib/utils'
+import { useQuery } from '@tanstack/react-query'
+import { createClient } from '@/lib/supabase/client'
 
 // ---------------------------------------------------------------------------
-// Tipos de plazo predefinidos (CPCC Tucumán)
+// Tipos de plazo: la tabla validada del estudio (plazos_procesales, CPCyC 9.531 y CPL 6.204)
 // ---------------------------------------------------------------------------
 
 interface TipoPlazo {
@@ -23,23 +25,56 @@ interface TipoPlazo {
   dias: number | null
   habiles: boolean
   base: string | null
+  nota?: string | null
 }
 
-const TIPOS_PLAZO: TipoPlazo[] = [
-  { id: 'traslado_demanda',   label: 'Traslado de demanda',       dias: 15, habiles: true,  base: 'Art. 338 CPCC' },
-  { id: 'traslado_excepcion', label: 'Traslado de excepción',     dias: 5,  habiles: true,  base: 'Art. 347 CPCC' },
-  { id: 'intimacion_pago',    label: 'Intimación de pago',        dias: 5,  habiles: true,  base: 'Art. 509 CPCC' },
-  { id: 'citacion_audiencia', label: 'Citación a audiencia',      dias: 7,  habiles: true,  base: 'CPCC' },
-  { id: 'ofrecimiento_prueba',label: 'Ofrecimiento de prueba',    dias: 10, habiles: true,  base: 'Art. 367 CPCC' },
-  { id: 'reposicion',         label: 'Recurso de reposición',     dias: 3,  habiles: true,  base: 'Art. 240 CPCC' },
-  { id: 'apelacion',          label: 'Recurso de apelación',      dias: 5,  habiles: true,  base: 'Art. 254 CPCC' },
-  { id: 'oposicion',          label: 'Oposición / impugnación',   dias: 3,  habiles: true,  base: 'CPCC' },
-  { id: 'cautelar',           label: 'Medida cautelar',           dias: 5,  habiles: true,  base: 'CPCC' },
-  { id: 'vista_traslado',     label: 'Vista / traslado genérico', dias: 5,  habiles: true,  base: 'CPCC' },
-  { id: 'corridos_5',         label: '5 días corridos',           dias: 5,  habiles: false, base: null },
-  { id: 'corridos_10',        label: '10 días corridos',          dias: 10, habiles: false, base: null },
-  { id: 'personalizado',      label: 'Plazo personalizado',       dias: null, habiles: true, base: null },
+type FueroPlazos = 'civil' | 'laboral'
+
+const ETIQUETA_ACTO: Record<string, string> = {
+  traslado_demanda: 'Contestar la demanda',
+  traslado_demanda_fuera: 'Contestar la demanda (fuera de la provincia o edictos)',
+  contestacion_sumario: 'Contestar la demanda en el proceso sumario',
+  traslado_excepcion: 'Contestar defensas previas / excepciones',
+  reconvencion: 'Contestar la reconvención',
+  ofrecimiento_prueba: 'Ofrecer prueba',
+  autenticidad_documentos: 'Autenticidad de documentos',
+  recurso_reposicion: 'Revocatoria',
+  apelacion: 'Apelación',
+  expresar_agravios: 'Expresar agravios',
+  contestar_agravios: 'Contestar agravios',
+  aclaratoria: 'Aclaratoria',
+  queja: 'Queja',
+  reclamo_concesion: 'Reclamo por el modo de concesión',
+  casacion: 'Casación',
+  intimacion_pago: 'Oposición a la sentencia monitoria',
+  cautelar: 'Revocatoria contra la cautelar (traslado)',
+  incidente: 'Contestar un incidente',
+  informe: 'Contestar un informe',
+  citacion_aseguradora: 'Citar a la aseguradora',
+  agravamiento: 'Contestar agravamiento de la enfermedad',
+  vista_traslado: 'Traslado o vista sin plazo fijado',
+}
+
+const EXTRA: TipoPlazo[] = [
+  { id: 'corridos_5',    label: '5 días corridos',     dias: 5,  habiles: false, base: null },
+  { id: 'corridos_10',   label: '10 días corridos',    dias: 10, habiles: false, base: null },
+  { id: 'personalizado', label: 'Plazo personalizado', dias: null, habiles: true, base: null },
 ]
+
+function usePlazosProcesales() {
+  return useQuery({
+    queryKey: ['plazos-procesales'],
+    queryFn: async () => {
+      // La tabla no está en database.types.ts
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data, error } = await (createClient() as any).from('plazos_procesales')
+        .select('fuero, tipo_acto, dias, es_habiles, base_legal, notas').eq('activo', true)
+      if (error) throw error
+      return (data ?? []) as { fuero: string; tipo_acto: string; dias: number; es_habiles: boolean; base_legal: string | null; notas: string | null }[]
+    },
+    staleTime: 60 * 60_000,
+  })
+}
 
 // ---------------------------------------------------------------------------
 // Helpers de fecha
@@ -91,7 +126,15 @@ export default function CalculadoraPlazos() {
   // Firma: se estima la notificación al hábil siguiente y el plazo empieza el hábil que sigue.
   const [desde, setDesde] = useState<'notificacion' | 'firma'>('notificacion')
 
-  const tipo = TIPOS_PLAZO.find(t => t.id === tipoId)!
+  const [fuero, setFuero] = useState<FueroPlazos>('civil')
+  const { data: tabla = [] } = usePlazosProcesales()
+  const TIPOS_PLAZO = useMemo<TipoPlazo[]>(() => [
+    ...tabla.filter(p => p.fuero === fuero && p.tipo_acto !== 'contestacion_sumario')
+      .map(p => ({ id: p.tipo_acto, label: ETIQUETA_ACTO[p.tipo_acto] ?? p.tipo_acto.replace(/_/g, ' '), dias: p.dias, habiles: p.es_habiles, base: p.base_legal, nota: p.notas }))
+      .sort((a, b) => a.label.localeCompare(b.label)),
+    ...EXTRA,
+  ], [tabla, fuero])
+  const tipo = TIPOS_PLAZO.find(t => t.id === tipoId) ?? TIPOS_PLAZO[0] ?? EXTRA[2]!
   const dias = tipo.dias ?? diasCustom
   const habiles = tipo.id === 'personalizado' ? habitlesCustom : tipo.habiles
 
@@ -130,7 +173,7 @@ export default function CalculadoraPlazos() {
       {/* Header */}
       <PageHeader
         title="Calculadora de plazos procesales"
-        subtitle="CPCC Tucumán — descuenta ferias, feriados nacionales y provinciales y días inhábiles judiciales"
+        subtitle="Tabla validada del estudio (CPCyC Ley 9.531 y CPL Ley 6.204) — descuenta ferias, feriados y días inhábiles judiciales"
       />
 
       {/* Formulario */}
@@ -160,6 +203,10 @@ export default function CalculadoraPlazos() {
           <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-400">
             Tipo de plazo
           </label>
+          <div className="mb-2 segmented" role="group" aria-label="Fuero">
+            <button type="button" onClick={() => setFuero('civil')} aria-pressed={fuero === 'civil'} className="px-3 text-xs font-semibold">Civil y comercial (CPCyC 9.531)</button>
+            <button type="button" onClick={() => setFuero('laboral')} aria-pressed={fuero === 'laboral'} className="px-3 text-xs font-semibold">Laboral (CPL 6.204)</button>
+          </div>
           <select
             value={tipoId}
             onChange={e => setTipoId(e.target.value)}
@@ -173,6 +220,12 @@ export default function CalculadoraPlazos() {
               </option>
             ))}
           </select>
+          {tipo.nota && <p className="mt-1.5 text-xs text-zinc-500">{tipo.nota}</p>}
+          {fuero === 'civil' && (
+            <p className="mt-1.5 text-xs text-zinc-500">
+              Proceso sumario: la demanda se contesta hasta 10 días hábiles antes de la Primera Audiencia (art. 469, texto Ley 9.989); se cuenta hacia atrás desde la audiencia.
+            </p>
+          )}
         </div>
 
         {/* Personalizado */}
