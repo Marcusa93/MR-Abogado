@@ -259,31 +259,16 @@ export function LmFuentes({ expedienteId, tieneSae, ultimaSync, activa, foco, on
                   </span>
                   {pendientesPdf > 0 && (lectura.leyendo
                     ? <button type="button" onClick={lectura.detener} className="font-semibold text-zinc-500 hover:underline">Pausar</button>
-                    : <button type="button" onClick={lectura.leerTodo} className="font-semibold text-[var(--brand-accent)] hover:underline">Leer los {pendientesPdf} restantes</button>)}
+                    : pdfSinLeerEnFoco.length > 0
+                      ? <button type="button" onClick={() => lectura.leerEstas(pdfSinLeerEnFoco)} className="font-semibold text-[var(--brand-accent)] hover:underline" title="Leer los PDF de las fuentes tildadas">
+                          Leer {pdfSinLeerEnFoco.length === 1 ? 'el de la tildada' : `los ${pdfSinLeerEnFoco.length} de las tildadas`}
+                        </button>
+                      : <button type="button" onClick={lectura.leerTodo} className="font-semibold text-[var(--brand-accent)] hover:underline">Leer los {pendientesPdf} restantes</button>)}
                 </div>
                 <div className="mt-2 h-1 overflow-hidden rounded-full bg-zinc-200 dark:bg-white/10">
                   <div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${Math.round((leidosPdf / Math.max(leidosPdf + pendientesPdf, 1)) * 100)}%` }} />
                 </div>
                 {lectura.error && <p className="mt-1 text-rose-500">{lectura.error}</p>}
-              </div>
-            )}
-            {enFoco && (
-              <div className="rounded-lg bg-[var(--brand-accent)]/10 px-3 py-2 text-xs text-zinc-700 dark:text-zinc-200">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5">
-                    <Crosshair className="h-3.5 w-3.5 text-[var(--brand-accent)]" />
-                    LM responde solo con <span className="font-semibold tabular-nums">{incluidas} de {universo.length}</span>
-                  </span>
-                  <button type="button" onClick={() => onFoco({ modo: 'todas', ids: [] })} className="font-semibold hover:underline">Usar todas</button>
-                </div>
-                {pdfSinLeerEnFoco.length > 0 && !lectura.leyendo && (
-                  <p className="mt-1 text-zinc-600 dark:text-zinc-300">
-                    {pdfSinLeerEnFoco.length === 1 ? 'Una tiene el PDF sin leer' : `${pdfSinLeerEnFoco.length} tienen el PDF sin leer`}.{' '}
-                    <button type="button" onClick={() => lectura.leerEstas(pdfSinLeerEnFoco)} className="font-semibold text-[var(--brand-accent)] hover:underline">
-                      {pdfSinLeerEnFoco.length === 1 ? 'Leerlo' : 'Leerlos'}
-                    </button>
-                  </p>
-                )}
               </div>
             )}
           </div>
@@ -295,7 +280,11 @@ export function LmFuentes({ expedienteId, tieneSae, ultimaSync, activa, foco, on
                 <Casilla estado={estadoVisibles} />
                 {filtrando ? `Seleccionar las ${visibles.length} visibles` : 'Seleccionar todas'}
               </button>
-              <span className="text-xs tabular-nums text-zinc-500 dark:text-zinc-400">{incluidas} de {universo.length}</span>
+              {enFoco
+                ? <button type="button" onClick={() => onFoco({ modo: 'todas', ids: [] })} className="text-xs font-semibold tabular-nums text-[var(--brand-accent)] hover:underline" title="Volver a usar todas las fuentes">
+                    {incluidas} de {universo.length} · usar todas
+                  </button>
+                : <span className="text-xs tabular-nums text-zinc-500 dark:text-zinc-400">{incluidas} de {universo.length}</span>}
             </div>
           )}
 
