@@ -10,6 +10,8 @@ import { OnboardingTour } from '@/components/shared/onboarding-tour'
 import { InstallPwaPrompt } from '@/components/shared/install-pwa-prompt'
 import { CommandPalette } from '@/components/shared/command-palette'
 import { useOnboardingStore } from '@/stores/onboarding-store'
+import { useVistaInmersiva } from '@/stores/vista-inmersiva-store'
+import { cn } from '@/lib/utils'
 import { WifiOff } from 'lucide-react'
 
 export function DashboardLayout() {
@@ -20,6 +22,10 @@ export function DashboardLayout() {
   const { pathname } = useLocation()
   const onboardingCompleted = useOnboardingStore((s) => s.completed)
   const openOnboarding = useOnboardingStore((s) => s.open)
+  const inmersiva = useVistaInmersiva((s) => s.activa)
+  // En la vista inmersiva la barra arranca plegada; abrirla no cambia la preferencia guardada.
+  const [abiertaEnInmersiva, setAbiertaEnInmersiva] = useState(false)
+  useEffect(() => { if (!inmersiva) setAbiertaEnInmersiva(false) }, [inmersiva])
 
   useEffect(() => {
     setIsMobileOpen(false)
@@ -31,11 +37,11 @@ export function DashboardLayout() {
 
   // Abrir tour automáticamente la primera vez que el usuario entra al CRM
   useEffect(() => {
-    if (!onboardingCompleted) {
+    if (!onboardingCompleted && !inmersiva) {
       const timer = setTimeout(() => openOnboarding(), 600)
       return () => clearTimeout(timer)
     }
-  }, [onboardingCompleted, openOnboarding])
+  }, [onboardingCompleted, openOnboarding, inmersiva])
 
   useEffect(() => {
     const onResize = () => {
@@ -62,8 +68,9 @@ export function DashboardLayout() {
         }`}
       >
         <Sidebar
-          isCollapsed={isCollapsed}
+          isCollapsed={inmersiva ? !abiertaEnInmersiva && !isMobileOpen : isCollapsed}
           onToggle={() => {
+            if (inmersiva) { setAbiertaEnInmersiva((v) => !v); return }
             const next = !isCollapsed
             setIsCollapsed(next)
             localStorage.setItem('sidebar-collapsed', String(next))
@@ -82,17 +89,22 @@ export function DashboardLayout() {
           </div>
         )}
 
-        <main className="dashboard-shell mesh-gradient-bg flex-1 overflow-y-auto p-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] sm:p-6 sm:pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-8">
-          <div className="mx-auto min-h-full max-w-[1440px] animate-fade-in">
+        <main className={cn(
+          'dashboard-shell mesh-gradient-bg flex-1',
+          inmersiva
+            ? 'overflow-hidden pb-[calc(4rem+env(safe-area-inset-bottom))] lg:pb-0'
+            : 'overflow-y-auto p-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] sm:p-6 sm:pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-8',
+        )}>
+          <div className={cn('animate-fade-in', inmersiva ? 'h-full' : 'mx-auto min-h-full max-w-[1440px]')}>
             <Outlet />
           </div>
         </main>
       </div>
 
       <MobileNav onOpenMenu={() => setIsMobileOpen(true)} />
-      <BogaBotChat />
+      {!inmersiva && <BogaBotChat />}
       <OnboardingTour />
-      <InstallPwaPrompt />
+      {!inmersiva && <InstallPwaPrompt />}
       <CommandPalette />
     </div>
   )

@@ -61,11 +61,14 @@ import {
   Eye,
   EyeOff,
   LayoutDashboard,
+  MessagesSquare,
 } from 'lucide-react'
 import { exportTramitePDF } from '@/lib/utils/export-tramite-pdf'
 import { NovedadesPanel } from '@/components/expedientes/novedades-panel'
 import { NotificarClienteModal } from '@/components/expedientes/notificar-cliente-modal'
 import { useToggleSeguimientoActivo } from '@/hooks/use-expediente-seguimiento'
+import { useVistaExpediente } from '@/hooks/use-expediente-lm'
+import { ExpedienteLm, ExpedienteLmCargando } from '@/components/expediente-lm/expediente-lm'
 
 // ---------------------------------------------------------------------------
 // Tabs
@@ -111,6 +114,22 @@ type TabId = (typeof TABS)[number]['id']
 // ---------------------------------------------------------------------------
 
 export default function ExpedienteDetailPage() {
+  const { id } = useParams<{ id: string }>()
+  const location = useLocation()
+  const { vista, cambiar } = useVistaExpediente()
+  const params = new URLSearchParams(location.search)
+  // ?vista= fuerza una vista; un enlace a una pestaña puntual abre la clásica.
+  const forzada = params.get('vista')
+  const elegida = forzada === 'lm' || forzada === 'clasica' ? forzada : params.get('tab') && !params.get('mid') ? 'clasica' : vista
+  const { data: expediente, isLoading, isError } = useExpediente(id!)
+  if (elegida === 'lm') {
+    if (isLoading) return <ExpedienteLmCargando />
+    if (!isError && expediente) return <ExpedienteLm key={id} expediente={expediente} onVistaClasica={() => cambiar('clasica')} />
+  }
+  return <ExpedienteClasico onExpedienteLm={() => cambiar('lm')} />
+}
+
+function ExpedienteClasico({ onExpedienteLm }: { onExpedienteLm: () => void }) {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const location = useLocation()
@@ -291,6 +310,14 @@ export default function ExpedienteDetailPage() {
 
             {/* Acciones */}
             <div className="flex items-center gap-1.5 flex-wrap sm:flex-shrink-0">
+              <button
+                type="button"
+                onClick={onExpedienteLm}
+                title="Conversar con el proceso, con las fuentes al costado"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--brand-navy)] px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-opacity hover:opacity-90 dark:bg-[var(--brand-accent)]"
+              >
+                <MessagesSquare className="h-3.5 w-3.5" /> Expediente LM
+              </button>
               {/* Toggle seguimiento activo */}
               {profile?.rol !== 'SECRETARIA' && (
                 <button

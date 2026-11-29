@@ -1353,6 +1353,60 @@ export type Database = {
           },
         ]
       }
+      expediente_lm_mensajes: {
+        Row: {
+          acciones: Json
+          autor_id: string | null
+          citas: Json
+          contenido: string
+          created_at: string
+          expediente_id: string
+          id: string
+          modelo: string | null
+          rol: string
+          uso: Json | null
+        }
+        Insert: {
+          acciones?: Json
+          autor_id?: string | null
+          citas?: Json
+          contenido: string
+          created_at?: string
+          expediente_id: string
+          id?: string
+          modelo?: string | null
+          rol: string
+          uso?: Json | null
+        }
+        Update: {
+          acciones?: Json
+          autor_id?: string | null
+          citas?: Json
+          contenido?: string
+          created_at?: string
+          expediente_id?: string
+          id?: string
+          modelo?: string | null
+          rol?: string
+          uso?: Json | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "expediente_lm_mensajes_autor_id_fkey"
+            columns: ["autor_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "expediente_lm_mensajes_expediente_id_fkey"
+            columns: ["expediente_id"]
+            isOneToOne: false
+            referencedRelation: "expedientes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       expediente_miembros: {
         Row: {
           activo: boolean
@@ -2212,6 +2266,7 @@ export type Database = {
           sae_notif_weekend: boolean
           telefono: string | null
           updated_at: string
+          vista_expediente: string
         }
         Insert: {
           activo?: boolean
@@ -2241,6 +2296,7 @@ export type Database = {
           sae_notif_weekend?: boolean
           telefono?: string | null
           updated_at?: string
+          vista_expediente?: string
         }
         Update: {
           activo?: boolean
@@ -2270,6 +2326,7 @@ export type Database = {
           sae_notif_weekend?: boolean
           telefono?: string | null
           updated_at?: string
+          vista_expediente?: string
         }
         Relationships: []
       }
@@ -2370,6 +2427,7 @@ export type Database = {
           ai_model: string | null
           ai_suggested_action: Json | null
           ai_summary: string | null
+          auto_tarea_id: string | null
           created_at: string
           cuerpo: string | null
           expediente_id: string
@@ -2393,6 +2451,7 @@ export type Database = {
           ai_model?: string | null
           ai_suggested_action?: Json | null
           ai_summary?: string | null
+          auto_tarea_id?: string | null
           created_at?: string
           cuerpo?: string | null
           expediente_id: string
@@ -2416,6 +2475,7 @@ export type Database = {
           ai_model?: string | null
           ai_suggested_action?: Json | null
           ai_summary?: string | null
+          auto_tarea_id?: string | null
           created_at?: string
           cuerpo?: string | null
           expediente_id?: string
