@@ -7,6 +7,7 @@
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import type { Contexto } from './contexto.ts'
 import { fechaAr } from './contexto.ts'
+import { leerActuacion as leerDocumentos, textosGuardados, type EntornoLectura } from './documentos.ts'
 import {
   aplicarCambiosFicha, datosDeFicha, describirCambios, validarCambios, type FichaDatos,
 } from '../_shared/ficha-cambios.ts'
@@ -27,7 +28,7 @@ export const HERRAMIENTAS = [
     type: 'function',
     function: {
       name: 'leer_actuacion',
-      description: 'Lee el texto completo de una actuación del SAE (el contexto solo trae su resumen). Usala cuando la pregunta necesita el detalle: qué dispuso exactamente, qué plazo dio, qué dice el decreto.',
+      description: 'Lee el texto completo de una actuación del SAE, incluidos sus PDF adjuntos (escritos de las partes, cédulas, resoluciones). El contexto solo trae el resumen. Usala cuando la pregunta necesita el detalle: qué dispuso exactamente, qué pidió o alegó una parte, qué dice el escrito. Si el PDF todavía no se leyó, lo lee ahora (tarda unos segundos).',
       parameters: {
         type: 'object',
         properties: { ref: { type: 'string', description: 'Referencia de la actuación, p. ej. "A12".' } },
@@ -122,6 +123,8 @@ export interface Ctx {
   userId: string
   expedienteId: string
   contexto: Contexto
+  /** Para leer PDF adjuntos que todavía no se leyeron. */
+  lectura?: EntornoLectura
 }
 
 const RE_FECHA = /^\d{4}-\d{2}-\d{2}$/
@@ -156,15 +159,25 @@ async function leerActuacion(c: Ctx, args: Any): Promise<Resultado> {
   const f = c.contexto.refs[String(args?.ref ?? '').trim()]
   if (!f || f.tipo !== 'actuacion') return { paraModelo: { error: 'Esa referencia no es una actuación de este expediente.' } }
   const { data } = await c.db.from('sae_movements')
-    .select('fecha, titulo, cuerpo, ai_extracted, tiene_documentos').eq('id', f.id).maybeSingle()
+    .select('id, expediente_id, fecha, titulo, cuerpo, tipo_movimiento, ai_summary, ai_extracted, tiene_documentos, docs_leidos_at, raw_payload')
+    .eq('id', f.id).maybeSingle()
   if (!data) return { paraModelo: { error: 'No encontré la actuación.' } }
   const d = data as Any
+  let nota: string | null = null
+  if (d.tiene_documentos && !d.docs_leidos_at && c.lectura) {
+    const r = await leerDocumentos(c.lectura, d)
+    if (r.estado === 'error') nota = `No se pudieron bajar los PDF del SAE (${r.error}).`
+    else if (r.estado === 'sin_texto') nota = 'Los adjuntos no tienen texto legible (posiblemente escaneados).'
+  }
+  const documentos = d.tiene_documentos ? await textosGuardados(c.db, d.id) : []
   const cuerpo = String(d.cuerpo ?? '').trim()
   return {
     paraModelo: {
       fecha: fechaAr(d.fecha), titulo: d.titulo,
-      texto: cuerpo ? cuerpo.slice(0, 15000) : '(La actuación no tiene texto cargado. Si tiene PDF, el abogado puede abrirlo desde Fuentes.)',
-      tiene_pdf: d.tiene_documentos, datos_extraidos: d.ai_extracted ?? null,
+      texto: cuerpo ? cuerpo.slice(0, 15000) : '(sin texto en el cuerpo de la actuación)',
+      documentos_adjuntos: documentos,
+      nota,
+      datos_extraidos: d.ai_extracted ?? null,
     },
   }
 }

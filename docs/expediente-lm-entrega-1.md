@@ -145,3 +145,22 @@ Pendiente:
 - Prueba sobre los 5 expedientes elegidos por Marco.
 
 Encontrado de paso: `_shared/bogabot-tools.ts` consulta columnas de `audiencias` que no existen (`tipo`, `organismo`, `observaciones`, `motivo`).
+
+## Lectura de PDF adjuntos (29/11/2026)
+
+Al relevar la base había 1.035 actuaciones con PDF adjunto (en general, escritos de las partes). De esas, 953 no tenían texto y solo 27 tenían resumen hecho por la IA. Ahora:
+
+- **Una sola vez por archivo.**
+  - Se baja con `sae-document` (mismas credenciales y caché que el visor).
+  - Se extrae el texto con `unpdf`.
+  - Si es un escaneo, la IA lo transcribe en tramos de 4 páginas en paralelo (hasta 24 páginas).
+  - El texto queda en `sae_documento_textos`, con `metodo` = texto u ocr.
+  - Con ese texto, Haiku resume la actuación en `ai_summary` / `ai_extracted` y se marca `sae_movements.docs_leidos_at`.
+  - No crea tareas automáticas.
+- **Al abrir Expediente LM** se leen solos los 6 PDF más recientes. El resto, con "Leer los N restantes" en Fuentes.
+- **En el chat:** el contexto usa el resumen guardado. `leer_actuacion` devuelve el texto guardado y, si el PDF no se leyó todavía, lo lee en ese momento.
+
+Medido:
+- Un PDF con texto: unos 17 s, entre la bajada del SAE y el resumen.
+- Un recurso escaneado de 14 páginas: 58 s, con transcripción completa (30.000 caracteres).
+- Costo estimado: US$ 0,01 a 0,02 por PDF con texto y unos US$ 0,06 por un escaneo de 14 páginas. Se paga una sola vez.

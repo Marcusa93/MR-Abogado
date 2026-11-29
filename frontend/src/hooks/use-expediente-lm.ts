@@ -1,7 +1,7 @@
 // Expediente LM: conversación con el proceso de un expediente.
 // Contrato con la edge function: encabezado de supabase/functions/expediente-lm/index.ts.
 
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
 import { useAuthStore } from '@/stores/auth-store'
@@ -238,4 +238,67 @@ export function useFuentesLm(expedienteId: string) {
     },
     enabled: !!expedienteId,
   })
+}
+
+// ── Lectura de PDF adjuntos ─────────────────────────────────────────────────
+// Cada PDF se lee una sola vez (el texto y el resumen quedan guardados). Al abrir el expediente
+// se leen solos los más recientes; el resto, cuando alguien lo pide.
+
+export interface EstadoLecturaPdf {
+  leyendo: boolean
+  pendientes: number | null
+  leidas: number | null
+  error: string | null
+}
+
+export function useLecturaPdfs(expedienteId: string, pendientesIniciales: number, automaticas = 6) {
+  const qc = useQueryClient()
+  const [estado, setEstado] = useState<EstadoLecturaPdf>({ leyendo: false, pendientes: null, leidas: null, error: null })
+  const corriendo = useRef(false)
+  const detener = useRef(false)
+
+  const leer = useCallback(async (maximo: number) => {
+    if (corriendo.current) return
+    corriendo.current = true
+    detener.current = false
+    setEstado((e) => ({ ...e, leyendo: true, error: null }))
+    let hechas = 0
+    try {
+      while (hechas < maximo && !detener.current) {
+        const { data, error } = await createClient().functions.invoke('expediente-lm', {
+          body: { accion: 'leer_pdfs', expediente_id: expedienteId, limite: 2 },
+        })
+        if (error) {
+          let msg = 'No se pudieron leer los PDF'
+          try { msg = ((await (error as { context?: Response }).context?.json()) as { error?: string })?.error ?? msg } catch { /* */ }
+          throw new Error(msg)
+        }
+        const r = data as { resultados: { estado: string }[]; pendientes: number; leidas: number }
+        hechas += r.resultados.length
+        setEstado((e) => ({ ...e, pendientes: r.pendientes, leidas: r.leidas }))
+        qc.invalidateQueries({ queryKey: ['sae-movements', expedienteId] })
+        if (!r.resultados.length || r.pendientes === 0) break
+        // Si todo lo del tramo falló (SAE caído), no insistir.
+        if (r.resultados.every((x) => x.estado === 'error')) throw new Error('El SAE no respondió. Probá más tarde.')
+      }
+    } catch (e) {
+      setEstado((s) => ({ ...s, error: e instanceof Error ? e.message : 'Error inesperado' }))
+    } finally {
+      corriendo.current = false
+      setEstado((s) => ({ ...s, leyendo: false }))
+    }
+  }, [expedienteId, qc])
+
+  // Al abrir: los más recientes, una vez por expediente y sesión.
+  useEffect(() => {
+    if (!pendientesIniciales) return
+    const clave = `lm-pdf-auto:${expedienteId}`
+    if (sessionStorage.getItem(clave)) return
+    sessionStorage.setItem(clave, '1')
+    void leer(automaticas)
+  }, [expedienteId, pendientesIniciales > 0]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => () => { detener.current = true }, [])
+
+  return { ...estado, leerTodo: () => leer(Number.POSITIVE_INFINITY), detener: () => { detener.current = true } }
 }

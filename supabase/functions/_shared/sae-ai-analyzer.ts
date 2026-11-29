@@ -111,6 +111,8 @@ interface AnalyzeInput {
   /** Períodos de feria judicial provenientes de la BD (tabla feria_judicial). */
   feriaPeriods?: FeriaPeriod[]
   feriados?: Set<string>
+  /** Preferencias de proveedor de OpenRouter (p. ej. { data_collection: 'deny', zdr: true }). Opcional. */
+  provider?: Record<string, unknown>
 }
 
 // Tope de caracteres del texto fuente que mandamos al LLM. Las actuaciones
@@ -159,6 +161,7 @@ ${cuerpo}${docSection}`
       ],
       temperature: 0.1,
       max_tokens: 4000,
+      ...(input.provider ? { provider: input.provider } : {}),
     }),
   })
 

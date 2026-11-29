@@ -2430,6 +2430,7 @@ export type Database = {
           auto_tarea_id: string | null
           created_at: string
           cuerpo: string | null
+          docs_leidos_at: string | null
           expediente_id: string
           external_id: string | null
           fecha: string
@@ -2454,6 +2455,7 @@ export type Database = {
           auto_tarea_id?: string | null
           created_at?: string
           cuerpo?: string | null
+          docs_leidos_at?: string | null
           expediente_id: string
           external_id?: string | null
           fecha: string
@@ -2478,6 +2480,7 @@ export type Database = {
           auto_tarea_id?: string | null
           created_at?: string
           cuerpo?: string | null
+          docs_leidos_at?: string | null
           expediente_id?: string
           external_id?: string | null
           fecha?: string

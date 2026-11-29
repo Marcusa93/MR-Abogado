@@ -31,8 +31,11 @@ import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
 import { MODELO, leerUso, sumarUso, type UsoLlm } from '../_shared/modelos-ia.ts'
 import { armarContexto, hoyTucuman, fechaAr, type Contexto, type Fuente } from './contexto.ts'
 import { HERRAMIENTAS, ejecutar, deshacer, type Accion } from './herramientas.ts'
+import { leerActuacion as leerDocumentos, type EntornoLectura, type ResultadoLectura } from './documentos.ts'
+import { cargarCalendarioJudicial } from '../_shared/judicial-calendar.ts'
 
 const FUNCTION_NAME = 'expediente-lm'
+const FUNCTION_NAME_PDF = 'expediente-lm-pdf'
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
 const MODEL = Deno.env.get('EXPEDIENTE_LM_MODEL') ?? MODELO.equilibrado
 const MAX_VUELTAS = 5
@@ -91,6 +94,11 @@ interface Mensaje {
   tool_call_id?: string
 }
 
+function proveedor(): Record<string, unknown> {
+  const zdr = (Deno.env.get('EXPEDIENTE_LM_ZDR') ?? 'true') !== 'false'
+  return zdr ? { data_collection: 'deny', zdr: true } : { data_collection: 'deny' }
+}
+
 // Razonamiento del modelo antes de responder: suma segundos de espera por vuelta. Bajo por defecto;
 // EXPEDIENTE_LM_RAZONAMIENTO = off | low | medium | high.
 function razonamiento(): Record<string, unknown> {
@@ -106,7 +114,6 @@ interface Vuelta {
 }
 
 async function vueltaStream(apiKey: string, mensajes: Mensaje[], alTexto: (v: string) => void): Promise<Vuelta> {
-  const zdr = (Deno.env.get('EXPEDIENTE_LM_ZDR') ?? 'true') !== 'false'
   const res = await fetch(OPENROUTER_URL, {
     method: 'POST',
     headers: {
@@ -125,7 +132,7 @@ async function vueltaStream(apiKey: string, mensajes: Mensaje[], alTexto: (v: st
       usage: { include: true },
       reasoning: razonamiento(),
       // Secreto profesional: solo proveedores que no guardan ni entrenan con los datos.
-      provider: zdr ? { data_collection: 'deny', zdr: true } : { data_collection: 'deny' },
+      provider: proveedor(),
     }),
   })
   if (!res.ok || !res.body) {
@@ -258,6 +265,42 @@ Deno.serve(async (req) => {
     return json(req, { mensaje: actualizado })
   }
 
+  const entornoLectura = async (): Promise<EntornoLectura> => ({
+    admin, authHeader, supabaseUrl, anonKey: Deno.env.get('SUPABASE_ANON_KEY')!,
+    apiKey: Deno.env.get('OPENROUTER_API_KEY') ?? '', calendario: await cargarCalendarioJudicial(admin), provider: proveedor(),
+  })
+
+  // ── Leer PDF adjuntos (de a pocos; el frontend repite mientras queden) ─────
+  if (body.accion === 'leer_pdfs') {
+    const expedienteId = String(body.expediente_id ?? '')
+    const limite = Math.min(Math.max(Number(body.limite) || 2, 1), 4)
+    // El select con el cliente del usuario valida el acceso (RLS).
+    const { data: exp } = await db.from('expedientes').select('id').eq('id', expedienteId).maybeSingle()
+    if (!exp) return json(req, { error: 'No tenés acceso a este expediente o no existe.' }, 404)
+    const guard = await checkLlmGuard(admin, user.id, FUNCTION_NAME_PDF, 0)
+    if (!guard.ok) return json(req, { error: guard.error }, guard.status)
+
+    const { data: movs } = await db.from('sae_movements')
+      .select('id, expediente_id, fecha, titulo, cuerpo, tipo_movimiento, ai_summary, raw_payload')
+      .eq('expediente_id', expedienteId).eq('tiene_documentos', true).is('docs_leidos_at', null)
+      .order('fecha', { ascending: false }).limit(limite)
+    const env = await entornoLectura()
+    const resultados: ResultadoLectura[] = []
+    for (const m of (movs ?? []) as Any[]) {
+      try { resultados.push(await leerDocumentos(env, m)) } catch (e) {
+        resultados.push({ movement_id: m.id, estado: 'error', archivos: 0, error: e instanceof Error ? e.message : String(e) })
+      }
+    }
+    if (resultados.some((r) => r.estado === 'leida')) logLlmCall(admin, user.id, FUNCTION_NAME_PDF, 0, { modelo: 'anthropic/claude-haiku-4.5' })
+    const [{ count: pendientes }, { count: leidas }] = await Promise.all([
+      db.from('sae_movements').select('id', { count: 'exact', head: true })
+        .eq('expediente_id', expedienteId).eq('tiene_documentos', true).is('docs_leidos_at', null),
+      db.from('sae_movements').select('id', { count: 'exact', head: true })
+        .eq('expediente_id', expedienteId).eq('tiene_documentos', true).not('docs_leidos_at', 'is', null),
+    ])
+    return json(req, { resultados, pendientes: pendientes ?? 0, leidas: leidas ?? 0 })
+  }
+
   if (body.accion !== 'enviar') return json(req, { error: 'Acción desconocida' }, 400)
 
   // ── Enviar ───────────────────────────────────────────────────────────────
@@ -289,13 +332,14 @@ Deno.serve(async (req) => {
     let inputBytes = 0
     try {
       // Todo en paralelo. El insert del mensaje ya valida el acceso (RLS: can_view_expediente).
-      const [ins, ctx0, perfilRes, previoRows] = await Promise.all([
+      const [ins, ctx0, perfilRes, previoRows, lectura] = await Promise.all([
         db.from('expediente_lm_mensajes')
           .insert({ expediente_id: expedienteId, autor_id: user.id, rol: 'usuario', contenido: texto })
           .select('*').single(),
         armarContexto(db, expedienteId, user.id),
         db.from('profiles').select('nombre, apellido').eq('id', user.id).maybeSingle(),
         historial(db, expedienteId),
+        entornoLectura(),
       ])
       if (ins.error || !ins.data || !ctx0) {
         enviar('error', { error: 'No tenés acceso a este expediente o no existe.' })
@@ -332,7 +376,7 @@ Deno.serve(async (req) => {
         { role: 'user', content: `${usuario} (${fechaAr(hoyTucuman())}): ${texto}${nota}` },
       ]
 
-      const ctx = { db, admin, userId: user.id, expedienteId, contexto }
+      const ctx = { db, admin, userId: user.id, expedienteId, contexto, lectura }
       for (let vuelta = 0; vuelta < MAX_VUELTAS; vuelta++) {
         const v = await vueltaStream(apiKey, mensajes, (frag) => {
           if (tiempos.primer_texto_ms == null) tiempos.primer_texto_ms = Date.now() - t0

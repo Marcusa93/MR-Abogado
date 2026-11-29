@@ -57,7 +57,7 @@ export async function armarContexto(db: SupabaseClient, expedienteId: string, us
 
   const [mov, notif, tar, aud, esc, adj, fic, miem] = await Promise.all([
     db.from('sae_movements')
-      .select('id, fecha, titulo, tipo_movimiento, ai_summary, ai_extracted, is_key, is_audiencia, tiene_documentos, cuerpo')
+      .select('id, fecha, titulo, tipo_movimiento, ai_summary, ai_extracted, is_key, is_audiencia, tiene_documentos, docs_leidos_at, cuerpo')
       .eq('expediente_id', expedienteId).order('fecha', { ascending: true }).order('created_at', { ascending: true }).limit(600),
     db.from('sae_notificaciones')
       .select('id, titulo, tipo, oficina, fecha_emision, ia_resumen, leida, plazo_estimado_dias')
@@ -134,7 +134,7 @@ export async function armarContexto(db: SupabaseClient, expedienteId: string, us
     const ref = `A${i + 1}`
     refs[ref] = { tipo: 'actuacion', id: x.id }
     refPorActuacion[x.id] = ref
-    const marcas = [x.is_key ? 'clave' : '', x.is_audiencia ? 'audiencia' : '', x.tiene_documentos ? 'con PDF' : ''].filter(Boolean).join(', ')
+    const marcas = [x.is_key ? 'clave' : '', x.is_audiencia ? 'audiencia' : '', x.tiene_documentos ? (x.docs_leidos_at ? 'PDF leído' : 'PDF sin leer') : ''].filter(Boolean).join(', ')
     const plazos = Array.isArray(x.ai_extracted?.plazos) && x.ai_extracted.plazos.length
       ? ` · Plazos que la IA detectó (estimación, sin verificar): ${x.ai_extracted.plazos.map((p: Any) => `${p.dias ?? '?'} días ${p.habiles === false ? 'corridos' : 'hábiles'} — ${limpiar(p.descripcion, 120)}`).join('; ')}`
       : ''

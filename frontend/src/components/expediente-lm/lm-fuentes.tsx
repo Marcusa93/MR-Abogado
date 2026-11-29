@@ -3,11 +3,11 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Bell, Check, FileText, Gavel, Loader2, Paperclip, PenLine, RefreshCw, Search, Star, X } from 'lucide-react'
+import { Bell, BookOpenCheck, Check, FileText, Gavel, Loader2, Paperclip, PenLine, RefreshCw, Search, Star, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { formatDate, timeAgo } from '@/lib/utils/date-helpers'
 import { useSaeDocument, useSaeMovements, useSaeSyncEnCurso, useTriggerSaeSync, type SaeMovement } from '@/hooks/use-sae'
-import { useFuentesLm, type FuenteCitada } from '@/hooks/use-expediente-lm'
+import { useFuentesLm, useLecturaPdfs, type FuenteCitada } from '@/hooks/use-expediente-lm'
 import { extractAttachments, type SaeAttachment } from '@/components/expedientes/tab-actuaciones'
 import { SaePdfViewerDialog } from '@/components/expedientes/sae-pdf-viewer-dialog'
 import { abrirAdjunto } from '@/hooks/use-documentacion'
@@ -33,6 +33,8 @@ interface Item {
   adjuntos?: SaeAttachment[]
   storagePath?: string
   sinLeer?: boolean
+  /** null: sin PDF · true: PDF leído por la IA · false: PDF sin leer */
+  pdfLeido?: boolean | null
 }
 
 const ICONO = { actuacion: Gavel, notificacion: Bell, escrito: PenLine, documento: Paperclip } as const
@@ -62,6 +64,7 @@ export function LmFuentes({ expedienteId, tieneSae, ultimaSync, activa, seleccio
       resumen: m.ai_summary ?? (m.cuerpo ? m.cuerpo.slice(0, 400) : null),
       marcas: [m.is_key ? 'clave' : '', m.is_audiencia ? 'audiencia' : ''].filter(Boolean),
       movimiento: m, adjuntos: extractAttachments(m),
+      pdfLeido: m.tiene_documentos ? !!m.docs_leidos_at : null,
     }))
     for (const n of otras?.notificaciones ?? []) {
       out.push({ tipo: 'notificacion', id: n.id, fecha: n.fecha_emision, titulo: n.titulo ?? n.tipo ?? 'Notificación', resumen: n.ia_resumen, marcas: n.oficina ? [n.oficina] : [], sinLeer: !n.leida })
@@ -81,6 +84,12 @@ export function LmFuentes({ expedienteId, tieneSae, ultimaSync, activa, seleccio
       (filtro === 'todo' || i.tipo === filtro) &&
       (!q || i.titulo.toLowerCase().includes(q) || (i.resumen ?? '').toLowerCase().includes(q)))
   }, [items, filtro, busqueda])
+
+  const conPdf = movimientos.filter((m) => m.tiene_documentos)
+  const pdfSinLeer = conPdf.filter((m) => !m.docs_leidos_at).length
+  const lectura = useLecturaPdfs(expedienteId, isLoading ? 0 : pdfSinLeer)
+  const pendientesPdf = lectura.pendientes ?? pdfSinLeer
+  const leidosPdf = lectura.leidas ?? conPdf.length - pdfSinLeer
 
   const conteo = (f: Filtro) => (f === 'todo' ? items.length : items.filter((i) => i.tipo === f).length)
 
@@ -191,6 +200,23 @@ export function LmFuentes({ expedienteId, tieneSae, ultimaSync, activa, seleccio
             </button>
           ))}
         </div>
+        {conPdf.length > 0 && (
+          <div className="rounded-lg border border-zinc-200/80 px-2.5 py-2 text-[0.7rem] dark:border-white/10">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-zinc-600 dark:text-zinc-300">
+                {lectura.leyendo ? <Loader2 className="h-3 w-3 animate-spin text-[var(--brand-accent)]" /> : <BookOpenCheck className="h-3 w-3 text-[var(--brand-accent)]" />}
+                {lectura.leyendo ? 'Leyendo PDF…' : 'PDF leídos'} <span className="font-semibold tabular-nums">{leidosPdf} de {leidosPdf + pendientesPdf}</span>
+              </span>
+              {pendientesPdf > 0 && (lectura.leyendo
+                ? <button type="button" onClick={lectura.detener} className="font-semibold text-zinc-500 hover:underline">Pausar</button>
+                : <button type="button" onClick={lectura.leerTodo} className="font-semibold text-[var(--brand-accent)] hover:underline">Leer los {pendientesPdf} restantes</button>)}
+            </div>
+            <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-zinc-100 dark:bg-white/10">
+              <div className="h-full rounded-full bg-[var(--brand-accent)] transition-all" style={{ width: `${Math.round((leidosPdf / Math.max(leidosPdf + pendientesPdf, 1)) * 100)}%` }} />
+            </div>
+            {lectura.error && <p className="mt-1 text-rose-500">{lectura.error}</p>}
+          </div>
+        )}
         {seleccion.length > 0 && (
           <div className="flex items-center justify-between rounded-lg bg-[var(--brand-ice)]/40 px-2.5 py-1.5 text-[0.7rem] text-[var(--brand-medium)] dark:bg-white/5 dark:text-[var(--brand-ice)]">
             <span>Preguntando sobre {seleccion.length} {seleccion.length === 1 ? 'actuación' : 'actuaciones'}</span>
@@ -243,6 +269,14 @@ export function LmFuentes({ expedienteId, tieneSae, ultimaSync, activa, seleccio
                       <span className="shrink-0 text-[0.68rem] font-semibold tabular-nums text-zinc-400">{i.fecha ? formatDate(i.fecha) : 's/f'}</span>
                       {i.sinLeer && <span className="h-1.5 w-1.5 shrink-0 self-center rounded-full bg-[var(--brand-accent)]" title="Sin leer" />}
                       {i.marcas.includes('clave') && <Star className="h-3 w-3 shrink-0 self-center fill-amber-400 text-amber-400" />}
+                      {i.pdfLeido != null && (
+                        <span
+                          className={cn('shrink-0 self-center rounded px-1 text-[0.6rem] font-semibold', i.pdfLeido ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-zinc-100 text-zinc-400 dark:bg-white/5')}
+                          title={i.pdfLeido ? 'La IA ya leyó el PDF: el resumen y el texto están guardados' : 'PDF todavía sin leer'}
+                        >
+                          PDF{i.pdfLeido ? ' ✓' : ''}
+                        </span>
+                      )}
                     </div>
                     <p className={cn('mt-0.5 text-[0.8rem] font-medium leading-snug text-zinc-800 dark:text-zinc-100', !expandida && 'line-clamp-2')}>{i.titulo}</p>
                     {i.resumen && (
