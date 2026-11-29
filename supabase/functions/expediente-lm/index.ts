@@ -14,7 +14,9 @@
 //   service role.
 //
 // Contrato con el frontend (frontend/src/hooks/use-expediente-lm.ts):
-//   POST { accion: 'enviar', expediente_id, texto, fuentes?: string[] (ids de sae_movements) }
+//   POST { accion: 'enviar', expediente_id, texto, foco?: { modo: 'todas' | 'solo', ids: string[] } }
+//     foco: las fuentes que el usuario tildó (como en NotebookLM). 'todas' + ids = todas menos esas;
+//     'solo' + ids = solo esas. Sin foco, el modelo recibe el expediente entero.
 //     → text/event-stream con eventos:
 //        usuario  { mensaje }                 mensaje del usuario ya guardado
 //        texto    { v }                        fragmento de la respuesta
@@ -29,7 +31,7 @@ import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supa
 import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
 import { MODELO, leerUso, sumarUso, type UsoLlm } from '../_shared/modelos-ia.ts'
-import { armarContexto, hoyTucuman, fechaAr, type Contexto, type Fuente } from './contexto.ts'
+import { armarContexto, hoyTucuman, fechaAr, leerFoco, type Contexto, type Fuente } from './contexto.ts'
 import { HERRAMIENTAS, ejecutar, deshacer, type Accion } from './herramientas.ts'
 import { leerActuacion as leerDocumentos, type EntornoLectura, type ResultadoLectura } from './documentos.ts'
 import { cargarCalendarioJudicial } from '../_shared/judicial-calendar.ts'
@@ -315,7 +317,7 @@ Deno.serve(async (req) => {
   if (!expedienteId) return json(req, { error: 'Falta el expediente' }, 400)
   if (!texto) return json(req, { error: 'Escribí algo' }, 400)
   if (texto.length > 8000) return json(req, { error: 'El mensaje es demasiado largo (máximo 8000 caracteres).' }, 413)
-  const fuentes = (Array.isArray(body.fuentes) ? body.fuentes : []).map(String).slice(0, 8)
+  const foco = leerFoco(body.foco)
 
   // La respuesta se abre enseguida: la preparación corre adentro y los errores viajan como evento.
   const enc = new TextEncoder()
@@ -339,7 +341,7 @@ Deno.serve(async (req) => {
         db.from('expediente_lm_mensajes')
           .insert({ expediente_id: expedienteId, autor_id: user.id, rol: 'usuario', contenido: texto })
           .select('*').single(),
-        armarContexto(db, expedienteId, user.id),
+        armarContexto(db, expedienteId, user.id, foco),
         db.from('profiles').select('nombre, apellido').eq('id', user.id).maybeSingle(),
         historial(db, expedienteId),
         entornoLectura(),
@@ -361,12 +363,6 @@ Deno.serve(async (req) => {
       const usuario = [p?.nombre, p?.apellido].filter(Boolean).join(' ') || 'un miembro del equipo'
       const previo = previoRows.filter((r) => r.id !== msgUsuario.id).map((r) => r.mensaje)
 
-      // Fuentes que el usuario marcó para acotar la pregunta.
-      const refsMarcadas = fuentes.map((id: string) => contexto!.refPorActuacion[id]).filter(Boolean)
-      const nota = refsMarcadas.length
-        ? `\n\n(El usuario acotó la pregunta a estas actuaciones: ${refsMarcadas.join(', ')}. Leelas con leer_actuacion si hace falta el detalle.)`
-        : ''
-
       const mensajes: Mensaje[] = [
         {
           role: 'system',
@@ -376,7 +372,7 @@ Deno.serve(async (req) => {
           ],
         },
         ...previo,
-        { role: 'user', content: `${usuario} (${fechaAr(hoyTucuman())}): ${texto}${nota}` },
+        { role: 'user', content: `${usuario} (${fechaAr(hoyTucuman())}): ${texto}${contexto.foco ? `\n\n(Pregunta con foco en ${contexto.foco.incluidas} de ${contexto.foco.total} fuentes.)` : ''}` },
       ]
 
       const ctx = { db, admin, userId: user.id, expedienteId, contexto, lectura }

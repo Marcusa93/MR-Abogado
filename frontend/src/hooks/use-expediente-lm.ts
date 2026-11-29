@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
 import { useAuthStore } from '@/stores/auth-store'
 import type { Tables } from '@/types/database.types'
+import { FOCO_TODAS, leerFocoGuardado, type Foco } from '@/lib/expediente-lm/foco'
 
 export type TipoFuente = 'actuacion' | 'notificacion' | 'tarea' | 'audiencia' | 'escrito' | 'documento' | 'ficha'
 export interface FuenteCitada { tipo: TipoFuente; id: string }
@@ -83,7 +84,7 @@ export function useEnviarLm(expedienteId: string) {
       prev?.some((x) => x.id === m.id) ? prev : [...(prev ?? []), m])
   }, [qc, expedienteId])
 
-  const enviar = useCallback(async (texto: string, fuentes: string[] = []) => {
+  const enviar = useCallback(async (texto: string, foco?: Foco) => {
     setError(null)
     setEnCurso({ texto: '', pasos: [], acciones: [] })
     const ctrl = new AbortController()
@@ -102,7 +103,7 @@ export function useEnviarLm(expedienteId: string) {
           Authorization: `Bearer ${token}`,
           apikey: import.meta.env.VITE_SUPABASE_ANON_KEY,
         },
-        body: JSON.stringify({ accion: 'enviar', expediente_id: expedienteId, texto, fuentes }),
+        body: JSON.stringify({ accion: 'enviar', expediente_id: expedienteId, texto, foco }),
         signal: ctrl.signal,
       })
       if (!res.ok || !res.body) {
@@ -257,16 +258,19 @@ export function useLecturaPdfs(expedienteId: string, pendientesIniciales: number
   const corriendo = useRef(false)
   const detener = useRef(false)
 
-  const leer = useCallback(async (maximo: number) => {
+  // `puntuales`: leer esas actuaciones (de a dos); sin ellas, las pendientes más recientes.
+  const leer = useCallback(async (maximo: number, puntuales?: string[]) => {
     if (corriendo.current) return
     corriendo.current = true
     detener.current = false
     setEstado((e) => ({ ...e, leyendo: true, error: null }))
     let hechas = 0
+    const cola = puntuales ? [...puntuales] : null
     try {
-      while (hechas < maximo && !detener.current) {
+      while (hechas < maximo && !detener.current && (!cola || cola.length)) {
+        const tramo = cola?.splice(0, 2)
         const { data, error } = await createClient().functions.invoke('expediente-lm', {
-          body: { accion: 'leer_pdfs', expediente_id: expedienteId, limite: 2 },
+          body: { accion: 'leer_pdfs', expediente_id: expedienteId, limite: 2, ...(tramo ? { movement_ids: tramo } : {}) },
         })
         if (error) {
           let msg = 'No se pudieron leer los PDF'
@@ -277,7 +281,7 @@ export function useLecturaPdfs(expedienteId: string, pendientesIniciales: number
         hechas += r.resultados.length
         setEstado((e) => ({ ...e, pendientes: r.pendientes, leidas: r.leidas }))
         qc.invalidateQueries({ queryKey: ['sae-movements', expedienteId] })
-        if (!r.resultados.length || r.pendientes === 0) break
+        if (!cola && (!r.resultados.length || r.pendientes === 0)) break
         // Si todo lo del tramo falló (SAE caído), no insistir.
         if (r.resultados.every((x) => x.estado === 'error')) throw new Error('El SAE no respondió. Probá más tarde.')
       }
@@ -300,7 +304,12 @@ export function useLecturaPdfs(expedienteId: string, pendientesIniciales: number
 
   useEffect(() => () => { detener.current = true }, [])
 
-  return { ...estado, leerTodo: () => leer(Number.POSITIVE_INFINITY), detener: () => { detener.current = true } }
+  return {
+    ...estado,
+    leerTodo: () => leer(Number.POSITIVE_INFINITY),
+    leerEstas: (ids: string[]) => leer(Number.POSITIVE_INFINITY, ids),
+    detener: () => { detener.current = true },
+  }
 }
 
 // ── Texto guardado de los PDF de una actuación ──────────────────────────────
@@ -344,4 +353,20 @@ export function useLeerPdfAhora(expedienteId: string) {
       qc.invalidateQueries({ queryKey: ['sae-movements', expedienteId] })
     },
   })
+}
+
+// ── Fuentes tildadas (foco) ─────────────────────────────────────────────────
+// Como en NotebookLM: el usuario elige qué fuentes usa la conversación. Se recuerda por
+// expediente en este dispositivo.
+
+export function useFocoFuentes(expedienteId: string) {
+  const clave = `lm-foco:${expedienteId}`
+  const [foco, setFocoEstado] = useState<Foco>(() => leerFocoGuardado(localStorage.getItem(clave)))
+  useEffect(() => { setFocoEstado(leerFocoGuardado(localStorage.getItem(clave))) }, [clave])
+  const setFoco = useCallback((f: Foco) => {
+    setFocoEstado(f)
+    if (f.modo === 'todas' && !f.ids.length) localStorage.removeItem(clave)
+    else localStorage.setItem(clave, JSON.stringify(f))
+  }, [clave])
+  return [foco, setFoco, () => setFoco(FOCO_TODAS)] as const
 }

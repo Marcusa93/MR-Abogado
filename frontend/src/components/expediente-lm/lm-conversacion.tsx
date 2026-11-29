@@ -3,7 +3,7 @@
 // próximo. Debajo, el hilo compartido del expediente y la caja para escribir.
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowUp, Bell, CalendarCheck, CheckCircle2, Gavel, ListPlus, Loader2, RotateCcw, ScrollText, Square, X, XCircle } from 'lucide-react'
+import { ArrowUp, Bell, CalendarCheck, CheckCircle2, Gavel, ListChecks, ListPlus, Loader2, RotateCcw, ScrollText, Square, X, XCircle } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { formatDate, timeAgo } from '@/lib/utils/date-helpers'
 import {
@@ -12,6 +12,7 @@ import {
 } from '@/hooks/use-expediente-lm'
 import { useAuthStore } from '@/stores/auth-store'
 import { toast } from '@/stores/toast-store'
+import type { Foco } from '@/lib/expediente-lm/foco'
 import { LmTexto } from './lm-texto'
 
 export interface Apertura {
@@ -24,8 +25,12 @@ interface Props {
   expedienteId: string
   apertura: Apertura
   sugeridas: string[]
-  seleccion: string[]
-  onLimpiarSeleccion: () => void
+  /** Fuentes tildadas, tal como viajan al motor (undefined: todas). */
+  foco: Foco | undefined
+  incluidas: number
+  total: number
+  onUsarTodas: () => void
+  onVerFuentes: () => void
   activaRef: string | null
   onCita: (ref: string | null, fuente: FuenteCitada) => void
 }
@@ -37,7 +42,7 @@ const ICONO_ACCION: Record<AccionLm['tipo'], typeof ListPlus> = {
   anotar_ficha: ScrollText,
 }
 
-export function LmConversacion({ expedienteId, apertura, sugeridas, seleccion, onLimpiarSeleccion, activaRef, onCita }: Props) {
+export function LmConversacion({ expedienteId, apertura, sugeridas, foco, incluidas, total, onUsarTodas, onVerFuentes, activaRef, onCita }: Props) {
   const { data: hilo = [], isLoading } = useHiloLm(expedienteId)
   const { enviar, cancelar, enCurso, error, limpiarError } = useEnviarLm(expedienteId)
   const deshacer = useDeshacerLm(expedienteId)
@@ -46,6 +51,7 @@ export function LmConversacion({ expedienteId, apertura, sugeridas, seleccion, o
   const finalRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const sinFuentes = total > 0 && incluidas === 0
 
   // Siempre al final cuando entra algo nuevo o se escribe la respuesta.
   useLayoutEffect(() => {
@@ -63,9 +69,9 @@ export function LmConversacion({ expedienteId, apertura, sugeridas, seleccion, o
 
   const mandar = (t?: string) => {
     const msg = (t ?? texto).trim()
-    if (!msg || enCurso) return
+    if (!msg || enCurso || sinFuentes) return
     setTexto('')
-    void enviar(msg, seleccion)
+    void enviar(msg, foco)
   }
 
   return (
@@ -131,10 +137,17 @@ export function LmConversacion({ expedienteId, apertura, sugeridas, seleccion, o
               ))}
             </div>
           )}
-          {seleccion.length > 0 && (
-            <div className="mb-1.5 flex items-center gap-1.5 text-[0.72rem] text-[var(--brand-medium)] dark:text-[var(--brand-ice)]">
-              <Gavel className="h-3 w-3" /> Sobre {seleccion.length} {seleccion.length === 1 ? 'actuación marcada' : 'actuaciones marcadas'}
-              <button type="button" onClick={onLimpiarSeleccion} className="font-semibold hover:underline">quitar</button>
+          {foco && (
+            <div className={cn(
+              'mb-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[0.75rem]',
+              sinFuentes ? 'text-amber-700 dark:text-amber-400' : 'text-[var(--brand-medium)] dark:text-[var(--brand-ice)]',
+            )}>
+              <ListChecks className="h-3.5 w-3.5" />
+              {sinFuentes
+                ? <span>No hay ninguna fuente tildada. Elegí al menos una para preguntar.</span>
+                : <span>Responde solo con <button type="button" onClick={onVerFuentes} className="font-semibold underline-offset-2 hover:underline">{incluidas} de {total} fuentes</button></span>}
+              <span className="text-zinc-400">·</span>
+              <button type="button" onClick={onUsarTodas} className="font-semibold hover:underline">usar todas</button>
             </div>
           )}
           <div className="flex items-end gap-2 rounded-2xl border border-zinc-200 bg-white p-1.5 pl-3.5 shadow-sm transition-colors focus-within:border-[var(--brand-accent)] dark:border-white/10 dark:bg-white/5">
@@ -157,7 +170,7 @@ export function LmConversacion({ expedienteId, apertura, sugeridas, seleccion, o
               <button
                 type="button"
                 onClick={() => mandar()}
-                disabled={!texto.trim()}
+                disabled={!texto.trim() || sinFuentes}
                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--brand-navy)] text-white transition-opacity disabled:opacity-30 dark:bg-[var(--brand-accent)]"
                 aria-label="Enviar"
               >

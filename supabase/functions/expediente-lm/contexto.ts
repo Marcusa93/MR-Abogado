@@ -17,13 +17,40 @@ export interface Contexto {
   fichaExiste: boolean
   /** profile_id por ref de miembro (M1…). */
   miembros: Record<string, string>
-  /** id de actuación → ref, para las fuentes que el usuario marcó. */
+  /** id de actuación → ref. */
   refPorActuacion: Record<string, string>
   caratula: string
+  /** Refs de las fuentes que el usuario dejó afuera (modo foco). */
+  fuera: Set<string>
+  /** Fuentes incluidas / total, si el usuario acotó las fuentes. */
+  foco: { incluidas: number; total: number } | null
 }
+
+/**
+ * Fuentes que el usuario tildó, como en NotebookLM. `todas` + ids: todas menos esas;
+ * `solo` + ids: solo esas. Las refs (A12, N3…) no cambian con el foco: siguen numeradas sobre el total.
+ */
+export interface Foco { modo: 'todas' | 'solo'; ids: Set<string> }
+
+export function leerFoco(x: unknown): Foco | null {
+  const f = x as { modo?: unknown; ids?: unknown } | null
+  if (!f || (f.modo !== 'todas' && f.modo !== 'solo') || !Array.isArray(f.ids)) return null
+  const ids = new Set(f.ids.slice(0, 3000).map(String))
+  if (f.modo === 'todas' && !ids.size) return null
+  return { modo: f.modo, ids }
+}
+
+const incluida = (foco: Foco | null, id: string) => !foco || (foco.modo === 'todas' ? !foco.ids.has(id) : foco.ids.has(id))
 
 // Tope del contexto: por encima, las actuaciones más viejas quedan solo con fecha y título.
 const MAX_CONTEXTO = 140_000
+// Con foco, las fuentes elegidas van con el texto completo (actuación + PDF) hasta este tope;
+// las que no entran quedan con el resumen y se leen con leer_actuacion.
+// Solo cuando el foco es real (pocas elegidas): si se dejan afuera unas pocas de 200, alcanza el resumen.
+const MAX_TEXTO_FOCO = 200_000
+const MAX_POR_FUENTE = 60_000
+const MAX_ELEGIDAS_TEXTO = 40
+const MAX_ESCRITOS_TEXTO = 5
 
 export function fechaAr(iso: string | null | undefined): string {
   if (!iso) return 's/f'
@@ -48,7 +75,7 @@ function nombre(p: { nombre?: string | null; apellido?: string | null } | null |
 // deno-lint-ignore no-explicit-any
 type Any = any
 
-export async function armarContexto(db: SupabaseClient, expedienteId: string, userId: string): Promise<Contexto | null> {
+export async function armarContexto(db: SupabaseClient, expedienteId: string, userId: string, foco: Foco | null = null): Promise<Contexto | null> {
   const { data: exp } = await db.from('expedientes')
     .select('id, numero, numero_sae, caratula, fuero, estado_interno, estado_sae, estado_organismo, fecha_inicio_proceso, fecha_alta, fecha_cierre, ultima_sincronizacion_sae, observaciones, abogado_responsable_id, clientes:clientes(nombre, apellido)')
     .eq('id', expedienteId).is('deleted_at', null).maybeSingle()
@@ -69,7 +96,7 @@ export async function armarContexto(db: SupabaseClient, expedienteId: string, us
       .select('id, fecha, hora, estado, notas, resultado')
       .eq('expediente_id', expedienteId).order('fecha', { ascending: true }).limit(40),
     db.from('escritos')
-      .select('id, titulo, tipo, estado, created_at, presentado_sae_at')
+      .select(`id, titulo, tipo, estado, created_at, presentado_sae_at${foco ? ', contenido' : ''}`)
       .eq('expediente_id', expedienteId).order('created_at', { ascending: true }).limit(60),
     db.from('adjuntos')
       .select('id, nombre_archivo, categoria, descripcion, created_at')
@@ -129,23 +156,68 @@ export async function armarContexto(db: SupabaseClient, expedienteId: string, us
 
   // ── Actuaciones ─────────────────────────────────────────────────────────
   const movs = (mov.data ?? []) as Any[]
+  const fuera = new Set<string>()
+  let totalFuentes = 0
+  let incluidasFuentes = 0
+  const cuenta = (ref: string, id: string) => {
+    totalFuentes++
+    if (incluida(foco, id)) { incluidasFuentes++; return true }
+    fuera.add(ref)
+    return false
+  }
+
+  // Con foco: texto completo de las elegidas, de la más nueva a la más vieja, hasta el tope.
+  const completo: Record<string, string> = {}
+  const elegidas = foco ? movs.filter((x) => incluida(foco, x.id)).reverse() : []
+  if (foco && elegidas.length <= MAX_ELEGIDAS_TEXTO) {
+    const conPdf = elegidas.filter((x) => x.tiene_documentos && x.docs_leidos_at).slice(0, 40).map((x) => x.id)
+    const pdfs: Record<string, { file_name: string; texto: string }[]> = {}
+    if (conPdf.length) {
+      const { data } = await db.from('sae_documento_textos')
+        .select('movement_id, file_name, texto').in('movement_id', conPdf).eq('estado', 'ok').order('created_at')
+      for (const r of (data ?? []) as Any[]) (pdfs[r.movement_id] ??= []).push({ file_name: r.file_name, texto: String(r.texto ?? '') })
+    }
+    let resto = MAX_TEXTO_FOCO
+    for (const x of elegidas) {
+      const partesTxt: string[] = []
+      const cuerpo = String(x.cuerpo ?? '').replace(/\s+/g, ' ').trim()
+      if (cuerpo) partesTxt.push(`    Texto de la actuación: ${cuerpo}`)
+      for (const p of pdfs[x.id] ?? []) {
+        partesTxt.push(`    PDF «${p.file_name}»:\n${p.texto.replace(/\n{3,}/g, '\n\n').trim()}`)
+      }
+      let t = partesTxt.join('\n')
+      if (!t) continue
+      if (t.length > MAX_POR_FUENTE) t = `${t.slice(0, MAX_POR_FUENTE)}\n    [… sigue: el resto con leer_actuacion …]`
+      if (t.length > resto) continue
+      completo[x.id] = t
+      resto -= t.length
+    }
+  }
+
   const lineas: string[] = []
   movs.forEach((x, i) => {
     const ref = `A${i + 1}`
     refs[ref] = { tipo: 'actuacion', id: x.id }
     refPorActuacion[x.id] = ref
+    if (!cuenta(ref, x.id)) return
     const marcas = [x.is_key ? 'clave' : '', x.is_audiencia ? 'audiencia' : '', x.tiene_documentos ? (x.docs_leidos_at ? 'PDF leído' : 'PDF sin leer') : ''].filter(Boolean).join(', ')
     const plazos = Array.isArray(x.ai_extracted?.plazos) && x.ai_extracted.plazos.length
       ? ` · Plazos que la IA detectó (estimación, sin verificar): ${x.ai_extracted.plazos.map((p: Any) => `${p.dias ?? '?'} días ${p.habiles === false ? 'corridos' : 'hábiles'} — ${limpiar(p.descripcion, 120)}`).join('; ')}`
       : ''
-    lineas.push(`[${ref}] ${fechaAr(x.fecha)} · ${limpiar(x.titulo, 200)}${x.tipo_movimiento ? ` (${x.tipo_movimiento})` : ''}${marcas ? ` [${marcas}]` : ''}` +
+    const cabecera = `[${ref}] ${fechaAr(x.fecha)} · ${limpiar(x.titulo, 200)}${x.tipo_movimiento ? ` (${x.tipo_movimiento})` : ''}${marcas ? ` [${marcas}]` : ''}`
+    if (completo[x.id]) {
+      lineas.push(`${cabecera}${plazos}\n${completo[x.id]}`)
+      return
+    }
+    lineas.push(cabecera +
       `${x.ai_summary ? `\n    Resumen: ${limpiar(x.ai_summary, 700)}` : x.cuerpo ? `\n    Texto: ${limpiar(x.cuerpo, 400)}` : ''}${plazos}`)
   })
 
   // ── Notificaciones ──────────────────────────────────────────────────────
-  const notifs = ((notif.data ?? []) as Any[]).map((x, i) => {
+  const notifs = ((notif.data ?? []) as Any[]).flatMap((x, i) => {
     const ref = `N${i + 1}`
     refs[ref] = { tipo: 'notificacion', id: x.id }
+    if (!cuenta(ref, x.id)) return []
     return `[${ref}] ${fechaAr(x.fecha_emision)} · ${limpiar(x.titulo ?? x.tipo, 200)}${x.oficina ? ` · ${limpiar(x.oficina, 80)}` : ''}${x.leida ? '' : ' [sin leer]'}` +
       `${x.ia_resumen ? `\n    Resumen: ${limpiar(x.ia_resumen, 500)}` : ''}`
   })
@@ -165,14 +237,19 @@ export async function armarContexto(db: SupabaseClient, expedienteId: string, us
   })
 
   // ── Escritos y documentos ───────────────────────────────────────────────
-  const escritos = ((esc.data ?? []) as Any[]).map((x, i) => {
+  const escritosConTexto = !!foco && ((esc.data ?? []) as Any[]).filter((x) => incluida(foco, x.id)).length <= MAX_ESCRITOS_TEXTO
+  const escritos = ((esc.data ?? []) as Any[]).flatMap((x, i) => {
     const ref = `E${i + 1}`
     refs[ref] = { tipo: 'escrito', id: x.id }
-    return `[${ref}] ${fechaAr(x.created_at)} · ${limpiar(x.titulo, 200)} (${x.tipo}) · ${x.estado}${x.presentado_sae_at ? ` · presentado en SAE el ${fechaAr(x.presentado_sae_at)}` : ''}`
+    if (!cuenta(ref, x.id)) return []
+    const linea = `[${ref}] ${fechaAr(x.created_at)} · ${limpiar(x.titulo, 200)} (${x.tipo}) · ${x.estado}${x.presentado_sae_at ? ` · presentado en SAE el ${fechaAr(x.presentado_sae_at)}` : ''}`
+    const cuerpo = escritosConTexto ? textoEscrito(x.contenido) : ''
+    return [cuerpo ? `${linea}\n    Texto del escrito:\n${cuerpo.slice(0, 30_000)}` : linea]
   })
-  const documentos = ((adj.data ?? []) as Any[]).map((x, i) => {
+  const documentos = ((adj.data ?? []) as Any[]).flatMap((x, i) => {
     const ref = `D${i + 1}`
     refs[ref] = { tipo: 'documento', id: x.id }
+    if (!cuenta(ref, x.id)) return []
     return `[${ref}] ${fechaAr(x.created_at)} · ${limpiar(x.nombre_archivo, 160)}${x.categoria ? ` (${x.categoria})` : ''}${x.descripcion ? ` · ${limpiar(x.descripcion, 200)}` : ''}`
   })
 
@@ -187,13 +264,23 @@ export async function armarContexto(db: SupabaseClient, expedienteId: string, us
   // Si no entra todo, las actuaciones más viejas quedan con fecha y título.
   let actuaciones = lineas
   const medida = () => partes.join('\n\n').length + resto.join('\n\n').length + actuaciones.join('\n').length
-  if (medida() > MAX_CONTEXTO) {
+  const tope = MAX_CONTEXTO + (Object.keys(completo).length ? MAX_TEXTO_FOCO : 0)
+  if (medida() > tope) {
     actuaciones = [...lineas]
-    for (let i = 0; i < actuaciones.length && medida() > MAX_CONTEXTO; i++) {
+    for (let i = 0; i < actuaciones.length && medida() > tope; i++) {
       actuaciones[i] = actuaciones[i].split('\n')[0]
     }
   }
-  partes.push(`## ACTUACIONES (de la más vieja a la más nueva; ${movs.length} en total)\n${actuaciones.length ? actuaciones.join('\n') : '(ninguna)'}`)
+  const enFoco = foco && incluidasFuentes < totalFuentes
+  if (enFoco) {
+    partes.push([
+      `## FOCO: EL USUARIO ELIGIÓ ${incluidasFuentes} DE ${totalFuentes} FUENTES`,
+      'Respondé solo con las fuentes que figuran abajo (las elegidas van con su texto completo cuando entra). Las demás actuaciones, notificaciones, escritos y documentos quedaron afuera a propósito: no las uses ni las supongas.',
+      'Si la respuesta necesita algo que no está en las elegidas, decí "no consta en las fuentes seleccionadas" y, si sirve, sugerí cuál sumar.',
+      'La ficha, el equipo, las tareas y las audiencias son datos operativos y siempre están.',
+    ].join('\n'))
+  }
+  partes.push(`## ACTUACIONES (de la más vieja a la más nueva; ${enFoco ? `${lineas.length} elegidas de ${movs.length}` : `${movs.length} en total`})\n${actuaciones.length ? actuaciones.join('\n') : '(ninguna)'}`)
   partes.push(...resto)
 
   return {
@@ -204,5 +291,14 @@ export async function armarContexto(db: SupabaseClient, expedienteId: string, us
     miembros,
     refPorActuacion,
     caratula: e.caratula ?? e.numero,
+    fuera,
+    foco: enFoco ? { incluidas: incluidasFuentes, total: totalFuentes } : null,
   }
+}
+
+/** Texto plano de un escrito del estudio ({ titulo, secciones: [{ titulo, parrafos }] }). */
+function textoEscrito(c: Any): string {
+  if (!c || typeof c !== 'object' || !Array.isArray(c.secciones)) return ''
+  return c.secciones.map((s: Any) => [s?.titulo ? String(s.titulo).toUpperCase() : '', ...(Array.isArray(s?.parrafos) ? s.parrafos.map(String) : [])]
+    .filter(Boolean).join('\n')).filter(Boolean).join('\n\n').trim()
 }

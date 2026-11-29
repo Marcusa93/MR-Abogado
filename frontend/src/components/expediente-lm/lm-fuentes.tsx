@@ -1,11 +1,12 @@
 // Expediente LM — columna Fuentes: todo lo que el motor lee, en orden cronológico.
+// Cada fuente se tilda o no, como en NotebookLM: la conversación responde solo con las tildadas.
 // Tocar una fuente (o una cita en la conversación) la abre en el lector: título grande,
 // resumen de la IA, texto sin el encabezado repetido del SAE y el texto del PDF si ya se leyó.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  ArrowLeft, Bell, BookOpenCheck, Check, ChevronDown, FileText, Gavel, Loader2, MessageSquarePlus, Paperclip,
+  ArrowLeft, Bell, BookOpenCheck, Check, ChevronDown, Crosshair, FileText, Gavel, Loader2, Minus, Paperclip,
   PenLine, RefreshCw, Search, Sparkles, Star, X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -16,6 +17,7 @@ import { extractAttachments, type SaeAttachment } from '@/components/expedientes
 import { SaePdfViewerDialog } from '@/components/expedientes/sae-pdf-viewer-dialog'
 import { abrirAdjunto } from '@/hooks/use-documentacion'
 import { limpiarTextoSae, vistaPrevia } from '@/lib/expediente-lm/texto-sae'
+import { cambiarFoco, contarIncluidas, estaIncluida, type Foco } from '@/lib/expediente-lm/foco'
 import { toast } from '@/stores/toast-store'
 
 type Filtro = 'todo' | 'actuacion' | 'notificacion' | 'escrito' | 'documento'
@@ -51,13 +53,16 @@ interface Props {
   tieneSae: boolean
   ultimaSync: string | null
   activa: FuenteCitada | null
-  seleccion: string[]
-  onSeleccion: (ids: string[]) => void
+  /** Fuentes tildadas. */
+  foco: Foco
+  onFoco: (f: Foco) => void
+  /** Ids de todas las fuentes que se pueden tildar. */
+  universo: string[]
   /** Avisa si el lector está abierto, para ensanchar la columna. */
   onLector?: (abierto: boolean) => void
 }
 
-export function LmFuentes({ expedienteId, tieneSae, ultimaSync, activa, seleccion, onSeleccion, onLector }: Props) {
+export function LmFuentes({ expedienteId, tieneSae, ultimaSync, activa, foco, onFoco, universo, onLector }: Props) {
   const navigate = useNavigate()
   const { data: movimientos = [], isLoading } = useSaeMovements(expedienteId)
   const { data: otras } = useFuentesLm(expedienteId)
@@ -165,8 +170,19 @@ export function LmFuentes({ expedienteId, tieneSae, ultimaSync, activa, seleccio
     setVisor({ open: false, item: null, index: 0, url: null, error: null })
   }
 
-  const alternarSeleccion = (id: string) =>
-    onSeleccion(seleccion.includes(id) ? seleccion.filter((x) => x !== id) : [...seleccion, id].slice(-8))
+  // ── Fuentes tildadas ───────────────────────────────────────────────────────
+  const idsFoco = useMemo(() => new Set(foco.ids), [foco.ids])
+  const incl = (id: string) => estaIncluida(foco, idsFoco, id)
+  const alternar = (id: string) => onFoco(cambiarFoco(foco, [id], !incl(id), universo))
+  const incluidas = contarIncluidas(foco, universo)
+  const enFoco = universo.length > 0 && incluidas < universo.length
+  const filtrando = filtro !== 'todo' || !!busqueda.trim()
+  const visiblesIncluidas = visibles.filter((i) => incl(i.id)).length
+  const estadoVisibles: 'todas' | 'algunas' | 'ninguna' =
+    visibles.length && visiblesIncluidas === visibles.length ? 'todas' : visiblesIncluidas ? 'algunas' : 'ninguna'
+  const alternarVisibles = () => onFoco(cambiarFoco(foco, visibles.map((i) => i.id), estadoVisibles !== 'todas', universo))
+  // PDF sin leer entre las tildadas (solo cuando hay foco): leerlos para que LM los tenga completos.
+  const pdfSinLeerEnFoco = enFoco ? movimientos.filter((m) => m.tiene_documentos && !m.docs_leidos_at && incl(m.id)).map((m) => m.id) : []
 
   const enLector = lectorId ? items.find((i) => i.id === lectorId) ?? null : null
 
@@ -176,9 +192,10 @@ export function LmFuentes({ expedienteId, tieneSae, ultimaSync, activa, seleccio
         <Lector
           item={enLector}
           expedienteId={expedienteId}
-          marcada={seleccion.includes(enLector.id)}
+          incluida={incl(enLector.id)}
           onVolver={cerrarLector}
-          onPreguntar={() => alternarSeleccion(enLector.id)}
+          onAlternar={() => alternar(enLector.id)}
+          onSoloEsta={() => onFoco({ modo: 'solo', ids: [enLector.id] })}
           onAbrirPdf={(i) => abrirPdf(enLector, i)}
           onAbrirEscrito={() => navigate(`/escritos/${enLector.id}`)}
         />
@@ -250,13 +267,37 @@ export function LmFuentes({ expedienteId, tieneSae, ultimaSync, activa, seleccio
                 {lectura.error && <p className="mt-1 text-rose-500">{lectura.error}</p>}
               </div>
             )}
-            {seleccion.length > 0 && (
-              <div className="flex items-center justify-between rounded-lg bg-[var(--brand-accent)]/10 px-3 py-1.5 text-xs text-zinc-700 dark:text-zinc-200">
-                <span>Preguntando sobre {seleccion.length} {seleccion.length === 1 ? 'actuación' : 'actuaciones'}</span>
-                <button type="button" onClick={() => onSeleccion([])} className="font-semibold hover:underline">Quitar</button>
+            {enFoco && (
+              <div className="rounded-lg bg-[var(--brand-accent)]/10 px-3 py-2 text-xs text-zinc-700 dark:text-zinc-200">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5">
+                    <Crosshair className="h-3.5 w-3.5 text-[var(--brand-accent)]" />
+                    LM responde solo con <span className="font-semibold tabular-nums">{incluidas} de {universo.length}</span>
+                  </span>
+                  <button type="button" onClick={() => onFoco({ modo: 'todas', ids: [] })} className="font-semibold hover:underline">Usar todas</button>
+                </div>
+                {pdfSinLeerEnFoco.length > 0 && !lectura.leyendo && (
+                  <p className="mt-1 text-zinc-600 dark:text-zinc-300">
+                    {pdfSinLeerEnFoco.length === 1 ? 'Una tiene el PDF sin leer' : `${pdfSinLeerEnFoco.length} tienen el PDF sin leer`}.{' '}
+                    <button type="button" onClick={() => lectura.leerEstas(pdfSinLeerEnFoco)} className="font-semibold text-[var(--brand-accent)] hover:underline">
+                      {pdfSinLeerEnFoco.length === 1 ? 'Leerlo' : 'Leerlos'}
+                    </button>
+                  </p>
+                )}
               </div>
             )}
           </div>
+
+          {/* Tildar todas (o las visibles, si hay filtro o búsqueda) */}
+          {visibles.length > 0 && (
+            <div className="flex items-center justify-between gap-2 border-b border-zinc-100 px-5 pb-2 dark:border-white/[0.06]">
+              <button type="button" onClick={alternarVisibles} className="flex items-center gap-2.5 text-xs font-medium text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-white">
+                <Casilla estado={estadoVisibles} />
+                {filtrando ? `Seleccionar las ${visibles.length} visibles` : 'Seleccionar todas'}
+              </button>
+              <span className="text-xs tabular-nums text-zinc-500 dark:text-zinc-400">{incluidas} de {universo.length}</span>
+            </div>
+          )}
 
           {/* Lista */}
           <div ref={listaRef} className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
@@ -269,11 +310,11 @@ export function LmFuentes({ expedienteId, tieneSae, ultimaSync, activa, seleccio
             <ul className="divide-y divide-zinc-100 dark:divide-white/[0.06]">
               {visibles.map((i) => {
                 const Icono = ICONO[i.tipo]
-                const marcada = seleccion.includes(i.id)
+                const dentro = incl(i.id)
                 const previa = vistaPrevia(i.resumen, i.texto, 220)
                 return (
-                  <li key={`${i.tipo}-${i.id}`} className="group relative">
-                    <button type="button" onClick={() => abrirLector(i.id)} className="block w-full rounded-lg px-3 py-3 pr-10 text-left transition-colors hover:bg-zinc-50 dark:hover:bg-white/[0.04]">
+                  <li key={`${i.tipo}-${i.id}`} className="relative">
+                    <button type="button" onClick={() => abrirLector(i.id)} className={cn('block w-full rounded-lg px-3 py-3 pr-11 text-left transition-[background-color,opacity] hover:bg-zinc-50 dark:hover:bg-white/[0.04]', !dentro && 'opacity-50 hover:opacity-80')}>
                       <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
                         <Icono className="h-3.5 w-3.5 shrink-0" />
                         <span className="font-medium tabular-nums">{i.fecha ? formatDate(i.fecha) : 's/f'}</span>
@@ -284,22 +325,16 @@ export function LmFuentes({ expedienteId, tieneSae, ultimaSync, activa, seleccio
                       <p className="mt-1 line-clamp-2 text-sm font-semibold leading-snug text-zinc-900 dark:text-zinc-50">{i.titulo}</p>
                       {previa && <p className="mt-1 line-clamp-2 text-[0.8rem] leading-relaxed text-zinc-600 dark:text-zinc-300">{previa}</p>}
                     </button>
-                    {i.tipo === 'actuacion' && (
-                      <button
-                        type="button"
-                        onClick={() => alternarSeleccion(i.id)}
-                        className={cn(
-                          'absolute right-2.5 top-3 flex h-5 w-5 items-center justify-center rounded border transition-all',
-                          marcada
-                            ? 'border-[var(--brand-accent)] bg-[var(--brand-accent)] text-white'
-                            : 'border-zinc-300 text-transparent opacity-0 hover:border-[var(--brand-accent)] group-hover:opacity-100 dark:border-white/20',
-                        )}
-                        title={marcada ? 'Quitar de la pregunta' : 'Preguntar sobre esta actuación'}
-                        aria-pressed={marcada}
-                      >
-                        <Check className="h-3.5 w-3.5" />
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => alternar(i.id)}
+                      className="absolute right-2 top-2.5 rounded-md p-1.5 hover:bg-zinc-100 dark:hover:bg-white/5"
+                      title={dentro ? 'Dejarla fuera de la conversación' : 'Usarla en la conversación'}
+                      aria-label={dentro ? `Dejar fuera: ${i.titulo}` : `Usar: ${i.titulo}`}
+                      aria-pressed={dentro}
+                    >
+                      <Casilla estado={dentro ? 'todas' : 'ninguna'} />
+                    </button>
                   </li>
                 )
               })}
@@ -326,12 +361,13 @@ export function LmFuentes({ expedienteId, tieneSae, ultimaSync, activa, seleccio
 
 // ── Lector ──────────────────────────────────────────────────────────────────
 
-function Lector({ item, expedienteId, marcada, onVolver, onPreguntar, onAbrirPdf, onAbrirEscrito }: {
+function Lector({ item, expedienteId, incluida, onVolver, onAlternar, onSoloEsta, onAbrirPdf, onAbrirEscrito }: {
   item: Item
   expedienteId: string
-  marcada: boolean
+  incluida: boolean
   onVolver: () => void
-  onPreguntar: () => void
+  onAlternar: () => void
+  onSoloEsta: () => void
   onAbrirPdf: (index: number) => void
   onAbrirEscrito: () => void
 }) {
@@ -350,19 +386,22 @@ function Lector({ item, expedienteId, marcada, onVolver, onPreguntar, onAbrirPdf
           <ArrowLeft className="h-4 w-4" /> Fuentes
         </button>
         <div className="flex-1" />
-        {esActuacion && (
-          <button
-            type="button"
-            onClick={onPreguntar}
-            className={cn(
-              'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors',
-              marcada ? 'bg-[var(--brand-accent)] text-white' : 'text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/5',
-            )}
-          >
-            {marcada ? <Check className="h-3.5 w-3.5" /> : <MessageSquarePlus className="h-3.5 w-3.5" />}
-            {marcada ? 'En la pregunta' : 'Preguntar sobre esta'}
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={onSoloEsta}
+          className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-white/5 dark:hover:text-white"
+          title="Que la conversación responda solo con esta fuente"
+        >
+          <Crosshair className="h-3.5 w-3.5" /> Solo esta
+        </button>
+        <button
+          type="button"
+          onClick={onAlternar}
+          className="inline-flex items-center gap-2 rounded-md px-2 py-1 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-white/5"
+          aria-pressed={incluida}
+        >
+          <Casilla estado={incluida ? 'todas' : 'ninguna'} /> {incluida ? 'En la conversación' : 'Fuera de la conversación'}
+        </button>
       </div>
 
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-5 pb-8 pt-5">
@@ -489,6 +528,23 @@ function EtiquetaPdf({ leido, grande }: { leido: boolean; grande?: boolean }) {
       title={leido ? 'La IA ya leyó el PDF: el resumen y el texto están guardados' : 'PDF todavía sin leer'}
     >
       PDF{leido ? ' ✓' : ''}{grande ? (leido ? ' leído' : ' sin leer') : ''}
+    </span>
+  )
+}
+
+function Casilla({ estado }: { estado: 'todas' | 'algunas' | 'ninguna' }) {
+  return (
+    <span
+      className={cn(
+        'flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] border transition-colors',
+        estado === 'ninguna'
+          ? 'border-zinc-300 bg-white dark:border-white/25 dark:bg-transparent'
+          : 'border-[var(--brand-navy)] bg-[var(--brand-navy)] text-white dark:border-[var(--brand-accent)] dark:bg-[var(--brand-accent)]',
+      )}
+      aria-hidden
+    >
+      {estado === 'todas' && <Check className="h-3 w-3" strokeWidth={3} />}
+      {estado === 'algunas' && <Minus className="h-3 w-3" strokeWidth={3} />}
     </span>
   )
 }

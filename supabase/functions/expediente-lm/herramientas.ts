@@ -156,8 +156,10 @@ export async function ejecutar(c: Ctx, nombre: string, args: Any): Promise<Resul
 }
 
 async function leerActuacion(c: Ctx, args: Any): Promise<Resultado> {
-  const f = c.contexto.refs[String(args?.ref ?? '').trim()]
+  const ref = String(args?.ref ?? '').trim()
+  const f = c.contexto.refs[ref]
   if (!f || f.tipo !== 'actuacion') return { paraModelo: { error: 'Esa referencia no es una actuación de este expediente.' } }
+  if (c.contexto.fuera.has(ref)) return { paraModelo: { error: 'Esa actuación quedó fuera de las fuentes que eligió el usuario. No la uses; si hace falta, sugerí sumarla.' } }
   const { data } = await c.db.from('sae_movements')
     .select('id, expediente_id, fecha, titulo, cuerpo, tipo_movimiento, ai_summary, ai_extracted, tiene_documentos, docs_leidos_at, raw_payload')
     .eq('id', f.id).maybeSingle()

@@ -13,7 +13,8 @@ import { useVistaInmersiva } from '@/stores/vista-inmersiva-store'
 import { useAutoSaeSync, useSaeMovements } from '@/hooks/use-sae'
 import { useRegistrarAcceso } from '@/hooks/use-audit-log'
 import { useFicha } from '@/hooks/use-ficha'
-import { useFuentesLm, type FuenteCitada } from '@/hooks/use-expediente-lm'
+import { useFocoFuentes, useFuentesLm, type FuenteCitada } from '@/hooks/use-expediente-lm'
+import { contarIncluidas, focoParaEnviar } from '@/lib/expediente-lm/foco'
 import { estadoVital, preguntasSugeridas } from '@/lib/expediente-lm/estado-vital'
 import { EditarExpedienteDialog } from '@/components/expedientes/editar-expediente-dialog'
 import { CambiarEstadoDialog } from '@/components/expedientes/cambiar-estado-dialog'
@@ -54,7 +55,7 @@ export function ExpedienteLm({ expediente, onVistaClasica }: Props) {
   const [panel, setPanel] = useState<'fuentes' | 'operativo'>('fuentes')
   const [lectorAbierto, setLectorAbierto] = useState(false)
   const [activa, setActiva] = useState<{ ref: string | null; fuente: FuenteCitada } | null>(null)
-  const [seleccion, setSeleccion] = useState<string[]>([])
+  const [foco, setFoco, usarTodas] = useFocoFuentes(id)
   const [menu, setMenu] = useState(false)
   const [dialogo, setDialogo] = useState<'editar' | 'estado' | 'descargar' | null>(null)
 
@@ -72,6 +73,15 @@ export function ExpedienteLm({ expediente, onVistaClasica }: Props) {
   }), [e.estado_interno, e.fecha_cierre, e.numero_sae, e.ultima_sincronizacion_sae, movimientos, tareas, audiencias])
 
   const notifs = fuentes?.notificaciones ?? []
+
+  // Todas las fuentes que se pueden tildar (lo mismo que lista la columna Fuentes).
+  const universo = useMemo(() => [
+    ...movimientos.map((m) => m.id),
+    ...(fuentes?.notificaciones ?? []).map((n) => n.id),
+    ...(fuentes?.escritos ?? []).map((x) => x.id),
+    ...(fuentes?.documentos ?? []).map((d) => d.id),
+  ], [movimientos, fuentes])
+  const incluidas = contarIncluidas(foco, universo)
   const sugeridas = preguntasSugeridas(vital.estado, {
     notifSinLeer: notifs.filter((n) => !n.leida).length,
     tareasAbiertas: tareas.filter((t) => t.estado === 'PENDIENTE' || t.estado === 'EN_PROGRESO').length,
@@ -192,8 +202,9 @@ export function ExpedienteLm({ expediente, onVistaClasica }: Props) {
             tieneSae={!!e.numero_sae}
             ultimaSync={e.ultima_sincronizacion_sae ?? null}
             activa={activa?.fuente ?? null}
-            seleccion={seleccion}
-            onSeleccion={setSeleccion}
+            foco={foco}
+            onFoco={setFoco}
+            universo={universo}
             onLector={setLectorAbierto}
           />
         </aside>
@@ -203,8 +214,11 @@ export function ExpedienteLm({ expediente, onVistaClasica }: Props) {
             expedienteId={id}
             apertura={apertura}
             sugeridas={sugeridas}
-            seleccion={seleccion}
-            onLimpiarSeleccion={() => setSeleccion([])}
+            foco={focoParaEnviar(foco, universo)}
+            incluidas={incluidas}
+            total={universo.length}
+            onUsarTodas={usarTodas}
+            onVerFuentes={() => { setPanel('fuentes'); setTabMovil('fuentes') }}
             activaRef={activa?.ref ?? null}
             onCita={irAFuente}
           />
