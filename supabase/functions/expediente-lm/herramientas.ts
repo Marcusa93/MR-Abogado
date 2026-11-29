@@ -170,6 +170,7 @@ async function leerActuacion(c: Ctx, args: Any): Promise<Resultado> {
     const r = await leerDocumentos(c.lectura, d)
     if (r.estado === 'error') nota = `No se pudieron bajar los PDF del SAE (${r.error}).`
     else if (r.estado === 'sin_texto') nota = 'Los adjuntos no tienen texto legible (posiblemente escaneados).'
+    else if (r.estado === 'transcribiendo') nota = 'El audio o video de la audiencia se está transcribiendo ahora (tarda 1 a 3 minutos). Decile al usuario que vuelva a preguntar en un rato.'
   }
   const documentos = d.tiene_documentos ? await textosGuardados(c.db, d.id) : []
   const cuerpo = String(d.cuerpo ?? '').trim()

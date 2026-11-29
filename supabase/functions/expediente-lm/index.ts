@@ -287,7 +287,16 @@ Deno.serve(async (req) => {
     let consulta = db.from('sae_movements')
       .select('id, expediente_id, fecha, titulo, cuerpo, tipo_movimiento, ai_summary, raw_payload')
       .eq('expediente_id', expedienteId).eq('tiene_documentos', true)
-    consulta = puntuales.length ? consulta.in('id', puntuales) : consulta.is('docs_leidos_at', null)
+    if (puntuales.length) consulta = consulta.in('id', puntuales)
+    else {
+      consulta = consulta.is('docs_leidos_at', null)
+      // Las que tienen audio transcribiéndose quedan para otra pasada.
+      const { data: enCurso } = await admin.from('audiencia_transcripts').select('movement_id')
+        .eq('expediente_id', expedienteId).in('status', ['pending', 'transcribing'])
+        .gte('created_at', new Date(Date.now() - 20 * 60_000).toISOString())
+      const ids = [...new Set(((enCurso ?? []) as Any[]).map((x) => x.movement_id).filter(Boolean))]
+      if (ids.length) consulta = consulta.not('id', 'in', `(${ids.join(',')})`)
+    }
     const { data: movs } = await consulta.order('fecha', { ascending: false }).limit(limite)
     const env = await entornoLectura()
     const resultados: ResultadoLectura[] = []

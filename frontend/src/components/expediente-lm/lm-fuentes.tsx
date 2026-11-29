@@ -44,7 +44,11 @@ interface Item {
   sinLeer?: boolean
   /** null: sin PDF · true: PDF leído por la IA · false: PDF sin leer */
   pdfLeido?: boolean | null
+  /** Tiene audio o video (grabación de audiencia). */
+  media?: boolean
 }
+
+const RE_MEDIA = /\.(webm|mp4|mp3|m4a|wav|ogg|opus|mov|avi|mkv|aac|flac)$/i
 
 const ICONO = { actuacion: Gavel, notificacion: Bell, escrito: PenLine, documento: Paperclip } as const
 
@@ -81,6 +85,7 @@ export function LmFuentes({ expedienteId, tieneSae, ultimaSync, activa, foco, on
       marcas: [m.is_key ? 'clave' : '', m.is_audiencia ? 'audiencia' : ''].filter(Boolean),
       movimiento: m, adjuntos: extractAttachments(m),
       pdfLeido: m.tiene_documentos ? !!m.docs_leidos_at : null,
+      media: extractAttachments(m).some((a) => RE_MEDIA.test(a.fileName)),
     }))
     for (const n of otras?.notificaciones ?? []) {
       out.push({ tipo: 'notificacion', id: n.id, fecha: n.fecha_emision, titulo: n.titulo ?? n.tipo ?? 'Notificación', resumen: n.ia_resumen, texto: null, marcas: n.oficina ? [n.oficina] : [], sinLeer: !n.leida })
@@ -309,7 +314,7 @@ export function LmFuentes({ expedienteId, tieneSae, ultimaSync, activa, foco, on
                         <span className="font-medium tabular-nums">{i.fecha ? formatDate(i.fecha) : 's/f'}</span>
                         {i.sinLeer && <span className="h-1.5 w-1.5 rounded-full bg-[var(--brand-accent)]" title="Sin leer" />}
                         {i.marcas.includes('clave') && <Star className="h-3 w-3 fill-amber-400 text-amber-400" />}
-                        {i.pdfLeido != null && <EtiquetaPdf leido={i.pdfLeido} />}
+                        {i.pdfLeido != null && <EtiquetaPdf leido={i.pdfLeido} audio={i.media} />}
                       </div>
                       <p className="mt-1 line-clamp-2 text-sm font-semibold leading-snug text-zinc-900 dark:text-zinc-50">{i.titulo}</p>
                       {previa && <p className="mt-1 line-clamp-2 text-[0.8rem] leading-relaxed text-zinc-600 dark:text-zinc-300">{previa}</p>}
@@ -368,6 +373,20 @@ function Lector({ item, expedienteId, incluida, onVolver, onAlternar, onSoloEsta
   const scrollRef = useRef<HTMLDivElement>(null)
   useEffect(() => { scrollRef.current?.scrollTo({ top: 0 }) }, [item.id])
 
+  // Audio de audiencia: la transcripción tarda 1 a 3 minutos; se vuelve a consultar hasta que esté.
+  const soloMedia = !!item.media && !(item.adjuntos ?? []).some((a) => !RE_MEDIA.test(a.fileName))
+  const [esperando, setEsperando] = useState(false)
+  useEffect(() => { setEsperando(false) }, [item.id])
+  const leer = () => leerAhora.mutate(item.id, {
+    onSuccess: (r) => setEsperando(r.resultados[0]?.estado === 'transcribiendo'),
+    onError: (e) => { setEsperando(false); toast.error(e.message) },
+  })
+  useEffect(() => {
+    if (!esperando) return
+    const t = setInterval(() => { if (!leerAhora.isPending) leer() }, 20_000)
+    return () => clearInterval(t)
+  }, [esperando, leerAhora.isPending]) // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center gap-2 border-b border-zinc-200/70 px-3 py-2.5 dark:border-white/[0.06]">
@@ -401,14 +420,14 @@ function Lector({ item, expedienteId, incluida, onVolver, onAlternar, onSoloEsta
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           {item.marcas.includes('clave') && <Chip><Star className="h-3 w-3 fill-amber-400 text-amber-400" /> Clave</Chip>}
           {item.marcas.filter((m) => m !== 'clave').map((m) => <Chip key={m}>{m}</Chip>)}
-          {item.pdfLeido != null && <EtiquetaPdf leido={item.pdfLeido} grande />}
+          {item.pdfLeido != null && <EtiquetaPdf leido={item.pdfLeido} audio={item.media} grande />}
         </div>
 
         {(tienePdf || (item.tipo === 'documento' && item.storagePath) || item.tipo === 'escrito') && (
           <div className="mt-4 flex flex-wrap gap-2">
             {tienePdf && (
               <BotonLector onClick={() => onAbrirPdf(0)} icono={FileText}>
-                {item.adjuntos!.length === 1 ? 'Ver el PDF' : `Ver los ${item.adjuntos!.length} archivos`}
+                {item.adjuntos!.length > 1 ? `Ver los ${item.adjuntos!.length} archivos` : soloMedia ? 'Ver el archivo' : 'Ver el PDF'}
               </BotonLector>
             )}
             {item.tipo === 'documento' && item.storagePath && (
@@ -438,7 +457,7 @@ function Lector({ item, expedienteId, incluida, onVolver, onAlternar, onSoloEsta
 
         {tienePdf && (
           <section className="mt-6">
-            <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">Texto del PDF</p>
+            <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">{soloMedia ? 'Transcripción de la audiencia' : item.media ? 'Texto de los archivos' : 'Texto del PDF'}</p>
             {cargandoPdf ? (
               <p className="mt-2 flex items-center gap-2 text-sm text-zinc-500"><Loader2 className="h-4 w-4 animate-spin" /> Cargando…</p>
             ) : textosPdf.some((t) => t.estado === 'ok') ? (
@@ -447,16 +466,18 @@ function Lector({ item, expedienteId, incluida, onVolver, onAlternar, onSoloEsta
               <div className="mt-2 rounded-xl border border-dashed border-zinc-300 p-4 text-sm text-zinc-600 dark:border-white/15 dark:text-zinc-300">
                 {textosPdf.length && textosPdf.every((t) => t.estado !== 'error')
                   ? <p>{textosPdf[0]?.error ?? 'El PDF no tiene texto legible.'}</p>
-                  : <p>La IA todavía no leyó este PDF.</p>}
+                  : <p>{soloMedia ? 'La audiencia todavía no se transcribió.' : 'La IA todavía no leyó este PDF.'}</p>}
                 {(!textosPdf.length || textosPdf.some((t) => t.estado === 'error')) && (
                   <button
                     type="button"
-                    onClick={() => leerAhora.mutate(item.id, { onError: (e) => toast.error(e.message) })}
-                    disabled={leerAhora.isPending}
+                    onClick={leer}
+                    disabled={leerAhora.isPending || esperando}
                     className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-60 dark:bg-white dark:text-zinc-900"
                   >
-                    {leerAhora.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <BookOpenCheck className="h-3.5 w-3.5" />}
-                    {leerAhora.isPending ? 'Leyendo… (puede tardar un minuto si es escaneado)' : 'Leerlo ahora'}
+                    {leerAhora.isPending || esperando ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <BookOpenCheck className="h-3.5 w-3.5" />}
+                    {esperando ? 'Transcribiendo… (1 a 3 minutos)'
+                      : leerAhora.isPending ? (item.media ? 'Preparando…' : 'Leyendo… (puede tardar un minuto si es escaneado)')
+                      : item.media ? 'Transcribirla ahora' : 'Leerlo ahora'}
                   </button>
                 )}
               </div>
@@ -479,10 +500,11 @@ function TextoArchivo({ t, varios }: { t: { file_name: string; metodo: string | 
   const visible = completo || !largo ? texto : `${texto.slice(0, 2500).trimEnd()}…`
   return (
     <div className="mt-2">
-      {(varios || t.metodo === 'ocr') && (
+      {(varios || t.metodo === 'ocr' || t.metodo === 'audio') && (
         <p className="mb-1.5 text-xs text-zinc-500 dark:text-zinc-400">
-          {varios ? t.file_name : ''}{varios && t.metodo === 'ocr' ? ' · ' : ''}
+          {varios ? t.file_name : ''}{varios && (t.metodo === 'ocr' || t.metodo === 'audio') ? ' · ' : ''}
           {t.metodo === 'ocr' ? `Escaneado: lo transcribió la IA${t.paginas ? ` (${t.paginas} páginas)` : ''}. Puede tener errores de lectura.` : ''}
+          {t.metodo === 'audio' ? 'Transcripción automática de la grabación. Puede tener errores y no indica quién habla.' : ''}
         </p>
       )}
       <div className="whitespace-pre-line text-[0.95rem] leading-7 text-zinc-700 dark:text-zinc-200">{visible}</div>
@@ -506,7 +528,7 @@ function parrafos(t: string): string[] {
     .filter(Boolean)
 }
 
-function EtiquetaPdf({ leido, grande }: { leido: boolean; grande?: boolean }) {
+function EtiquetaPdf({ leido, grande, audio }: { leido: boolean; grande?: boolean; audio?: boolean }) {
   return (
     <span
       className={cn(
@@ -514,9 +536,11 @@ function EtiquetaPdf({ leido, grande }: { leido: boolean; grande?: boolean }) {
         grande ? 'px-1.5 py-0.5 text-xs' : 'px-1 text-[0.65rem]',
         leido ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : 'bg-zinc-100 text-zinc-500 dark:bg-white/5 dark:text-zinc-400',
       )}
-      title={leido ? 'La IA ya leyó el PDF: el resumen y el texto están guardados' : 'PDF todavía sin leer'}
+      title={audio
+        ? (leido ? 'La grabación ya está transcripta y resumida' : 'Grabación todavía sin transcribir')
+        : (leido ? 'La IA ya leyó el PDF: el resumen y el texto están guardados' : 'PDF todavía sin leer')}
     >
-      PDF{leido ? ' ✓' : ''}{grande ? (leido ? ' leído' : ' sin leer') : ''}
+      {audio ? 'Audio' : 'PDF'}{leido ? ' ✓' : ''}{grande ? (leido ? (audio ? ' transcripto' : ' leído') : (audio ? ' sin transcribir' : ' sin leer')) : ''}
     </span>
   )
 }

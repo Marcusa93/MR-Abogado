@@ -40,7 +40,8 @@ export interface EntornoLectura {
 
 export interface ResultadoLectura {
   movement_id: string
-  estado: 'leida' | 'sin_texto' | 'error'
+  /** transcribiendo: hay audio/video de audiencia en proceso (1 a 3 minutos); se completa en otra pasada. */
+  estado: 'leida' | 'sin_texto' | 'error' | 'transcribiendo'
   archivos: number
   resumen?: string | null
   error?: string
@@ -143,6 +144,47 @@ async function transcribir(env: EntornoLectura, bytes: Uint8Array, fileName: str
   return t.slice(0, MAX_TEXTO_ARCHIVO)
 }
 
+// ── Audio y video de audiencias ────────────────────────────────────────────
+// Reusa sae-transcribe-audio: baja el archivo del SAE, lo comprime en el VPS (ffmpeg → opus) y lo
+// transcribe con Whisper en Groq (USD 0,04 la hora). Es asíncrono: devuelve 202 y deja el texto en
+// audiencia_transcripts; la próxima pasada lo copia a sae_documento_textos y resume la actuación.
+
+const EN_CURSO_MAX_MS = 20 * 60_000
+const MAX_INTENTOS_AUDIO = 3
+
+type Transcripcion =
+  | { estado: 'listo'; fila: Record<string, unknown> }
+  | { estado: 'en_curso' }
+  | { estado: 'reintentar' }
+
+async function transcripcion(env: EntornoLectura, mov: Any, fileName: string): Promise<Transcripcion> {
+  const { data } = await env.admin.from('audiencia_transcripts')
+    .select('status, transcript, error_message, created_at')
+    .eq('movement_id', mov.id).eq('audio_filename', fileName)
+    .order('created_at', { ascending: false }).limit(MAX_INTENTOS_AUDIO)
+  const filas = (data ?? []) as Any[]
+  const listo = filas.find((f) => f.status === 'completed' && f.transcript)
+  if (listo) {
+    const texto = String(listo.transcript).slice(0, MAX_TEXTO_ARCHIVO)
+    return { estado: 'listo', fila: { estado: 'ok', metodo: 'audio', texto, caracteres: texto.length } }
+  }
+  const ultimo = filas[0]
+  if (ultimo && (ultimo.status === 'pending' || ultimo.status === 'transcribing') &&
+    Date.now() - new Date(ultimo.created_at).getTime() < EN_CURSO_MAX_MS) return { estado: 'en_curso' }
+  const fallidos = filas.filter((f) => f.status === 'error')
+  if (fallidos.length >= MAX_INTENTOS_AUDIO || /excede el límite/i.test(String(ultimo?.error_message ?? ''))) {
+    return { estado: 'listo', fila: { estado: 'sin_texto', error: `No se pudo transcribir: ${String(ultimo?.error_message ?? 'error').slice(0, 300)}` } }
+  }
+  const res = await fetch(`${env.supabaseUrl}/functions/v1/sae-transcribe-audio`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: env.authHeader, apikey: env.anonKey },
+    body: JSON.stringify({ source: 'sae_attachment', movement_id: mov.id, file_name: fileName }),
+  })
+  if (res.ok) return { estado: 'en_curso' }
+  console.warn('[expediente-lm] transcripción', res.status, (await res.text().catch(() => '')).slice(0, 200))
+  return { estado: 'reintentar' }
+}
+
 /** Lee los adjuntos de una actuación que todavía no se leyeron y resume la actuación con ese texto. */
 export async function leerActuacion(env: EntornoLectura, mov: Any): Promise<ResultadoLectura> {
   const archivos = adjuntosDe(mov.raw_payload)
@@ -156,12 +198,17 @@ export async function leerActuacion(env: EntornoLectura, mov: Any): Promise<Resu
   const hechos = new Map(((previos ?? []) as Any[]).filter((p) => p.estado !== 'error').map((p) => [p.file_name, p]))
 
   let errores = 0
+  let enCurso = 0
   for (const fileName of archivos) {
     if (hechos.has(fileName)) continue
     const lower = fileName.toLowerCase()
     let fila: Record<string, unknown>
     if (EXT_AUDIO_VIDEO.some((x) => lower.endsWith(x))) {
-      fila = { estado: 'no_pdf' }
+      // Audio o video de audiencia: se transcribe con el mecanismo existente (sae-transcribe-audio).
+      const t = await transcripcion(env, mov, fileName)
+      if (t.estado === 'en_curso') { enCurso++; continue }
+      if (t.estado === 'reintentar') { errores++; continue }
+      fila = t.fila
     } else {
       try {
         const { bytes, mime } = await bajar(env, mov.id, fileName)
@@ -191,6 +238,9 @@ export async function leerActuacion(env: EntornoLectura, mov: Any): Promise<Resu
     )
     hechos.set(fileName, { file_name: fileName, ...fila })
   }
+
+  // Audio en transcripción: el resumen se hace cuando esté todo (próxima pasada).
+  if (enCurso) return { movement_id: mov.id, estado: 'transcribiendo', archivos: archivos.length }
 
   const textos = [...hechos.values()].filter((h: Any) => h.estado === 'ok' && h.texto)
   // Si falló la descarga, no se marca como leída: se reintenta la próxima vez.

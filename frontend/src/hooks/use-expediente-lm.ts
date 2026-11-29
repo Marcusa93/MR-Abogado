@@ -344,8 +344,8 @@ export function useLeerPdfAhora(expedienteId: string) {
         try { msg = ((await (error as { context?: Response }).context?.json()) as { error?: string })?.error ?? msg } catch { /* */ }
         throw new Error(msg)
       }
-      const r = data as { resultados: { estado: string; error?: string }[] }
-      if (r.resultados[0]?.estado === 'error') throw new Error(r.resultados[0].error ?? 'No se pudo leer el PDF')
+      const r = data as { resultados: { estado: 'leida' | 'sin_texto' | 'error' | 'transcribiendo'; error?: string }[] }
+      if (r.resultados[0]?.estado === 'error') throw new Error(r.resultados[0].error ?? 'No se pudo leer el archivo')
       return r
     },
     onSuccess: (_r, movementId) => {

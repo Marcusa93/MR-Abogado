@@ -3,9 +3,13 @@
 // the source text. Returns null fields rather than guessing.
 
 import { calcularVencimiento, type FeriaPeriod } from './judicial-calendar.ts'
+import { MODELO } from './modelos-ia.ts'
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
-const DEFAULT_MODEL = 'anthropic/claude-haiku-4.5'
+// Haiku 5.5: diez veces más barato que Haiku 4.5 (29/11/2026). Los modelos 5.x no aceptan
+// temperature distinta del default y piensan por defecto: razonamiento al mínimo.
+const DEFAULT_MODEL = MODELO.liviano
+const esModelo5 = (m: string) => /claude-(haiku|sonnet|opus)-5/.test(m)
 
 export interface AiExtracted {
   partes: string[]
@@ -163,10 +167,10 @@ ${cuerpo}${docSection}`
         { role: 'system', content: SYSTEM_PROMPT },
         { role: 'user', content: userMessage },
       ],
-      ...(input.temperature === null ? {} : { temperature: input.temperature ?? 0.1 }),
+      ...(input.temperature === null || esModelo5(model) ? {} : { temperature: input.temperature ?? 0.1 }),
       max_tokens: 4000,
       ...(input.provider ? { provider: input.provider } : {}),
-      ...(input.reasoning ? { reasoning: input.reasoning } : {}),
+      ...(input.reasoning ? { reasoning: input.reasoning } : esModelo5(model) ? { reasoning: { effort: 'low', exclude: true } } : {}),
     }),
   })
 
