@@ -17,9 +17,10 @@
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
+import { MODELO as MODELOS_IA, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
 
 const FUNCTION_NAME = 'expediente-ficha'
-const MODELO = 'anthropic/claude-sonnet-4.6'
+const MODELO = MODELOS_IA.equilibrado
 
 function json(req: Request, body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -102,7 +103,7 @@ async function llm(system: string, user: string, maxTokens: number): Promise<str
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      model: MODELO, temperature: 0, max_tokens: maxTokens,
+      model: MODELO, temperature: 0, max_tokens: maxTokens, reasoning: RAZONAMIENTO_BAJO,
       response_format: { type: 'json_object' },
       messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
     }),

@@ -7,6 +7,8 @@
 // Diseñado para ser barato (~$0.0001 por notif) y rápido (~1-2s con Haiku).
 // Si falla, devuelve null y el caller deja la notif sin clasificar.
 
+import { MODELO, RAZONAMIENTO_BAJO } from './modelos-ia.ts'
+
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
 
 export interface PriorityClassification {
@@ -116,14 +118,14 @@ export async function classifyNotifPriority(
         'X-Title': 'MR Abogado System',
       },
       body: JSON.stringify({
-        model: Deno.env.get('OPENROUTER_MODEL') ?? 'anthropic/claude-haiku-4.5',
+        model: MODELO.liviano,
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },
           { role: 'user', content: userPrompt },
         ],
         response_format: { type: 'json_object' },
         temperature: 0.1,
-        max_tokens: 350,
+        max_tokens: 800, reasoning: RAZONAMIENTO_BAJO,
       }),
       signal: controller.signal,
     })

@@ -76,6 +76,12 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   - Antes de tocar la grabadora (`components/consultas/consulta-grabadora.tsx`, `lib/consultas/tramos-db.ts`, `supabase/functions/consulta-transcribir`), leé los archivos actuales. Mejorala; no la reescribas.
   - El contrato frontend ↔ function está en el encabezado de `consulta-grabadora.tsx`. Si cambiás uno, cambiá el otro en el mismo commit y publicá la function y el frontend juntos.
   - La grabadora guarda tramos y audio completo en el dispositivo (IndexedDB) hasta que la entrevista se guarda: nunca borres un tramo si la respuesta no trae `segmentos`.
+- **`verify_jwt` de las functions vive en `supabase/config.toml`.** Un `supabase functions deploy <fn>` sin
+  `--no-verify-jwt` le vuelve a activar la verificación del gateway y rompe webhooks y cron. Las que van sin
+  JWT están registradas ahí (29/11/2026); si creás una nueva que no la necesita, agregala.
+- **Modelos de IA:** usá `MODELO.{preciso,equilibrado,liviano}` de `_shared/modelos-ia.ts`, no strings sueltos.
+  Los 5.x ignoran `temperature` y piensan por defecto: para extracción o textos cortos pasá
+  `reasoning: RAZONAMIENTO_BAJO` (si no, el razonamiento se come `max_tokens`).
 - **Antes de pushear algo de `frontend/`**, `cd frontend && npm run build` tiene que pasar. **Después**, verificá que la Action quedó en verde: `gh run list --workflow deploy-frontend-cloudflare.yml -L 1`. Si falla, producción sigue con la versión anterior sin avisar a nadie.
 
 ## Comandos útiles

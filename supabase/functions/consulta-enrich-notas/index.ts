@@ -4,6 +4,7 @@
 import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
 
 const FUNCTION_NAME = 'consulta-enrich-notas'
 
@@ -72,13 +73,13 @@ Redactá estas notas en lenguaje jurídico formal para incluirlas como observaci
       'X-Title': 'MR Abogado Enriquecimiento Notas',
     },
     body: JSON.stringify({
-      model: 'anthropic/claude-sonnet-4.6',
+      model: MODELO.equilibrado,
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
       temperature: 0.2,
-      max_tokens: 1500,
+      max_tokens: 1500, reasoning: RAZONAMIENTO_BAJO,
     }),
   })
 

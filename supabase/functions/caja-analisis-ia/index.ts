@@ -9,6 +9,7 @@ import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import webpush from 'npm:web-push@3.6.7'
+import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
 const FUNCTION_NAME = 'caja-analisis-ia'
@@ -178,13 +179,13 @@ Analizá y devolvé observaciones como JSON array usando los UUID completos de c
         'X-Title': 'MR Abogado Caja IA',
       },
       body: JSON.stringify({
-        model: 'anthropic/claude-haiku-4.5',
+        model: MODELO.liviano,
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },
           { role: 'user', content: userMessage },
         ],
         temperature: 0.1,
-        max_tokens: 4000,
+        max_tokens: 4000, reasoning: RAZONAMIENTO_BAJO,
       }),
     })
 

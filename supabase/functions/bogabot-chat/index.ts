@@ -8,9 +8,10 @@
 import { corsHeaders } from '../_shared/cors.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
+import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
-const DEFAULT_MODEL = 'openai/gpt-4o-mini'
+const DEFAULT_MODEL = MODELO.liviano
 const FUNCTION_NAME = 'bogabot-chat'
 
 Deno.serve(async (req) => {
@@ -96,7 +97,7 @@ Deno.serve(async (req) => {
         model: model ?? DEFAULT_MODEL,
         messages,
         temperature: safeTemp,
-        max_tokens: safeMaxTokens,
+        max_tokens: safeMaxTokens, reasoning: RAZONAMIENTO_BAJO,
         stream: !!stream,
       }),
     })

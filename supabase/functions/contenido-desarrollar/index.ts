@@ -5,10 +5,11 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
+import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
 
 const FUNCTION_NAME = 'contenido-desarrollar'
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
-const MODEL = 'anthropic/claude-haiku-4.5'
+const MODEL = MODELO.liviano
 
 function json(req: Request, body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -220,7 +221,7 @@ GANCHO SUGERIDO: ${gancho || '(sin gancho definido, generá vos la apertura)'}${
           { role: 'user', content: userPrompt },
         ],
         temperature: 0.7,
-        max_tokens: 2000,
+        max_tokens: 2000, reasoning: RAZONAMIENTO_BAJO,
       }),
     })
 

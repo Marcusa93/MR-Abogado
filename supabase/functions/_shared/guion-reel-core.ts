@@ -4,6 +4,8 @@
 // Provee: transcripción de audio, extracción de texto de una URL, el system
 // prompt con la voz de Marco, y la generación del guion estructurado.
 
+import { MODELO, RAZONAMIENTO_BAJO } from './modelos-ia.ts'
+
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
 const GROQ_TRANSCRIPTION_URL = 'https://api.groq.com/openai/v1/audio/transcriptions'
 const OPENAI_TRANSCRIPTION_URL = 'https://api.openai.com/v1/audio/transcriptions'
@@ -103,10 +105,10 @@ export async function generarGuion(material: string, contexto: string | undefine
       'X-Title': 'MR Abogado Guion Reel',
     },
     body: JSON.stringify({
-      model: Deno.env.get('OPENROUTER_MODEL') ?? 'anthropic/claude-sonnet-4.6',
+      model: MODELO.equilibrado,
       messages: [{ role: 'system', content: REEL_SYSTEM }, { role: 'user', content: userMsg }],
       temperature: 0.8,
-      max_tokens: 2000,
+      max_tokens: 2000, reasoning: RAZONAMIENTO_BAJO,
       response_format: { type: 'json_object' },
     }),
   })

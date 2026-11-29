@@ -25,9 +25,10 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { BOGABOT_TOOLS, TOOL_HANDLERS, type UserInfo } from '../_shared/bogabot-tools.ts'
+import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
-const MODEL = 'anthropic/claude-sonnet-4.6'
+const MODEL = MODELO.equilibrado
 const MAX_ITERATIONS = 6
 const MAX_TOKENS = 2048
 
@@ -204,7 +205,7 @@ Deno.serve(async (req) => {
         model: MODEL,
         messages,
         tools,
-        max_tokens: MAX_TOKENS,
+        max_tokens: MAX_TOKENS, reasoning: RAZONAMIENTO_BAJO,
         temperature: 0.2,
       }),
     })

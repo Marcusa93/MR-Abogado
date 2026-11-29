@@ -5,6 +5,7 @@
 import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall, estimateBytes } from '../_shared/llm-guard.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
 
 const FUNCTION_NAME = 'consulta-ordenar-hechos'
 
@@ -130,12 +131,12 @@ ${preguntasPrevias.map((p, i) => `${i + 1}. ${p}`).join('\n')}` : ''}`
         'X-Title': 'MR Abogado',
       },
       body: JSON.stringify({
-        model: 'anthropic/claude-sonnet-4.6',
+        model: MODELO.equilibrado,
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        max_tokens: 4000,
+        max_tokens: 4000, reasoning: RAZONAMIENTO_BAJO,
         temperature: 0.3,
       }),
     })

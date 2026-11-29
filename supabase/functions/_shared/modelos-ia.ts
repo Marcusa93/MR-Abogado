@@ -12,6 +12,12 @@ export const MODELO = {
   liviano: 'anthropic/claude-haiku-5.5',
 } as const
 
+/**
+ * Razonamiento al mínimo para los modelos 5.x por OpenRouter: piensan por defecto (y eso consume
+ * max_tokens y suma demora). Para extracción, clasificación y redacción corta.
+ */
+export const RAZONAMIENTO_BAJO = { effort: 'low', exclude: true } as const
+
 export type Calidad = 'auto' | 'preciso' | 'rapido'
 
 const RE_FONDO = /demanda|contesta|alegato|agravio|memorial|apelaci|recurso|casaci|nulidad|queja|reposici|revocatoria|ofrec\w* (de )?prueba|amparo|medida cautelar|cautelar|embargo|incidente|excepci|impugna|liquidaci|tutela|interdicto|ejecuci/i

@@ -3,8 +3,10 @@
 // fundamentos y takeaway para el abogado. Conservador: solo emite con texto
 // explícito.
 
+import { MODELO, RAZONAMIENTO_BAJO } from './modelos-ia.ts'
+
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
-const DEFAULT_MODEL = 'anthropic/claude-sonnet-4.6'
+const DEFAULT_MODEL = MODELO.equilibrado
 
 export interface AprendizajeSentencia {
   resumen_resolucion: string
@@ -85,7 +87,7 @@ ${docText}`
       ],
       response_format: { type: 'json_object' },
       temperature: 0.1,
-      max_tokens: 1800,
+      max_tokens: 1800, reasoning: RAZONAMIENTO_BAJO,
     }),
   })
 

@@ -44,3 +44,126 @@ verify_jwt = false
 # La grabadora de entrevistas valida el usuario adentro de la función (auth.getUser).
 [functions.consulta-transcribir]
 verify_jwt = false
+
+# Publicadas sin verificación JWT en el gateway (webhooks, cron, o validan el token adentro).
+# Registradas acá el 29/11/2026 para que un deploy sin --no-verify-jwt no las rompa.
+
+[functions.agenda-telegram]
+verify_jwt = false
+
+[functions.analyze-adjunto]
+verify_jwt = false
+
+[functions.bogabot-agent]
+verify_jwt = false
+
+[functions.caja-resumen-telegram]
+verify_jwt = false
+
+[functions.chat-adjunto]
+verify_jwt = false
+
+[functions.consulta-diagnostico]
+verify_jwt = false
+
+[functions.consulta-enrich-notas]
+verify_jwt = false
+
+[functions.contenido-desde-video]
+verify_jwt = false
+
+[functions.contenido-recordatorio]
+verify_jwt = false
+
+[functions.contenido-recordatorio-manana]
+verify_jwt = false
+
+[functions.dano-extraer]
+verify_jwt = false
+
+[functions.dano-narrativa]
+verify_jwt = false
+
+[functions.direccion-resumen]
+verify_jwt = false
+
+[functions.dispatch-alert-notification]
+verify_jwt = false
+
+[functions.documentacion-publica]
+verify_jwt = false
+
+[functions.editorial-ia]
+verify_jwt = false
+
+[functions.escrito-fetch-referencia]
+verify_jwt = false
+
+[functions.escrito-refinar]
+verify_jwt = false
+
+[functions.escritos-generate]
+verify_jwt = false
+
+[functions.escritos-seguimiento]
+verify_jwt = false
+
+[functions.expediente-brief-generate]
+verify_jwt = false
+
+[functions.expediente-brief-parse]
+verify_jwt = false
+
+[functions.google-oauth-callback]
+verify_jwt = false
+
+[functions.guion-reel-generar]
+verify_jwt = false
+
+[functions.linkedin-oauth-callback]
+verify_jwt = false
+
+[functions.mcp]
+verify_jwt = false
+
+[functions.procuracion-procesar]
+verify_jwt = false
+
+[functions.resumen-semanal]
+verify_jwt = false
+
+[functions.sae-analyze-transcript]
+verify_jwt = false
+
+[functions.sae-document]
+verify_jwt = false
+
+[functions.sae-generate-brief]
+verify_jwt = false
+
+[functions.sae-movimientos-push]
+verify_jwt = false
+
+[functions.sae-poll-notificaciones]
+verify_jwt = false
+
+[functions.sae-reclasificar]
+verify_jwt = false
+
+[functions.send-push-notification]
+verify_jwt = false
+
+[functions.send-reminders]
+verify_jwt = false
+
+[functions.tareas-telegram]
+verify_jwt = false
+
+[functions.telegram-contenido-webhook]
+verify_jwt = false
+
+[functions.telegram-escrito-webhook]
+verify_jwt = false
+
+[functions.transcribir-audio]
+verify_jwt = false

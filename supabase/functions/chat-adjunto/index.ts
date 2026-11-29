@@ -6,9 +6,10 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
+import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
-const MODEL = 'anthropic/claude-sonnet-4.6'
+const MODEL = MODELO.equilibrado
 const FUNCTION_NAME = 'chat-adjunto'
 
 const SYSTEM_PROMPT = `Sos un asistente jurídico que responde preguntas sobre UN documento PDF específico de un expediente judicial argentino. Sos el "modo conversación" del documento.
@@ -131,7 +132,7 @@ A continuación responderé preguntas sobre este documento.`,
         model: MODEL,
         messages,
         temperature: 0.2,
-        max_tokens: 1200,
+        max_tokens: 1200, reasoning: RAZONAMIENTO_BAJO,
       }),
     })
 

@@ -1,6 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall, estimateBytes } from '../_shared/llm-guard.ts'
+import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
 
 const FUNCTION_NAME = 'consulta-intimacion'
 
@@ -137,13 +138,13 @@ Deno.serve(async (req: Request) => {
         'X-Title': 'MR Abogado',
       },
       body: JSON.stringify({
-        model: 'anthropic/claude-haiku-4.5',
+        model: MODELO.liviano,
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userMsg },
         ],
         temperature: 0.25,
-        max_tokens: 700,
+        max_tokens: 1200, reasoning: RAZONAMIENTO_BAJO,
       }),
     })
 

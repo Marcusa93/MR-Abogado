@@ -4,9 +4,10 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
-const DEFAULT_MODEL = 'anthropic/claude-haiku-4.5'
+const DEFAULT_MODEL = MODELO.liviano
 
 const SYSTEM_PROMPT = `Sos un asistente jurídico que sintetiza expedientes judiciales argentinos.
 
@@ -156,7 +157,7 @@ ${movContext}`
           { role: 'user', content: userMessage },
         ],
         temperature: 0.2,
-        max_tokens: 1200,
+        max_tokens: 1200, reasoning: RAZONAMIENTO_BAJO,
       }),
     })
 

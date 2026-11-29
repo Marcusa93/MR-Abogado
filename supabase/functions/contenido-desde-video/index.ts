@@ -11,6 +11,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
 import { getValidAccessToken, downloadDriveFile } from '../_shared/google-drive.ts'
+import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
 
 const BUCKET = 'contenidos-media'
 const FUNCTION_NAME = 'contenido-desde-video'
@@ -203,10 +204,10 @@ async function generarPlataforma(
       'X-Title': 'MR Abogado Contenidos',
     },
     body: JSON.stringify({
-      model: Deno.env.get('OPENROUTER_MODEL') ?? 'anthropic/claude-haiku-4.5',
+      model: MODELO.liviano,
       messages: [{ role: 'system', content: systemPrompt + JSON_SUFFIX }, { role: 'user', content: userMsg }],
       temperature: 0.8,
-      max_tokens: 1300,
+      max_tokens: 1300, reasoning: RAZONAMIENTO_BAJO,
       response_format: { type: 'json_object' },
     }),
   })

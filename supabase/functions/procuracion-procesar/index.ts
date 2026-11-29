@@ -31,11 +31,12 @@ import { redactarPropuesta } from '../_shared/procuracion-redactar.ts'
 import {
   calcularVencimiento, cargarCalendarioJudicial, type FeriaPeriod,
 } from '../_shared/judicial-calendar.ts'
+import { MODELO as MODELOS_IA, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
 
 const FUNCTION_NAME = 'procuracion-procesar'
 // Mismo modelo que escritos-generate: con haiku la lectura procesal era floja
 // (confundía apertura a prueba con ofrecimiento, accionaba sobre escritos de la contraria).
-const MODELO = 'anthropic/claude-sonnet-4.6'
+const MODELO = MODELOS_IA.equilibrado
 const APP_URL = 'https://app.marcorossi.com.ar'
 
 // Topes por corrida (la function corta a los ~150 s)
@@ -260,7 +261,7 @@ async function clasificar(
     '- diligencias_actualizadas solo con ids de la lista de abiertas. Si no hay nada, devolvé listas vacías.' +
     correccionesTxt(correcciones)
 
-  const body = { model: MODELO, temperature: 0.1, max_tokens: 1500, messages: [
+  const body = { model: MODELO, temperature: 0.1, max_tokens: 1500, reasoning: RAZONAMIENTO_BAJO, messages: [
     { role: 'system', content: system }, { role: 'user', content: user },
   ] }
   const bytes = new TextEncoder().encode(JSON.stringify(body)).length

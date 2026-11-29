@@ -3,8 +3,10 @@
 // resoluciones. Mismas reglas conservadoras que sae-ai-analyzer: solo se emiten
 // datos explícitos.
 
+import { MODELO, RAZONAMIENTO_BAJO } from './modelos-ia.ts'
+
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
-const DEFAULT_MODEL = 'anthropic/claude-sonnet-4.6'
+const DEFAULT_MODEL = MODELO.equilibrado
 
 export interface AdjuntoExtracted {
   tipo_documento: 'demanda' | 'contestacion' | 'sentencia' | 'resolucion' | 'apelacion' | 'escrito' | 'cedula' | 'otro'
@@ -145,7 +147,7 @@ ${docText}`
       messages,
       ...(isVision ? {} : { response_format: { type: 'json_object' } }),
       temperature: 0.1,
-      max_tokens: 2000,
+      max_tokens: 2000, reasoning: RAZONAMIENTO_BAJO,
     }),
   })
 

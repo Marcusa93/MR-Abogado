@@ -5,6 +5,7 @@
 import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
 
 const FUNCTION_NAME = 'dano-narrativa'
 
@@ -93,13 +94,13 @@ Redactá la fundamentación jurídica de esta estimación.`
       'X-Title': 'MR Abogado Fundamentación Daños',
     },
     body: JSON.stringify({
-      model: 'anthropic/claude-sonnet-4.6',
+      model: MODELO.equilibrado,
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
       temperature: 0.3,
-      max_tokens: 1500,
+      max_tokens: 1500, reasoning: RAZONAMIENTO_BAJO,
     }),
   })
 

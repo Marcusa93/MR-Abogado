@@ -5,6 +5,7 @@
 import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
 
 const FUNCTION_NAME = 'dano-extraer'
 
@@ -87,13 +88,13 @@ REGLAS:
       'X-Title': 'MR Abogado Extracción Daños',
     },
     body: JSON.stringify({
-      model: 'anthropic/claude-sonnet-4.6',
+      model: MODELO.equilibrado,
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: `Relato del caso:\n${relato.trim()}` },
       ],
       temperature: 0.1,
-      max_tokens: 1200,
+      max_tokens: 1200, reasoning: RAZONAMIENTO_BAJO,
       response_format: { type: 'json_object' },
     }),
   })

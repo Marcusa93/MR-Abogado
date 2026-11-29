@@ -5,6 +5,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
 
 const TG_API = 'https://api.telegram.org'
 const OR_URL = 'https://openrouter.ai/api/v1/chat/completions'
@@ -79,7 +80,7 @@ async function generarResumen(
           },
           { role: 'user', content: partes },
         ],
-        max_tokens: 80,
+        max_tokens: 400, reasoning: RAZONAMIENTO_BAJO,
         temperature: 0.15,
       }),
       signal: AbortSignal.timeout(12_000),
@@ -223,7 +224,7 @@ Deno.serve(async (req) => {
   let clasificadas = 0
   if (!soloEnviar) {
     const apiKey = Deno.env.get('OPENROUTER_API_KEY')
-    const model = Deno.env.get('OPENROUTER_MODEL') ?? 'anthropic/claude-haiku-4.5'
+    const model = MODELO.liviano
 
     if (apiKey) {
       const sinResumen = rows.filter(n => !n.ia_resumen)

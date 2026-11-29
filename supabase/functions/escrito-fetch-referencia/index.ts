@@ -5,10 +5,11 @@ import { serve } from 'https://deno.land/std@0.177.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
+import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
 
 const FUNCTION_NAME = 'escrito-fetch-referencia'
 const OPENROUTER_API_KEY = Deno.env.get('OPENROUTER_API_KEY') ?? ''
-const MODEL = 'anthropic/claude-haiku-4.5'
+const MODEL = MODELO.liviano
 const MAX_FETCH_BYTES = 400_000  // 400KB HTML
 const MAX_TEXT_CHARS = 20_000   // 20K chars al LLM
 
@@ -184,7 +185,7 @@ serve(async (req) => {
       messages,
       response_format: { type: 'json_object' },
       temperature: 0.1,
-      max_tokens: 600,
+      max_tokens: 1200, reasoning: RAZONAMIENTO_BAJO,
     }),
   })
 

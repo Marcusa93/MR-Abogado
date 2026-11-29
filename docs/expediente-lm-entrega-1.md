@@ -222,3 +222,18 @@ Se queda Haiku 5.5 en todo: lo más barato ahorraría unos USD 0,003 por pregunt
 proveedores chicos y más riesgo en herramientas, citas y castellano jurídico. Gemini Flash es más caro.
 Para audio, Groq Whisper sigue siendo lo más barato. Topes subidos por el costo bajo: el analizador
 lee hasta 200.000 caracteres con modelos 5.x; leer_actuacion devuelve hasta 140.000.
+
+## Actualización de modelos en todo el sistema (29/11/2026)
+
+Por pedido de Marco ("cambiá todo lo que esté desactualizado"), 26 archivos y 29 functions:
+- Claude Sonnet 4.6 → Sonnet 5.5 (`MODELO.equilibrado`; USD 2/10 contra 3/15): Bogabot, ficha,
+  briefs, consultas (diagnóstico, notas, hechos, estructurado de la grabadora), daños, procuración,
+  chat de adjuntos, análisis de adjuntos y de sentencias, guiones.
+- Claude Haiku 4.5 y GPT-4o mini → Haiku 5.5 (`MODELO.liviano`): prioridad de notificaciones,
+  reclasificación del SAE, análisis de transcripciones, briefs del SAE, caja, calendario editorial,
+  contenidos, intimaciones, referencias de escritos, bogabot-chat.
+- Todas con `reasoning: RAZONAMIENTO_BAJO`; topes de salida chicos subidos (80→400, 350→800,
+  600→1200, 700→1200). Se dejó de leer el secreto `OPENROUTER_MODEL` (quedó sin uso).
+- Sin cambio: embeddings `text-embedding-3-small` (cambiarlos obliga a recalcular todos los índices) y
+  Whisper en Groq/OpenAI.
+Verificado en producción: bogabot-agent (herramientas) y dano-extraer (JSON).

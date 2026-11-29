@@ -16,6 +16,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
+import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
 
 const FUNCTION_NAME = 'consulta-transcribir'
 const MAX_AUDIO = 8 * 1024 * 1024
@@ -70,7 +71,7 @@ async function llm(system: string, user: string, maxTokens: number): Promise<str
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      model: 'anthropic/claude-sonnet-4.6', temperature: 0, max_tokens: maxTokens,
+      model: MODELO.equilibrado, temperature: 0, max_tokens: maxTokens, reasoning: RAZONAMIENTO_BAJO,
       messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
     }),
   })
