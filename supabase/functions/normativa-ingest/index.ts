@@ -68,6 +68,9 @@ function cleanText(raw: string): string {
     .replace(/\bA\s+R\s+T\s+[ÍI]?\s*C\s+U\s+L\s+O\b/gi, 'ARTICULO')
     .replace(/\bArt\.\s*/gi, 'ARTICULO ')
     .replace(/\r\n?/g, '\n')
+    // Si la extracción del PDF juntó las líneas, cada «ARTICULO N.-» (o «N°.-») empieza renglón.
+    // Exige el «.-» para no partir en las remisiones del texto («conforme al artículo 58»).
+    .replace(/([^\n])[ \t]+(ART[ÍI]CULO\s+\d+\s*(?:[°º]\s*)?(?:BIS\s*)?\.\s*-)/gi, '$1\n$2')
     // Quitar comillas/guiones tipográficos extraños
     .replace(/[‘’]/g, "'")
     .replace(/[“”]/g, '"')

@@ -283,7 +283,10 @@ export function calcularVencimiento(
   if (isNaN(base.getTime())) return null
 
   // Notificación: el depósito mismo, o el primer hábil posterior a la firma
-  const notificacion = desde === 'notificacion' ? base : primerHabilDesde(shiftUTC(base, 1), feriaPeriods, extraHolidays)
+  // (art. 199 CPCyC 9.531: depósito en día inhábil → notificado el primer hábil siguiente)
+  const notificacion = desde === 'notificacion'
+    ? primerHabilDesde(base, feriaPeriods, extraHolidays)
+    : primerHabilDesde(shiftUTC(base, 1), feriaPeriods, extraHolidays)
 
   // Primer día procesal = primer hábil posterior a la notificación
   const primerDia = primerHabilDesde(shiftUTC(notificacion, 1), feriaPeriods, extraHolidays)

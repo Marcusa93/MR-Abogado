@@ -131,7 +131,10 @@ export function calcularVencimiento(
   const base = new Date(Date.UTC(y, m - 1, d, 12))
   if (isNaN(base.getTime())) return null
 
-  const notif  = desde === 'notificacion' ? base : primerHabilDesde(shiftUTC(base, 1), feriaPeriods, inhabiles)
+  // art. 199 CPCyC 9.531: depósito en día inhábil → notificado el primer hábil siguiente
+  const notif  = desde === 'notificacion'
+    ? primerHabilDesde(base, feriaPeriods, inhabiles)
+    : primerHabilDesde(shiftUTC(base, 1), feriaPeriods, inhabiles)
   const primer = primerHabilDesde(shiftUTC(notif, 1), feriaPeriods, inhabiles)
 
   if (!habiles) {

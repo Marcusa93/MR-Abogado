@@ -40,4 +40,11 @@ describe('plazo desde la notificación (depósito en el casillero)', () => {
     // Depósito vie 30/10 → lun 2/11 inhábil → día 1 mar 3/11; 3 hábiles: 3, 4, 5/11
     expect(calcularVencimiento('2026-10-30', 3, true, [], inhabiles, 'notificacion')?.vencimiento).toBe('2026-11-05')
   })
+
+  it('depósito en día inhábil: notificado el primer hábil y el plazo empieza el siguiente (art. 199)', () => {
+    // Depósito sáb 28/11 → notificado lun 30/11 → día 1 mar 1/12; 3 hábiles: 1, 2, 3/12
+    const r = calcularVencimiento('2026-11-28', 3, true, [], inhabiles, 'notificacion')
+    expect(r?.notificacion).toBe('2026-11-30')
+    expect(r?.vencimiento).toBe('2026-12-03')
+  })
 })
