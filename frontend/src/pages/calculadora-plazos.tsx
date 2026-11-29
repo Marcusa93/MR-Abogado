@@ -326,7 +326,7 @@ export default function CalculadoraPlazos() {
           <div className="px-5 py-4 space-y-3">
             <div className="grid grid-cols-3 gap-3 text-sm">
               <div>
-                <p className="mb-0.5 text-[10.5px] font-bold uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-400">Actuación</p>
+                <p className="mb-0.5 text-[10.5px] font-bold uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-400">{desde === 'notificacion' ? 'Depósito' : 'Actuación'}</p>
                 <p className="font-semibold tabular-nums text-zinc-800 dark:text-zinc-200">
                   {formatFechaCorta(fecha)}
                 </p>
@@ -385,9 +385,10 @@ export default function CalculadoraPlazos() {
       <div className="dashboard-panel-muted flex items-start gap-2 px-4 py-3">
         <BookOpen className="h-4 w-4 text-zinc-400 mt-0.5 shrink-0" />
         <p className="text-xs text-zinc-500 dark:text-zinc-400">
-          Cálculo según CPCC Tucumán: la cédula se notifica el primer día hábil posterior a la firma,
-          y el plazo comienza a correr desde el día hábil siguiente.
-          Se excluyen sábados, domingos, ferias y los días inhábiles de la lista de abajo.
+          {desde === 'notificacion'
+            ? 'CPCyC art. 199: la notificación se produce con el depósito en el casillero (si es en día inhábil, el primer hábil siguiente) y el plazo corre desde el día hábil siguiente.'
+            : 'Sin depósito conocido: se estima la notificación el primer día hábil posterior a la firma y el plazo corre desde el hábil siguiente.'}
+          {' '}Se excluyen sábados, domingos, ferias y los días inhábiles de la lista de abajo.
         </p>
       </div>
 
