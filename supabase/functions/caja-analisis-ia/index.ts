@@ -10,6 +10,7 @@ import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import webpush from 'npm:web-push@3.6.7'
 import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
 const FUNCTION_NAME = 'caja-analisis-ia'
@@ -170,7 +171,7 @@ Analizá y devolvé observaciones como JSON array usando los UUID completos de c
       logLlmCall(admin, userId, FUNCTION_NAME, inputBytes)
     }
 
-    const llmRes = await fetch(OPENROUTER_URL, {
+    const llmRes = await fetchOpenRouter('caja-analisis-ia', OPENROUTER_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

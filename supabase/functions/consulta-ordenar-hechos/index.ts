@@ -6,6 +6,7 @@ import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall, estimateBytes } from '../_shared/llm-guard.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const FUNCTION_NAME = 'consulta-ordenar-hechos'
 
@@ -122,7 +123,7 @@ ${notas.trim() || '(no se cargaron por escrito: surgen de la entrevista)'}${docu
 PREGUNTAS PENDIENTES ACTUALES (conservá las que sigan sin respuesta, quitá las que ya se respondieron y agregá las nuevas que hagan falta):
 ${preguntasPrevias.map((p, i) => `${i + 1}. ${p}`).join('\n')}` : ''}`
 
-    const llmRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    const llmRes = await fetchOpenRouter('consulta-ordenar-hechos', 'https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${openrouterKey}`,

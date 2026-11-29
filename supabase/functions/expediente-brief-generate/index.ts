@@ -21,6 +21,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
 const MODEL = MODELO.equilibrado
@@ -365,7 +366,7 @@ async function handle(req: Request): Promise<Response> {
 
   const userPrompt = buildUserPrompt(ctx)
 
-  const res = await fetch(OPENROUTER_URL, {
+  const res = await fetchOpenRouter('expediente-brief-generate', OPENROUTER_URL, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

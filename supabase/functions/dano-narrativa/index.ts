@@ -6,6 +6,7 @@ import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const FUNCTION_NAME = 'dano-narrativa'
 
@@ -85,7 +86,7 @@ ${resumen}
 
 Redactá la fundamentación jurídica de esta estimación.`
 
-  const llmRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+  const llmRes = await fetchOpenRouter('dano-narrativa', 'https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

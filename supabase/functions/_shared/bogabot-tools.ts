@@ -8,6 +8,7 @@
 // ─────────────────────────────────────────────────────────────────────────
 
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { fetchOpenRouter } from './openrouter.ts'
 
 export interface UserInfo {
   user_id: string
@@ -1418,7 +1419,7 @@ export const TOOL_HANDLERS: Record<string, Handler> = {
 async function embedQuery(query: string): Promise<number[]> {
   const apiKey = Deno.env.get('OPENROUTER_API_KEY')
   if (!apiKey) throw new Error('OPENROUTER_API_KEY no configurada')
-  const res = await fetch('https://openrouter.ai/api/v1/embeddings', {
+  const res = await fetchOpenRouter('bogabot-tools', 'https://openrouter.ai/api/v1/embeddings', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

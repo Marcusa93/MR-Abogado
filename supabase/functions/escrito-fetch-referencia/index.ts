@@ -6,6 +6,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
 import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const FUNCTION_NAME = 'escrito-fetch-referencia'
 const OPENROUTER_API_KEY = Deno.env.get('OPENROUTER_API_KEY') ?? ''
@@ -173,7 +174,7 @@ serve(async (req) => {
     },
   ]
 
-  const llmResp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+  const llmResp = await fetchOpenRouter('escrito-fetch-referencia', 'https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${OPENROUTER_API_KEY}`,

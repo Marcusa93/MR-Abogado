@@ -8,6 +8,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { chunkTranscript } from '../_shared/transcript-chunker.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1'
 const EMBEDDING_MODEL = 'openai/text-embedding-3-small'
@@ -21,7 +22,7 @@ function json(req: Request, body: unknown, status = 200) {
 }
 
 async function createEmbeddings(inputs: string[], apiKey: string): Promise<number[][]> {
-  const res = await fetch(`${OPENROUTER_URL}/embeddings`, {
+  const res = await fetchOpenRouter('adjuntos-ingest', `${OPENROUTER_URL}/embeddings`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

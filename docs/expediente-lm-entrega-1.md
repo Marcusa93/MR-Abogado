@@ -237,3 +237,13 @@ Por pedido de Marco ("cambiá todo lo que esté desactualizado"), 26 archivos y 
 - Sin cambio: embeddings `text-embedding-3-small` (cambiarlos obliga a recalcular todos los índices) y
   Whisper en Groq/OpenAI.
 Verificado en producción: bogabot-agent (herramientas) y dano-extraer (JSON).
+
+## Medición de costos y caché (29/11/2026)
+
+- `_shared/openrouter.ts`: `fetchOpenRouter(uso, url, init)` reemplaza a `fetch` en las 46 llamadas a
+  OpenRouter (chat y embeddings). Pide el costo y lo guarda en `llm_costos` en segundo plano (también con
+  streaming), y marca con `cache_control` las instrucciones de sistema de 4.000 caracteres o más en
+  modelos de Anthropic. Whisper (grabadora y audiencias) registra su costo estimado por segundo de audio.
+- Por decisión de Marco pasan a Haiku 5.5: la grabadora (etiquetar hablantes y proponer qué incorporar) y
+  el análisis de adjuntos. No se recorta el contexto de Expediente LM (sacar decretos implica decidir qué
+  importa sin saberlo).

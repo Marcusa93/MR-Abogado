@@ -5,6 +5,7 @@
 // prompt con la voz de Marco, y la generación del guion estructurado.
 
 import { MODELO, RAZONAMIENTO_BAJO } from './modelos-ia.ts'
+import { fetchOpenRouter } from './openrouter.ts'
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
 const GROQ_TRANSCRIPTION_URL = 'https://api.groq.com/openai/v1/audio/transcriptions'
@@ -96,7 +97,7 @@ No agregues texto fuera del JSON.`
 // ── Generación del guion vía OpenRouter ──────────────────────────────────────
 export async function generarGuion(material: string, contexto: string | undefined, apiKey: string): Promise<Guion | null> {
   const userMsg = `Material de origen:\n\n${material.slice(0, 16_000)}${contexto ? `\n\nÁngulo/indicación extra: ${contexto}` : ''}`
-  const res = await fetch(OPENROUTER_URL, {
+  const res = await fetchOpenRouter('guion-reel-core', OPENROUTER_URL, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

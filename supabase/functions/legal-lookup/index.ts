@@ -20,6 +20,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { getSource, buildCacheKey, readCache, writeCache, maybeGc, USER_RATE_LIMIT_PER_MIN } from '../_shared/legal-sources/index.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 function json(req: Request, body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -207,7 +208,7 @@ async function rerankBySimilarity(
   }
 
   try {
-    const res = await fetch('https://openrouter.ai/api/v1/embeddings', {
+    const res = await fetchOpenRouter('legal-lookup', 'https://openrouter.ai/api/v1/embeddings', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

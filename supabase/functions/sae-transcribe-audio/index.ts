@@ -14,6 +14,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { readSaePassword } from '../_shared/sae-credentials.ts'
 import { authenticateWithSae, SaeError, type SaeSession } from '../_shared/sae-request-connector.ts'
+import { registrarCosto } from '../_shared/openrouter.ts'
 
 const OPENAI_TRANSCRIPTION_URL = 'https://api.openai.com/v1/audio/transcriptions'
 const GROQ_TRANSCRIPTION_URL = 'https://api.groq.com/openai/v1/audio/transcriptions'
@@ -335,6 +336,9 @@ Deno.serve(async (req) => {
           console.log(`[transcribe] comprimido a ${(audioForWhisper.byteLength / 1048576).toFixed(1)}MB`)
         }
         const { text, duration, provider, model } = await transcribe(audioForWhisper, nameForWhisper, { groqKey, openaiKey })
+        if (typeof duration === 'number') {
+          registrarCosto('audiencia-transcripcion', `${provider}:${model}`, { costo_usd: duration * (provider === 'openai' ? 0.0001 : 0.04 / 3600) })
+        }
         await serviceClient
           .from('audiencia_transcripts')
           .update({

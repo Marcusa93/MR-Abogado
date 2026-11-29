@@ -7,6 +7,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
 import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
 const MODEL = MODELO.equilibrado
@@ -120,7 +121,7 @@ A continuación responderé preguntas sobre este documento.`,
       { role: 'user' as const, content: question },
     ]
 
-    const res = await fetch(OPENROUTER_URL, {
+    const res = await fetchOpenRouter('chat-adjunto', OPENROUTER_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

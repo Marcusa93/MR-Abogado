@@ -6,6 +6,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const TG_API = 'https://api.telegram.org'
 const OR_URL = 'https://openrouter.ai/api/v1/chat/completions'
@@ -59,7 +60,7 @@ async function generarResumen(
   if (!partes) return null
 
   try {
-    const res = await fetch(OR_URL, {
+    const res = await fetchOpenRouter('sae-reclasificar', OR_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

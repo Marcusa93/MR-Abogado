@@ -19,6 +19,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
 import { MODELO, leerUso, nombreModelo } from '../_shared/modelos-ia.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const FUNCTION_NAME = 'escrito-asistente'
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
@@ -230,7 +231,7 @@ Deno.serve(async (req) => {
     const tid = setTimeout(() => ac.abort(), 120_000)
     let res: Response
     try {
-      res = await fetch(OPENROUTER_URL, {
+      res = await fetchOpenRouter('escrito-asistente', OPENROUTER_URL, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

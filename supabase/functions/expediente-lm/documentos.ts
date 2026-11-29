@@ -12,6 +12,7 @@ import { PDFDocument } from 'https://esm.sh/pdf-lib@1.17.1'
 import { analyzeMovementWithAI } from '../_shared/sae-ai-analyzer.ts'
 import { MODELO } from '../_shared/modelos-ia.ts'
 import type { CalendarioJudicial } from '../_shared/judicial-calendar.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 // deno-lint-ignore no-explicit-any
 type Any = any
@@ -110,7 +111,7 @@ async function transcribirPorTramos(env: EntornoLectura, bytes: Uint8Array, file
 
 /** Transcribe un PDF escaneado (o un tramo). Devuelve el texto o lanza error. */
 async function transcribir(env: EntornoLectura, bytes: Uint8Array, fileName: string): Promise<string> {
-  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+  const res = await fetchOpenRouter('expediente-lm-pdf', 'https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json', Authorization: `Bearer ${env.apiKey}`,

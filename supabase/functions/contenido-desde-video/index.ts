@@ -12,6 +12,7 @@ import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
 import { getValidAccessToken, downloadDriveFile } from '../_shared/google-drive.ts'
 import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const BUCKET = 'contenidos-media'
 const FUNCTION_NAME = 'contenido-desde-video'
@@ -195,7 +196,7 @@ async function generarPlataforma(
   apiKey: string,
 ): Promise<{ titulo: string; cuerpo: string; hashtags: string } | null> {
   const userMsg = `Material de origen (transcripción de un video o un guion del estudio):\n\n${transcript.slice(0, 18_000)}${contexto ? `\n\nContexto/ángulo: ${contexto}` : ''}`
-  const res = await fetch(OPENROUTER_URL, {
+  const res = await fetchOpenRouter('contenido-desde-video', OPENROUTER_URL, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

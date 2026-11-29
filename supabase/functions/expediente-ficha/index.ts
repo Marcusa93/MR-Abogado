@@ -18,6 +18,7 @@ import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supa
 import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
 import { MODELO as MODELOS_IA, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const FUNCTION_NAME = 'expediente-ficha'
 const MODELO = MODELOS_IA.equilibrado
@@ -99,7 +100,7 @@ function bloqueMovimientos(movs: Mov[], presupuesto: number): string {
 async function llm(system: string, user: string, maxTokens: number): Promise<string> {
   const key = Deno.env.get('OPENROUTER_API_KEY')
   if (!key) throw new Error('Falta OPENROUTER_API_KEY')
-  const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+  const r = await fetchOpenRouter('expediente-ficha', 'https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({

@@ -9,6 +9,7 @@ import { corsHeaders } from '../_shared/cors.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
 import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
 const DEFAULT_MODEL = MODELO.liviano
@@ -85,7 +86,7 @@ Deno.serve(async (req) => {
     const safeMaxTokens = Math.min(max_tokens ?? 1024, 2048)
     const safeTemp = Math.max(0, Math.min(temperature ?? 0.3, 1))
 
-    const openRouterRes = await fetch(OPENROUTER_URL, {
+    const openRouterRes = await fetchOpenRouter('bogabot-chat', OPENROUTER_URL, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${apiKey}`,

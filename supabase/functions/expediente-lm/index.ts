@@ -35,6 +35,7 @@ import { armarContexto, hoyTucuman, fechaAr, leerFoco, type Contexto, type Fuent
 import { HERRAMIENTAS, ejecutar, deshacer, type Accion } from './herramientas.ts'
 import { MODELO_PDF, leerActuacion as leerDocumentos, type EntornoLectura, type ResultadoLectura } from './documentos.ts'
 import { cargarCalendarioJudicial } from '../_shared/judicial-calendar.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const FUNCTION_NAME = 'expediente-lm'
 const FUNCTION_NAME_PDF = 'expediente-lm-pdf'
@@ -117,7 +118,7 @@ interface Vuelta {
 }
 
 async function vueltaStream(apiKey: string, mensajes: Mensaje[], alTexto: (v: string) => void): Promise<Vuelta> {
-  const res = await fetch(OPENROUTER_URL, {
+  const res = await fetchOpenRouter('expediente-lm', OPENROUTER_URL, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

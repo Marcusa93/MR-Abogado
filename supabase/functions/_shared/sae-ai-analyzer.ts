@@ -4,6 +4,7 @@
 
 import { calcularVencimiento, type FeriaPeriod } from './judicial-calendar.ts'
 import { MODELO } from './modelos-ia.ts'
+import { fetchOpenRouter } from './openrouter.ts'
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
 // Haiku 5.5: diez veces más barato que Haiku 4.5 (29/11/2026). Los modelos 5.x no aceptan
@@ -155,7 +156,7 @@ ${cuerpo}${docSection}`
 
   const model = input.model ?? DEFAULT_MODEL
 
-  const res = await fetch(OPENROUTER_URL, {
+  const res = await fetchOpenRouter('sae-ai-analyzer', OPENROUTER_URL, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

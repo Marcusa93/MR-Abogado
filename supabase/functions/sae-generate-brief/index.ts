@@ -5,6 +5,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
 const DEFAULT_MODEL = MODELO.liviano
@@ -142,7 +143,7 @@ Resumen: ${summary}${partes ? `\nPartes: ${partes}` : ''}${plazos ? `\nPlazos: $
 ACTUACIONES (más recientes primero, máx 40):
 ${movContext}`
 
-    const aiRes = await fetch(OPENROUTER_URL, {
+    const aiRes = await fetchOpenRouter('sae-generate-brief', OPENROUTER_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

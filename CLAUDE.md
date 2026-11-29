@@ -47,6 +47,12 @@ logLlmCall(adminClient, user.id, FUNCTION_NAME, inputBytes)
 ```
 Defaults: 200KB input, 30 req/min/user. Tabla: `llm_call_log`. RPC: `llm_recent_count`.
 
+### Costo y caché de IA
+Toda llamada a OpenRouter va por `fetchOpenRouter('<uso>', url, init)` de `_shared/openrouter.ts`, nunca `fetch` directo:
+registra el costo real en `llm_costos` (por uso, modelo y tokens) y marca en caché las instrucciones de sistema largas
+de los modelos de Anthropic. Otros servicios pagos (Whisper) registran con `registrarCosto`. Resumen del mes:
+`select uso, count(*), sum(costo_usd) from llm_costos where created_at > now() - interval '30 days' group by 1 order by 3 desc`.
+
 ### Supabase client en frontend
 Único punto de entrada: `frontend/src/lib/supabase/client.ts`. Solo usa `VITE_SUPABASE_URL` + `VITE_SUPABASE_ANON_KEY`. **Jamás importes service_role en el bundle del browser.**
 

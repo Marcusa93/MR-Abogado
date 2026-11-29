@@ -6,6 +6,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
 const DEFAULT_MODEL = MODELO.liviano
@@ -82,7 +83,7 @@ Deno.serve(async (req) => {
     const tRow = t as unknown as { id: string; transcript: string | null; expediente_id: string }
     if (!tRow.transcript?.trim()) return json(req, { error: 'La transcripción está vacía' }, 400)
 
-    const aiRes = await fetch(OPENROUTER_URL, {
+    const aiRes = await fetchOpenRouter('sae-analyze-transcript', OPENROUTER_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

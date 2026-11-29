@@ -8,6 +8,7 @@
 // Si falla, devuelve null y el caller deja la notif sin clasificar.
 
 import { MODELO, RAZONAMIENTO_BAJO } from './modelos-ia.ts'
+import { fetchOpenRouter } from './openrouter.ts'
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
 
@@ -109,7 +110,7 @@ export async function classifyNotifPriority(
   const timeout = setTimeout(() => controller.abort(), timeoutMs)
 
   try {
-    const res = await fetch(OPENROUTER_URL, {
+    const res = await fetchOpenRouter('notif-priority', OPENROUTER_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

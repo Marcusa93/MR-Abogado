@@ -5,6 +5,7 @@ import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const FUNCTION_NAME = 'consulta-enrich-notas'
 
@@ -64,7 +65,7 @@ ${notas_raw.trim()}
 
 Redactá estas notas en lenguaje jurídico formal para incluirlas como observaciones complementarias al dictamen.`
 
-  const llmRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+  const llmRes = await fetchOpenRouter('consulta-enrich-notas', 'https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

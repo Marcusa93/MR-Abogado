@@ -6,6 +6,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
 import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const FUNCTION_NAME = 'contenido-desarrollar'
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
@@ -206,7 +207,7 @@ Deno.serve(async (req) => {
 
 GANCHO SUGERIDO: ${gancho || '(sin gancho definido, generá vos la apertura)'}${imagenNota}`
 
-    const res = await fetch(OPENROUTER_URL, {
+    const res = await fetchOpenRouter('contenido-desarrollar', OPENROUTER_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

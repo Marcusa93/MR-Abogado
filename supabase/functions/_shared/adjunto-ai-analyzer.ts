@@ -4,9 +4,11 @@
 // datos explícitos.
 
 import { MODELO, RAZONAMIENTO_BAJO } from './modelos-ia.ts'
+import { fetchOpenRouter } from './openrouter.ts'
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
-const DEFAULT_MODEL = MODELO.equilibrado
+// Haiku 5.5 (decisión de Marco, 29/11/2026): análisis de adjuntos, 20 veces más barato que Sonnet.
+const DEFAULT_MODEL = MODELO.liviano
 
 export interface AdjuntoExtracted {
   tipo_documento: 'demanda' | 'contestacion' | 'sentencia' | 'resolucion' | 'apelacion' | 'escrito' | 'cedula' | 'otro'
@@ -134,7 +136,7 @@ ${docText}`
     throw new Error('Se requiere documentText o imageUrl para analizar el adjunto.')
   }
 
-  const res = await fetch(OPENROUTER_URL, {
+  const res = await fetchOpenRouter('adjunto-ai-analyzer', OPENROUTER_URL, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

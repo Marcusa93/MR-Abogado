@@ -23,6 +23,7 @@ import { EDITORIAL_SYSTEM_PROMPT } from '../_shared/editorial-system-prompt.ts'
 import { jsonrepair } from 'npm:jsonrepair@3.13.1'
 import { tgSendKb } from '../_shared/tareas-telegram.ts'
 import { pedidoDeepResearch, parsearBloques, hallazgoDesdeIA, obtenerFuente, comprobarCita, normalizar, type Hallazgo } from '../_shared/editorial-investigacion.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = SupabaseClient<any, any, any>
@@ -70,7 +71,7 @@ async function llmTexto(admin: Admin, userId: string, instruccion: string, maxTo
   const guard = await checkLlmGuard(admin, userId, FUNCTION_NAME, bytes)
   if (!guard.ok) throw new Error(guard.error ?? 'Límite de IA alcanzado')
 
-  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+  const res = await fetchOpenRouter('editorial-ia', 'https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${apiKey}`,

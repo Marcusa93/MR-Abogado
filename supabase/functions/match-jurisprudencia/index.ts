@@ -11,6 +11,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1'
 const EMBEDDING_MODEL = 'openai/text-embedding-3-small'
@@ -26,7 +27,7 @@ function json(req: Request, body: unknown, status = 200) {
 }
 
 async function embedQuery(query: string): Promise<number[]> {
-  const res = await fetch(`${OPENROUTER_URL}/embeddings`, {
+  const res = await fetchOpenRouter('match-jurisprudencia', `${OPENROUTER_URL}/embeddings`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

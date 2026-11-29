@@ -4,6 +4,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const FUNCTION_NAME = 'escrito-refinar'
 const DEFAULT_MODEL = 'anthropic/claude-sonnet-5.5'
@@ -131,7 +132,7 @@ Aplicá la instrucción y devolvé el texto modificado:`
     const llmTid = setTimeout(() => llmAc.abort(), 25_000)
     let aiRes: Response
     try {
-      aiRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      aiRes = await fetchOpenRouter('escrito-refinar', 'https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

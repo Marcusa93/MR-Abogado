@@ -18,6 +18,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
 import { modeloParaEscrito, leerUso, sumarUso, nombreModelo, type Calidad, type UsoLlm } from '../_shared/modelos-ia.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const FUNCTION_NAME = 'escritos-generate'
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
@@ -278,7 +279,7 @@ interface NormativaChunk {
 
 async function createQueryEmbedding(input: string, apiKey: string): Promise<number[] | null> {
   try {
-    const res = await fetch(OPENROUTER_EMBEDDINGS_URL, {
+    const res = await fetchOpenRouter('escritos-generate', OPENROUTER_EMBEDDINGS_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -735,7 +736,7 @@ async function llamarLLM(
   const tid = setTimeout(() => ac.abort(), opts.timeoutMs)
   let res: Response
   try {
-    res = await fetch(OPENROUTER_URL, {
+    res = await fetchOpenRouter('escritos-generate', OPENROUTER_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

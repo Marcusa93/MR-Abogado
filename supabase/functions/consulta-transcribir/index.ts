@@ -17,6 +17,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
 import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
+import { fetchOpenRouter, registrarCosto } from '../_shared/openrouter.ts'
 
 const FUNCTION_NAME = 'consulta-transcribir'
 const MAX_AUDIO = 8 * 1024 * 1024
@@ -51,7 +52,11 @@ async function whisper(audio: Blob, nombre: string, previo: string): Promise<Seg
     if (previo) f.append('prompt', previo.slice(-400))
     const r = await fetch(p.url, { method: 'POST', headers: { Authorization: `Bearer ${p.key}` }, body: f })
     if (!r.ok) { ultimoError = `${p.model} ${r.status}: ${(await r.text()).slice(0, 160)}`; console.warn('[consulta-transcribir]', ultimoError); continue }
-    const d = await r.json() as { text?: string; segments?: Segmento[] }
+    const d = await r.json() as { text?: string; segments?: Segmento[]; duration?: number }
+    // Whisper cobra por segundo de audio (precio de lista: Groq USD 0,04 la hora; OpenAI USD 0,006 el minuto).
+    if (typeof d.duration === 'number') {
+      registrarCosto('consulta-transcribir-audio', p.model, { costo_usd: d.duration * (p.model === 'whisper-1' ? 0.0001 : 0.04 / 3600) })
+    }
     const segs = d.segments?.length ? d.segments : [{ text: d.text ?? '' }]
     return segs
       .filter((s) => !((s.no_speech_prob ?? 0) > 0.6 && (s.avg_logprob ?? 0) < -0.8))
@@ -67,11 +72,12 @@ type EntradaHablante = { texto: string; tono?: number | null }
 async function llm(system: string, user: string, maxTokens: number): Promise<string> {
   const key = Deno.env.get('OPENROUTER_API_KEY')
   if (!key) throw new Error('Falta OPENROUTER_API_KEY')
-  const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+  const r = await fetchOpenRouter('consulta-transcribir', 'https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      model: MODELO.equilibrado, temperature: 0, max_tokens: maxTokens, reasoning: RAZONAMIENTO_BAJO,
+      // Haiku 5.5 (decisión de Marco, 29/11/2026): etiquetar hablantes y proponer qué incorporar.
+      model: MODELO.liviano, temperature: 0, max_tokens: maxTokens, reasoning: RAZONAMIENTO_BAJO,
       messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
     }),
   })

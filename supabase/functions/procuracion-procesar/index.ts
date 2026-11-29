@@ -32,6 +32,7 @@ import {
   calcularVencimiento, cargarCalendarioJudicial, type FeriaPeriod,
 } from '../_shared/judicial-calendar.ts'
 import { MODELO as MODELOS_IA, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const FUNCTION_NAME = 'procuracion-procesar'
 // Mismo modelo que escritos-generate: con haiku la lectura procesal era floja
@@ -266,7 +267,7 @@ async function clasificar(
   ] }
   const bytes = new TextEncoder().encode(JSON.stringify(body)).length
 
-  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+  const res = await fetchOpenRouter('procuracion-procesar', 'https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${apiKey}`,

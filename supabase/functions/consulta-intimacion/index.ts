@@ -2,6 +2,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall, estimateBytes } from '../_shared/llm-guard.ts'
 import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const FUNCTION_NAME = 'consulta-intimacion'
 
@@ -129,7 +130,7 @@ Deno.serve(async (req: Request) => {
     const openrouterKey = Deno.env.get('OPENROUTER_API_KEY')
     if (!openrouterKey) return json(req, { error: 'OpenRouter no configurado' }, 500)
 
-    const llmRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    const llmRes = await fetchOpenRouter('consulta-intimacion', 'https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${openrouterKey}`,

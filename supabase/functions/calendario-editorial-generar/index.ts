@@ -6,6 +6,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
 import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const FUNCTION_NAME = 'calendario-editorial-generar'
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
@@ -237,7 +238,7 @@ Deno.serve(async (req) => {
 
     const userPrompt = buildUserPrompt(body.year, body.month, body.plataformas, workingDays)
 
-    const res = await fetch(OPENROUTER_URL, {
+    const res = await fetchOpenRouter('calendario-editorial-generar', OPENROUTER_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

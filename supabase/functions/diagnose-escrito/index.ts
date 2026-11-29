@@ -18,6 +18,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
 import { modeloRevisor, nombreModelo, MODELO, leerUso } from '../_shared/modelos-ia.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
 const FUNCTION_NAME = 'diagnose-escrito'
@@ -284,7 +285,7 @@ async function handleDiagnose(req: Request): Promise<Response> {
     'Realizá el diagnóstico previo según el skill. Devolvé EXACTAMENTE el JSON especificado.',
   ].filter(Boolean).join('\n')
 
-  const res = await fetch(OPENROUTER_URL, {
+  const res = await fetchOpenRouter('diagnose-escrito', OPENROUTER_URL, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

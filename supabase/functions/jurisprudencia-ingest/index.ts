@@ -21,6 +21,7 @@ import mammoth from 'npm:mammoth@1.7.2'
 import { Buffer } from 'node:buffer'
 import { corsHeaders } from '../_shared/cors.ts'
 import { chunkJurisprudencia } from '../_shared/jurisprudencia-chunker.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1'
 const EMBEDDING_MODEL = 'openai/text-embedding-3-small'
@@ -90,7 +91,7 @@ async function extractTextFromFile(buffer: Uint8Array, mime: string, fileName: s
 
 // ─── Embeddings ─────────────────────────────────────────────────────────
 async function createEmbeddings(inputs: string[]): Promise<number[][]> {
-  const res = await fetch(`${OPENROUTER_URL}/embeddings`, {
+  const res = await fetchOpenRouter('jurisprudencia-ingest', `${OPENROUTER_URL}/embeddings`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

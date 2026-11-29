@@ -23,6 +23,7 @@ import { extractText, getDocumentProxy } from 'npm:unpdf@0.12.1'
 import mammoth from 'npm:mammoth@1.8.0'
 import { Buffer } from 'node:buffer'
 import { corsHeaders } from '../_shared/cors.ts'
+import { fetchOpenRouter } from '../_shared/openrouter.ts'
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1'
 const EMBEDDING_MODEL = 'openai/text-embedding-3-small'
@@ -280,7 +281,7 @@ async function extractTextFromFile(buffer: Uint8Array, mime: string, fileName: s
 // ── Embeddings ──────────────────────────────────────────────────────────────
 
 async function createEmbeddings(inputs: string[], apiKey: string): Promise<number[][]> {
-  const res = await fetch(`${OPENROUTER_URL}/embeddings`, {
+  const res = await fetchOpenRouter('normativa-ingest', `${OPENROUTER_URL}/embeddings`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

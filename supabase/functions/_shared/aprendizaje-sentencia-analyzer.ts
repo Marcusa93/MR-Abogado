@@ -4,6 +4,7 @@
 // explícito.
 
 import { MODELO, RAZONAMIENTO_BAJO } from './modelos-ia.ts'
+import { fetchOpenRouter } from './openrouter.ts'
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
 const DEFAULT_MODEL = MODELO.equilibrado
@@ -71,7 +72,7 @@ ${docText}`
 
   const model = input.model ?? DEFAULT_MODEL
 
-  const res = await fetch(OPENROUTER_URL, {
+  const res = await fetchOpenRouter('aprendizaje-sentencia-analyzer', OPENROUTER_URL, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
