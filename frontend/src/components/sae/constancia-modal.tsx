@@ -189,7 +189,7 @@ export function ConstanciaModal({
                           <div className="flex gap-2">
                             <dt className="text-zinc-500 dark:text-zinc-400 print:text-zinc-600 w-24 sm:w-32 shrink-0">Fecha emisión:</dt>
                             <dd className="text-zinc-900 dark:text-zinc-100 print:text-zinc-900">
-                              {new Date(snap.fecha_emision).toLocaleString('es-AR')}
+                              {snap.fecha_emision.slice(0, 10).split('-').reverse().join('/')}
                             </dd>
                           </div>
                         )}

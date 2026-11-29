@@ -245,7 +245,7 @@ function SaeNotifItem({
           </p>
         )}
         <p className="mt-0.5 text-[10px] text-zinc-600 dark:text-zinc-500">
-          {timeAgo(notif.fecha_emision ?? notif.created_at)}
+          {timeAgo(notif.fecha_emision?.slice(0, 10) ?? notif.created_at)}
         </p>
       </div>
       <div className="flex flex-col gap-0.5 mt-0.5 shrink-0">

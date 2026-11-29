@@ -107,7 +107,7 @@ export function ExpedienteLm({ expediente, onVistaClasica }: Props) {
     else if (ficha?.proximo_paso) proximo = { texto: ficha.proximo_paso, fecha: null }
     return {
       ultimaActuacion: m ? { id: m.id, fecha: m.fecha, titulo: m.titulo, resumen: m.ai_summary ?? null } : null,
-      ultimaNotificacion: n ? { id: n.id, fecha: n.fecha_emision, titulo: n.titulo ?? n.tipo ?? 'Notificación', leida: n.leida } : null,
+      ultimaNotificacion: n ? { id: n.id, fecha: n.fecha_emision?.slice(0, 10) ?? null, titulo: n.titulo ?? n.tipo ?? 'Notificación', leida: n.leida } : null,
       proximo,
     }
   }, [movimientos, notifs, tareas, audiencias, ficha?.proximo_paso])

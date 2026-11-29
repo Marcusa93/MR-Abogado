@@ -88,7 +88,7 @@ export function LmFuentes({ expedienteId, tieneSae, ultimaSync, activa, foco, on
       media: extractAttachments(m).some((a) => RE_MEDIA.test(a.fileName)),
     }))
     for (const n of otras?.notificaciones ?? []) {
-      out.push({ tipo: 'notificacion', id: n.id, fecha: n.fecha_emision, titulo: n.titulo ?? n.tipo ?? 'Notificación', resumen: n.ia_resumen, texto: null, marcas: n.oficina ? [n.oficina] : [], sinLeer: !n.leida })
+      out.push({ tipo: 'notificacion', id: n.id, fecha: n.fecha_emision?.slice(0, 10) ?? null, titulo: n.titulo ?? n.tipo ?? 'Notificación', resumen: n.ia_resumen, texto: null, marcas: n.oficina ? [n.oficina] : [], sinLeer: !n.leida })
     }
     for (const e of otras?.escritos ?? []) {
       out.push({ tipo: 'escrito', id: e.id, fecha: e.presentado_sae_at ?? e.created_at, titulo: e.titulo, resumen: null, texto: null, marcas: [e.presentado_sae_at ? 'presentado' : e.estado.toLowerCase()] })

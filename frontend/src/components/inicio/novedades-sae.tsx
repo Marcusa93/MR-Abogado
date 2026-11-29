@@ -100,7 +100,7 @@ export function NovedadItem({ n }: { n: SaeNotificacion }) {
             {plazo.texto}
           </span>
         )}
-        <span className="font-mono text-[11px] text-zinc-400 dark:text-zinc-500">{ddmm(n.fecha_emision ?? n.created_at)}</span>
+        <span className="font-mono text-[11px] text-zinc-400 dark:text-zinc-500">{ddmm(n.fecha_emision?.slice(0, 10) ?? n.created_at)}</span>
         <div className="ml-auto flex items-center gap-0.5 sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 sm:focus-within:opacity-100">
           {n.expediente_id && (
             <button

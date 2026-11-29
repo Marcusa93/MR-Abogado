@@ -302,7 +302,7 @@ function SaeRow({
               </span>
             )}
             {notif.oficina && <span className="truncate max-w-[160px]">{notif.oficina}</span>}
-            <span>{timeAgo(notif.fecha_emision ?? notif.created_at)}</span>
+            <span>{timeAgo(notif.fecha_emision?.slice(0, 10) ?? notif.created_at)}</span>
           </div>
         </div>
       </div>
