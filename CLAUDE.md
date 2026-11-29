@@ -88,6 +88,10 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
 - **Modelos de IA:** usá `MODELO.{preciso,equilibrado,liviano}` de `_shared/modelos-ia.ts`, no strings sueltos.
   Los 5.x ignoran `temperature` y piensan por defecto: para extracción o textos cortos pasá
   `reasoning: RAZONAMIENTO_BAJO` (si no, el razonamiento se come `max_tokens`).
+- **Notificaciones SAE:** `sae_notificaciones.fecha_emision` es una fecha de calendario guardada como medianoche
+  UTC: para mostrarla tomá `fecha_emision.slice(0, 10)` (con `new Date` cae un día antes en Argentina). No la
+  modifiques en la base: el trigger `compute_sae_notif_hash` la usa para el hash de duplicados y cambiarla
+  reingresa notificaciones con aviso doble. Cada control del casillero queda en `sae_notif_corridas`.
 - **Antes de pushear algo de `frontend/`**, `cd frontend && npm run build` tiene que pasar. **Después**, verificá que la Action quedó en verde: `gh run list --workflow deploy-frontend-cloudflare.yml -L 1`. Si falla, producción sigue con la versión anterior sin avisar a nadie.
 
 ## Comandos útiles
