@@ -1,16 +1,21 @@
 // Expediente LM — columna Fuentes: todo lo que el motor lee, en orden cronológico.
-// Al tocar una cita en la conversación, la fuente se resalta acá y se abre.
+// Tocar una fuente (o una cita en la conversación) la abre en el lector: título grande,
+// resumen de la IA, texto sin el encabezado repetido del SAE y el texto del PDF si ya se leyó.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Bell, BookOpenCheck, Check, FileText, Gavel, Loader2, Paperclip, PenLine, RefreshCw, Search, Star, X } from 'lucide-react'
+import {
+  ArrowLeft, Bell, BookOpenCheck, Check, ChevronDown, FileText, Gavel, Loader2, MessageSquarePlus, Paperclip,
+  PenLine, RefreshCw, Search, Sparkles, Star, X,
+} from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { formatDate, timeAgo } from '@/lib/utils/date-helpers'
+import { formatDate, formatDateLong, timeAgo } from '@/lib/utils/date-helpers'
 import { useSaeDocument, useSaeMovements, useSaeSyncEnCurso, useTriggerSaeSync, type SaeMovement } from '@/hooks/use-sae'
-import { useFuentesLm, useLecturaPdfs, type FuenteCitada } from '@/hooks/use-expediente-lm'
+import { useFuentesLm, useLecturaPdfs, useLeerPdfAhora, useTextosPdf, type FuenteCitada } from '@/hooks/use-expediente-lm'
 import { extractAttachments, type SaeAttachment } from '@/components/expedientes/tab-actuaciones'
 import { SaePdfViewerDialog } from '@/components/expedientes/sae-pdf-viewer-dialog'
 import { abrirAdjunto } from '@/hooks/use-documentacion'
+import { limpiarTextoSae, vistaPrevia } from '@/lib/expediente-lm/texto-sae'
 import { toast } from '@/stores/toast-store'
 
 type Filtro = 'todo' | 'actuacion' | 'notificacion' | 'escrito' | 'documento'
@@ -21,6 +26,7 @@ const FILTROS: { id: Filtro; label: string }[] = [
   { id: 'escrito', label: 'Escritos' },
   { id: 'documento', label: 'Documentos' },
 ]
+const TIPO_LABEL = { actuacion: 'Actuación', notificacion: 'Notificación', escrito: 'Escrito del estudio', documento: 'Documento' } as const
 
 interface Item {
   tipo: Exclude<Filtro, 'todo'>
@@ -28,6 +34,7 @@ interface Item {
   fecha: string | null
   titulo: string
   resumen: string | null
+  texto: string | null
   marcas: string[]
   movimiento?: SaeMovement
   adjuntos?: SaeAttachment[]
@@ -46,9 +53,11 @@ interface Props {
   activa: FuenteCitada | null
   seleccion: string[]
   onSeleccion: (ids: string[]) => void
+  /** Avisa si el lector está abierto, para ensanchar la columna. */
+  onLector?: (abierto: boolean) => void
 }
 
-export function LmFuentes({ expedienteId, tieneSae, ultimaSync, activa, seleccion, onSeleccion }: Props) {
+export function LmFuentes({ expedienteId, tieneSae, ultimaSync, activa, seleccion, onSeleccion, onLector }: Props) {
   const navigate = useNavigate()
   const { data: movimientos = [], isLoading } = useSaeMovements(expedienteId)
   const { data: otras } = useFuentesLm(expedienteId)
@@ -56,24 +65,26 @@ export function LmFuentes({ expedienteId, tieneSae, ultimaSync, activa, seleccio
   const sincronizando = useSaeSyncEnCurso(expedienteId)
   const [filtro, setFiltro] = useState<Filtro>('todo')
   const [busqueda, setBusqueda] = useState('')
-  const [abierta, setAbierta] = useState<string | null>(null)
+  const [lectorId, setLectorId] = useState<string | null>(null)
+  const scrollLista = useRef(0)
+  const listaRef = useRef<HTMLDivElement>(null)
 
   const items = useMemo<Item[]>(() => {
     const out: Item[] = movimientos.map((m) => ({
       tipo: 'actuacion', id: m.id, fecha: m.fecha, titulo: m.titulo,
-      resumen: m.ai_summary ?? (m.cuerpo ? m.cuerpo.slice(0, 400) : null),
+      resumen: m.ai_summary ?? null, texto: m.cuerpo,
       marcas: [m.is_key ? 'clave' : '', m.is_audiencia ? 'audiencia' : ''].filter(Boolean),
       movimiento: m, adjuntos: extractAttachments(m),
       pdfLeido: m.tiene_documentos ? !!m.docs_leidos_at : null,
     }))
     for (const n of otras?.notificaciones ?? []) {
-      out.push({ tipo: 'notificacion', id: n.id, fecha: n.fecha_emision, titulo: n.titulo ?? n.tipo ?? 'Notificación', resumen: n.ia_resumen, marcas: n.oficina ? [n.oficina] : [], sinLeer: !n.leida })
+      out.push({ tipo: 'notificacion', id: n.id, fecha: n.fecha_emision, titulo: n.titulo ?? n.tipo ?? 'Notificación', resumen: n.ia_resumen, texto: null, marcas: n.oficina ? [n.oficina] : [], sinLeer: !n.leida })
     }
     for (const e of otras?.escritos ?? []) {
-      out.push({ tipo: 'escrito', id: e.id, fecha: e.presentado_sae_at ?? e.created_at, titulo: e.titulo, resumen: null, marcas: [e.presentado_sae_at ? 'presentado' : e.estado.toLowerCase()] })
+      out.push({ tipo: 'escrito', id: e.id, fecha: e.presentado_sae_at ?? e.created_at, titulo: e.titulo, resumen: null, texto: null, marcas: [e.presentado_sae_at ? 'presentado' : e.estado.toLowerCase()] })
     }
     for (const d of otras?.documentos ?? []) {
-      out.push({ tipo: 'documento', id: d.id, fecha: d.created_at, titulo: d.nombre_archivo, resumen: d.descripcion, marcas: d.categoria ? [d.categoria] : [], storagePath: d.storage_path })
+      out.push({ tipo: 'documento', id: d.id, fecha: d.created_at, titulo: d.nombre_archivo, resumen: d.descripcion, texto: null, marcas: d.categoria ? [d.categoria] : [], storagePath: d.storage_path })
     }
     return out.sort((a, b) => (b.fecha ?? '').localeCompare(a.fecha ?? ''))
   }, [movimientos, otras])
@@ -82,29 +93,37 @@ export function LmFuentes({ expedienteId, tieneSae, ultimaSync, activa, seleccio
     const q = busqueda.trim().toLowerCase()
     return items.filter((i) =>
       (filtro === 'todo' || i.tipo === filtro) &&
-      (!q || i.titulo.toLowerCase().includes(q) || (i.resumen ?? '').toLowerCase().includes(q)))
+      (!q || i.titulo.toLowerCase().includes(q) || (i.resumen ?? '').toLowerCase().includes(q) || (i.texto ?? '').toLowerCase().includes(q)))
   }, [items, filtro, busqueda])
 
+  const conteo = (f: Filtro) => (f === 'todo' ? items.length : items.filter((i) => i.tipo === f).length)
+
+  // PDF: lectura en segundo plano.
   const conPdf = movimientos.filter((m) => m.tiene_documentos)
   const pdfSinLeer = conPdf.filter((m) => !m.docs_leidos_at).length
   const lectura = useLecturaPdfs(expedienteId, isLoading ? 0 : pdfSinLeer)
   const pendientesPdf = lectura.pendientes ?? pdfSinLeer
   const leidosPdf = lectura.leidas ?? conPdf.length - pdfSinLeer
 
-  const conteo = (f: Filtro) => (f === 'todo' ? items.length : items.filter((i) => i.tipo === f).length)
+  const abrirLector = (id: string) => {
+    scrollLista.current = listaRef.current?.scrollTop ?? 0
+    setLectorId(id)
+  }
+  const cerrarLector = () => {
+    setLectorId(null)
+    requestAnimationFrame(() => { if (listaRef.current) listaRef.current.scrollTop = scrollLista.current })
+  }
+  useEffect(() => { onLector?.(!!lectorId) }, [lectorId, onLector])
 
-  // Cita tocada: limpiar filtros que la oculten, abrirla y llevarla a la vista.
-  const refs = useRef<Record<string, HTMLDivElement | null>>({})
+  // Cita tocada en la conversación: abrir esa fuente en el lector (una vez por toque, aunque
+  // la lista se recargue después).
+  const atendida = useRef<FuenteCitada | null>(null)
   useEffect(() => {
-    if (!activa) return
-    const existe = items.some((i) => i.id === activa.id)
-    if (!existe) return
-    setFiltro('todo')
-    setBusqueda('')
-    setAbierta(activa.id)
-    const t = setTimeout(() => refs.current[activa.id]?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60)
-    return () => clearTimeout(t)
-  }, [activa, items])
+    if (!activa || atendida.current === activa) return
+    if (!items.some((i) => i.id === activa.id)) return
+    atendida.current = activa
+    abrirLector(activa.id)
+  }, [activa, items]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── PDF ────────────────────────────────────────────────────────────────────
   const saeDocument = useSaeDocument()
@@ -149,164 +168,145 @@ export function LmFuentes({ expedienteId, tieneSae, ultimaSync, activa, seleccio
   const alternarSeleccion = (id: string) =>
     onSeleccion(seleccion.includes(id) ? seleccion.filter((x) => x !== id) : [...seleccion, id].slice(-8))
 
+  const enLector = lectorId ? items.find((i) => i.id === lectorId) ?? null : null
+
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {/* Estado de la sincronización */}
-      <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-4">
-        <h2 className="text-[0.7rem] font-bold uppercase tracking-[0.14em] text-zinc-500 dark:text-zinc-400">Fuentes</h2>
-        {tieneSae && (
-          <button
-            type="button"
-            onClick={() => sync.mutate({ expedienteId }, { onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudo sincronizar') })}
-            disabled={sincronizando}
-            className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[0.7rem] text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-800 disabled:opacity-60 dark:text-zinc-400 dark:hover:bg-white/5 dark:hover:text-zinc-100"
-            title="Traer novedades del SAE"
-          >
-            <RefreshCw className={cn('h-3 w-3', sincronizando && 'animate-spin')} />
-            {sincronizando ? 'Sincronizando…' : ultimaSync ? `SAE ${timeAgo(ultimaSync)}` : 'Sin sincronizar'}
-          </button>
-        )}
-      </div>
-
-      <div className="space-y-2 px-4 pb-3">
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
-          <input
-            value={busqueda}
-            onChange={(e) => setBusqueda(e.target.value)}
-            placeholder="Buscar en las fuentes"
-            className="h-8 w-full rounded-lg border border-zinc-200 bg-white pl-8 pr-7 text-xs text-zinc-800 outline-none placeholder:text-zinc-400 focus:border-[var(--brand-accent)] dark:border-white/10 dark:bg-white/5 dark:text-zinc-100"
-          />
-          {busqueda && (
-            <button type="button" onClick={() => setBusqueda('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700" aria-label="Limpiar búsqueda">
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-        <div className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none]">
-          {FILTROS.filter((f) => f.id === 'todo' || conteo(f.id) > 0).map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => setFiltro(f.id)}
-              className={cn(
-                'shrink-0 rounded-full px-2.5 py-1 text-[0.7rem] font-medium transition-colors',
-                filtro === f.id
-                  ? 'bg-[var(--brand-navy)] text-white dark:bg-[var(--brand-accent)]'
-                  : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-white/5 dark:text-zinc-300 dark:hover:bg-white/10',
-              )}
-            >
-              {f.label} <span className="tabular-nums opacity-70">{conteo(f.id)}</span>
-            </button>
-          ))}
-        </div>
-        {conPdf.length > 0 && (
-          <div className="rounded-lg border border-zinc-200/80 px-2.5 py-2 text-[0.7rem] dark:border-white/10">
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-zinc-600 dark:text-zinc-300">
-                {lectura.leyendo ? <Loader2 className="h-3 w-3 animate-spin text-[var(--brand-accent)]" /> : <BookOpenCheck className="h-3 w-3 text-[var(--brand-accent)]" />}
-                {lectura.leyendo ? 'Leyendo PDF…' : 'PDF leídos'} <span className="font-semibold tabular-nums">{leidosPdf} de {leidosPdf + pendientesPdf}</span>
-              </span>
-              {pendientesPdf > 0 && (lectura.leyendo
-                ? <button type="button" onClick={lectura.detener} className="font-semibold text-zinc-500 hover:underline">Pausar</button>
-                : <button type="button" onClick={lectura.leerTodo} className="font-semibold text-[var(--brand-accent)] hover:underline">Leer los {pendientesPdf} restantes</button>)}
-            </div>
-            <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-zinc-100 dark:bg-white/10">
-              <div className="h-full rounded-full bg-[var(--brand-accent)] transition-all" style={{ width: `${Math.round((leidosPdf / Math.max(leidosPdf + pendientesPdf, 1)) * 100)}%` }} />
-            </div>
-            {lectura.error && <p className="mt-1 text-rose-500">{lectura.error}</p>}
-          </div>
-        )}
-        {seleccion.length > 0 && (
-          <div className="flex items-center justify-between rounded-lg bg-[var(--brand-ice)]/40 px-2.5 py-1.5 text-[0.7rem] text-[var(--brand-medium)] dark:bg-white/5 dark:text-[var(--brand-ice)]">
-            <span>Preguntando sobre {seleccion.length} {seleccion.length === 1 ? 'actuación' : 'actuaciones'}</span>
-            <button type="button" onClick={() => onSeleccion([])} className="font-semibold hover:underline">Quitar</button>
-          </div>
-        )}
-      </div>
-
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
-        {isLoading && (
-          <div className="flex items-center gap-2 px-3 py-6 text-xs text-zinc-500"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Cargando fuentes…</div>
-        )}
-        {!isLoading && visibles.length === 0 && (
-          <p className="px-3 py-6 text-xs text-zinc-500">{busqueda ? 'Nada coincide con la búsqueda.' : 'Todavía no hay fuentes en este expediente.'}</p>
-        )}
-        <div className="space-y-0.5">
-          {visibles.map((i) => {
-            const Icono = ICONO[i.tipo]
-            const resaltada = activa?.id === i.id
-            const expandida = abierta === i.id
-            const marcada = seleccion.includes(i.id)
-            return (
-              <div
-                key={`${i.tipo}-${i.id}`}
-                ref={(el) => { refs.current[i.id] = el }}
-                className={cn(
-                  'group rounded-lg px-2.5 py-2 transition-colors',
-                  resaltada ? 'bg-[var(--brand-ice)]/55 ring-1 ring-[var(--brand-accent)] dark:bg-white/10' : 'hover:bg-zinc-100/80 dark:hover:bg-white/5',
-                )}
+      {enLector ? (
+        <Lector
+          item={enLector}
+          expedienteId={expedienteId}
+          marcada={seleccion.includes(enLector.id)}
+          onVolver={cerrarLector}
+          onPreguntar={() => alternarSeleccion(enLector.id)}
+          onAbrirPdf={(i) => abrirPdf(enLector, i)}
+          onAbrirEscrito={() => navigate(`/escritos/${enLector.id}`)}
+        />
+      ) : (
+        <>
+          {/* Encabezado */}
+          <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-4">
+            <h2 className="text-xs font-bold uppercase tracking-[0.12em] text-zinc-600 dark:text-zinc-300">Fuentes</h2>
+            {tieneSae && (
+              <button
+                type="button"
+                onClick={() => sync.mutate({ expedienteId }, { onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudo sincronizar') })}
+                disabled={sincronizando}
+                className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-60 dark:text-zinc-300 dark:hover:bg-white/5 dark:hover:text-white"
+                title="Traer novedades del SAE"
               >
-                <div className="flex items-start gap-2">
-                  {i.tipo === 'actuacion' ? (
-                    <button
-                      type="button"
-                      onClick={() => alternarSeleccion(i.id)}
-                      className={cn(
-                        'mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors',
-                        marcada ? 'border-[var(--brand-accent)] bg-[var(--brand-accent)] text-white' : 'border-zinc-300 text-transparent hover:border-[var(--brand-accent)] dark:border-white/20',
-                      )}
-                      title={marcada ? 'Quitar de la pregunta' : 'Preguntar sobre esta actuación'}
-                      aria-pressed={marcada}
-                    >
-                      <Check className="h-3 w-3" />
-                    </button>
-                  ) : (
-                    <Icono className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                <RefreshCw className={cn('h-3.5 w-3.5', sincronizando && 'animate-spin')} />
+                {sincronizando ? 'Sincronizando…' : ultimaSync ? `SAE ${timeAgo(ultimaSync)}` : 'Sin sincronizar'}
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-2.5 px-4 pb-3">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+              <input
+                value={busqueda}
+                onChange={(e) => setBusqueda(e.target.value)}
+                placeholder="Buscar en las fuentes"
+                className="h-9 w-full rounded-lg border border-zinc-200 bg-white pl-9 pr-8 text-sm text-zinc-900 outline-none placeholder:text-zinc-400 focus:border-[var(--brand-accent)] dark:border-white/10 dark:bg-white/5 dark:text-zinc-50"
+              />
+              {busqueda && (
+                <button type="button" onClick={() => setBusqueda('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700" aria-label="Limpiar búsqueda">
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+            <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none]">
+              {FILTROS.filter((f) => f.id === 'todo' || conteo(f.id) > 0).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setFiltro(f.id)}
+                  className={cn(
+                    'shrink-0 rounded-full px-3 py-1 text-xs font-medium transition-colors',
+                    filtro === f.id
+                      ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900'
+                      : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-white/5 dark:text-zinc-300 dark:hover:bg-white/10',
                   )}
-                  <button type="button" onClick={() => setAbierta(expandida ? null : i.id)} className="min-w-0 flex-1 text-left">
-                    <div className="flex items-baseline gap-2">
-                      <span className="shrink-0 text-[0.68rem] font-semibold tabular-nums text-zinc-400">{i.fecha ? formatDate(i.fecha) : 's/f'}</span>
-                      {i.sinLeer && <span className="h-1.5 w-1.5 shrink-0 self-center rounded-full bg-[var(--brand-accent)]" title="Sin leer" />}
-                      {i.marcas.includes('clave') && <Star className="h-3 w-3 shrink-0 self-center fill-amber-400 text-amber-400" />}
-                      {i.pdfLeido != null && (
-                        <span
-                          className={cn('shrink-0 self-center rounded px-1 text-[0.6rem] font-semibold', i.pdfLeido ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-zinc-100 text-zinc-400 dark:bg-white/5')}
-                          title={i.pdfLeido ? 'La IA ya leyó el PDF: el resumen y el texto están guardados' : 'PDF todavía sin leer'}
-                        >
-                          PDF{i.pdfLeido ? ' ✓' : ''}
-                        </span>
-                      )}
-                    </div>
-                    <p className={cn('mt-0.5 text-[0.8rem] font-medium leading-snug text-zinc-800 dark:text-zinc-100', !expandida && 'line-clamp-2')}>{i.titulo}</p>
-                    {i.resumen && (
-                      <p className={cn('mt-1 text-[0.74rem] leading-relaxed text-zinc-500 dark:text-zinc-400', !expandida && 'line-clamp-2')}>{i.resumen}</p>
-                    )}
-                  </button>
+                >
+                  {f.label} <span className="tabular-nums opacity-60">{conteo(f.id)}</span>
+                </button>
+              ))}
+            </div>
+            {conPdf.length > 0 && (
+              <div className="rounded-lg bg-zinc-50 px-3 py-2 text-xs dark:bg-white/[0.04]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-zinc-700 dark:text-zinc-200">
+                    {lectura.leyendo ? <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--brand-accent)]" /> : <BookOpenCheck className="h-3.5 w-3.5 text-emerald-500" />}
+                    {lectura.leyendo ? 'Leyendo PDF…' : 'PDF leídos'} <span className="font-semibold tabular-nums">{leidosPdf} de {leidosPdf + pendientesPdf}</span>
+                  </span>
+                  {pendientesPdf > 0 && (lectura.leyendo
+                    ? <button type="button" onClick={lectura.detener} className="font-semibold text-zinc-500 hover:underline">Pausar</button>
+                    : <button type="button" onClick={lectura.leerTodo} className="font-semibold text-[var(--brand-accent)] hover:underline">Leer los {pendientesPdf} restantes</button>)}
                 </div>
-                {expandida && (
-                  <div className="mt-2 flex flex-wrap gap-1.5 pl-6">
-                    {i.tipo === 'actuacion' && (i.adjuntos?.length ?? 0) > 0 && (
-                      <BotonFuente onClick={() => abrirPdf(i)} icono={FileText}>
-                        {i.adjuntos!.length === 1 ? 'Abrir PDF' : `Abrir ${i.adjuntos!.length} archivos`}
-                      </BotonFuente>
-                    )}
-                    {i.tipo === 'documento' && i.storagePath && (
-                      <BotonFuente onClick={() => abrirAdjunto(i.storagePath!).catch((e) => toast.error(e.message))} icono={FileText}>Abrir</BotonFuente>
-                    )}
-                    {i.tipo === 'escrito' && (
-                      <BotonFuente onClick={() => navigate(`/escritos/${i.id}`)} icono={PenLine}>Abrir escrito</BotonFuente>
-                    )}
-                    {i.marcas.filter((x) => x !== 'clave').map((x) => (
-                      <span key={x} className="rounded bg-zinc-100 px-1.5 py-0.5 text-[0.66rem] text-zinc-500 dark:bg-white/5 dark:text-zinc-400">{x}</span>
-                    ))}
-                  </div>
-                )}
+                <div className="mt-2 h-1 overflow-hidden rounded-full bg-zinc-200 dark:bg-white/10">
+                  <div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${Math.round((leidosPdf / Math.max(leidosPdf + pendientesPdf, 1)) * 100)}%` }} />
+                </div>
+                {lectura.error && <p className="mt-1 text-rose-500">{lectura.error}</p>}
               </div>
-            )
-          })}
-        </div>
-      </div>
+            )}
+            {seleccion.length > 0 && (
+              <div className="flex items-center justify-between rounded-lg bg-[var(--brand-accent)]/10 px-3 py-1.5 text-xs text-zinc-700 dark:text-zinc-200">
+                <span>Preguntando sobre {seleccion.length} {seleccion.length === 1 ? 'actuación' : 'actuaciones'}</span>
+                <button type="button" onClick={() => onSeleccion([])} className="font-semibold hover:underline">Quitar</button>
+              </div>
+            )}
+          </div>
+
+          {/* Lista */}
+          <div ref={listaRef} className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+            {isLoading && (
+              <div className="flex items-center gap-2 px-3 py-6 text-sm text-zinc-500"><Loader2 className="h-4 w-4 animate-spin" /> Cargando fuentes…</div>
+            )}
+            {!isLoading && visibles.length === 0 && (
+              <p className="px-3 py-6 text-sm text-zinc-500">{busqueda ? 'Nada coincide con la búsqueda.' : 'Todavía no hay fuentes en este expediente.'}</p>
+            )}
+            <ul className="divide-y divide-zinc-100 dark:divide-white/[0.06]">
+              {visibles.map((i) => {
+                const Icono = ICONO[i.tipo]
+                const marcada = seleccion.includes(i.id)
+                const previa = vistaPrevia(i.resumen, i.texto, 220)
+                return (
+                  <li key={`${i.tipo}-${i.id}`} className="group relative">
+                    <button type="button" onClick={() => abrirLector(i.id)} className="block w-full rounded-lg px-3 py-3 pr-10 text-left transition-colors hover:bg-zinc-50 dark:hover:bg-white/[0.04]">
+                      <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                        <Icono className="h-3.5 w-3.5 shrink-0" />
+                        <span className="font-medium tabular-nums">{i.fecha ? formatDate(i.fecha) : 's/f'}</span>
+                        {i.sinLeer && <span className="h-1.5 w-1.5 rounded-full bg-[var(--brand-accent)]" title="Sin leer" />}
+                        {i.marcas.includes('clave') && <Star className="h-3 w-3 fill-amber-400 text-amber-400" />}
+                        {i.pdfLeido != null && <EtiquetaPdf leido={i.pdfLeido} />}
+                      </div>
+                      <p className="mt-1 line-clamp-2 text-sm font-semibold leading-snug text-zinc-900 dark:text-zinc-50">{i.titulo}</p>
+                      {previa && <p className="mt-1 line-clamp-2 text-[0.8rem] leading-relaxed text-zinc-600 dark:text-zinc-300">{previa}</p>}
+                    </button>
+                    {i.tipo === 'actuacion' && (
+                      <button
+                        type="button"
+                        onClick={() => alternarSeleccion(i.id)}
+                        className={cn(
+                          'absolute right-2.5 top-3 flex h-5 w-5 items-center justify-center rounded border transition-all',
+                          marcada
+                            ? 'border-[var(--brand-accent)] bg-[var(--brand-accent)] text-white'
+                            : 'border-zinc-300 text-transparent opacity-0 hover:border-[var(--brand-accent)] group-hover:opacity-100 dark:border-white/20',
+                        )}
+                        title={marcada ? 'Quitar de la pregunta' : 'Preguntar sobre esta actuación'}
+                        aria-pressed={marcada}
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        </>
+      )}
 
       <SaePdfViewerDialog
         open={visor.open}
@@ -324,14 +324,187 @@ export function LmFuentes({ expedienteId, tieneSae, ultimaSync, activa, seleccio
   )
 }
 
-function BotonFuente({ onClick, icono: Icono, children }: { onClick: () => void; icono: typeof FileText; children: React.ReactNode }) {
+// ── Lector ──────────────────────────────────────────────────────────────────
+
+function Lector({ item, expedienteId, marcada, onVolver, onPreguntar, onAbrirPdf, onAbrirEscrito }: {
+  item: Item
+  expedienteId: string
+  marcada: boolean
+  onVolver: () => void
+  onPreguntar: () => void
+  onAbrirPdf: (index: number) => void
+  onAbrirEscrito: () => void
+}) {
+  const esActuacion = item.tipo === 'actuacion'
+  const tienePdf = esActuacion && (item.adjuntos?.length ?? 0) > 0
+  const { data: textosPdf = [], isLoading: cargandoPdf } = useTextosPdf(tienePdf ? item.id : null)
+  const leerAhora = useLeerPdfAhora(expedienteId)
+  const texto = parrafos(limpiarTextoSae(item.texto))
+  const scrollRef = useRef<HTMLDivElement>(null)
+  useEffect(() => { scrollRef.current?.scrollTo({ top: 0 }) }, [item.id])
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex items-center gap-2 border-b border-zinc-200/70 px-3 py-2.5 dark:border-white/[0.06]">
+        <button type="button" onClick={onVolver} className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-sm font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-white/5 dark:hover:text-white">
+          <ArrowLeft className="h-4 w-4" /> Fuentes
+        </button>
+        <div className="flex-1" />
+        {esActuacion && (
+          <button
+            type="button"
+            onClick={onPreguntar}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors',
+              marcada ? 'bg-[var(--brand-accent)] text-white' : 'text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/5',
+            )}
+          >
+            {marcada ? <Check className="h-3.5 w-3.5" /> : <MessageSquarePlus className="h-3.5 w-3.5" />}
+            {marcada ? 'En la pregunta' : 'Preguntar sobre esta'}
+          </button>
+        )}
+      </div>
+
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-5 pb-8 pt-5">
+        <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+          {TIPO_LABEL[item.tipo]}{item.fecha ? ` · ${formatDateLong(item.fecha)}` : ''}
+        </p>
+        <h3 className="mt-1.5 text-lg font-semibold leading-snug text-zinc-900 dark:text-white">{item.titulo}</h3>
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          {item.marcas.includes('clave') && <Chip><Star className="h-3 w-3 fill-amber-400 text-amber-400" /> Clave</Chip>}
+          {item.marcas.filter((m) => m !== 'clave').map((m) => <Chip key={m}>{m}</Chip>)}
+          {item.pdfLeido != null && <EtiquetaPdf leido={item.pdfLeido} grande />}
+        </div>
+
+        {(tienePdf || (item.tipo === 'documento' && item.storagePath) || item.tipo === 'escrito') && (
+          <div className="mt-4 flex flex-wrap gap-2">
+            {tienePdf && (
+              <BotonLector onClick={() => onAbrirPdf(0)} icono={FileText}>
+                {item.adjuntos!.length === 1 ? 'Ver el PDF' : `Ver los ${item.adjuntos!.length} archivos`}
+              </BotonLector>
+            )}
+            {item.tipo === 'documento' && item.storagePath && (
+              <BotonLector onClick={() => abrirAdjunto(item.storagePath!).catch((e) => toast.error(e.message))} icono={FileText}>Abrir el documento</BotonLector>
+            )}
+            {item.tipo === 'escrito' && <BotonLector onClick={onAbrirEscrito} icono={PenLine}>Abrir el escrito</BotonLector>}
+          </div>
+        )}
+
+        {item.resumen && (
+          <section className="mt-5 rounded-xl bg-zinc-50 p-4 dark:bg-white/[0.04]">
+            <p className="flex items-center gap-1.5 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+              <Sparkles className="h-3.5 w-3.5 text-[var(--brand-accent)]" /> {item.tipo === 'documento' ? 'Descripción' : 'Resumen de la IA'}
+            </p>
+            <p className="mt-1.5 text-[0.95rem] leading-7 text-zinc-800 dark:text-zinc-100">{item.resumen}</p>
+          </section>
+        )}
+
+        {texto && (
+          <section className="mt-6">
+            <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">Texto de la actuación</p>
+            <div className="mt-2 space-y-3 text-[0.95rem] leading-7 text-zinc-700 dark:text-zinc-200">
+              {texto.map((p, i) => <p key={i}>{p}</p>)}
+            </div>
+          </section>
+        )}
+
+        {tienePdf && (
+          <section className="mt-6">
+            <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">Texto del PDF</p>
+            {cargandoPdf ? (
+              <p className="mt-2 flex items-center gap-2 text-sm text-zinc-500"><Loader2 className="h-4 w-4 animate-spin" /> Cargando…</p>
+            ) : textosPdf.some((t) => t.estado === 'ok') ? (
+              textosPdf.filter((t) => t.estado === 'ok').map((t) => <TextoArchivo key={t.file_name} t={t} varios={textosPdf.length > 1} />)
+            ) : (
+              <div className="mt-2 rounded-xl border border-dashed border-zinc-300 p-4 text-sm text-zinc-600 dark:border-white/15 dark:text-zinc-300">
+                {textosPdf.length && textosPdf.every((t) => t.estado !== 'error')
+                  ? <p>{textosPdf[0]?.error ?? 'El PDF no tiene texto legible.'}</p>
+                  : <p>La IA todavía no leyó este PDF.</p>}
+                {(!textosPdf.length || textosPdf.some((t) => t.estado === 'error')) && (
+                  <button
+                    type="button"
+                    onClick={() => leerAhora.mutate(item.id, { onError: (e) => toast.error(e.message) })}
+                    disabled={leerAhora.isPending}
+                    className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-60 dark:bg-white dark:text-zinc-900"
+                  >
+                    {leerAhora.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <BookOpenCheck className="h-3.5 w-3.5" />}
+                    {leerAhora.isPending ? 'Leyendo… (puede tardar un minuto si es escaneado)' : 'Leerlo ahora'}
+                  </button>
+                )}
+              </div>
+            )}
+          </section>
+        )}
+
+        {!item.resumen && !texto && !tienePdf && item.tipo === 'actuacion' && (
+          <p className="mt-6 text-sm text-zinc-500">Esta actuación no tiene texto cargado en el SAE.</p>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function TextoArchivo({ t, varios }: { t: { file_name: string; metodo: string | null; texto: string | null; paginas: number | null }; varios: boolean }) {
+  const [completo, setCompleto] = useState(false)
+  const texto = t.texto ?? ''
+  const largo = texto.length > 2500
+  const visible = completo || !largo ? texto : `${texto.slice(0, 2500).trimEnd()}…`
+  return (
+    <div className="mt-2">
+      {(varios || t.metodo === 'ocr') && (
+        <p className="mb-1.5 text-xs text-zinc-500 dark:text-zinc-400">
+          {varios ? t.file_name : ''}{varios && t.metodo === 'ocr' ? ' · ' : ''}
+          {t.metodo === 'ocr' ? `Escaneado: lo transcribió la IA${t.paginas ? ` (${t.paginas} páginas)` : ''}. Puede tener errores de lectura.` : ''}
+        </p>
+      )}
+      <div className="whitespace-pre-line text-[0.95rem] leading-7 text-zinc-700 dark:text-zinc-200">{visible}</div>
+      {largo && (
+        <button type="button" onClick={() => setCompleto((v) => !v)} className="mt-2 inline-flex items-center gap-1 text-sm font-semibold text-[var(--brand-accent)] hover:underline">
+          {completo ? 'Ver menos' : 'Leer todo'} <ChevronDown className={cn('h-4 w-4 transition-transform', completo && 'rotate-180')} />
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** Corta el texto corrido del SAE en párrafos: antes de cada "1)", "2)" y de las fórmulas usuales. */
+function parrafos(t: string): string[] {
+  if (!t) return []
+  return t
+    .replace(/\s+(?=\d{1,2}\)\s)/g, '\n')
+    .replace(/\s+(?=(?:CONSIDERANDO|RESUELVO|RESULTA|VISTO|HAGO SABER|NOTIF[IÍ]QUESE|PROVEYENDO)\b)/g, '\n')
+    .split('\n')
+    .map((p) => p.trim())
+    .filter(Boolean)
+}
+
+function EtiquetaPdf({ leido, grande }: { leido: boolean; grande?: boolean }) {
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center gap-1 rounded font-semibold',
+        grande ? 'px-1.5 py-0.5 text-xs' : 'px-1 text-[0.65rem]',
+        leido ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : 'bg-zinc-100 text-zinc-500 dark:bg-white/5 dark:text-zinc-400',
+      )}
+      title={leido ? 'La IA ya leyó el PDF: el resumen y el texto están guardados' : 'PDF todavía sin leer'}
+    >
+      PDF{leido ? ' ✓' : ''}{grande ? (leido ? ' leído' : ' sin leer') : ''}
+    </span>
+  )
+}
+
+function Chip({ children }: { children: React.ReactNode }) {
+  return <span className="inline-flex items-center gap-1 rounded bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-600 dark:bg-white/5 dark:text-zinc-300">{children}</span>
+}
+
+function BotonLector({ onClick, icono: Icono, children }: { onClick: () => void; icono: typeof FileText; children: React.ReactNode }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-1 text-[0.7rem] font-medium text-zinc-700 transition-colors hover:border-[var(--brand-accent)] hover:text-[var(--brand-navy)] dark:border-white/10 dark:bg-white/5 dark:text-zinc-200"
+      className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 transition-colors hover:border-[var(--brand-accent)] dark:border-white/10 dark:bg-white/5 dark:text-zinc-100"
     >
-      <Icono className="h-3 w-3" /> {children}
+      <Icono className="h-4 w-4" /> {children}
     </button>
   )
 }

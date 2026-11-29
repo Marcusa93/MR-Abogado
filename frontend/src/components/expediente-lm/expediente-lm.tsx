@@ -52,6 +52,7 @@ export function ExpedienteLm({ expediente, onVistaClasica }: Props) {
 
   const [tabMovil, setTabMovil] = useState<TabMovil>('chat')
   const [panel, setPanel] = useState<'fuentes' | 'operativo'>('fuentes')
+  const [lectorAbierto, setLectorAbierto] = useState(false)
   const [activa, setActiva] = useState<{ ref: string | null; fuente: FuenteCitada } | null>(null)
   const [seleccion, setSeleccion] = useState<string[]>([])
   const [menu, setMenu] = useState(false)
@@ -99,7 +100,8 @@ export function ExpedienteLm({ expediente, onVistaClasica }: Props) {
   }, [movimientos, notifs, tareas, audiencias, ficha?.proximo_paso])
 
   function irAFuente(ref: string | null, fuente: FuenteCitada) {
-    setActiva({ ref, fuente })
+    // Objeto nuevo en cada toque: tocar dos veces la misma cita la vuelve a abrir.
+    setActiva({ ref, fuente: { ...fuente } })
     const operativa = fuente.tipo === 'ficha' || fuente.tipo === 'tarea' || fuente.tipo === 'audiencia'
     setPanel(operativa ? 'operativo' : 'fuentes')
     if (window.matchMedia('(max-width: 1023px)').matches) setTabMovil(operativa ? 'operativo' : 'fuentes')
@@ -174,7 +176,12 @@ export function ExpedienteLm({ expediente, onVistaClasica }: Props) {
         ))}
       </nav>
 
-      <div className="grid min-h-0 flex-1 lg:grid-cols-[300px_minmax(0,1fr)] xl:grid-cols-[320px_minmax(0,1fr)_320px]">
+      <div className={cn(
+        'grid min-h-0 flex-1 transition-[grid-template-columns] duration-200',
+        lectorAbierto && panel === 'fuentes'
+          ? 'lg:grid-cols-[420px_minmax(0,1fr)] xl:grid-cols-[460px_minmax(0,1fr)_300px]'
+          : 'lg:grid-cols-[320px_minmax(0,1fr)] xl:grid-cols-[340px_minmax(0,1fr)_320px]',
+      )}>
         <aside className={cn(
           'min-h-0 border-zinc-200/70 dark:border-white/5 lg:col-start-1 lg:row-start-1 lg:border-r',
           tabMovil === 'fuentes' ? 'flex flex-col' : 'hidden',
@@ -187,6 +194,7 @@ export function ExpedienteLm({ expediente, onVistaClasica }: Props) {
             activa={activa?.fuente ?? null}
             seleccion={seleccion}
             onSeleccion={setSeleccion}
+            onLector={setLectorAbierto}
           />
         </aside>
 

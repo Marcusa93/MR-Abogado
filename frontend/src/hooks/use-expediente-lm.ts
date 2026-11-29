@@ -302,3 +302,46 @@ export function useLecturaPdfs(expedienteId: string, pendientesIniciales: number
 
   return { ...estado, leerTodo: () => leer(Number.POSITIVE_INFINITY), detener: () => { detener.current = true } }
 }
+
+// ── Texto guardado de los PDF de una actuación ──────────────────────────────
+
+export interface TextoPdf { file_name: string; estado: string; metodo: string | null; texto: string | null; paginas: number | null; error: string | null }
+
+export function useTextosPdf(movementId: string | null) {
+  return useQuery({
+    queryKey: ['expediente-lm', 'pdf', movementId],
+    queryFn: async () => {
+      // La tabla es nueva y todavía no está en database.types.ts
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data, error } = await (createClient() as any).from('sae_documento_textos')
+        .select('file_name, estado, metodo, texto, paginas, error').eq('movement_id', movementId).order('created_at')
+      if (error) throw error
+      return (data ?? []) as TextoPdf[]
+    },
+    enabled: !!movementId,
+  })
+}
+
+/** Lee ahora los PDF de una actuación puntual. */
+export function useLeerPdfAhora(expedienteId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (movementId: string) => {
+      const { data, error } = await createClient().functions.invoke('expediente-lm', {
+        body: { accion: 'leer_pdfs', expediente_id: expedienteId, movement_ids: [movementId], limite: 1 },
+      })
+      if (error) {
+        let msg = 'No se pudo leer el PDF'
+        try { msg = ((await (error as { context?: Response }).context?.json()) as { error?: string })?.error ?? msg } catch { /* */ }
+        throw new Error(msg)
+      }
+      const r = data as { resultados: { estado: string; error?: string }[] }
+      if (r.resultados[0]?.estado === 'error') throw new Error(r.resultados[0].error ?? 'No se pudo leer el PDF')
+      return r
+    },
+    onSuccess: (_r, movementId) => {
+      qc.invalidateQueries({ queryKey: ['expediente-lm', 'pdf', movementId] })
+      qc.invalidateQueries({ queryKey: ['sae-movements', expedienteId] })
+    },
+  })
+}

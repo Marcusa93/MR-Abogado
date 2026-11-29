@@ -280,10 +280,13 @@ Deno.serve(async (req) => {
     const guard = await checkLlmGuard(admin, user.id, FUNCTION_NAME_PDF, 0)
     if (!guard.ok) return json(req, { error: guard.error }, guard.status)
 
-    const { data: movs } = await db.from('sae_movements')
+    // movement_ids: leer una actuación puntual (también reintenta una ya leída sin texto).
+    const puntuales = (Array.isArray(body.movement_ids) ? body.movement_ids : []).map(String).slice(0, 4)
+    let consulta = db.from('sae_movements')
       .select('id, expediente_id, fecha, titulo, cuerpo, tipo_movimiento, ai_summary, raw_payload')
-      .eq('expediente_id', expedienteId).eq('tiene_documentos', true).is('docs_leidos_at', null)
-      .order('fecha', { ascending: false }).limit(limite)
+      .eq('expediente_id', expedienteId).eq('tiene_documentos', true)
+    consulta = puntuales.length ? consulta.in('id', puntuales) : consulta.is('docs_leidos_at', null)
+    const { data: movs } = await consulta.order('fecha', { ascending: false }).limit(limite)
     const env = await entornoLectura()
     const resultados: ResultadoLectura[] = []
     for (const m of (movs ?? []) as Any[]) {
