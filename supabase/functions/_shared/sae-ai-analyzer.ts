@@ -127,6 +127,8 @@ interface AnalyzeInput {
 // largas (sentencias definitivas) pueden tener decenas de miles de caracteres;
 // más allá de esto el costo/latencia no compensa y arriesga timeouts.
 const MAX_SOURCE_CHARS = 60_000
+// Con los modelos 5.x (Haiku 5.5: USD 0,10 por millón) entra una audiencia grabada entera.
+const MAX_SOURCE_CHARS_5 = 200_000
 
 function truncar(texto: string, max = MAX_SOURCE_CHARS): string {
   if (texto.length <= max) return texto
@@ -138,7 +140,7 @@ export async function analyzeMovementWithAI(input: AnalyzeInput): Promise<AiAnal
     ? `
 
 Texto extraído de archivo(s) adjunto(s)${input.documentFileNames?.length ? ` (${input.documentFileNames.join(', ')})` : ''}:
-${truncar(input.documentText.trim())}`
+${truncar(input.documentText.trim(), esModelo5(input.model ?? DEFAULT_MODEL) ? MAX_SOURCE_CHARS_5 : MAX_SOURCE_CHARS)}`
     : ''
 
   const cuerpo = input.cuerpo ? truncar(input.cuerpo) : '(sin cuerpo de texto disponible)'

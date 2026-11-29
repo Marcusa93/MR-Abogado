@@ -192,3 +192,33 @@ Por decisión de Marco, sin prueba comparativa previa, Expediente LM usa **Claud
 
 Medido con Sonnet 5.5 (8 preguntas): USD 0,07 de promedio, 0,02 con caché, 0,14 la más cara.
 Si la calidad de alguna respuesta no alcanza, el primer paso es volver la conversación a Sonnet 5.5.
+
+## Audiencias grabadas y comparación de modelos (29/11/2026)
+
+**Audio y video de audiencias.** Los adjuntos webm/mp4/mp3… de las actuaciones se transcriben con el
+mecanismo que ya existía (`sae-transcribe-audio`: compresión en el VPS con ffmpeg y Whisper
+large-v3-turbo en Groq, unos USD 0,04 la hora de audio; OpenAI Whisper de respaldo). Es asíncrono:
+`leer_pdfs` dispara la transcripción, devuelve `transcribiendo` y la próxima pasada copia el texto a
+`sae_documento_textos` (`metodo = 'audio'`) y resume la actuación. Se reusan las transcripciones ya
+hechas en `audiencia_transcripts`; hasta 3 intentos. Requiere que quien lo pide tenga credenciales SAE.
+Prueba: audiencia del 18/06/2026 de GONZALEZ NOEL, 3 videos (85 min), transcriptos en menos de un
+minuto. Whisper confunde nombres propios ("Velo" por "Belo").
+
+**Comparación en OpenRouter (solo endpoints sin retención de datos), costo de una pregunta típica
+(40.000 tokens de entrada, 1.500 de salida):**
+
+| Modelo | Entrada / salida por millón | Pregunta |
+|---|---|---|
+| GLM 5.3 Flash (Relace) | 0,036 / 0,08 | 0,0015 |
+| DeepSeek V4.1 Flash (Sail Research) | 0,04 / 0,10 | 0,0018 |
+| GPT-5 nano (Azure) | 0,05 / 0,40 | 0,0026 |
+| DeepSeek V4 Flash (Fireworks) | 0,07 / 0,14 | 0,0030 |
+| **Claude Haiku 5.5 (Google)** | **0,10 / 0,50** | **0,0047** |
+| Gemini 3.1 Flash-Lite (Google) | 0,125 / 0,75 | 0,0061 |
+| Gemini 3.8 Flash (Google) | 0,375 / 1,88 | 0,0178 |
+| Claude Haiku 4.5 | 1 / 5 | 0,0475 |
+
+Se queda Haiku 5.5 en todo: lo más barato ahorraría unos USD 0,003 por pregunta (centavos por mes) con
+proveedores chicos y más riesgo en herramientas, citas y castellano jurídico. Gemini Flash es más caro.
+Para audio, Groq Whisper sigue siendo lo más barato. Topes subidos por el costo bajo: el analizador
+lee hasta 200.000 caracteres con modelos 5.x; leer_actuacion devuelve hasta 140.000.

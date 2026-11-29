@@ -48,7 +48,7 @@ const MAX_CONTEXTO = 140_000
 // las que no entran quedan con el resumen y se leen con leer_actuacion.
 // Solo cuando el foco es real (pocas elegidas): si se dejan afuera unas pocas de 200, alcanza el resumen.
 const MAX_TEXTO_FOCO = 200_000
-const MAX_POR_FUENTE = 60_000
+const MAX_POR_FUENTE = 120_000
 const MAX_ELEGIDAS_TEXTO = 40
 const MAX_ESCRITOS_TEXTO = 5
 
