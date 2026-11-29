@@ -113,14 +113,16 @@ function primerHabilDesde(from: Date, feriaPeriods: FeriaPeriod[], inhabiles?: D
   return d
 }
 
-// Calcula el vencimiento de un plazo procesal (CPCC Tucumán).
-// Regla: firma → primer hábil = notificación → siguiente hábil = día 1 → contar N días.
+// Calcula el vencimiento de un plazo procesal (Tucumán).
+// - desde 'firma' (default): firma → primer hábil = notificación → siguiente hábil = día 1 → contar N días.
+// - desde 'notificacion': la fecha es el depósito en el casillero; día 1 = primer hábil subsiguiente.
 export function calcularVencimiento(
   fechaActuacion: string,
   dias: number,
   habiles: boolean,
   feriaPeriods: FeriaPeriod[],
   inhabiles?: DiasInhabiles,
+  desde: 'firma' | 'notificacion' = 'firma',
 ): ResultadoPlazo | null {
   if (!fechaActuacion || !Number.isInteger(dias) || dias <= 0) return null
   const parts = fechaActuacion.split('-').map(Number)
@@ -129,7 +131,7 @@ export function calcularVencimiento(
   const base = new Date(Date.UTC(y, m - 1, d, 12))
   if (isNaN(base.getTime())) return null
 
-  const notif  = primerHabilDesde(shiftUTC(base, 1), feriaPeriods, inhabiles)
+  const notif  = desde === 'notificacion' ? base : primerHabilDesde(shiftUTC(base, 1), feriaPeriods, inhabiles)
   const primer = primerHabilDesde(shiftUTC(notif, 1), feriaPeriods, inhabiles)
 
   if (!habiles) {

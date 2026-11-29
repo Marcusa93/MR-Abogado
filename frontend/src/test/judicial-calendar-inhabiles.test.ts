@@ -21,3 +21,23 @@ describe('calendario judicial con días de la base', () => {
     expect(calcularVencimiento('2026-10-30', 5, true, [], inhabiles)?.vencimiento).toBe('2026-11-11')
   })
 })
+
+describe('plazo desde la notificación (depósito en el casillero)', () => {
+  const inhabiles = { fechas: new Set(['2026-11-02', '2026-11-09', '2026-11-23']), anios: new Set([2026]) }
+
+  it('el primer día es el hábil subsiguiente al depósito', () => {
+    // Depósito vie 27/11 → día 1 lun 30/11; 5 hábiles: 30/11, 1, 2, 3, 4/12
+    const r = calcularVencimiento('2026-11-27', 5, true, [], inhabiles, 'notificacion')
+    expect(r?.primerDia).toBe('2026-11-30')
+    expect(r?.vencimiento).toBe('2026-12-04')
+  })
+
+  it('desde la firma empieza un hábil después (para cuando no se conoce el depósito)', () => {
+    expect(calcularVencimiento('2026-11-27', 5, true, [], inhabiles)?.vencimiento).toBe('2026-12-07')
+  })
+
+  it('salta un inhábil inmediato al depósito', () => {
+    // Depósito vie 30/10 → lun 2/11 inhábil → día 1 mar 3/11; 3 hábiles: 3, 4, 5/11
+    expect(calcularVencimiento('2026-10-30', 3, true, [], inhabiles, 'notificacion')?.vencimiento).toBe('2026-11-05')
+  })
+})

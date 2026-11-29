@@ -87,6 +87,9 @@ export default function CalculadoraPlazos() {
   const [diasCustom, setDiasCustom] = useState(5)
   const [habitlesCustom, setHabilesCustom] = useState(true)
   const [copied, setCopied] = useState(false)
+  // Depósito en el casillero: el plazo empieza el primer hábil subsiguiente.
+  // Firma: se estima la notificación al hábil siguiente y el plazo empieza el hábil que sigue.
+  const [desde, setDesde] = useState<'notificacion' | 'firma'>('notificacion')
 
   const tipo = TIPOS_PLAZO.find(t => t.id === tipoId)!
   const dias = tipo.dias ?? diasCustom
@@ -94,8 +97,8 @@ export default function CalculadoraPlazos() {
 
   const resultado = useMemo(() => {
     if (!fecha || !dias) return null
-    return calcularVencimiento(fecha, dias, habiles, ferias, inhabiles)
-  }, [fecha, dias, habiles, ferias, inhabiles])
+    return calcularVencimiento(fecha, dias, habiles, ferias, inhabiles, desde)
+  }, [fecha, dias, habiles, ferias, inhabiles, desde])
 
   const today = todayISO()
 
@@ -113,7 +116,7 @@ export default function CalculadoraPlazos() {
 
   function handleCopy() {
     if (!resultado) return
-    const texto = `Actuación: ${formatFechaCorta(fecha)}\nNotificación: ${formatFechaCorta(resultado.notificacion)}\nPrimer día: ${formatFechaCorta(resultado.primerDia)}\nVencimiento (${dias}${habiles ? ' días hábiles' : ' días corridos'}: ${formatFecha(resultado.vencimiento)}`
+    const texto = `${desde === 'notificacion' ? 'Depósito en casillero' : 'Actuación'}: ${formatFechaCorta(fecha)}\nNotificación: ${formatFechaCorta(resultado.notificacion)}\nPrimer día: ${formatFechaCorta(resultado.primerDia)}\nVencimiento (${dias}${habiles ? ' días hábiles' : ' días corridos'}: ${formatFecha(resultado.vencimiento)}`
     navigator.clipboard.writeText(texto).then(() => {
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
@@ -135,9 +138,10 @@ export default function CalculadoraPlazos() {
 
         {/* Fecha de actuación */}
         <div className="px-5 py-4">
-          <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-400">
-            Fecha de la actuación
-          </label>
+          <div className="mb-2 segmented" role="group" aria-label="Qué fecha es">
+            <button type="button" onClick={() => setDesde('notificacion')} aria-pressed={desde === 'notificacion'} className="px-3 text-xs font-semibold">Depósito en el casillero</button>
+            <button type="button" onClick={() => setDesde('firma')} aria-pressed={desde === 'firma'} className="px-3 text-xs font-semibold">Firma de la actuación</button>
+          </div>
           <input
             type="date"
             value={fecha}
@@ -145,7 +149,9 @@ export default function CalculadoraPlazos() {
             className="field h-10"
           />
           <p className="mt-1.5 text-xs text-zinc-500">
-            Firma del escrito o fecha indicada en la cédula
+            {desde === 'notificacion'
+              ? 'Fecha en que se depositó la notificación. El plazo empieza el primer día hábil subsiguiente.'
+              : 'Sin depósito conocido: se toma la notificación el hábil siguiente a la firma y el plazo empieza el hábil que sigue.'}
           </p>
         </div>
 

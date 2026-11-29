@@ -259,12 +259,20 @@ function primerHabilDesde(from: Date, feriaPeriods: FeriaPeriod[], extraHolidays
 // habiles        : true = días hábiles | false = días corridos
 // feriaPeriods   : períodos de feria de la tabla feria_judicial
 
+/**
+ * Vencimiento de un plazo procesal.
+ * - desde 'firma' (default): la fecha es la de la actuación; se notifica el primer hábil siguiente y el
+ *   plazo empieza el hábil que sigue a la notificación (estimación cuando no se conoce el depósito).
+ * - desde 'notificacion': la fecha es el depósito en el casillero (la notificación); el primer día del
+ *   plazo es el primer hábil subsiguiente al depósito. Es lo que corresponde para sae_notificaciones.
+ */
 export function calcularVencimiento(
   fechaActuacion: string,
   dias: number,
   habiles: boolean,
   feriaPeriods: FeriaPeriod[],
   extraHolidays?: Set<string>,
+  desde: 'firma' | 'notificacion' = 'firma',
 ): string | null {
   if (!fechaActuacion || !Number.isInteger(dias) || dias <= 0) return null
 
@@ -274,8 +282,8 @@ export function calcularVencimiento(
   const base = new Date(Date.UTC(y, m - 1, d, 12))
   if (isNaN(base.getTime())) return null
 
-  // Notificación = primer hábil posterior a la firma
-  const notificacion = primerHabilDesde(shiftUTC(base, 1), feriaPeriods, extraHolidays)
+  // Notificación: el depósito mismo, o el primer hábil posterior a la firma
+  const notificacion = desde === 'notificacion' ? base : primerHabilDesde(shiftUTC(base, 1), feriaPeriods, extraHolidays)
 
   // Primer día procesal = primer hábil posterior a la notificación
   const primerDia = primerHabilDesde(shiftUTC(notificacion, 1), feriaPeriods, extraHolidays)

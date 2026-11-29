@@ -913,7 +913,7 @@ async function manejar(req: Request, inicio: string): Promise<Response> {
         const fechaActuacion = (n as { fecha_emision?: string | null }).fecha_emision?.slice(0, 10)
           ?? new Date().toISOString().slice(0, 10)
         try {
-          const fechaVencimiento = calcularVencimiento(fechaActuacion, cls.dias, cls.es_habiles ?? true, ferias, extraHolidays)
+          const fechaVencimiento = calcularVencimiento(fechaActuacion, cls.dias, cls.es_habiles ?? true, ferias, extraHolidays, 'notificacion')
           if (fechaVencimiento) {
             plazoSugerido = {
               tipo_acto: cls.tipo_acto,

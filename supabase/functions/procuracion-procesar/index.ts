@@ -683,7 +683,7 @@ Deno.serve(async (req) => {
           // todavía no está, se estima desde la actuación y se recalcula después.
           const notif = dias ? await buscarNotificacion(admin, exp.id, exp.numero_sae, m) : null
           const basePlazo: 'casillero' | 'actuacion' = notif ? 'casillero' : 'actuacion'
-          const vencimiento = dias ? calcularVencimiento(notif?.fecha ?? m.fecha, dias, habiles, ferias, feriados) : null
+          const vencimiento = dias ? calcularVencimiento(notif?.fecha ?? m.fecha, dias, habiles, ferias, feriados, notif ? 'notificacion' : 'firma') : null
           const hoyAR = new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 10)
           const vencido = !!vencimiento && vencimiento < hoyAR
           if (vencido) c.prioridad = 'URGENTE'
@@ -772,7 +772,7 @@ Deno.serve(async (req) => {
           if (!ev.movimiento) continue
           const notif = await buscarNotificacion(admin, exp.id, exp.numero_sae, ev.movimiento)
           if (!notif) continue
-          const nuevo = calcularVencimiento(notif.fecha, ev.dias, ev.es_habiles ?? true, ferias, feriados)
+          const nuevo = calcularVencimiento(notif.fecha, ev.dias, ev.es_habiles ?? true, ferias, feriados, 'notificacion')
           await admin.from('procuracion_eventos').update({
             base_plazo: 'casillero', fecha_notificacion: notif.fecha, notificacion_id: notif.id, vencimiento: nuevo,
           }).eq('id', ev.id)
