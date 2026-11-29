@@ -32,7 +32,7 @@ const TONO: Record<ResultadoEstadoVital['estado'], string> = {
 
 export function LmOperativo({ expedienteId, vital, tareas, audiencias, activa }: Props) {
   const navigate = useNavigate()
-  const { data: ficha } = useFicha(expedienteId)
+  const { data: ficha, isLoading: cargandoFicha } = useFicha(expedienteId)
   const { data: fuentes } = useFuentesLm(expedienteId)
   const [fichaAbierta, setFichaAbierta] = useState(false)
 
@@ -71,7 +71,9 @@ export function LmOperativo({ expedienteId, vital, tareas, audiencias, activa }:
       {/* Ficha procesal */}
       <section className={cn('rounded-xl transition-shadow', fichaResaltada && 'ring-1 ring-[var(--brand-accent)] ring-offset-4 ring-offset-transparent')}>
         <Titulo icono={ScrollText}>Ficha procesal</Titulo>
-        {!ficha ? (
+        {cargandoFicha ? (
+          <div className="space-y-1.5"><div className="h-3 w-full animate-pulse rounded bg-zinc-100 dark:bg-white/5" /><div className="h-3 w-2/3 animate-pulse rounded bg-zinc-100 dark:bg-white/5" /></div>
+        ) : !ficha ? (
           <p className="text-xs leading-relaxed text-zinc-500">Todavía no hay ficha. Contale al chat de qué se trata el proceso y se arma sola.</p>
         ) : (
           <div className="space-y-3">

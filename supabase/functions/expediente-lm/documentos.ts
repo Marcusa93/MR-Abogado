@@ -217,7 +217,7 @@ export async function leerActuacion(env: EntornoLectura, mov: Any): Promise<Resu
 }
 
 /** Texto guardado de los adjuntos de una actuación, para responder con el detalle. */
-export async function textosGuardados(db: SupabaseClient, movementId: string, max = 24_000): Promise<{ archivo: string; texto: string }[]> {
+export async function textosGuardados(db: SupabaseClient, movementId: string, max = 60_000): Promise<{ archivo: string; texto: string }[]> {
   const { data } = await db.from('sae_documento_textos')
     .select('file_name, texto').eq('movement_id', movementId).eq('estado', 'ok').order('created_at')
   let resto = max

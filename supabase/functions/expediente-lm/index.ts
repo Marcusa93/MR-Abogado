@@ -396,7 +396,7 @@ Deno.serve(async (req) => {
           enviar('paso', { herramienta: c.name, ref: typeof args?.ref === 'string' ? args.ref : undefined })
           const r = await ejecutar(ctx, c.name, args)
           if (r.accion) { acciones.push(r.accion); enviar('accion', { accion: r.accion }) }
-          mensajes.push({ role: 'tool', tool_call_id: c.id, content: JSON.stringify(r.paraModelo).slice(0, 16000) })
+          mensajes.push({ role: 'tool', tool_call_id: c.id, content: JSON.stringify(r.paraModelo).slice(0, 80_000) })
         }
         if (respuesta && !respuesta.endsWith('\n')) { respuesta += '\n\n'; enviar('texto', { v: '\n\n' }) }
         if (vuelta === MAX_VUELTAS - 1) {

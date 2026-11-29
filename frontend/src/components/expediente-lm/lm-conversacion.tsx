@@ -117,7 +117,7 @@ export function LmConversacion({ expedienteId, apertura, sugeridas, seleccion, o
       {/* Caja de texto */}
       <div className="border-t border-zinc-200/70 bg-[var(--layout-bg)]/80 px-3 pb-3 pt-2 backdrop-blur dark:border-white/5 sm:px-6">
         <div className="mx-auto w-full max-w-[46rem]">
-          {!hilo.length && !enCurso && sugeridas.length > 0 && (
+          {!isLoading && !hilo.length && !enCurso && sugeridas.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-1.5">
               {sugeridas.map((s) => (
                 <button
