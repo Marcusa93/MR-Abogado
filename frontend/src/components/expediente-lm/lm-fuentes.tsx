@@ -399,7 +399,7 @@ function Lector({ item, expedienteId, marcada, onVolver, onPreguntar, onAbrirPdf
           </section>
         )}
 
-        {texto && (
+        {texto.length > 0 && (
           <section className="mt-6">
             <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">Texto de la actuación</p>
             <div className="mt-2 space-y-3 text-[0.95rem] leading-7 text-zinc-700 dark:text-zinc-200">
@@ -436,7 +436,7 @@ function Lector({ item, expedienteId, marcada, onVolver, onPreguntar, onAbrirPdf
           </section>
         )}
 
-        {!item.resumen && !texto && !tienePdf && item.tipo === 'actuacion' && (
+        {!item.resumen && !texto.length && !tienePdf && item.tipo === 'actuacion' && (
           <p className="mt-6 text-sm text-zinc-500">Esta actuación no tiene texto cargado en el SAE.</p>
         )}
       </div>
