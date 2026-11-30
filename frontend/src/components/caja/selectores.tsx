@@ -30,7 +30,7 @@ function useDebounced(valor: string, ms = 250) {
 const limpiar = (q: string) => q.replace(/[,()%*]/g, ' ').trim()
 
 function Combo<T extends { id: string; label: string }>({
-  placeholder, seleccionado, opciones, buscando, query, setQuery, onElegir, onQuitar, detalle,
+  placeholder, seleccionado, opciones, buscando, query, setQuery, onElegir, onQuitar, detalle, alFinal,
 }: {
   placeholder: string
   seleccionado: T | null
@@ -41,6 +41,8 @@ function Combo<T extends { id: string; label: string }>({
   onElegir: (o: T) => void
   onQuitar: () => void
   detalle?: (o: T) => string | null
+  /** Contenido extra al pie de la lista (ej.: crear el cliente si no existe). */
+  alFinal?: React.ReactNode
 }) {
   const [abierto, setAbierto] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -70,7 +72,7 @@ function Combo<T extends { id: string; label: string }>({
       />
       {abierto && (
         <div className="absolute z-20 mt-1 max-h-56 w-full overflow-y-auto rounded-md border border-white/10 bg-zinc-900 shadow-xl">
-          {opciones.length === 0 ? (
+          {opciones.length === 0 && !alFinal ? (
             <p className="px-3 py-2 text-xs text-zinc-500">{buscando ? 'Buscando…' : 'Sin resultados'}</p>
           ) : opciones.map((o) => (
             <button
@@ -84,6 +86,7 @@ function Combo<T extends { id: string; label: string }>({
               {detalle?.(o) && <span className="ml-1 text-zinc-500">· {detalle(o)}</span>}
             </button>
           ))}
+          {alFinal}
         </div>
       )}
     </div>
@@ -207,6 +210,7 @@ export function SelectorCliente({ value, onChange, placeholder, permitirCrear }:
   const sinCoincidencia = permitirCrear && !value && q.length >= 3 && !isFetching
     && !data.some((o) => o.label.toLowerCase() === q.toLowerCase())
 
+  const botonCrear = 'rounded border border-white/10 px-1.5 py-0.5 text-zinc-200 hover:bg-white/10 disabled:opacity-50'
   return (
     <div className="space-y-1">
       <Combo
@@ -218,14 +222,14 @@ export function SelectorCliente({ value, onChange, placeholder, permitirCrear }:
         setQuery={setQuery}
         onElegir={onChange}
         onQuitar={() => onChange(null)}
+        alFinal={sinCoincidencia ? (
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-white/10 px-3 py-2 text-[11px] text-zinc-400">
+            <span>¿No está? Crear «{query.trim()}» como</span>
+            <button type="button" disabled={creando} onMouseDown={(e) => e.preventDefault()} onClick={() => crear('fisica')} className={botonCrear}>persona</button>
+            <button type="button" disabled={creando} onMouseDown={(e) => e.preventDefault()} onClick={() => crear('juridica')} className={botonCrear}>empresa</button>
+          </div>
+        ) : undefined}
       />
-      {sinCoincidencia && (
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400">
-          <span>¿No está? Crear «{query.trim()}» como</span>
-          <button type="button" disabled={creando} onClick={() => crear('fisica')} className="rounded border border-white/10 px-1.5 py-0.5 text-zinc-200 hover:bg-white/10 disabled:opacity-50">persona</button>
-          <button type="button" disabled={creando} onClick={() => crear('juridica')} className="rounded border border-white/10 px-1.5 py-0.5 text-zinc-200 hover:bg-white/10 disabled:opacity-50">empresa</button>
-        </div>
-      )}
       {errorAlta && <p className="text-[11px] text-rose-400">{errorAlta}</p>}
     </div>
   )
