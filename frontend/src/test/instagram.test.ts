@@ -58,6 +58,20 @@ describe('elegirMedia', () => {
     expect(() => elegirMedia({ instagram_formato: 'historia' })).toThrow(ERROR_SIN_MEDIA)
   })
 
+  it('carrusel: las imágenes en orden; menos de 2 o más de 10, error claro', () => {
+    const urls = ['https://s/piezas/a/placa-1.jpg', 'https://s/piezas/a/placa-2.jpg', 'https://s/piezas/a/placa-3.jpg']
+    expect(elegirMedia({ imagen_url: urls[0], imagenes: urls, instagram_formato: 'carrusel' }))
+      .toEqual({ tipo: 'CAROUSEL', url: urls[0], urls })
+    expect(() => elegirMedia({ imagen_url: urls[0], imagenes: [urls[0]], instagram_formato: 'carrusel' })).toThrow(/al menos 2/)
+    expect(() => elegirMedia({ imagenes: Array(11).fill(urls[0]), instagram_formato: 'carrusel' })).toThrow(/hasta 10/)
+    expect(() => elegirMedia({ imagenes: [urls[0], 'https://s/x.png'], instagram_formato: 'carrusel' })).toThrow(/JPEG/)
+  })
+
+  it('reel y publicación siguen la regla general', () => {
+    expect(elegirMedia({ video_url: 'https://x.com/v.mp4', imagen_url: 'https://x.com/i.jpg', instagram_formato: 'reel' }).tipo).toBe('REELS')
+    expect(elegirMedia({ imagen_url: 'https://x.com/i.jpg', instagram_formato: 'publicacion' }).tipo).toBe('IMAGE')
+  })
+
   it('sin imagen ni video da el error claro', () => {
     expect(() => elegirMedia({})).toThrow(ERROR_SIN_MEDIA)
     expect(() => elegirMedia({ imagen_url: '  ', video_url: null })).toThrow('Instagram necesita una imagen o un video')
@@ -271,6 +285,64 @@ describe('publicarEnInstagram', () => {
         'tok', 'ig-1', { esperarMs: 0 },
       )
       expect(r).toEqual({ estado: 'en_proceso', containerId: 'cont-h' })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('carrusel: un contenedor por placa, el del carrusel con los hijos en orden y el texto, y publica', async () => {
+    const creados: Record<string, string | null>[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: URL | string, init?: RequestInit) => {
+      const u = new URL(String(url))
+      if (u.pathname.endsWith('/ig-1/media')) {
+        const form = Object.fromEntries(new URLSearchParams(String(init?.body)))
+        creados.push(form)
+        return respuesta({ id: form.media_type === 'CAROUSEL' ? 'cont-car' : `hijo-${creados.length}` })
+      }
+      if (u.pathname.endsWith('/media_publish')) {
+        expect(new URLSearchParams(String(init?.body)).get('creation_id')).toBe('cont-car')
+        return respuesta({ id: 'media-car' })
+      }
+      if (u.pathname.endsWith('/media-car')) return respuesta({ permalink: 'https://www.instagram.com/p/car/' })
+      return respuesta({ error: { message: 'inesperado' } }, 400)
+    }))
+    try {
+      const r = await publicarEnInstagram(
+        {
+          cuerpo: 'Texto', hashtags: '#Tucumán', instagram_formato: 'carrusel', imagen_url: 'https://s/p1.jpg',
+          imagenes: ['https://s/p1.jpg', 'https://s/p2.jpg', 'https://s/p3.jpg'],
+        },
+        'tok', 'ig-1', { resolverUrl: async (x) => `firmado:${x}` },
+      )
+      expect(r).toEqual({ estado: 'publicado', mediaId: 'media-car', permalink: 'https://www.instagram.com/p/car/' })
+      expect(creados.slice(0, 3)).toEqual([
+        { image_url: 'firmado:https://s/p1.jpg', is_carousel_item: 'true' },
+        { image_url: 'firmado:https://s/p2.jpg', is_carousel_item: 'true' },
+        { image_url: 'firmado:https://s/p3.jpg', is_carousel_item: 'true' },
+      ])
+      expect(creados[3]).toEqual({ media_type: 'CAROUSEL', children: 'hijo-1,hijo-2,hijo-3', caption: 'Texto\n\n#Tucumán' })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('carrusel que Instagram todavía no terminó: queda en_proceso con el contenedor del carrusel', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: URL | string, init?: RequestInit) => {
+      const u = new URL(String(url))
+      if (u.pathname.endsWith('/ig-1/media')) {
+        const form = new URLSearchParams(String(init?.body))
+        return respuesta({ id: form.get('media_type') === 'CAROUSEL' ? 'cont-car' : 'hijo' })
+      }
+      if (u.pathname.endsWith('/media_publish')) return respuesta({ error: { message: 'no listo', code: 9007 } }, 400)
+      if (u.pathname.endsWith('/cont-car')) return respuesta({ status_code: 'IN_PROGRESS' })
+      return respuesta({ error: { message: 'inesperado' } }, 400)
+    }))
+    try {
+      const r = await publicarEnInstagram(
+        { cuerpo: 'Texto', instagram_formato: 'carrusel', imagenes: ['https://s/p1.jpg', 'https://s/p2.jpg'] },
+        'tok', 'ig-1', { esperarMs: 0 },
+      )
+      expect(r).toEqual({ estado: 'en_proceso', containerId: 'cont-car' })
     } finally {
       vi.unstubAllGlobals()
     }

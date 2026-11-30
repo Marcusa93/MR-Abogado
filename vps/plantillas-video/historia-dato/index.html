@@ -8,7 +8,8 @@
   {"id":"web","type":"string","label":"Web","default":"marcorossi.com.ar"},
   {"id":"fondo_video","type":"boolean","label":"Usar assets/fondo.mp4 de fondo","default":false},
   {"id":"con_voz","type":"boolean","label":"Usar assets/voz.wav como locución","default":false},
-  {"id":"duracion","type":"number","label":"Duración en segundos (la fábrica la ajusta a la voz)","default":10}
+  {"id":"duracion","type":"number","label":"Duración en segundos (la fábrica la ajusta a la voz)","default":10},
+  {"id":"formato","type":"string","label":"historia o reel (cambian las zonas que tapa Instagram)","default":"historia"}
 ]'>
 <head>
 <meta charset="utf-8">
@@ -24,6 +25,8 @@
   Zonas seguras de las historias: Instagram tapa unos 250 px arriba (perfil) y 340 px abajo (respuesta). El texto
   vive en un marco entre y=300 e y=1580: el contenido se centra en lo que queda arriba del cierre y la letra se
   achica con los textos largos, así nunca se monta sobre el cierre.
+  Con formato=reel el marco cambia: en los reels Instagram tapa unos 470 px abajo (texto de la publicación, audio)
+  y 170 px a la derecha (botones); el marco queda entre y=240 e y=1450, dentro del recorte 3:4 de la grilla del perfil.
 
   Fondo: con fondo_video=true va assets/fondo.mp4 (stock ya recortado a 1080×1920, sin sonido) con una capa navy
   encima y un acercamiento lento. Sin video, queda el degradé de la marca. Voz: con con_voz=true suena
@@ -61,6 +64,7 @@
 
   /* Marco dentro de las zonas seguras */
   .marco { position: absolute; left: 96px; right: 96px; top: 300px; bottom: 340px; display: flex; flex-direction: column; }
+  .reel .marco { left: 88px; right: 170px; top: 240px; bottom: 470px; }
   .contenido { flex: 1; display: flex; flex-direction: column; justify-content: center; min-height: 0; }
   .eyebrow { display: flex; align-items: center; gap: 22px; font-weight: 700; font-size: 34px; letter-spacing: .22em; text-transform: uppercase; color: var(--acento); }
   .eyebrow .raya { width: 72px; height: 4px; flex: none; background: var(--acento); transform-origin: left center; }
@@ -139,8 +143,12 @@
   // La letra se achica con los textos largos (así el contenido nunca se monta sobre el cierre).
   const tituloTxt = String(D.titulo || '');
   const cuerpoTxt = String(D.cuerpo || '').replace(/[[\]]/g, '');
-  const tTitulo = tituloTxt.length <= 18 ? 128 : tituloTxt.length <= 28 ? 112 : tituloTxt.length <= 40 ? 96 : 84;
-  const tCuerpo = cuerpoTxt.length <= 60 ? 66 : cuerpoTxt.length <= 90 ? 58 : 52;
+  // En el reel el marco es más angosto y más bajo: la letra, un escalón más chica.
+  const reel = D.formato === 'reel';
+  if (reel) document.documentElement.classList.add('reel');
+  const k = reel ? 0.88 : 1;
+  const tTitulo = Math.round(k * (tituloTxt.length <= 18 ? 128 : tituloTxt.length <= 28 ? 112 : tituloTxt.length <= 40 ? 96 : 84));
+  const tCuerpo = Math.round(k * (cuerpoTxt.length <= 60 ? 66 : cuerpoTxt.length <= 90 ? 58 : 52));
   document.documentElement.style.setProperty('--t-titulo', tTitulo + 'px');
   document.documentElement.style.setProperty('--t-cuerpo', tCuerpo + 'px');
 

@@ -109,12 +109,16 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
 - **Tope de functions (30/11/2026):** el proyecto tiene 100 publicadas, el máximo del plan; crear una nueva da error 402.
   Lo nuevo va como `action` dentro de una function existente del mismo tema (ej. `reels-fabrica`: `stock`, `historia`;
   `ingesta-web`: informes) o como ruta en la VPS.
-- **Historias de Instagram (30/11/2026):** `reels-fabrica` action `historia` (la IA escribe solo con lo que dice el
-  material, Pixabay elige el fondo, caché de 24 h en `stock_busquedas`) → servicio `fabrica-contenidos` de la VPS
-  (`vps/fabrica-contenidos`, HyperFrames, plantillas en `vps/plantillas-video`) → aviso `tipo: 'piezas'` → borrador en
-  Contenidos y video a Marco por Telegram. `contenidos.instagram_formato = 'historia'` se publica como STORIES (sin texto).
-  En las plantillas, nada de `filter: blur()` grandes: la VPS no tiene placa de video y una historia pasa de 1 minuto a
-  más de 10. Voz argentina gratis disponible en la VPS: Piper (`/opt/piper`, voz `es_AR-daniela-high`).
+- **Piezas de Instagram desde un texto (30/11/2026):** "Crear pieza" en Contenidos → `reels-fabrica` action `pieza`
+  con `formato` historia | reel | publicacion | carrusel (`_shared/historias-core.ts`; la IA escribe solo con lo que dice
+  el material y también el texto de la publicación, salvo que el equipo lo escriba; Pixabay elige el fondo, caché de 24 h
+  en `stock_busquedas`) → servicio `fabrica-contenidos` de la VPS (`vps/fabrica-contenidos`, HyperFrames; plantillas en
+  `vps/plantillas-video`: `historia-dato` para los videos 9:16, `placa` para las imágenes 4:5, sacadas con
+  `hyperframes snapshot`) → `contenidos-media/piezas/<id>/` → aviso `tipo: 'piezas'` → borrador en Contenidos y la pieza
+  a Marco por Telegram. `instagram_formato = 'historia'` se publica como STORIES (sin texto); `'carrusel'`, como
+  CAROUSEL con las placas de `contenidos.imagenes`. En las plantillas, nada de `filter: blur()` grandes (la VPS no tiene
+  placa de video) y la línea de tiempo se registra en el momento (HyperFrames no espera una que llegue después).
+  Voz argentina gratis en la VPS: Piper (`/opt/piper`, voz `es_AR-daniela-high`).
 - **Antes de pushear algo de `frontend/`**, `cd frontend && npm run build` tiene que pasar. **Después**, verificá que la Action quedó en verde: `gh run list --workflow deploy-frontend-cloudflare.yml -L 1`. Si falla, producción sigue con la versión anterior sin avisar a nadie.
 
 ## Comandos útiles

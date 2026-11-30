@@ -1,12 +1,19 @@
 # Fábrica de contenidos
 
-Arma historias de Instagram (1080×1920, 10 s) con las plantillas de [vps/plantillas-video](../plantillas-video)
-(HyperFrames: HTML → MP4) y un video de stock de fondo, recortado a vertical y suavizado. MR System
-(`reels-fabrica`, action `historia`) escribe los textos y elige el video; acá se arma, se sube a Supabase Storage con
-URLs firmadas y se avisa al terminar. El contrato está en el encabezado de [server.mjs](server.mjs).
+Arma piezas de Instagram con las plantillas de [vps/plantillas-video](../plantillas-video) (HyperFrames) y stock de
+fondo de Pixabay:
 
-Una pieza a la vez. En la VPS (2 núcleos, sin placa de video) una historia tarda alrededor de un minuto y usa
-unos 420 MB. Evitar `filter: blur()` grandes en las plantillas: sin placa de video cada cuadro cuesta segundos.
+- **historia y reel** (plantilla `historia-dato`): video 1080×1920 de 10 s, o lo que dure la voz de Daniela (Piper) más
+  el cierre. El reel usa las zonas seguras del reel (`formato: 'reel'`).
+- **publicación y carrusel** (plantilla `placa`): imágenes fijas 1080×1350 sacadas con `hyperframes snapshot`, una placa
+  por segundo de la línea de tiempo, todas con un solo Chrome. La foto de la primera placa es un cuadro del video de stock.
+
+MR System (`reels-fabrica`, action `pieza`) escribe los textos y elige el fondo; acá se arma, se sube a Supabase Storage
+con URLs firmadas y se avisa al terminar. El contrato está en el encabezado de [server.mjs](server.mjs).
+
+Una pieza a la vez. En la VPS (2 núcleos, sin placa de video) un video tarda alrededor de un minuto y usa unos 420 MB;
+un carrusel de 6 placas, unos 20 segundos. Evitar `filter: blur()` grandes en las plantillas: sin placa de video cada
+cuadro cuesta segundos.
 
 ## Instalación en la VPS
 
@@ -21,7 +28,7 @@ sudo -u fabrica-contenidos env HOME=/var/cache/fabrica-contenidos HYPERFRAMES_CA
   PATH=/opt/node22/bin:/usr/bin:/bin node_modules/.bin/hyperframes browser ensure
 # desde el repo: server.mjs y las plantillas
 scp vps/fabrica-contenidos/server.mjs mr-vps:/opt/fabrica-contenidos/
-scp -r vps/plantillas-video/historia-dato mr-vps:/opt/fabrica-contenidos/plantillas/
+scp -r vps/plantillas-video/historia-dato vps/plantillas-video/placa mr-vps:/opt/fabrica-contenidos/plantillas/
 cp fabrica-contenidos.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now fabrica-contenidos
 ```
 

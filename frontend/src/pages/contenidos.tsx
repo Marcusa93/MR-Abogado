@@ -7,7 +7,7 @@ import {
   Sparkles, Plus, Edit2, Trash2, Loader2, X, FileText,
   Instagram, Linkedin, Facebook, Twitter, Mail, Send, MessageSquare,
   BookOpen, Video, Hash, LayoutGrid, List as ListIcon, ChevronLeft, ChevronRight,
-  CalendarDays, CalendarRange, FolderOpen, Clapperboard, ImagePlus, Clock, Scissors, Smartphone,
+  CalendarDays, CalendarRange, FolderOpen, Clapperboard, ImagePlus, Clock, Scissors,
 } from 'lucide-react'
 import {
   useContenidos, useCreateContenido, useUpdateContenido, useDeleteContenido,
@@ -18,8 +18,8 @@ import {
 } from '@/hooks/use-contenidos'
 import { GuionReelDialog, GuionReelViewer } from '@/components/contenidos/guion-reel'
 import { IdeasQueue } from '@/components/contenidos/ideas-queue'
-import { HacerReelsDialog, MediaContenido } from '@/components/contenidos/reels'
-import { HacerHistoriaDialog } from '@/components/contenidos/historias'
+import { HacerReelsDialog, ImagenFirmada, MediaContenido, TiraCarrusel } from '@/components/contenidos/reels'
+import { HacerPiezaDialog } from '@/components/contenidos/piezas'
 import { useGoogleDriveStatus, startGoogleDriveOAuth } from '@/hooks/use-google-drive'
 import {
   useLinkedInStatus, connectLinkedIn, useLinkedInPublish,
@@ -217,7 +217,7 @@ export default function ContenidosPage() {
   const [initialPublicarEl, setInitialPublicarEl] = useState('')
   const [guionDialogOpen, setGuionDialogOpen] = useState(false)
   const [reelsOpen, setReelsOpen] = useState(false)
-  const [historiaOpen, setHistoriaOpen] = useState(false)
+  const [piezaOpen, setPiezaOpen] = useState(false)
   const [viewingGuion, setViewingGuion] = useState<Contenido | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const [view, setView] = useState<'tablero' | 'calendario' | 'lista'>('tablero')
@@ -356,12 +356,12 @@ export default function ContenidosPage() {
             <span className="hidden sm:inline">Hacer reels</span>
           </button>
           <button
-            onClick={() => setHistoriaOpen(true)}
+            onClick={() => setPiezaOpen(true)}
             className="btn btn-ghost"
-            title="Escribí un dato o un aviso del estudio y se arma una historia de Instagram con la marca, con o sin voz"
+            title="Escribí un dato o un aviso del estudio y se arma una historia, un reel, una publicación o un carrusel con la marca"
           >
-            <Smartphone className="h-4 w-4" />
-            <span className="hidden sm:inline">Historia</span>
+            <Sparkles className="h-4 w-4" />
+            <span className="hidden sm:inline">Crear pieza</span>
           </button>
           <button
             onClick={() => setGuionDialogOpen(true)}
@@ -613,7 +613,7 @@ export default function ContenidosPage() {
       {dialogOpen && <ContenidoDialog editing={editing} defaultPublicarEl={initialPublicarEl} onClose={() => { setDialogOpen(false); setEditing(null); setInitialPublicarEl('') }} />}
       {guionDialogOpen && <GuionReelDialog onClose={() => setGuionDialogOpen(false)} />}
       {reelsOpen && <HacerReelsDialog onClose={() => setReelsOpen(false)} />}
-      {historiaOpen && <HacerHistoriaDialog onClose={() => setHistoriaOpen(false)} />}
+      {piezaOpen && <HacerPiezaDialog onClose={() => setPiezaOpen(false)} />}
       {viewingGuion && <GuionReelViewer contenido={viewingGuion} onClose={() => setViewingGuion(null)} />}
       {calendarioOpen && (
         <CalendarioGenerarDialog
@@ -1345,12 +1345,23 @@ function ContenidoDialog({ editing, defaultPublicarEl, onClose }: { editing: Con
             <input type="text" value={hashtags} onChange={e => setHashtags(e.target.value)} className={inputCls} placeholder="#abogados #derecho #tucuman" />
           </div>
 
+          {/* Placas del carrusel (las arma la fábrica): se publican en este orden */}
+          {editing?.instagram_formato === 'carrusel' && (editing.imagenes?.length ?? 0) > 1 && (
+            <div className="space-y-2">
+              <label className="block text-[11px] font-bold uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-400">
+                Carrusel · {editing.imagenes!.length} placas
+              </label>
+              <TiraCarrusel urls={editing.imagenes!} alto="h-48" />
+              <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">Se publica como carrusel, en este orden, con el texto de arriba.</p>
+            </div>
+          )}
+
           {/* Imagen adjunta */}
-          <div className="space-y-2">
+          {editing?.instagram_formato !== 'carrusel' && <div className="space-y-2">
             <label className="block text-[11px] font-bold uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-400">Imagen (opcional)</label>
             {imagenUrl ? (
               <div className="relative">
-                <img src={imagenUrl} alt="Vista previa" className="max-h-48 w-full rounded-xl object-cover" />
+                <ImagenFirmada src={imagenUrl} alt="Vista previa" className="max-h-48 w-full rounded-xl object-cover" />
                 <button
                   type="button"
                   onClick={() => setImagenUrl(null)}
@@ -1390,7 +1401,7 @@ function ContenidoDialog({ editing, defaultPublicarEl, onClose }: { editing: Con
                 }
               }}
             />
-          </div>
+          </div>}
 
           {esInstagram && (
             <div className="space-y-1.5">

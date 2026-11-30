@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1080, height=1350">
+<title>Placa · publicación y carrusel</title>
+<!--
+  Placas fijas 4:5 (1080×1350) del Estudio Jurídico Marco Rossi para el feed de Instagram: una publicación
+  o las láminas de un carrusel. Las saca la fábrica de contenidos de la VPS (vps/fabrica-contenidos) con
+  `hyperframes snapshot`: cada placa ocupa un segundo de la línea de tiempo (la 1 en 0–1 s, la 2 en 1–2 s…)
+  y se fotografía en el medio de su segundo. Así sale todo el carrusel con un solo Chrome.
+
+  Datos: la fábrica reemplaza el comentario DATOS de abajo por
+    window.__DATOS = {
+      eyebrow, web, fondo_imagen,              // comunes
+      placas: [{ tipo, titulo, cuerpo, fuente, cierre }]
+    }
+  y cambia la duración del escenario (1 s) por la cantidad de placas. Tipos:
+    publicacion  título, dato con [resaltado], norma y cierre con logo (una sola placa)
+    portada      primera lámina del carrusel: título grande, bajada y "Deslizá"
+    punto        lámina numerada: título corto y texto con [resaltado]
+    cierre       última lámina: pregunta, texto, llamada a la acción y web
+  Lo que va entre [corchetes] se resalta (una vez por placa).
+
+  Fondo: con fondo_imagen=true, assets/fondo.jpg (cuadro del video de stock, ya recortado a 1080×1350) va detrás
+  de la publicación o la portada, con una capa navy. El resto lleva el degradé de la marca. Si no hay foto, la
+  fábrica saca del HTML la imagen fondo-img (HyperFrames revisa los archivos antes de correr la página).
+
+  Sin filter: blur() grandes: la VPS no tiene placa de video.
+-->
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+<script>/*DATOS*/</script>
+<style>
+  @font-face { font-family: 'Montserrat'; src: url('assets/montserrat-latin-wght-normal.woff2') format('woff2'); font-weight: 100 900; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+  @font-face { font-family: 'Montserrat'; src: url('assets/montserrat-latin-ext-wght-normal.woff2') format('woff2'); font-weight: 100 900; unicode-range: U+0100-02AF, U+0304, U+0308, U+0329, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+
+  :root {
+    --navy: #01101e;
+    --navy-sitio: #1c2633;
+    --medio: #313852;
+    --acento: #66accc;
+    --hielo: #c7d9e5;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1080px; height: 1350px; overflow: hidden; background: var(--navy); }
+  body { font-family: 'Montserrat', sans-serif; color: #fff; -webkit-font-smoothing: antialiased; }
+
+  #stage { position: relative; width: 1080px; height: 1350px; overflow: hidden; }
+  .placa { position: absolute; inset: 0; overflow: hidden; visibility: hidden; }
+
+  /* Fondos */
+  .degrade { position: absolute; inset: 0; background: linear-gradient(160deg, var(--navy-sitio) 0%, var(--navy) 58%, #000814 100%); }
+  .luz { position: absolute; border-radius: 50%; }
+  .luz.a { width: 1300px; height: 1300px; left: -520px; top: -480px; opacity: .55; background: radial-gradient(circle, var(--medio) 0%, transparent 70%); }
+  .luz.b { width: 1200px; height: 1200px; right: -620px; bottom: -560px; opacity: .32; background: radial-gradient(circle, #577c8e 0%, transparent 70%); }
+  .fondo-img { position: absolute; inset: 0; width: 1080px; height: 1350px; object-fit: cover; }
+  .capa { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(1,16,30,.70) 0%, rgba(1,16,30,.80) 45%, rgba(1,16,30,.94) 100%); }
+
+  /* Marco */
+  .marco { position: absolute; inset: 88px 88px 80px; display: flex; flex-direction: column; }
+  .cabecera { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+  .eyebrow { display: flex; align-items: center; gap: 20px; font-weight: 700; font-size: 30px; letter-spacing: .22em; text-transform: uppercase; color: var(--acento); min-width: 0; }
+  .eyebrow .raya { width: 64px; height: 4px; flex: none; background: var(--acento); }
+  .contador { flex: none; font-weight: 600; font-size: 28px; letter-spacing: .08em; color: var(--hielo); opacity: .8; }
+  .contenido { flex: 1; display: flex; flex-direction: column; justify-content: center; min-height: 0; }
+
+  .titulo { font-weight: 800; line-height: 1.04; letter-spacing: -.02em; }
+  .cuerpo { font-weight: 600; line-height: 1.22; color: rgba(255,255,255,.94); }
+  /* Resaltado como fondo del texto: si es largo, corta en varias líneas y cada una lleva su barra. */
+  .resalto {
+    color: #fff; padding: 0 6px; margin: 0 -6px; border-radius: 6px;
+    background: linear-gradient(transparent 56%, rgba(102,172,204,.40) 56%, rgba(102,172,204,.40) 92%, transparent 92%);
+    -webkit-box-decoration-break: clone; box-decoration-break: clone;
+  }
+  .resalto.corto { white-space: nowrap; }
+  .fuente { margin-top: 40px; align-self: flex-start; font-weight: 500; font-size: 28px; color: var(--hielo); opacity: .85; padding: 12px 22px; border: 2px solid rgba(199,217,229,.35); border-radius: 12px; }
+
+  /* Pie */
+  .pie { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 28px; }
+  .pie img { height: 64px; width: auto; }
+  .pie .web { font-weight: 500; font-size: 28px; color: var(--acento); letter-spacing: .02em; }
+  .deslizar { display: flex; align-items: center; gap: 16px; font-weight: 700; font-size: 30px; color: var(--hielo); }
+  .pie svg { width: 54px; height: 54px; flex: none; }
+
+  /* Publicación: cierre con línea, logo, llamada a la acción y web */
+  .tipo-publicacion .titulo { margin-top: 8px; }
+  .tipo-publicacion .cuerpo { margin-top: 44px; }
+  .tipo-publicacion .pie { flex-direction: column; align-items: stretch; gap: 26px; }
+  .tipo-publicacion .pie .linea { height: 2px; background: rgba(199,217,229,.25); }
+  .tipo-publicacion .pie .fila { display: flex; align-items: center; justify-content: space-between; gap: 28px; }
+  .tipo-publicacion .pie img { height: 80px; }
+  .tipo-publicacion .pie .textos { text-align: right; }
+  .tipo-publicacion .pie .cta { font-weight: 700; font-size: 36px; }
+  .tipo-publicacion .pie .web { margin-top: 4px; }
+
+  /* Portada del carrusel */
+  .tipo-portada .cuerpo { margin-top: 44px; max-width: 860px; }
+
+  /* Punto numerado */
+  .numero { font-weight: 800; font-size: 140px; line-height: .9; letter-spacing: -.03em; color: var(--acento); opacity: .9; }
+  .tipo-punto .titulo { margin-top: 44px; }
+  .tipo-punto .cuerpo { margin-top: 36px; color: rgba(255,255,255,.9); }
+
+  /* Cierre del carrusel */
+  .tipo-cierre .contenido { align-items: flex-start; }
+  .tipo-cierre .cuerpo { margin-top: 36px; max-width: 860px; }
+  .tipo-cierre .boton { margin-top: 64px; padding: 26px 40px; border-radius: 999px; background: var(--acento); color: var(--navy); font-weight: 800; font-size: 40px; letter-spacing: .01em; }
+  .tipo-cierre .web-grande { margin-top: 28px; font-weight: 600; font-size: 34px; color: var(--hielo); }
+</style>
+</head>
+<body>
+<div id="stage" data-composition-id="placa" data-start="0" data-duration="1" data-width="1080" data-height="1350">
+  <img id="fondo-img" class="fondo-img" src="assets/fondo.jpg" alt="">
+</div>
+
+<script>
+(function () {
+  const D = window.__DATOS || {
+    eyebrow: 'Derecho laboral', web: 'marcorossi.com.ar', fondo_imagen: false,
+    placas: [
+      { tipo: 'portada', titulo: '¿Te despidieron sin causa?', cuerpo: 'Esto es lo que te corresponde [por ley].' },
+      { tipo: 'punto', titulo: 'Indemnización', cuerpo: 'Un sueldo por cada año trabajado: es el [art. 245] de la Ley de Contrato de Trabajo.' },
+      { tipo: 'punto', titulo: 'Preaviso', cuerpo: 'Si no te avisaron antes, te deben [uno o dos meses] de sueldo.' },
+      { tipo: 'cierre', titulo: '¿Te pasó algo así?', cuerpo: 'Contanos tu caso y te decimos qué podés reclamar.', cierre: 'Consulta gratis · 20 min' },
+    ],
+  };
+  const placas = Array.isArray(D.placas) && D.placas.length ? D.placas : [{ tipo: 'publicacion', titulo: '', cuerpo: '' }];
+  const total = placas.length;
+  const esCarrusel = total > 1;
+  const web = D.web || 'marcorossi.com.ar';
+  const stage = document.getElementById('stage');
+  const foto = document.getElementById('fondo-img');
+  const conFoto = !!foto && (D.fondo_imagen === true || D.fondo_imagen === 'true');
+  if (foto && !conFoto) foto.remove();
+
+  const el = (tag, cls, texto) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (texto) e.textContent = texto;
+    return e;
+  };
+  // Lo que va entre [corchetes] se resalta.
+  const conResalto = (tag, cls, texto) => {
+    const e = el(tag, cls);
+    String(texto || '').split(/(\[[^\]]+\])/).forEach((parte) => {
+      if (/^\[.*\]$/.test(parte)) {
+        const t = parte.slice(1, -1);
+        e.appendChild(el('span', t.length <= 22 ? 'resalto corto' : 'resalto', t));
+      } else if (parte) e.appendChild(document.createTextNode(parte));
+    });
+    return e;
+  };
+  const largo = (s) => String(s || '').replace(/[[\]]/g, '').length;
+  // Escalones de letra según el largo (así nada se monta sobre el pie).
+  const escalon = (n, pasos) => { for (const [hasta, px] of pasos) if (n <= hasta) return px; return pasos[pasos.length - 1][1]; };
+  const flecha = () => {
+    const ns = 'http://www.w3.org/2000/svg';
+    const s = document.createElementNS(ns, 'svg');
+    s.setAttribute('viewBox', '0 0 54 54');
+    s.innerHTML = '<circle cx="27" cy="27" r="25" fill="none" stroke="#66accc" stroke-width="2.5"/><path d="M20 27h15m-6-7 7 7-7 7" fill="none" stroke="#c7d9e5" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>';
+    return s;
+  };
+  const logo = () => { const i = el('img'); i.src = 'assets/mr-logo-blanco.svg'; i.alt = 'Estudio Jurídico Marco Rossi'; return i; };
+
+  const secciones = placas.map((p, i) => {
+    const tipo = ['publicacion', 'portada', 'punto', 'cierre'].includes(p.tipo) ? p.tipo : 'publicacion';
+    const sec = el('section', `placa tipo-${tipo}`);
+    // Fondo: la foto solo detrás de la publicación o la portada.
+    if (conFoto && i === 0 && (tipo === 'publicacion' || tipo === 'portada')) {
+      sec.appendChild(foto);
+      sec.appendChild(el('div', 'capa'));
+    } else {
+      sec.appendChild(el('div', 'degrade'));
+      sec.appendChild(el('div', 'luz a'));
+      sec.appendChild(el('div', 'luz b'));
+    }
+
+    const marco = el('div', 'marco');
+    const cab = el('div', 'cabecera');
+    const eb = el('div', 'eyebrow');
+    eb.appendChild(el('span', 'raya'));
+    eb.appendChild(el('span', '', D.eyebrow || 'Estudio Jurídico'));
+    cab.appendChild(eb);
+    if (esCarrusel) cab.appendChild(el('div', 'contador', `${i + 1} / ${total}`));
+    marco.appendChild(cab);
+
+    const cont = el('div', 'contenido');
+    const pie = el('div', 'pie');
+    const nT = largo(p.titulo);
+    const nC = largo(p.cuerpo);
+
+    if (tipo === 'publicacion') {
+      const t = el('h1', 'titulo', p.titulo);
+      t.style.fontSize = escalon(nT, [[18, 112], [28, 98], [40, 86], [999, 76]]) + 'px';
+      const c = conResalto('p', 'cuerpo', p.cuerpo);
+      c.style.fontSize = escalon(nC, [[60, 56], [90, 50], [999, 46]]) + 'px';
+      cont.append(t, c);
+      if (p.fuente) cont.appendChild(el('div', 'fuente', p.fuente));
+      pie.appendChild(el('div', 'linea'));
+      const fila = el('div', 'fila');
+      const textos = el('div', 'textos');
+      textos.append(el('div', 'cta', p.cierre || 'Consulta gratis · 20 min'), el('div', 'web', web));
+      fila.append(logo(), textos);
+      pie.appendChild(fila);
+    } else if (tipo === 'portada') {
+      const t = el('h1', 'titulo', p.titulo);
+      t.style.fontSize = escalon(nT, [[18, 124], [28, 108], [40, 94], [999, 82]]) + 'px';
+      cont.appendChild(t);
+      if (p.cuerpo) {
+        const c = conResalto('p', 'cuerpo', p.cuerpo);
+        c.style.fontSize = escalon(nC, [[50, 50], [80, 46], [999, 42]]) + 'px';
+        cont.appendChild(c);
+      }
+      const d = el('div', 'deslizar', 'Deslizá');
+      d.appendChild(flecha());
+      pie.append(logo(), d);
+    } else if (tipo === 'punto') {
+      cont.appendChild(el('div', 'numero', String(i).padStart(2, '0')));
+      const t = el('h2', 'titulo', p.titulo);
+      t.style.fontSize = escalon(nT, [[20, 80], [32, 70], [999, 60]]) + 'px';
+      const c = conResalto('p', 'cuerpo', p.cuerpo);
+      c.style.fontSize = escalon(nC, [[80, 50], [120, 46], [999, 42]]) + 'px';
+      cont.append(t, c);
+      if (p.fuente) cont.appendChild(el('div', 'fuente', p.fuente));
+      pie.append(logo(), i < total - 1 ? flecha() : el('div', 'web', web));
+    } else {
+      const t = el('h2', 'titulo', p.titulo);
+      t.style.fontSize = escalon(nT, [[20, 100], [32, 88], [999, 76]]) + 'px';
+      cont.appendChild(t);
+      if (p.cuerpo) {
+        const c = conResalto('p', 'cuerpo', p.cuerpo);
+        c.style.fontSize = escalon(nC, [[60, 48], [999, 44]]) + 'px';
+        cont.appendChild(c);
+      }
+      cont.append(el('div', 'boton', p.cierre || 'Consulta gratis · 20 min'), el('div', 'web-grande', web));
+      pie.append(logo(), el('div'));
+    }
+
+    marco.append(cont, pie);
+    sec.appendChild(marco);
+    stage.appendChild(sec);
+    return sec;
+  });
+
+  // Línea de tiempo pausada: la placa i se ve entre i e i+1 segundos (la fábrica fotografía en i + 0,5).
+  // Se registra en el momento: HyperFrames no espera una línea de tiempo que llegue después.
+  const tl = gsap.timeline({ paused: true });
+  secciones.forEach((s, i) => {
+    tl.set(s, { visibility: 'visible' }, i);
+    if (i < total - 1) tl.set(s, { visibility: 'hidden' }, i + 1);
+  });
+  tl.to({}, { duration: total }, 0);
+  window.__timelines = window.__timelines || {};
+  window.__timelines['placa'] = tl;
+})();
+</script>
+</body>
+</html>

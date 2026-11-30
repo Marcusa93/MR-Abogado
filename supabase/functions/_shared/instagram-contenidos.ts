@@ -28,7 +28,7 @@ const FIRMA_SEGUNDOS = 6 * 3600
 export const COLUMNAS_CONTENIDO =
   'id, titulo, categoria, estado, cuerpo, hashtags, imagen_url, video_url, publicar_el, publicar_hora, ' +
   'publicado_at, created_by, asignado_a, instagram_media_id, instagram_error, instagram_container_id, instagram_publicando_at, ' +
-  'instagram_formato'
+  'instagram_formato, imagenes'
 
 export interface ContenidoRow {
   id: string
@@ -49,6 +49,8 @@ export interface ContenidoRow {
   instagram_container_id: string | null
   instagram_publicando_at: string | null
   instagram_formato: string | null
+  /** Placas del carrusel, en orden (instagram_formato 'carrusel'). */
+  imagenes: string[] | null
 }
 
 export interface ConexionInstagram {

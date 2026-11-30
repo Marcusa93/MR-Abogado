@@ -45,8 +45,11 @@ export interface Contenido {
   // "Hacer reels": borrador de un reel que corta la fábrica de la VPS (edge function reels-fabrica).
   reel_estado?: 'procesando' | 'listo' | 'error' | null
   reel_trabajo_id?: string | null
-  // 'historia': se publica como historia de Instagram (la arma la fábrica de contenidos de la VPS).
-  instagram_formato?: 'historia' | null
+  // Piezas que arma la fábrica de contenidos de la VPS desde un texto (reels-fabrica, action 'pieza'):
+  // 'historia' se publica como historia; 'carrusel', con las placas de `imagenes`; 'reel' y 'publicacion',
+  // como cualquier video o imagen.
+  instagram_formato?: FormatoPieza | null
+  imagenes?: string[] | null
   publicado_at: string | null
   publicado_url: string | null
   created_by: string
@@ -54,6 +57,8 @@ export interface Contenido {
   created_at: string
   updated_at: string
 }
+
+export type FormatoPieza = 'historia' | 'reel' | 'publicacion' | 'carrusel'
 
 export interface ContenidoFiltros {
   categoria?: CategoriaContenido | null
@@ -231,26 +236,28 @@ export function useHacerReels() {
 
 /** Ruta dentro de contenidos-media/reels/ o historias/ de un link de Storage (como los que guarda reels-fabrica). */
 export function rutaReelEnStorage(url: string | null | undefined): string | null {
-  const m = url?.match(/\/storage\/v1\/object\/(?:public|sign|authenticated)\/contenidos-media\/((?:reels|historias)\/[^?#]+)/)
+  const m = url?.match(/\/storage\/v1\/object\/(?:public|sign|authenticated)\/contenidos-media\/((?:reels|historias|piezas)\/[^?#]+)/)
   return m ? decodeURIComponent(m[1]) : null
 }
 
 // "Historia": un texto corto (un dato o un aviso del estudio) → la IA escribe la placa (y la locución, con voz),
 // Pixabay pone el fondo y la fábrica de contenidos de la VPS arma el video. Queda como borrador 'procesando'
 // hasta que la fábrica avisa; a Marco le llega el video por Telegram.
-export function useHacerHistoria() {
+/** Pieza de Instagram desde un texto: la IA escribe, Pixabay pone el fondo y la fábrica de la VPS la arma. */
+export function useHacerPieza() {
   const supabase = createClient()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async ({ texto, conVoz }: { texto: string; conVoz: boolean }) => {
+    mutationFn: async ({ texto, formato, conVoz, caption }: { texto: string; formato: FormatoPieza; conVoz: boolean; caption?: string }) => {
       const { data, error } = await supabase.functions.invoke('reels-fabrica', {
-        body: { action: 'historia', texto, con_voz: conVoz },
+        body: { action: 'pieza', formato, texto, con_voz: conVoz, caption: caption || undefined },
       })
       if (error) throw await fnErr(error)
       if ((data as { error?: string })?.error) throw new Error((data as { error: string }).error)
       return data as {
         contenido: string
-        textos: { titulo: string; cuerpo: string; locucion: string | null }
+        formato: FormatoPieza
+        textos: { titulo: string; cuerpo: string; locucion: string | null; caption: string | null; placas: number | null }
         fondo: { autor: string; pagina: string } | null
       }
     },

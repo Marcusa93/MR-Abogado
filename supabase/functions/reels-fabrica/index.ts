@@ -26,15 +26,22 @@
 //    → { videos: [{ proveedor, id, url, ancho, alto, duracion, miniatura, etiquetas, autor, pagina }] }
 //    Vive acá y no en una function propia porque el proyecto llegó al máximo de functions del plan.
 //
-//  POST { action: 'historia', texto, contexto?, con_voz?, autor_id? }
-//    con_voz: la IA escribe además una locución y la lee Daniela (Piper, voz argentina, en la VPS).
-//    (JWT de DIRECTOR o SECRETARIA; o x-cron-secret con autor_id de un perfil activo)
-//    La IA escribe una historia de Instagram (área, título, dato con [resaltado], norma) solo con lo que dice el
-//    material (_shared/historias-core.ts), se busca el video de fondo en Pixabay, queda un borrador en
-//    Contenidos (instagram_formato 'historia', reel_estado 'procesando') y la fábrica de contenidos de la VPS
-//    (vps/fabrica-contenidos, FABRICA_CONTENIDOS_URL, default https://vps.marcorossi.com.ar/contenidos) arma
-//    el video con la plantilla historia-dato. → { contenido, trabajo, textos, fondo }
-//    La fábrica avisa acá con { tipo: 'piezas', … }: se guarda el video y le llega a Marco por Telegram.
+//  POST { action: 'pieza', formato, texto, contexto?, con_voz?, caption?, autor_id? }
+//    ('historia' es lo mismo con formato 'historia'). (JWT de DIRECTOR o SECRETARIA; o x-cron-secret con autor_id
+//    de un perfil activo). formato (_shared/historias-core.ts):
+//      historia     video 9:16 con la plantilla historia-dato; sin texto de publicación
+//      reel         el mismo video con las zonas seguras del reel, texto de la publicación y hashtags
+//      publicacion  una placa 4:5 (plantilla placa) con texto de la publicación y hashtags
+//      carrusel     portada, 2 a 5 puntos y cierre (plantilla placa), con texto de la publicación y hashtags
+//    con_voz (historia y reel): la IA escribe además una locución y la lee Daniela (Piper, voz argentina, en la VPS).
+//    caption: el texto de la publicación escrito por el equipo; si viene, va tal cual en vez del de la IA.
+//    La IA escribe solo con lo que dice el material, se busca el video de fondo en Pixabay (en las placas, un
+//    cuadro para la foto de la primera), queda un borrador en Contenidos (instagram_formato = formato,
+//    reel_estado 'procesando') y la fábrica de contenidos de la VPS (vps/fabrica-contenidos,
+//    FABRICA_CONTENIDOS_URL, default https://vps.marcorossi.com.ar/contenidos) arma la pieza en
+//    contenidos-media/piezas/<contenido>/. → { contenido, trabajo, formato, textos, fondo }
+//    La fábrica avisa acá con { tipo: 'piezas', … }: se guardan el video o las placas (carrusel: contenidos.imagenes)
+//    y le llega a Marco por Telegram.
 //
 // verify_jwt = false (config.toml): el aviso de la fábrica no trae JWT; 'iniciar' valida al usuario adentro.
 //
@@ -53,7 +60,8 @@ import { APP_URL, tgSendKb } from '../_shared/tareas-telegram.ts'
 import { extraerAudio, transcribirConTiempos } from '../_shared/transcripcion-video.ts'
 import { buscarVideosStock, type VideoStock } from '../_shared/stock-videos.ts'
 import {
-  HISTORIA_SYSTEM, HISTORIAS_BUCKET, leerAvisoPiezas, PLANTILLA_HISTORIA, rutasHistoria, textoHistoria, validarHistoria,
+  esFormato, esVideo, type FormatoPieza, HISTORIAS_BUCKET, leerAvisoPiezas, llevaCaption, NOMBRE_FORMATO, piezaSystem,
+  PLANTILLA_HISTORIA, PLANTILLA_PLACA, placasDe, rutasPieza, textoPlaca, validarPieza,
 } from '../_shared/historias-core.ts'
 import {
   avisoAutorizado, leerAviso, leerJsonClips, mensajeReelsListos, mensajeUsuario, mmss, REELS_BUCKET,
@@ -385,40 +393,53 @@ async function aviso(req: Request, admin: Admin) {
   return json(req, { ok: true, listos })
 }
 
-// ── Historias (fábrica de contenidos de la VPS) ─────────────────────────────
+// ── Piezas: historia, reel, publicación y carrusel (fábrica de contenidos de la VPS) ──
 
-async function pedirHistoria(apiKey: string, mensaje: string): Promise<string | null> {
-  const res = await fetchOpenRouter(`${FUNCTION_NAME}-historia`, OPENROUTER_URL, {
+async function pedirPieza(apiKey: string, formato: FormatoPieza, mensaje: string): Promise<string | null> {
+  const res = await fetchOpenRouter(`${FUNCTION_NAME}-${formato}`, OPENROUTER_URL, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`,
       'HTTP-Referer': 'https://app.marcorossi.com.ar',
-      'X-Title': 'MR Abogado Historias',
+      'X-Title': 'MR Abogado Contenidos',
     },
     body: JSON.stringify({
       model: MODELO.equilibrado,
-      messages: [{ role: 'system', content: HISTORIA_SYSTEM }, { role: 'user', content: mensaje }],
-      max_tokens: 1200,
+      messages: [{ role: 'system', content: piezaSystem(formato) }, { role: 'user', content: mensaje }],
+      max_tokens: formato === 'carrusel' ? 2600 : formato === 'historia' ? 1200 : 2000,
       reasoning: RAZONAMIENTO_BAJO,
       response_format: { type: 'json_object' },
     }),
   })
   if (!res.ok) {
-    console.error(`[${FUNCTION_NAME}] IA historia ${res.status}:`, (await res.text().catch(() => '')).slice(0, 300))
+    console.error(`[${FUNCTION_NAME}] IA ${formato} ${res.status}:`, (await res.text().catch(() => '')).slice(0, 300))
     return null
   }
   const d = await res.json() as { choices?: { message?: { content?: string } }[] }
   return d.choices?.[0]?.message?.content ?? null
 }
 
+interface PedidoPieza {
+  texto?: string
+  contexto?: string
+  formato?: string
+  con_voz?: boolean
+  /** Texto de la publicación escrito por el equipo: si viene, se usa tal cual en vez del de la IA. */
+  caption?: string
+}
+
 /**
- * 'historia': la IA escribe los textos a partir del material, se busca el video de fondo en Pixabay, queda un
- * borrador en Contenidos (instagram_formato 'historia', reel_estado 'procesando') y la VPS arma el video.
+ * 'pieza' (y 'historia', que es la pieza con formato historia): la IA escribe los textos a partir del material,
+ * se busca el video de fondo en Pixabay, queda un borrador en Contenidos (instagram_formato = formato,
+ * reel_estado 'procesando') y la VPS arma el video o las placas.
  */
-async function historia(req: Request, admin: Admin, autorId: string, body: { texto?: string; contexto?: string; con_voz?: boolean }) {
+async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPieza) {
+  const formato: FormatoPieza = esFormato(body.formato) ? body.formato : 'historia'
+  const nombre = NOMBRE_FORMATO[formato]
   const material = String(body.texto ?? '').trim()
   if (material.length < 15) return json(req, { error: 'Falta el material: al menos una frase con el dato.' }, 400)
+  const captionPropio = llevaCaption(formato) ? String(body.caption ?? '').trim().slice(0, 2000) : ''
 
   const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
   const apiKey = Deno.env.get('OPENROUTER_API_KEY')
@@ -428,41 +449,57 @@ async function historia(req: Request, admin: Admin, autorId: string, body: { tex
   if (!apiKey) return json(req, { error: 'OPENROUTER_API_KEY no configurada' }, 500)
   if (!fabricaToken || !secretoAviso) return json(req, { error: 'La fábrica no está configurada (FABRICA_REELS_TOKEN / FABRICA_REELS_CALLBACK_SECRET)' }, 500)
 
-  const mensaje = `Material:\n\n${material.slice(0, 8000)}${body.contexto ? `\n\nIndicación: ${String(body.contexto).slice(0, 500)}` : ''}`
-  const inputBytes = estimateBytes(HISTORIA_SYSTEM + mensaje)
+  const mensaje = [
+    `Material:\n\n${material.slice(0, 8000)}`,
+    body.contexto ? `Indicación: ${String(body.contexto).slice(0, 500)}` : '',
+    captionPropio ? 'El texto de la publicación ya lo escribió el estudio: en "caption" devolvé una cadena vacía.' : '',
+  ].filter(Boolean).join('\n\n')
+  const system = piezaSystem(formato)
+  const inputBytes = estimateBytes(system + mensaje)
   const guard = await checkLlmGuard(admin, autorId, FUNCTION_NAME, inputBytes)
   if (!guard.ok) return json(req, { error: guard.error }, guard.status)
 
-  const salida = await pedirHistoria(apiKey, mensaje)
+  const salida = await pedirPieza(apiKey, formato, mensaje)
   logLlmCall(admin, autorId, FUNCTION_NAME, inputBytes)
-  const v = validarHistoria(salida)
+  const v = validarPieza(formato, salida)
   if (!v.ok) return json(req, { error: v.motivo }, 422)
   const h = v.h
+  if (captionPropio) h.caption = captionPropio
+  // Si el texto propio ya trae hashtags, no se suman los de la IA.
+  if (captionPropio && /(^|\s)#[\p{L}\p{N}_]+/u.test(captionPropio)) h.hashtags = ''
 
-  // Video de fondo: el primero que devuelva Pixabay. Si falla, la historia sale con el fondo de la marca.
+  // Video de fondo (o, en las placas, el cuadro para la foto de la primera): el primero que devuelva Pixabay.
+  // Si falla, la pieza sale con el fondo de la marca.
   let fondo: VideoStock | null = null
   try {
-    fondo = (await buscarVideosStock(admin, h.busqueda, { cantidad: 5, minDuracion: 6 }))[0] ?? null
+    fondo = (await buscarVideosStock(admin, h.busqueda, { cantidad: 5, minDuracion: esVideo(formato) ? 6 : 3 }))[0] ?? null
   } catch (e) {
     console.warn(`[${FUNCTION_NAME}] stock «${h.busqueda}»:`, e instanceof Error ? e.message : e)
   }
 
-  const conVoz = body.con_voz === true && !!h.locucion
+  const conVoz = esVideo(formato) && body.con_voz === true && !!h.locucion
+  const placas = placasDe(h)
   const notas = [
     h.por_que,
-    conVoz ? `Voz (Daniela): «${h.locucion}»` : body.con_voz ? 'Se pidió con voz, pero la IA no escribió una locución que sirva: va sin voz.' : '',
-    fondo ? `Video de fondo: ${fondo.autor} en Pixabay (${fondo.pagina}).` : 'Sin video de fondo: va el fondo de la marca.',
+    conVoz ? `Voz (Daniela): «${h.locucion}»` : esVideo(formato) && body.con_voz ? 'Se pidió con voz, pero la IA no escribió una locución que sirva: va sin voz.' : '',
+    llevaCaption(formato) ? `Texto de las placas:\n${textoPlaca(h)}` : '',
+    captionPropio ? 'El texto de la publicación lo escribió el estudio.' : '',
+    fondo
+      ? `${esVideo(formato) ? 'Video de fondo' : 'Foto de la primera placa (cuadro de un video)'}: ${fondo.autor} en Pixabay (${fondo.pagina}).`
+      : esVideo(formato) ? 'Sin video de fondo: va el fondo de la marca.' : 'Sin foto: va el fondo de la marca.',
     `Búsqueda del fondo: ${h.busqueda}.`,
   ].filter(Boolean).join('\n\n')
   const { data: fila, error: iErr } = await admin.from('contenidos').insert({
     titulo: h.titulo,
     categoria: 'instagram',
     estado: 'borrador',
-    cuerpo: textoHistoria(h),
+    // Historias: el texto de la placa (no llevan texto de publicación). El resto: el texto de la publicación.
+    cuerpo: llevaCaption(formato) ? h.caption : textoPlaca(h),
+    hashtags: h.hashtags || null,
     notas_internas: notas,
     created_by: autorId,
     reel_estado: 'procesando',
-    instagram_formato: 'historia',
+    instagram_formato: formato,
   }).select('id').single()
   if (iErr || !fila) return json(req, { error: `No se pudo crear el borrador: ${iErr?.message}` }, 500)
   const id = (fila as { id: string }).id
@@ -470,32 +507,45 @@ async function historia(req: Request, admin: Admin, autorId: string, body: { tex
   const marcarError = async (motivo: string) => {
     await admin.from('contenidos').update({
       reel_estado: 'error',
-      notas_internas: `${notas}\n\nNo se pudo armar el video: ${motivo}`.slice(0, 5000),
+      notas_internas: `${notas}\n\nNo se pudo armar ${nombre.articulo} ${nombre.nombre}: ${motivo}`.slice(0, 5000),
     }).eq('id', id)
   }
 
   try {
-    const rutas = rutasHistoria(id)
-    const [sv, sp] = await Promise.all([
-      admin.storage.from(HISTORIAS_BUCKET).createSignedUploadUrl(rutas.video, { upsert: true }),
-      admin.storage.from(HISTORIAS_BUCKET).createSignedUploadUrl(rutas.portada, { upsert: true }),
-    ])
-    if (sv.error || !sv.data?.signedUrl || sp.error || !sp.data?.signedUrl) {
-      throw new Error(`no se pudo preparar la subida (${sv.error?.message ?? sp.error?.message ?? 'sin link'})`)
+    const rutas = rutasPieza(id)
+    const subida = async (ruta: string) => {
+      const { data, error } = await admin.storage.from(HISTORIAS_BUCKET).createSignedUploadUrl(ruta, { upsert: true })
+      if (error || !data?.signedUrl) throw new Error(`no se pudo preparar la subida (${error?.message ?? 'sin link'})`)
+      return data.signedUrl
+    }
+    let piezaVps: Record<string, unknown>
+    if (esVideo(formato)) {
+      const [video, portada] = await Promise.all([subida(rutas.video), subida(rutas.portada)])
+      piezaVps = {
+        id,
+        plantilla: PLANTILLA_HISTORIA,
+        variables: { eyebrow: h.eyebrow, titulo: h.titulo, cuerpo: h.cuerpo, fuente: h.fuente, cierre: h.cierre, formato },
+        fondo_url: fondo?.url,
+        voz: conVoz ? { texto: h.locucion } : undefined,
+        subir_video_a: video,
+        subir_portada_a: portada,
+      }
+    } else {
+      const urls = await Promise.all(placas.map((_, i) => subida(rutas.placa(i + 1))))
+      piezaVps = {
+        id,
+        tipo: 'imagenes',
+        plantilla: PLANTILLA_PLACA,
+        comunes: { eyebrow: h.eyebrow },
+        placas: placas.map((p, i) => ({ ...p, subir_a: urls[i] })),
+        fondo_url: fondo?.url,
+      }
     }
     const respuesta = await fetch(`${contenidosUrl}/piezas`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${fabricaToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        piezas: [{
-          id,
-          plantilla: PLANTILLA_HISTORIA,
-          variables: { eyebrow: h.eyebrow, titulo: h.titulo, cuerpo: h.cuerpo, fuente: h.fuente, cierre: h.cierre },
-          fondo_url: fondo?.url,
-          voz: conVoz ? { texto: h.locucion } : undefined,
-          subir_video_a: sv.data.signedUrl,
-          subir_portada_a: sp.data.signedUrl,
-        }],
+        piezas: [piezaVps],
         avisar_a: `${SUPABASE_URL.replace(/\/$/, '')}/functions/v1/${FUNCTION_NAME}`,
         avisar_secreto: secretoAviso,
       }),
@@ -503,20 +553,47 @@ async function historia(req: Request, admin: Admin, autorId: string, body: { tex
     })
     const r = await respuesta.json().catch(() => ({})) as { trabajo?: string; en_cola?: number; error?: string }
     if (respuesta.status !== 202 || !r.trabajo) throw new Error(`la fábrica rechazó el pedido (${respuesta.status}${r.error ? `: ${r.error}` : ''})`)
-    console.log(`[${FUNCTION_NAME}] historia ${id} pedida (trabajo ${r.trabajo})`)
+    console.log(`[${FUNCTION_NAME}] ${formato} ${id} pedido (trabajo ${r.trabajo})`)
     return json(req, {
-      contenido: id, trabajo: r.trabajo, en_cola: r.en_cola ?? null,
-      textos: { eyebrow: h.eyebrow, titulo: h.titulo, cuerpo: h.cuerpo, fuente: h.fuente, locucion: conVoz ? h.locucion : null },
+      contenido: id, trabajo: r.trabajo, en_cola: r.en_cola ?? null, formato,
+      textos: {
+        eyebrow: h.eyebrow, titulo: h.titulo, cuerpo: h.cuerpo, fuente: h.fuente, locucion: conVoz ? h.locucion : null,
+        caption: llevaCaption(formato) ? h.caption : null, hashtags: h.hashtags || null, placas: placas.length || null,
+      },
       fondo: fondo ? { autor: fondo.autor, pagina: fondo.pagina } : null,
     })
   } catch (e) {
     const motivo = e instanceof Error ? e.message : String(e)
     await marcarError(motivo)
-    return json(req, { error: `No se pudo pedir el video a la fábrica: ${motivo}. El texto quedó como borrador.`, contenido: id }, 502)
+    return json(req, { error: `No se pudo pedir ${nombre.articulo} ${nombre.nombre} a la fábrica: ${motivo}. El texto quedó como borrador.`, contenido: id }, 502)
   }
 }
 
-/** Aviso de la fábrica de contenidos: guarda el video de cada historia y avisa a Marco con la historia adjunta. */
+/** Telegram con fotos (publicación: una; carrusel: el álbum) o el video, y si no se puede, solo el texto. */
+async function avisarPorTelegram(
+  botToken: string, chat: number, texto: string, medio: { video?: string; fotos?: string[] },
+): Promise<void> {
+  const boton = { inline_keyboard: [[{ text: 'Abrir Contenidos', url: `${APP_URL}/contenidos` }]] }
+  const tg = (metodo: string, cuerpo: unknown) => fetch(`https://api.telegram.org/bot${botToken}/${metodo}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo),
+  }).then((r) => r.ok).catch(() => false)
+
+  if (medio.video) {
+    if (await tg('sendVideo', { chat_id: chat, video: medio.video, caption: texto, supports_streaming: true, reply_markup: boton })) return
+  } else if (medio.fotos?.length === 1) {
+    if (await tg('sendPhoto', { chat_id: chat, photo: medio.fotos[0], caption: texto, reply_markup: boton })) return
+  } else if (medio.fotos && medio.fotos.length > 1) {
+    // Los álbumes no llevan botones: el botón va en un mensaje aparte.
+    const album = medio.fotos.slice(0, 10).map((url, i) => ({ type: 'photo', media: url, ...(i === 0 ? { caption: texto } : {}) }))
+    if (await tg('sendMediaGroup', { chat_id: chat, media: album })) {
+      await tgSendKb(botToken, chat, 'Para revisarlo y publicarlo:', [[{ text: 'Abrir Contenidos', url: `${APP_URL}/contenidos` }]])
+      return
+    }
+  }
+  await tgSendKb(botToken, chat, texto, [[{ text: 'Abrir Contenidos', url: `${APP_URL}/contenidos` }]])
+}
+
+/** Aviso de la fábrica de contenidos: guarda el video o las placas de cada pieza y avisa a Marco con la pieza adjunta. */
 async function avisoPiezas(req: Request, admin: Admin, cuerpo: unknown) {
   const a = leerAvisoPiezas(cuerpo)
   if (!a) return json(req, { error: 'Aviso inválido' }, 400)
@@ -527,59 +604,62 @@ async function avisoPiezas(req: Request, admin: Admin, cuerpo: unknown) {
 
   for (const p of a.piezas) {
     // Solo las que siguen esperando (si la fábrica repite el aviso, no se duplica nada).
-    const { data } = await admin.from('contenidos').select('id, titulo, notas_internas, created_by')
+    const { data } = await admin.from('contenidos').select('id, titulo, notas_internas, created_by, instagram_formato')
       .eq('id', p.id).eq('reel_estado', 'procesando').maybeSingle()
-    const c = data as { id: string; titulo: string; notas_internas: string | null; created_by: string } | null
+    const c = data as { id: string; titulo: string; notas_internas: string | null; created_by: string; instagram_formato: string | null } | null
     if (!c) continue
+    const formato: FormatoPieza = esFormato(c.instagram_formato) ? c.instagram_formato : 'historia'
+    const nombre = NOMBRE_FORMATO[formato]
+    const rutas = rutasPieza(p.id)
+    // Las historias de antes del 30/11/2026 (historias/<id>.mp4) ya están avisadas: acá llegan solo las nuevas.
+    const placas = esVideo(formato) ? [] : Array.from({ length: Math.max(1, p.placas ?? 1) }, (_, i) => rutas.placa(i + 1))
 
-    if (p.listo) {
-      const rutas = rutasHistoria(p.id)
-      const { error } = await admin.from('contenidos').update({
-        video_url: urlStorage(SUPABASE_URL, HISTORIAS_BUCKET, rutas.video),
-        imagen_url: urlStorage(SUPABASE_URL, HISTORIAS_BUCKET, rutas.portada),
-        reel_estado: 'listo',
-        instagram_error: null,
-      }).eq('id', p.id).eq('reel_estado', 'procesando')
-      if (error) { console.error(`[${FUNCTION_NAME}] historia ${p.id}:`, error.message); continue }
-      listos++
-    } else {
+    let listo = p.listo
+    if (listo) {
+      const cambios: Record<string, unknown> = { reel_estado: 'listo', instagram_error: null }
+      if (esVideo(formato)) {
+        cambios.video_url = urlStorage(SUPABASE_URL, HISTORIAS_BUCKET, rutas.video)
+        cambios.imagen_url = urlStorage(SUPABASE_URL, HISTORIAS_BUCKET, rutas.portada)
+      } else {
+        cambios.imagen_url = urlStorage(SUPABASE_URL, HISTORIAS_BUCKET, placas[0])
+        if (formato === 'carrusel') cambios.imagenes = placas.map((r) => urlStorage(SUPABASE_URL, HISTORIAS_BUCKET, r))
+      }
+      const { error } = await admin.from('contenidos').update(cambios).eq('id', p.id).eq('reel_estado', 'procesando')
+      if (error) { console.error(`[${FUNCTION_NAME}] ${formato} ${p.id}:`, error.message); listo = false }
+      else listos++
+    }
+    if (!listo) {
       await admin.from('contenidos').update({
         reel_estado: 'error',
-        notas_internas: `${c.notas_internas ?? ''}\n\nLa fábrica no pudo armar la historia: ${p.error}`.trim().slice(0, 5000),
+        notas_internas: `${c.notas_internas ?? ''}\n\nLa fábrica no pudo armar ${nombre.articulo} ${nombre.nombre}: ${p.error ?? 'no se pudo guardar'}`.trim().slice(0, 5000),
       }).eq('id', p.id).eq('reel_estado', 'procesando')
     }
 
-    const texto = p.listo
-      ? `Historia lista para revisar: «${c.titulo}». Está en Contenidos como borrador.`
-      : `No se pudo armar la historia «${c.titulo}»: ${p.error}`
-    // A Marco, con el video para verla desde el teléfono.
+    const Nombre = nombre.nombre[0].toUpperCase() + nombre.nombre.slice(1)
+    const extra = formato === 'carrusel' && placas.length ? ` (${placas.length} placas)` : ''
+    const texto = listo
+      ? `${Nombre} ${nombre.listo} para revisar${extra}: «${c.titulo}». Está en Contenidos como borrador.`
+      : `No se pudo armar ${nombre.articulo} ${nombre.nombre} «${c.titulo}»: ${p.error ?? 'no se pudo guardar'}`
+    // A Marco, con la pieza para verla desde el teléfono.
     if (botToken && marcoChat) {
-      let mandado = false
-      if (p.listo) {
-        const { data: firma } = await admin.storage.from(HISTORIAS_BUCKET).createSignedUrl(rutasHistoria(p.id).video, 3600)
-        if (firma?.signedUrl) {
-          const r = await fetch(`https://api.telegram.org/bot${botToken}/sendVideo`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              chat_id: marcoChat, video: firma.signedUrl, caption: texto, supports_streaming: true,
-              reply_markup: { inline_keyboard: [[{ text: 'Abrir Contenidos', url: `${APP_URL}/contenidos` }]] },
-            }),
-          }).catch(() => null)
-          mandado = !!r?.ok
-        }
+      const medio: { video?: string; fotos?: string[] } = {}
+      if (listo) {
+        const firmar = async (ruta: string) =>
+          (await admin.storage.from(HISTORIAS_BUCKET).createSignedUrl(ruta, 3600)).data?.signedUrl ?? null
+        if (esVideo(formato)) medio.video = (await firmar(rutas.video)) ?? undefined
+        else medio.fotos = (await Promise.all(placas.map(firmar))).filter((u): u is string => !!u)
       }
-      if (!mandado) await tgSendKb(botToken, marcoChat, texto, [[{ text: 'Abrir Contenidos', url: `${APP_URL}/contenidos` }]])
+      await avisarPorTelegram(botToken, marcoChat, texto, medio)
     }
     const { error: alErr } = await admin.from('alertas').insert({
       tipo: 'SISTEMA',
-      titulo: (p.listo ? `Historia lista: ${c.titulo}` : `No se pudo armar la historia ${c.titulo}`).slice(0, 200),
+      titulo: (listo ? `${Nombre} ${nombre.listo}: ${c.titulo}` : `No se pudo armar ${nombre.articulo} ${nombre.nombre} ${c.titulo}`).slice(0, 200),
       mensaje: texto,
       destinatario_id: c.created_by,
       prioridad: 'MEDIA',
-      payload: { origen: 'historias', trabajo: a.trabajo, contenido: p.id },
+      payload: { origen: 'piezas', formato, trabajo: a.trabajo, contenido: p.id },
     })
-    if (alErr) console.error(`[${FUNCTION_NAME}] alerta historia:`, alErr.message)
+    if (alErr) console.error(`[${FUNCTION_NAME}] alerta pieza:`, alErr.message)
   }
 
   console.log(`[${FUNCTION_NAME}] aviso piezas ${a.trabajo}: ${listos}/${a.piezas.length} listas`)
@@ -632,19 +712,19 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => null) as
       | {
         action?: string; path?: string; contexto?: string; nombre?: string; q?: string; idioma?: string; cantidad?: number
-        min_duracion?: number; texto?: string; autor_id?: string; con_voz?: boolean
+        min_duracion?: number; texto?: string; autor_id?: string; con_voz?: boolean; formato?: string; caption?: string
       }
       | null
     if (body?.action === 'stock') return await stock(req, admin, body)
-    if (body?.action === 'historia') {
+    if (body?.action === 'historia' || body?.action === 'pieza') {
       // El sistema (bot, cron) indica a nombre de quién queda el borrador; tiene que ser un perfil activo.
       let autor = userId
       if (!autor && esSistema && /^[0-9a-f-]{36}$/i.test(String(body.autor_id ?? ''))) {
         const { data: pa } = await admin.from('profiles').select('id, activo').eq('id', body.autor_id!).maybeSingle()
         if ((pa as { activo?: boolean } | null)?.activo) autor = body.autor_id!
       }
-      if (!autor) return json(req, { error: 'historia necesita un usuario (o autor_id de un perfil activo)' }, 400)
-      return await historia(req, admin, autor, body)
+      if (!autor) return json(req, { error: `${body.action} necesita un usuario (o autor_id de un perfil activo)` }, 400)
+      return await pieza(req, admin, autor, { ...body, formato: body.action === 'historia' ? 'historia' : body.formato })
     }
     if (body?.action === 'iniciar') {
       if (!userId) return json(req, { error: 'iniciar necesita un usuario' }, 400)

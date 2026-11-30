@@ -134,13 +134,19 @@ export function armarCaption(cuerpo: string | null | undefined, hashtags: string
 
 // ── Imagen o video ──────────────────────────────────────────────────────────
 
-export type TipoMedia = 'IMAGE' | 'REELS' | 'STORIES'
+export type TipoMedia = 'IMAGE' | 'REELS' | 'STORIES' | 'CAROUSEL'
+
+/** Instagram acepta carruseles de 2 a 10 imágenes o videos. */
+export const CARRUSEL_MIN = 2
+export const CARRUSEL_MAX = 10
 
 export interface MediaElegida {
   tipo: TipoMedia
   url: string
   /** Solo en historias: true si es un video, false si es una imagen. */
   esVideo?: boolean
+  /** Solo en carruseles: las imágenes en orden (url es la primera). */
+  urls?: string[]
 }
 
 const EXT_NO_JPEG = new Set(['png', 'webp', 'gif', 'heic', 'heif', 'avif', 'bmp', 'tif', 'tiff', 'svg'])
@@ -171,13 +177,25 @@ function imagenJpeg(imagen: string): string {
 
 /**
  * Video → reel; si no, imagen (Instagram solo acepta JPEG); si no hay ninguno, error.
- * Con instagram_formato 'historia' va como historia (el video si hay; si no, la imagen).
+ * Con instagram_formato 'historia' va como historia (el video si hay; si no, la imagen); con 'carrusel', las
+ * imágenes de `imagenes` como un carrusel. 'reel' y 'publicacion' siguen la regla general.
  */
 export function elegirMedia(
-  c: { imagen_url?: string | null; video_url?: string | null; instagram_formato?: string | null },
+  c: { imagen_url?: string | null; video_url?: string | null; instagram_formato?: string | null; imagenes?: string[] | null },
 ): MediaElegida {
   const video = c.video_url?.trim()
   const imagen = c.imagen_url?.trim()
+  if (c.instagram_formato === 'carrusel') {
+    const urls = (c.imagenes ?? []).map((u) => u?.trim()).filter((u): u is string => !!u)
+    if (urls.length < CARRUSEL_MIN) {
+      throw new IgError(`Un carrusel necesita al menos ${CARRUSEL_MIN} imágenes y este tiene ${urls.length}.`)
+    }
+    if (urls.length > CARRUSEL_MAX) {
+      throw new IgError(`Instagram acepta carruseles de hasta ${CARRUSEL_MAX} imágenes y este tiene ${urls.length}.`)
+    }
+    const jpeg = urls.map((u) => imagenJpeg(u))
+    return { tipo: 'CAROUSEL', url: jpeg[0], urls: jpeg }
+  }
   if (c.instagram_formato === 'historia') {
     if (video) return { tipo: 'STORIES', url: urlHttps(video, 'del video'), esVideo: true }
     if (imagen) return { tipo: 'STORIES', url: imagenJpeg(imagen), esVideo: false }
@@ -441,8 +459,10 @@ export interface ContenidoInstagram {
   hashtags?: string | null
   imagen_url?: string | null
   video_url?: string | null
-  /** 'historia' → se publica como historia (sin texto de publicación). */
+  /** 'historia' → se publica como historia (sin texto de publicación); 'carrusel' → carrusel con `imagenes`. */
   instagram_formato?: string | null
+  /** Imágenes del carrusel, en orden. */
+  imagenes?: string[] | null
 }
 
 export type ResultadoInstagram =
@@ -509,6 +529,23 @@ export async function publicarEnInstagram(
   const media = elegirMedia(contenido)
   // Las historias no llevan texto de publicación.
   const caption = media.tipo === 'STORIES' ? '' : armarCaption(contenido.cuerpo, contenido.hashtags)
+
+  if (media.tipo === 'CAROUSEL') {
+    // Un contenedor por imagen (is_carousel_item) y uno del carrusel con los hijos en orden y el texto.
+    const hijos: string[] = []
+    for (const [i, u] of (media.urls ?? []).entries()) {
+      const url = op.resolverUrl ? await op.resolverUrl(u) : u
+      const h = await igGraph<{ id: string }>(`${igId}/media`, token, `la imagen ${i + 1} del carrusel`, {
+        method: 'POST', form: { image_url: url, is_carousel_item: 'true' },
+      })
+      hijos.push(h.id)
+    }
+    const form: Record<string, string> = { media_type: 'CAROUSEL', children: hijos.join(',') }
+    if (caption) form.caption = caption
+    const cont = await igGraph<{ id: string }>(`${igId}/media`, token, 'el carrusel', { method: 'POST', form })
+    return await publicarOEsperar(igId, token, cont.id, true, op)
+  }
+
   const url = op.resolverUrl ? await op.resolverUrl(media.url) : media.url
 
   const form: Record<string, string> = media.tipo === 'REELS'
@@ -520,13 +557,23 @@ export async function publicarEnInstagram(
   if (portada) form.cover_url = op.resolverUrl ? await op.resolverUrl(portada) : portada
   if (caption) form.caption = caption
   const cont = await igGraph<{ id: string }>(`${igId}/media`, token, 'la imagen o el video', { method: 'POST', form })
+  return await publicarOEsperar(igId, token, cont.id, media.tipo === 'IMAGE' || (media.tipo === 'STORIES' && !media.esVideo), op)
+}
 
-  if (media.tipo === 'IMAGE' || (media.tipo === 'STORIES' && !media.esVideo)) {
-    // Las imágenes suelen quedar listas enseguida; si no, se espera un poco como con los videos.
-    try { return await publicarContenedor(igId, token, cont.id) } catch (e) {
+/**
+ * Publica un contenedor recién creado. Las imágenes (y los carruseles de imágenes) suelen quedar listas enseguida:
+ * se intenta publicar de una; si no, se espera como con los videos (hasta esperarMs) y si sigue procesando
+ * devuelve 'en_proceso' para que lo termine el cron.
+ */
+async function publicarOEsperar(
+  igId: string, token: string, containerId: string, esImagen: boolean, op: OpcionesPublicacion,
+): Promise<ResultadoInstagram> {
+  if (esImagen) {
+    try { return await publicarContenedor(igId, token, containerId) } catch (e) {
       if (!(e instanceof IgError) || e.code !== 9007) throw e // 9007: el contenedor todavía no está listo
     }
   }
+  const cont = { id: containerId }
 
   const dormir = op.dormir ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
   const intervalo = op.intervaloMs ?? 10_000

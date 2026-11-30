@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
-import { AlertTriangle, ExternalLink, Loader2, Scissors, Upload, Video, X } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { AlertTriangle, ExternalLink, Loader2, Maximize2, Scissors, Upload, Video, X } from 'lucide-react'
 import { rutaReelEnStorage, useHacerReels, useReelFirmado, type Contenido } from '@/hooks/use-contenidos'
 import { toast } from '@/stores/toast-store'
 import { cn } from '@/lib/utils'
@@ -127,14 +128,55 @@ export function HacerReelsDialog({ onClose }: { onClose: () => void }) {
   )
 }
 
+/** Cómo se nombra cada pieza que arma la fábrica de contenidos (instagram_formato). */
+const PIEZA: Record<string, { el: string; Nombre: string }> = {
+  historia: { el: 'la historia', Nombre: 'Historia' },
+  reel: { el: 'el reel', Nombre: 'Reel' },
+  publicacion: { el: 'la publicación', Nombre: 'Publicación' },
+  carrusel: { el: 'el carrusel', Nombre: 'Carrusel' },
+}
+
+function Etiqueta({ texto }: { texto: string }) {
+  return (
+    <span className="pointer-events-none absolute left-2 top-2 z-10 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-white">
+      {texto}
+    </span>
+  )
+}
+
 /**
- * Vista previa del medio de una tarjeta: el reel (procesando, con error o el video), o la imagen
- * como hasta ahora. Los reels de Storage se ven con link firmado (el bucket es privado).
+ * Vista previa del medio de una tarjeta: el reel o la pieza de la fábrica (procesando, con error, el video, la
+ * placa o las placas del carrusel), o la imagen como hasta ahora. Lo de Storage se ve con link firmado (el bucket
+ * es privado).
  */
 export function MediaContenido({ c, compacto = false }: { c: Contenido; compacto?: boolean }) {
+  const [ampliada, setAmpliada] = useState(false)
+  const vista = <MediaTarjeta c={c} compacto={compacto} />
+  // Con algo para ver (video, placa o carrusel listos): botón para verlo entero antes de publicar.
+  const hayMedio = !!(c.video_url || c.imagen_url || (c.imagenes?.length ?? 0) > 0) && c.reel_estado !== 'procesando'
+  if (!hayMedio) return vista
+  return (
+    <div className="relative">
+      {vista}
+      <button
+        type="button"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => { e.stopPropagation(); setAmpliada(true) }}
+        className="absolute right-2 top-2 z-10 inline-flex items-center gap-1 rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur hover:bg-black/80"
+        aria-label="Ver en grande"
+      >
+        <Maximize2 className="h-3.5 w-3.5" /> Ver
+      </button>
+      {ampliada && <VistaPrevia c={c} onClose={() => setAmpliada(false)} />}
+    </div>
+  )
+}
+
+/** Lo que se ve dentro de la tarjeta. */
+function MediaTarjeta({ c, compacto }: { c: Contenido; compacto: boolean }) {
   // Mismas medidas que tenía la imagen en cada vista; el reel, un poco más alto.
   const caja = compacto ? 'mb-2 h-36 rounded-lg' : 'mb-3 h-44 rounded-xl'
-  const historia = c.instagram_formato === 'historia'
+  const pieza = c.instagram_formato ? PIEZA[c.instagram_formato] : undefined
   if (c.reel_estado === 'procesando' && !c.video_url) {
     const demorado = Date.now() - new Date(c.created_at).getTime() > ESPERA_MAX_MS
     return (
@@ -145,40 +187,79 @@ export function MediaContenido({ c, compacto = false }: { c: Contenido; compacto
           : <Loader2 className="h-4 w-4 animate-spin text-cyan-700 dark:text-cyan-300" />}
         <p className={cn('text-[11px] font-semibold', demorado ? 'text-amber-800 dark:text-amber-200' : 'text-cyan-800 dark:text-cyan-200')}>
           {demorado
-            ? `La fábrica no avisó. Revisá la VPS o volvé a hacer ${historia ? 'la historia' : 'los reels'}.`
-            : historia ? 'Armando la historia…' : 'Procesando el reel…'}
+            ? `La fábrica no avisó. Revisá la VPS o volvé a hacer ${pieza ? pieza.el : 'los reels'}.`
+            : pieza ? `Armando ${pieza.el}…` : 'Procesando el reel…'}
         </p>
       </div>
     )
   }
-  if (c.reel_estado === 'error' && !c.video_url) {
+  if (c.reel_estado === 'error' && !c.video_url && !c.imagen_url) {
     return (
       <div className={cn('flex flex-col items-center justify-center gap-1.5 border border-rose-500/30 bg-rose-500/10 px-3 text-center', caja)}>
         <AlertTriangle className="h-4 w-4 text-rose-600 dark:text-rose-300" />
         <p className="text-[11px] font-semibold text-rose-800 dark:text-rose-200">
-          {historia ? 'No se pudo armar la historia.' : 'No se pudo cortar el video.'} El motivo está en las notas.
+          {pieza ? `No se pudo armar ${pieza.el}.` : 'No se pudo cortar el video.'} El motivo está en las notas.
         </p>
       </div>
     )
   }
-  if (c.video_url) {
-    if (!historia) return <VistaVideo url={c.video_url} portada={c.imagen_url} caja={caja} />
+  if (c.instagram_formato === 'carrusel' && c.imagenes && c.imagenes.length > 1) {
     return (
       <div className="relative">
-        <span className="pointer-events-none absolute left-2 top-2 z-10 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-white">
-          Historia
-        </span>
-        <VistaVideo url={c.video_url} portada={c.imagen_url} caja={caja} />
+        <Etiqueta texto={`Carrusel · ${c.imagenes.length}`} />
+        <TiraCarrusel urls={c.imagenes} alto={compacto ? 'h-36' : 'h-44'} className={compacto ? 'mb-2' : 'mb-3'} />
+      </div>
+    )
+  }
+  if (c.video_url) {
+    if (!pieza) return <VistaVideo url={c.video_url} portada={c.imagen_url} caja={caja} />
+    return (
+      <div className="relative">
+        <Etiqueta texto={pieza.Nombre} />
+        <VistaVideo url={c.video_url} portada={c.imagen_url} caja={caja} entero />
       </div>
     )
   }
   if (c.imagen_url) {
-    return <img src={c.imagen_url} alt="" className={compacto ? 'mb-2 h-24 w-full rounded-lg object-cover' : 'mb-3 h-32 w-full rounded-xl object-cover'} loading="lazy" />
+    const img = <ImagenFirmada src={c.imagen_url} className={compacto ? 'mb-2 h-24 w-full rounded-lg object-cover' : 'mb-3 h-32 w-full rounded-xl object-cover'} />
+    if (!pieza) return img
+    return <div className="relative"><Etiqueta texto={pieza.Nombre} />{img}</div>
   }
   return null
 }
 
-function VistaVideo({ url, portada, caja }: { url: string; portada: string | null; caja: string }) {
+/** Imagen que puede estar en el Storage privado (se firma) o ser un link común (va tal cual). */
+export function ImagenFirmada({ src, className, alt = '' }: { src: string; className?: string; alt?: string }) {
+  const ruta = rutaReelEnStorage(src)
+  const { data, isError } = useReelFirmado(ruta ? [ruta] : [])
+  const url = ruta ? data?.[ruta] : src
+  if (!url) {
+    return isError
+      ? <div className={cn('flex items-center justify-center bg-zinc-100 text-[11px] text-zinc-500 dark:bg-white/[0.04]', className)}>No se pudo cargar la imagen</div>
+      : <div className={cn('animate-pulse bg-zinc-200 dark:bg-white/[0.06]', className)} />
+  }
+  return <img src={url} alt={alt} className={className} loading="lazy" />
+}
+
+/** Las placas de un carrusel en una tira que se desliza, en el orden en que se publican. */
+export function TiraCarrusel({ urls, alto = 'h-44', className }: { urls: string[]; alto?: string; className?: string }) {
+  const rutas = urls.map((u) => rutaReelEnStorage(u))
+  const { data } = useReelFirmado(rutas.filter((r): r is string => !!r))
+  return (
+    // El tablero arrastra tarjetas: deslizar la tira no tiene que iniciar el arrastre.
+    <div className={cn('flex snap-x gap-1.5 overflow-x-auto pb-1', className)} onPointerDown={(e) => e.stopPropagation()}>
+      {urls.map((u, i) => {
+        const r = rutas[i]
+        const src = r ? data?.[r] : u
+        return src
+          ? <img key={`${i}-${u}`} src={src} alt={`Placa ${i + 1}`} loading="lazy" className={cn('aspect-[4/5] shrink-0 snap-start rounded-lg object-cover', alto)} />
+          : <div key={`${i}-${u}`} className={cn('aspect-[4/5] shrink-0 animate-pulse rounded-lg bg-zinc-200 dark:bg-white/[0.06]', alto)} />
+      })}
+    </div>
+  )
+}
+
+function VistaVideo({ url, portada, caja, entero = false }: { url: string; portada: string | null; caja: string; entero?: boolean }) {
   const rutaVideo = rutaReelEnStorage(url)
   const rutaPortada = rutaReelEnStorage(portada)
   const rutas = [rutaVideo, rutaPortada].filter((r): r is string => !!r)
@@ -207,7 +288,98 @@ function VistaVideo({ url, portada, caja }: { url: string; portada: string | nul
       playsInline
       preload="none"
       onPointerDown={(e) => e.stopPropagation()}
-      className={cn('block w-full bg-black object-cover', caja)}
+      className={cn('block w-full bg-black', entero ? 'object-contain' : 'object-cover', caja)}
     />
+  )
+}
+
+/**
+ * La pieza en grande, como va a salir: el video entero, la placa o las placas del carrusel (se deslizan) y el
+ * texto de la publicación con los hashtags. Para revisar todo antes de publicar.
+ */
+function VistaPrevia({ c, onClose }: { c: Contenido; onClose: () => void }) {
+  const carrusel = c.instagram_formato === 'carrusel' && (c.imagenes?.length ?? 0) > 1 ? c.imagenes! : null
+  const imagenes = carrusel ?? (c.video_url ? [] : c.imagen_url ? [c.imagen_url] : [])
+  const rutaVideo = c.video_url ? rutaReelEnStorage(c.video_url) : null
+  const rutaPortada = c.video_url && c.imagen_url ? rutaReelEnStorage(c.imagen_url) : null
+  const rutasImg = imagenes.map((u) => rutaReelEnStorage(u))
+  const rutas = [rutaVideo, rutaPortada, ...rutasImg].filter((r): r is string => !!r)
+  const { data: firmados, isLoading } = useReelFirmado(rutas)
+  const [actual, setActual] = useState(0)
+  const historia = c.instagram_formato === 'historia'
+  const pieza = c.instagram_formato ? PIEZA[c.instagram_formato] : undefined
+  const texto = [c.cuerpo?.trim(), c.hashtags?.trim()].filter(Boolean).join('\n\n')
+
+  const videoSrc = c.video_url ? (rutaVideo ? firmados?.[rutaVideo] : c.video_url) : null
+  const srcImg = (i: number) => (rutasImg[i] ? firmados?.[rutasImg[i]!] : imagenes[i])
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[70] flex flex-col bg-black/90 backdrop-blur-sm"
+      // Los eventos de un portal suben igual por el árbol de React: que no lleguen a la tarjeta (abriría el editor).
+      onClick={(e) => { e.stopPropagation(); onClose() }}
+      onPointerDown={(e) => e.stopPropagation()}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Vista previa"
+    >
+      <div className="flex items-center justify-between px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2 text-white">
+        <p className="text-sm font-bold">
+          {pieza ? pieza.Nombre : c.video_url ? 'Reel' : 'Imagen'}
+          {carrusel && <span className="ml-2 font-semibold text-white/70">{actual + 1} / {carrusel.length}</span>}
+        </p>
+        <button type="button" onClick={onClose} aria-label="Cerrar" className="rounded-full bg-white/10 p-2 hover:bg-white/20">
+          <X className="h-5 w-5" />
+        </button>
+      </div>
+
+      <div className="flex min-h-0 flex-1 flex-col items-center gap-3 overflow-y-auto px-3 pb-[max(1rem,env(safe-area-inset-bottom))]" onClick={(e) => e.stopPropagation()}>
+        {isLoading && <div className="mt-10 flex items-center gap-2 text-sm text-white/70"><Loader2 className="h-4 w-4 animate-spin" /> Cargando…</div>}
+
+        {videoSrc && (
+          <video
+            src={videoSrc}
+            poster={rutaPortada ? firmados?.[rutaPortada] : undefined}
+            controls
+            autoPlay
+            playsInline
+            className="aspect-[9/16] max-h-[72dvh] w-auto max-w-full rounded-xl bg-black"
+          />
+        )}
+
+        {!videoSrc && imagenes.length > 0 && (
+          <div
+            className="flex w-full max-w-md snap-x snap-mandatory overflow-x-auto rounded-xl"
+            onScroll={(e) => {
+              const el = e.currentTarget
+              setActual(Math.round(el.scrollLeft / Math.max(1, el.clientWidth)))
+            }}
+          >
+            {imagenes.map((u, i) => {
+              const src = srcImg(i)
+              return src
+                ? <img key={`${i}-${u}`} src={src} alt={`Placa ${i + 1}`} className="aspect-[4/5] w-full shrink-0 snap-center object-contain" />
+                : <div key={`${i}-${u}`} className="aspect-[4/5] w-full shrink-0 animate-pulse bg-white/10" />
+            })}
+          </div>
+        )}
+        {carrusel && (
+          <div className="flex gap-1.5" aria-hidden>
+            {carrusel.map((_, i) => <span key={i} className={cn('h-1.5 w-1.5 rounded-full', i === actual ? 'bg-white' : 'bg-white/35')} />)}
+          </div>
+        )}
+
+        <div className="w-full max-w-md rounded-xl bg-white/[0.06] p-3 text-white">
+          <p className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.1em] text-white/60">
+            {historia ? 'Historia: se publica sin texto' : 'Texto de la publicación'}
+          </p>
+          {!historia && (texto
+            ? <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-white/90">{texto}</p>
+            : <p className="text-[13px] text-white/60">Sin texto. Agregalo con el lápiz antes de publicar.</p>)}
+          {historia && c.cuerpo && <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-white/70">{c.cuerpo}</p>}
+        </div>
+      </div>
+    </div>,
+    document.body,
   )
 }
