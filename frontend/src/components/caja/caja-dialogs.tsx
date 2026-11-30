@@ -1,19 +1,19 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useEffect } from 'react'
 import { SelectorExpediente, SelectorCliente, useExpedienteOpcion, useClienteOpcion, type ExpedienteOpcion, type ClienteOpcion } from '@/components/caja/selectores'
 import { X, Loader2, Plus, AlertTriangle } from 'lucide-react'
 import {
   useCreateGasto, useUpdateGasto, useCreateIngreso, useUpdateIngreso,
-  useCreateAbono, useCreateGastoFijo, useUpdateGastoFijo,
+  useCreateAbono, useUpdateAbono, useCreateGastoFijo, useUpdateGastoFijo, useAbonos,
   useGastosFijos, useSocios, usePersonasEstudio, useMovimientoVinculado, useSincronizarVinculoSocio,
   useGuardarMovimientoSocio, usePuedeAdministrarCaja, useGuardarCambioMoneda, type SentidoCambio,
   GASTO_CATEGORIAS, INGRESO_TIPOS, CATEGORIAS_CON_BENEFICIARIO, gastoFijoVigente,
   type MonedaCaja, type Gasto, type Ingreso, type GastoFijo, type GastoFijoPendiente,
-  type MovimientoSocio, type TipoMovimientoSocio,
+  type MovimientoSocio, type TipoMovimientoSocio, type AbonoMensual, type PagoPendiente,
 } from '@/hooks/use-caja'
-import { useClientes } from '@/hooks/use-clientes'
 import { useAuth } from '@/hooks/use-auth'
 import { toast } from '@/stores/toast-store'
 import { hoyISO } from '@/lib/utils/date-helpers'
+import { ARANCEL_VERBAL } from '@/hooks/use-consultas'
 
 // ─── Helpers compartidos ─────────────────────────────────────────────────────
 
@@ -267,8 +267,10 @@ export function DialogIngreso({ onClose, initial }: { onClose: () => void; initi
   const createIngreso = useCreateIngreso()
   const updateIngreso = useUpdateIngreso()
   const sincronizar = useSincronizarVinculoSocio()
+  const { data: abonos = [] } = useAbonos()
   const isEditing = Boolean(initial)
   const [seLoQuedo, setSeLoQuedo] = useState('')
+  const [vincularAbono, setVincularAbono] = useState<boolean | null>(null)
   const { data: retiroInicial } = useMovimientoVinculado('ingreso_id', initial?.id)
   const [retiroCargado, setRetiroCargado] = useState(false)
   useEffect(() => {
@@ -296,6 +298,8 @@ export function DialogIngreso({ onClose, initial }: { onClose: () => void; initi
   }
 
   const necesitaExpediente = TIPOS_CON_EXPEDIENTE.has(tipo)
+  const abonoDelCliente = !isEditing && cliente ? abonos.find(a => a.cliente_id === cliente.id && a.activo) : undefined
+  const vinculaAbono = vincularAbono ?? /abono|mensual/i.test(descripcion)
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -313,11 +317,14 @@ export function DialogIngreso({ onClose, initial }: { onClose: () => void; initi
           descripcion: descripcion || null,
         })
       } else {
+        const esAbono = Boolean(abonoDelCliente && vinculaAbono)
         id = await createIngreso.mutateAsync({
-          fecha, monto: n, moneda, tipo, categoria: null,
+          fecha, monto: n, moneda, tipo: esAbono ? 'abono_mensual' : tipo, categoria: null,
           cliente_id: cliente?.id ?? null,
           expediente_id: expediente?.id ?? null,
-          abono_id: null, periodo_year: null, periodo_month: null,
+          abono_id: esAbono ? abonoDelCliente!.id : null,
+          periodo_year: esAbono ? Number(fecha.slice(0, 4)) : null,
+          periodo_month: esAbono ? Number(fecha.slice(5, 7)) : null,
           descripcion: descripcion || null,
           comprobante_path: null, cargado_por: user.id,
         })
@@ -374,7 +381,7 @@ export function DialogIngreso({ onClose, initial }: { onClose: () => void; initi
           )}
         </FormRow>
         <FormRow label="Cliente (opcional)">
-          <SelectorCliente value={cliente} onChange={setCliente} />
+          <SelectorCliente value={cliente} onChange={setCliente} permitirCrear />
         </FormRow>
         {!cliente && !expediente && tipo !== 'consulta' && tipo !== 'otro' && (
           <p className="flex items-start gap-1.5 text-[11px] text-amber-400/80">
@@ -391,6 +398,12 @@ export function DialogIngreso({ onClose, initial }: { onClose: () => void; initi
             </p>
           )}
         </FormRow>
+        {abonoDelCliente && (
+          <label className="flex items-start gap-2 text-xs text-zinc-300 cursor-pointer">
+            <input type="checkbox" checked={vinculaAbono} onChange={e => setVincularAbono(e.target.checked)} className="mt-0.5 rounded border-white/10 bg-white/5" />
+            <span>Es el abono mensual de {MESES_NOMBRE[Number(fecha.slice(5, 7)) - 1]} ({fmt(Number(abonoDelCliente.monto), abonoDelCliente.moneda)}): queda como cobrado en la cobranza del mes</span>
+          </label>
+        )}
         <FormRow label="¿Dónde quedó la plata?">
           <SelectorSocioPlata value={seLoQuedo} onChange={setSeLoQuedo} opcionCaja="En la caja del estudio" sufijo="se la quedó" />
           {seLoQuedo && <p className="mt-0.5 text-[11px] text-zinc-500">El cobro suma al resultado del estudio y se le anota como retiro.</p>}
@@ -406,53 +419,55 @@ export function DialogIngreso({ onClose, initial }: { onClose: () => void; initi
 
 // ─── DialogAbono ──────────────────────────────────────────────────────────────
 
-export function DialogAbono({ onClose }: { onClose: () => void }) {
+const MESES_NOMBRE = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre']
+
+export function DialogAbono({ onClose, initial }: { onClose: () => void; initial?: AbonoMensual }) {
   const { user } = useAuth()
   const createAbono = useCreateAbono()
-  const { data: clientesResult } = useClientes({ pageSize: 500 })
-  const clientes = clientesResult?.data ?? []
-  const [clienteId, setClienteId] = useState('')
-  const [monto, setMonto] = useState('')
-  const [moneda, setMoneda] = useState<MonedaCaja>('ARS')
-  const [diaDeCobro, setDiaDeCobro] = useState(10)
-  const [fechaInicio, setFechaInicio] = useState(hoyISO())
-  const [notas, setNotas] = useState('')
-
-  const clientesOrdenados = useMemo(
-    () => [...clientes].sort((a, b) => (a.apellido ?? '').localeCompare(b.apellido ?? '')),
-    [clientes]
-  )
+  const updateAbono = useUpdateAbono()
+  const isEditing = Boolean(initial)
+  const [cliente, setCliente] = useState<ClienteOpcion | null>(
+    initial ? { id: initial.cliente_id, label: initial.cliente_label ?? 'Cliente' } : null)
+  const [monto, setMonto] = useState(initial ? String(Number(initial.monto)) : String(ARANCEL_VERBAL))
+  const [moneda, setMoneda] = useState<MonedaCaja>(initial?.moneda ?? 'ARS')
+  const [diaDeCobro, setDiaDeCobro] = useState(initial?.dia_de_cobro ?? 10)
+  const [fechaInicio, setFechaInicio] = useState(initial?.fecha_inicio ?? hoyISO())
+  const [fechaFin, setFechaFin] = useState(initial?.fecha_fin ?? '')
+  const [activo, setActivo] = useState(initial?.activo ?? true)
+  const [notas, setNotas] = useState(initial?.notas ?? '')
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!user?.id || !monto || !clienteId) return
+    if (!user?.id) return
+    if (!cliente) return toast.error('Elegí el cliente')
     const n = parseFloat(monto)
     if (!isFinite(n) || n <= 0) return toast.error('Monto inválido')
     if (diaDeCobro < 1 || diaDeCobro > 28) return toast.error('Día de cobro entre 1 y 28')
+    const datos = {
+      cliente_id: cliente.id, monto: n, moneda, dia_de_cobro: diaDeCobro,
+      fecha_inicio: fechaInicio, fecha_fin: fechaFin || null, notas: notas || null,
+    }
     try {
-      await createAbono.mutateAsync({
-        cliente_id: clienteId, monto: n, moneda,
-        dia_de_cobro: diaDeCobro, fecha_inicio: fechaInicio,
-        fecha_fin: null, activo: true, notas: notas || null,
-        created_by: user.id,
-      })
-      toast.success('Abono creado')
+      if (isEditing && initial) {
+        await updateAbono.mutateAsync({ id: initial.id, ...datos, activo })
+        toast.success('Abono actualizado')
+      } else {
+        await createAbono.mutateAsync({ ...datos, activo: true, created_by: user.id })
+        toast.success('Abono creado')
+      }
       onClose()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'No se pudo guardar')
     }
   }
 
+  const isPending = createAbono.isPending || updateAbono.isPending
+
   return (
-    <DialogShell title="Nuevo abono mensual" onClose={onClose}>
+    <DialogShell title={isEditing ? 'Editar abono mensual' : 'Nuevo abono mensual'} onClose={onClose}>
       <form onSubmit={submit} className="space-y-3">
         <FormRow label="Cliente">
-          <select value={clienteId} onChange={e => setClienteId(e.target.value)} className={inputCls} required autoFocus>
-            <option value="">— elegí un cliente —</option>
-            {clientesOrdenados.map(c => (
-              <option key={c.id} value={c.id}>{c.apellido}, {c.nombre}</option>
-            ))}
-          </select>
+          <SelectorCliente value={cliente} onChange={setCliente} permitirCrear />
         </FormRow>
         <div className="grid grid-cols-3 gap-2">
           <div className="col-span-2">
@@ -465,20 +480,111 @@ export function DialogAbono({ onClose }: { onClose: () => void }) {
             </select>
           </FormRow>
         </div>
-        <div className="grid grid-cols-2 gap-2">
-          <FormRow label="Día de cobro (1-28)">
+        {!isEditing && <p className="-mt-1 text-[11px] text-zinc-500">Sugerido: una consulta verbal ({fmt(ARANCEL_VERBAL)}).</p>}
+        <div className="grid grid-cols-3 gap-2">
+          <FormRow label="Día de cobro">
             <input type="number" min="1" max="28" value={diaDeCobro} onChange={e => setDiaDeCobro(parseInt(e.target.value) || 1)} className={inputCls} required />
           </FormRow>
-          <FormRow label="Vigente desde">
+          <FormRow label="Desde">
             <input type="date" value={fechaInicio} onChange={e => setFechaInicio(e.target.value)} className={inputCls} required />
+          </FormRow>
+          <FormRow label="Hasta (opc.)">
+            <input type="date" value={fechaFin} onChange={e => setFechaFin(e.target.value)} className={inputCls} />
           </FormRow>
         </div>
         <FormRow label="Notas (opcional)">
           <input type="text" value={notas} onChange={e => setNotas(e.target.value)} className={inputCls} placeholder="Ej: incluye 3 consultas mensuales" />
         </FormRow>
-        <button type="submit" disabled={createAbono.isPending} className="w-full rounded-md bg-cyan-500/15 px-3 py-2 text-sm font-medium text-cyan-300 hover:bg-cyan-500/25 disabled:opacity-50 flex items-center justify-center gap-2">
-          {createAbono.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-          Crear abono
+        {isEditing && (
+          <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+            <input type="checkbox" checked={activo} onChange={e => setActivo(e.target.checked)} className="rounded border-white/10 bg-white/5" />
+            Activo (aparece en la cobranza del mes)
+          </label>
+        )}
+        <button type="submit" disabled={isPending} className="w-full rounded-md bg-cyan-500/15 px-3 py-2 text-sm font-medium text-cyan-300 hover:bg-cyan-500/25 disabled:opacity-50 flex items-center justify-center gap-2">
+          {isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+          {isEditing ? 'Guardar cambios' : 'Crear abono'}
+        </button>
+      </form>
+    </DialogShell>
+  )
+}
+
+// ─── DialogCobrarAbono ───────────────────────────────────────────────────────
+// "Cobré" con el monto y el mes reales (se paga septiembre en octubre, o con aumento).
+
+export function DialogCobrarAbono({ pago, onClose }: { pago: PagoPendiente; onClose: () => void }) {
+  const { user } = useAuth()
+  const createIngreso = useCreateIngreso()
+  const updateAbono = useUpdateAbono()
+  const sincronizar = useSincronizarVinculoSocio()
+  const esAdmin = usePuedeAdministrarCaja()
+  const hoy = new Date()
+  const [fecha, setFecha] = useState(hoyISO())
+  const [monto, setMonto] = useState(String(Number(pago.monto)))
+  const [periodo, setPeriodo] = useState(`${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}`)
+  const [seLoQuedo, setSeLoQuedo] = useState('')
+  const [actualizar, setActualizar] = useState(true)
+  const n = parseFloat(monto)
+  const cambio = isFinite(n) && n > 0 && n !== Number(pago.monto)
+  const opcionesPeriodo = [-2, -1, 0, 1].map((d) => {
+    const f = new Date(hoy.getFullYear(), hoy.getMonth() + d, 1)
+    return { valor: `${f.getFullYear()}-${String(f.getMonth() + 1).padStart(2, '0')}`, label: `${MESES_NOMBRE[f.getMonth()]} ${f.getFullYear()}` }
+  })
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!user?.id) return
+    if (!isFinite(n) || n <= 0) return toast.error('Monto inválido')
+    const [py, pm] = periodo.split('-').map(Number) as [number, number]
+    try {
+      const id = await createIngreso.mutateAsync({
+        fecha, monto: n, moneda: pago.moneda, tipo: 'abono_mensual', categoria: null,
+        cliente_id: pago.cliente_id, expediente_id: null, abono_id: pago.abono_id,
+        periodo_year: py, periodo_month: pm,
+        descripcion: `Abono mensual — ${MESES_NOMBRE[pm - 1]} ${py}`,
+        comprobante_path: null, cargado_por: user.id,
+      })
+      if (seLoQuedo) {
+        await sincronizar.mutateAsync({
+          campo: 'ingreso_id', id, socio_id: seLoQuedo, fecha, monto: n, moneda: pago.moneda,
+          descripcion: `Cobro: abono de ${pago.cliente_label}`, cargado_por: user.id,
+        })
+      }
+      if (esAdmin && cambio && actualizar) await updateAbono.mutateAsync({ id: pago.abono_id, monto: n })
+      toast.success(`Cobro registrado: ${pago.cliente_label}`)
+      onClose()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'No se pudo registrar')
+    }
+  }
+
+  const isPending = createIngreso.isPending || updateAbono.isPending || sincronizar.isPending
+
+  return (
+    <DialogShell title={`Cobro de ${pago.cliente_label}`} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-3">
+        <div className="grid grid-cols-2 gap-2">
+          <FormRow label="Fecha de cobro"><input type="date" value={fecha} onChange={e => setFecha(e.target.value)} className={inputCls} required /></FormRow>
+          <FormRow label={`Monto (${pago.moneda})`}><input type="number" step="0.01" min="0" value={monto} onChange={e => setMonto(e.target.value)} className={inputCls} required autoFocus /></FormRow>
+        </div>
+        <FormRow label="Mes que paga">
+          <select value={periodo} onChange={e => setPeriodo(e.target.value)} className={inputCls}>
+            {opcionesPeriodo.map(o => <option key={o.valor} value={o.valor}>{o.label}</option>)}
+          </select>
+        </FormRow>
+        {cambio && esAdmin && (
+          <label className="flex items-start gap-2 text-xs text-zinc-300 cursor-pointer">
+            <input type="checkbox" checked={actualizar} onChange={e => setActualizar(e.target.checked)} className="mt-0.5 rounded border-white/10 bg-white/5" />
+            <span>Dejar {fmt(n, pago.moneda)} como monto del abono de ahora en más (antes {fmt(Number(pago.monto), pago.moneda)})</span>
+          </label>
+        )}
+        <FormRow label="¿Dónde quedó la plata?">
+          <SelectorSocioPlata value={seLoQuedo} onChange={setSeLoQuedo} opcionCaja="En la caja del estudio" sufijo="se la quedó" />
+        </FormRow>
+        <button type="submit" disabled={isPending} className="w-full rounded-md bg-emerald-500/15 px-3 py-2 text-sm font-medium text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50 flex items-center justify-center gap-2">
+          {isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+          Registrar cobro
         </button>
       </form>
     </DialogShell>

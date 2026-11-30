@@ -181,8 +181,9 @@ export const HONORARIO_LABEL: Record<TipoHonorario, string> = {
   mixto: 'Fijo + porcentaje',
 }
 
-export const ARANCEL_VERBAL = 365000
-export const ARANCEL_ESCRITO = 730000
+// Consultas del estudio. Actualizado el 29/11/2026 (antes: $ 365.000 y $ 730.000).
+export const ARANCEL_VERBAL = 400000
+export const ARANCEL_ESCRITO = 800000
 
 export function calcularHonorarios(
   tipo: TipoHonorario,

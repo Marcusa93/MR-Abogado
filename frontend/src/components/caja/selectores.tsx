@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { X } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 
@@ -140,46 +140,94 @@ export function SelectorExpediente({ value, onChange, clienteId, placeholder }: 
   )
 }
 
-/** Cliente por apellido o nombre. */
-export function SelectorCliente({ value, onChange, placeholder }: {
+const etiquetaCliente = (c: { nombre: string | null; apellido: string | null; razon_social?: string | null }) =>
+  c.razon_social?.trim() || [c.apellido?.trim(), c.nombre?.trim()].filter(Boolean).join(', ') || 'Cliente'
+
+/** Cliente por apellido, nombre o razón social. Con permitirCrear, si no existe se puede dar de alta ahí mismo. */
+export function SelectorCliente({ value, onChange, placeholder, permitirCrear }: {
   value: ClienteOpcion | null
   onChange: (c: ClienteOpcion | null) => void
   placeholder?: string
+  permitirCrear?: boolean
 }) {
   const [query, setQuery] = useState('')
+  const [creando, setCreando] = useState(false)
+  const [errorAlta, setErrorAlta] = useState<string | null>(null)
   const q = useDebounced(query)
   const supabase = createClient()
+  const qc = useQueryClient()
   const { data = [], isFetching } = useQuery({
     queryKey: ['selector-cliente', q],
     placeholderData: keepPreviousData,
     staleTime: 30_000,
     queryFn: async () => {
-      let consulta = supabase.from('clientes')
-        .select('id, nombre, apellido')
+      // razon_social no está en los tipos generados (database.types.ts desactualizado)
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let consulta = (supabase.from as any)('clientes')
+        .select('id, nombre, apellido, razon_social')
         .is('deleted_at', null)
-        .order('apellido', { ascending: true })
+        .or('apellido.is.null,apellido.neq.Importado SAE')
+        .order('apellido', { ascending: true, nullsFirst: false })
         .limit(40)
       const t = limpiar(q)
-      if (t) consulta = consulta.or(`apellido.ilike.%${t}%,nombre.ilike.%${t}%`)
+      if (t) consulta = consulta.or(`apellido.ilike.%${t}%,nombre.ilike.%${t}%,razon_social.ilike.%${t}%`)
       const { data, error } = await consulta
       if (error) throw error
-      return (data ?? []).map((c): ClienteOpcion => ({
-        id: c.id,
-        label: c.apellido ? `${c.apellido}, ${c.nombre ?? ''}`.trim() : (c.nombre ?? 'Cliente'),
-      }))
+      return ((data ?? []) as { id: string; nombre: string | null; apellido: string | null; razon_social: string | null }[])
+        .map((c): ClienteOpcion => ({ id: c.id, label: etiquetaCliente(c) }))
     },
   })
+
+  const crear = async (tipo: 'fisica' | 'juridica') => {
+    const texto = query.trim()
+    if (!texto) return
+    setCreando(true)
+    setErrorAlta(null)
+    try {
+      const { data: auth } = await supabase.auth.getUser()
+      if (!auth.user) throw new Error('No autenticado')
+      const partes = texto.split(/\s+/)
+      const fila = tipo === 'juridica'
+        ? { tipo_persona: 'juridica', razon_social: texto, created_by: auth.user.id }
+        : { tipo_persona: 'fisica', nombre: partes.length > 1 ? partes.slice(0, -1).join(' ') : texto, apellido: partes.length > 1 ? partes[partes.length - 1] : null, created_by: auth.user.id }
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data: nuevo, error } = await (supabase.from as any)('clientes').insert(fila).select('id, nombre, apellido, razon_social').single()
+      if (error) throw error
+      qc.invalidateQueries({ queryKey: ['selector-cliente'] })
+      qc.invalidateQueries({ queryKey: ['clientes'] })
+      onChange({ id: nuevo.id, label: etiquetaCliente(nuevo) })
+      setQuery('')
+    } catch (e) {
+      setErrorAlta(e instanceof Error ? e.message : 'No se pudo crear el cliente')
+    } finally {
+      setCreando(false)
+    }
+  }
+
+  const sinCoincidencia = permitirCrear && !value && q.length >= 3 && !isFetching
+    && !data.some((o) => o.label.toLowerCase() === q.toLowerCase())
+
   return (
-    <Combo
-      placeholder={placeholder ?? 'Buscar cliente por apellido o nombre…'}
-      seleccionado={value}
-      opciones={data}
-      buscando={isFetching}
-      query={query}
-      setQuery={setQuery}
-      onElegir={onChange}
-      onQuitar={() => onChange(null)}
-    />
+    <div className="space-y-1">
+      <Combo
+        placeholder={placeholder ?? 'Buscar cliente por apellido, nombre o razón social…'}
+        seleccionado={value}
+        opciones={data}
+        buscando={isFetching}
+        query={query}
+        setQuery={setQuery}
+        onElegir={onChange}
+        onQuitar={() => onChange(null)}
+      />
+      {sinCoincidencia && (
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400">
+          <span>¿No está? Crear «{query.trim()}» como</span>
+          <button type="button" disabled={creando} onClick={() => crear('fisica')} className="rounded border border-white/10 px-1.5 py-0.5 text-zinc-200 hover:bg-white/10 disabled:opacity-50">persona</button>
+          <button type="button" disabled={creando} onClick={() => crear('juridica')} className="rounded border border-white/10 px-1.5 py-0.5 text-zinc-200 hover:bg-white/10 disabled:opacity-50">empresa</button>
+        </div>
+      )}
+      {errorAlta && <p className="text-[11px] text-rose-400">{errorAlta}</p>}
+    </div>
   )
 }
 
@@ -213,9 +261,11 @@ export function useClienteOpcion(id: string | null | undefined) {
     enabled: !!id,
     staleTime: 5 * 60_000,
     queryFn: async (): Promise<ClienteOpcion | null> => {
-      const { data } = await supabase.from('clientes').select('id, nombre, apellido').eq('id', id!).maybeSingle()
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data } = await (supabase.from as any)('clientes').select('id, nombre, apellido, razon_social').eq('id', id!).maybeSingle() as
+        { data: { id: string; nombre: string | null; apellido: string | null; razon_social: string | null } | null }
       if (!data) return null
-      return { id: data.id, label: data.apellido ? `${data.apellido}, ${data.nombre ?? ''}`.trim() : (data.nombre ?? 'Cliente') }
+      return { id: data.id, label: etiquetaCliente(data) }
     },
   })
 }

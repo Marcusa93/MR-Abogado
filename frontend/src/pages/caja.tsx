@@ -13,10 +13,10 @@ import {
   useEnviarResumenTelegram, usePersonasEstudio, usePuedeAdministrarCaja,
   GASTO_CATEGORIAS, INGRESO_TIPOS, gastoFijoVigente,
   type GastoFilter, type MonedaCaja, type PagoPendiente, type Gasto, type Ingreso,
-  type GastoFijo, type MovimientoSocio, type TipoMovimientoSocio,
+  type GastoFijo, type MovimientoSocio, type TipoMovimientoSocio, type AbonoMensual,
 } from '@/hooks/use-caja'
 import {
-  DialogGasto, DialogIngreso, DialogAbono, DialogGastoFijo, DialogMovimientoSocio, DialogCambioMoneda, Loader,
+  DialogGasto, DialogIngreso, DialogAbono, DialogGastoFijo, DialogMovimientoSocio, DialogCambioMoneda, DialogCobrarAbono, Loader,
 } from '@/components/caja/caja-dialogs'
 import { TabSocios, SociosResumenCard } from '@/components/caja/tab-socios'
 import { GastosFijosCard, TabGastosFijos } from '@/components/caja/tab-gastos-fijos'
@@ -537,6 +537,18 @@ function KPICard({ label, value, sub, accent, icon: Icon, onClick }: { label: st
 function PagosPendientesCard({ pendientes }: { pendientes: PagoPendiente[] }) {
   const noPagados = pendientes.filter(p => p.estado !== 'pagado')
   const atrasados = noPagados.filter(p => p.estado === 'atrasado')
+  const esAdmin = usePuedeAdministrarCaja()
+  const { data: abonos = [] } = useAbonos()
+  const [cobrando, setCobrando] = useState<PagoPendiente | null>(null)
+  const [editando, setEditando] = useState<AbonoMensual | null>(null)
+  const [nuevo, setNuevo] = useState(false)
+  const dialogos = (
+    <>
+      {cobrando && <DialogCobrarAbono pago={cobrando} onClose={() => setCobrando(null)} />}
+      {editando && <DialogAbono initial={editando} onClose={() => setEditando(null)} />}
+      {nuevo && <DialogAbono onClose={() => setNuevo(false)} />}
+    </>
+  )
 
   if (pendientes.length === 0) {
     return (
@@ -545,7 +557,9 @@ function PagosPendientesCard({ pendientes }: { pendientes: PagoPendiente[] }) {
           <Repeat className="h-4 w-4 text-cyan-600 dark:text-cyan-400" />
           <h3 className={CARD_TITLE}>Pagos del mes</h3>
         </div>
-        <p className="text-xs text-zinc-500 py-2">No hay abonos mensuales cargados todavía. Andá al tab "Abonos mensuales" para agregar el primero.</p>
+        <p className="text-xs text-zinc-500 py-2">No hay abonos mensuales activos.</p>
+        <button onClick={() => setNuevo(true)} className="btn btn-ghost btn-sm"><Plus className="h-3 w-3" /> Agregar cliente mensual</button>
+        {dialogos}
       </div>
     )
   }
@@ -573,52 +587,40 @@ function PagosPendientesCard({ pendientes }: { pendientes: PagoPendiente[] }) {
             {pendientes.length - noPagados.length} de {pendientes.length} cobrados
           </span>
         </div>
-        {atrasados.length > 0 && (
-          <span className={cn(TAG, 'tabular-nums border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300')}>
-            {atrasados.length} atrasado{atrasados.length !== 1 ? 's' : ''}
-          </span>
-        )}
+        <div className="flex items-center gap-2">
+          {atrasados.length > 0 && (
+            <span className={cn(TAG, 'tabular-nums border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300')}>
+              {atrasados.length} atrasado{atrasados.length !== 1 ? 's' : ''}
+            </span>
+          )}
+          <button onClick={() => setNuevo(true)} className="btn btn-ghost btn-sm min-h-0 px-2 py-1 text-[11px]">
+            <Plus className="h-3 w-3" /> Cliente mensual
+          </button>
+        </div>
       </div>
 
       <div className="space-y-1.5">
-        {pendientes.map((p) => (
-          <PagoPendienteRow key={p.abono_id} pago={p} />
-        ))}
+        {pendientes.map((p) => {
+          const abono = abonos.find(a => a.id === p.abono_id)
+          return (
+            <PagoPendienteRow
+              key={p.abono_id}
+              pago={p}
+              onCobrar={() => setCobrando(p)}
+              onEditar={esAdmin && abono ? () => setEditando(abono) : undefined}
+            />
+          )
+        })}
       </div>
+      <p className="mt-2 text-[11px] text-zinc-500">
+        Usá “Cobré” para registrar el pago (podés cambiar monto y mes). Un cobro cargado desde Ingresos solo cuenta acá si se marca como abono.
+      </p>
+      {dialogos}
     </div>
   )
 }
 
-function PagoPendienteRow({ pago }: { pago: PagoPendiente }) {
-  const { user } = useAuth()
-  const createIngreso = useCreateIngreso()
-  const now = new Date()
-  const periodo = { year: now.getFullYear(), month: now.getMonth() + 1 }
-
-  const handleCobrar = async () => {
-    if (!user?.id) return
-    try {
-      await createIngreso.mutateAsync({
-        fecha: now.toISOString().slice(0, 10),
-        monto: pago.monto,
-        moneda: pago.moneda,
-        tipo: 'abono_mensual',
-        categoria: null,
-        cliente_id: pago.cliente_id,
-        expediente_id: null,
-        abono_id: pago.abono_id,
-        periodo_year: periodo.year,
-        periodo_month: periodo.month,
-        descripcion: `Cobro de abono mensual — ${MES_LABELS[periodo.month - 1]} ${periodo.year}`,
-        comprobante_path: null,
-        cargado_por: user.id,
-      })
-      toast.success(`Pago registrado: ${pago.cliente_apellido}, ${pago.cliente_nombre}`)
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'No se pudo registrar')
-    }
-  }
-
+function PagoPendienteRow({ pago, onCobrar, onEditar }: { pago: PagoPendiente; onCobrar: () => void; onEditar?: () => void }) {
   const estadoClass = {
     pagado: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
     por_vencer: 'border-zinc-500/25 bg-zinc-500/10 text-zinc-600 dark:text-zinc-400',
@@ -640,10 +642,11 @@ function PagoPendienteRow({ pago }: { pago: PagoPendiente }) {
     )}>
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-          {pago.cliente_apellido}, {pago.cliente_nombre}
+          {pago.cliente_label}
         </p>
         <p className="text-[11px] tabular-nums text-zinc-500">
           {fmt(pago.monto, pago.moneda)}
+          {pago.notas && <> · {pago.notas}</>}
           {pago.ultimo_pago && (
             <> · últ. pago {formatDate(pago.ultimo_pago)}</>
           )}
@@ -652,13 +655,17 @@ function PagoPendienteRow({ pago }: { pago: PagoPendiente }) {
       <span className={cn(TAG, 'tabular-nums', estadoClass)}>
         {estadoLabel}
       </span>
+      {onEditar && (
+        <button onClick={onEditar} className={ICON_EDIT} title="Editar abono">
+          <Pencil className="h-3.5 w-3.5" />
+        </button>
+      )}
       {pago.estado !== 'pagado' && (
         <button
-          onClick={handleCobrar}
-          disabled={createIngreso.isPending}
+          onClick={onCobrar}
           className="btn btn-sm min-h-0 gap-1 border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[11px] text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
         >
-          {createIngreso.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
+          <Plus className="h-3 w-3" />
           Cobré
         </button>
       )}
@@ -1448,14 +1455,12 @@ function TabCuentas({ onIrIngresos }: { onIrIngresos: () => void }) {
 
 function TabAbonos() {
   const { data: abonos = [], isLoading } = useAbonos()
-  const { data: clientesResult } = useClientes({ pageSize: 500 })
-  const clientes = clientesResult?.data ?? []
   const toggle = useToggleAbono()
   const esAdmin = usePuedeAdministrarCaja()
+  const [editando, setEditando] = useState<AbonoMensual | null>(null)
+  const dialogo = editando && <DialogAbono initial={editando} onClose={() => setEditando(null)} />
 
   if (isLoading) return <Loader />
-
-  const clientesMap = new Map(clientes.map((c) => [c.id, c]))
 
   if (abonos.length === 0) {
     return (
@@ -1472,25 +1477,24 @@ function TabAbonos() {
       {/* Mobile: cards */}
       <div className="md:hidden space-y-2">
         {abonos.map((a) => {
-          const c = clientesMap.get(a.cliente_id)
           return (
             <div key={a.id} className={cn(FILA_MOVIL, !a.activo && 'opacity-50')}>
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
-                  {c ? (
-                    <Link to={`/clientes/${c.id}`} className="line-clamp-1 text-sm font-semibold text-zinc-900 dark:text-zinc-100 hover:text-[var(--brand-accent)]">
-                      {c.apellido}, {c.nombre}
-                    </Link>
-                  ) : (
-                    <span className="text-sm text-zinc-500">Cliente eliminado</span>
-                  )}
+                  <Link to={`/clientes/${a.cliente_id}`} className="line-clamp-1 text-sm font-semibold text-zinc-900 dark:text-zinc-100 hover:text-[var(--brand-accent)]">
+                    {a.cliente_label}
+                  </Link>
                   <p className="mt-0.5 text-[11px] text-zinc-500">
                     Día {a.dia_de_cobro} · desde {formatDate(a.fecha_inicio)}
                     {a.fecha_fin && <> · hasta {formatDate(a.fecha_fin)}</>}
+                    {a.notas && <> · {a.notas}</>}
                   </p>
                 </div>
                 <div className="flex flex-col items-end gap-1.5 shrink-0">
                   <span className="text-sm font-bold tabular-nums text-zinc-900 dark:text-zinc-100">{fmt(Number(a.monto), a.moneda)}</span>
+                  {esAdmin && (
+                    <button onClick={() => setEditando(a)} className={ICON_EDIT} title="Editar"><Pencil className="h-3.5 w-3.5" /></button>
+                  )}
                   <button
                     onClick={() => esAdmin && toggle.mutate({ id: a.id, activo: !a.activo })}
                     disabled={!esAdmin}
@@ -1518,21 +1522,18 @@ function TabAbonos() {
               <th className="text-center px-3 py-2">Día cobro</th>
               <th className="text-left px-3 py-2">Vigencia</th>
               <th className="text-center px-3 py-2">Estado</th>
+              <th className="w-10"></th>
             </tr>
           </thead>
           <tbody className={TBODY}>
             {abonos.map((a) => {
-              const c = clientesMap.get(a.cliente_id)
               return (
                 <tr key={a.id} className={cn(TR, !a.activo && 'opacity-50')}>
                   <td className="px-3 py-2">
-                    {c ? (
-                      <Link to={`/clientes/${c.id}`} className="font-semibold text-zinc-900 dark:text-zinc-100 hover:text-[var(--brand-accent)]">
-                        {c.apellido}, {c.nombre}
-                      </Link>
-                    ) : (
-                      <span className="text-zinc-500">Cliente eliminado</span>
-                    )}
+                    <Link to={`/clientes/${a.cliente_id}`} className="font-semibold text-zinc-900 dark:text-zinc-100 hover:text-[var(--brand-accent)]">
+                      {a.cliente_label}
+                    </Link>
+                    {a.notas && <span className="block text-[11px] text-zinc-500">{a.notas}</span>}
                   </td>
                   <td className="px-3 py-2 text-right font-medium text-zinc-900 dark:text-zinc-100 tabular-nums">{fmt(Number(a.monto), a.moneda)}</td>
                   <td className="px-3 py-2 text-center text-zinc-700 dark:text-zinc-300 tabular-nums">{a.dia_de_cobro}</td>
@@ -1552,12 +1553,18 @@ function TabAbonos() {
                       {a.activo ? 'Activo' : 'Inactivo'}
                     </button>
                   </td>
+                  <td className="px-2 py-2">
+                    {esAdmin && (
+                      <button onClick={() => setEditando(a)} className={ICON_EDIT} title="Editar"><Pencil className="h-3.5 w-3.5" /></button>
+                    )}
+                  </td>
                 </tr>
               )
             })}
           </tbody>
         </table>
       </div>
+      {dialogo}
     </>
   )
 }

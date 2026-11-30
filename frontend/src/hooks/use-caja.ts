@@ -141,6 +141,15 @@ export interface AbonoMensual {
   notas: string | null
   created_by: string
   created_at: string
+  /** Nombre para mostrar: razón social o "apellido, nombre". */
+  cliente_label?: string
+}
+
+/** Nombre de un cliente para mostrar: empresas por razón social, personas "Apellido, Nombre". */
+export function etiquetaCliente(c: { nombre?: string | null; apellido?: string | null; razon_social?: string | null } | null | undefined) {
+  if (!c) return 'Cliente'
+  if (c.razon_social?.trim()) return c.razon_social.trim()
+  return [c.apellido?.trim(), c.nombre?.trim()].filter(Boolean).join(', ') || 'Cliente'
 }
 
 export interface PagoPendiente {
@@ -155,6 +164,8 @@ export interface PagoPendiente {
   dias_atraso: number
   estado: 'pagado' | 'por_vencer' | 'pendiente' | 'atrasado'
   ultimo_pago: string | null
+  cliente_label: string
+  notas: string | null
 }
 
 export interface ExpedienteLite {
@@ -326,11 +337,12 @@ export function useAbonos() {
     queryFn: async () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { data, error } = await (supabase.from as any)('clientes_abono_mensual')
-        .select('*')
+        .select('*, cliente:clientes(nombre, apellido, razon_social)')
         .order('activo', { ascending: false })
         .order('dia_de_cobro', { ascending: true })
       if (error) throw error
-      return (data ?? []) as AbonoMensual[]
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return ((data ?? []) as any[]).map(({ cliente, ...a }) => ({ ...a, cliente_label: etiquetaCliente(cliente) })) as AbonoMensual[]
     },
   })
 }
@@ -431,6 +443,27 @@ export function useUpdateIngreso() {
       qc.invalidateQueries({ queryKey: ['caja-resumen'] })
       qc.invalidateQueries({ queryKey: ['caja-pagos-pendientes'] })
       qc.invalidateQueries({ queryKey: ['caja-por-expediente'] })
+      qc.invalidateQueries({ queryKey: ['cuenta-corriente'] })
+    },
+  })
+}
+
+export function useUpdateAbono() {
+  const supabase = createClient()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ id, ...patch }: {
+      id: string; cliente_id?: string; monto?: number; moneda?: MonedaCaja; dia_de_cobro?: number
+      fecha_inicio?: string; fecha_fin?: string | null; activo?: boolean; notas?: string | null
+    }) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { error } = await (supabase.from as any)('clientes_abono_mensual').update(patch).eq('id', id)
+      if (error) throw error
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['abonos'] })
+      qc.invalidateQueries({ queryKey: ['caja-resumen'] })
+      qc.invalidateQueries({ queryKey: ['caja-pagos-pendientes'] })
       qc.invalidateQueries({ queryKey: ['cuenta-corriente'] })
     },
   })
