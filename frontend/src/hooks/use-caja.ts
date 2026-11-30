@@ -8,22 +8,33 @@ import { createClient } from '@/lib/supabase/client'
 export type MonedaCaja = 'ARS' | 'USD'
 
 export const GASTO_CATEGORIAS = [
-  { value: 'timbrado', label: 'Timbrado' },
-  { value: 'oficios', label: 'Oficios' },
-  { value: 'pericia', label: 'Pericia' },
-  { value: 'viaticos', label: 'Viáticos' },
-  { value: 'cedulas', label: 'Cédulas / Notificaciones' },
-  { value: 'fotocopias', label: 'Fotocopias' },
-  { value: 'estacionamiento', label: 'Estacionamiento' },
-  { value: 'alquiler', label: 'Alquiler' },
-  { value: 'servicios', label: 'Servicios (luz/internet/etc)' },
-  { value: 'sueldos', label: 'Sueldos' },
-  { value: 'honorarios_externos', label: 'Honorarios externos' },
-  { value: 'impuestos', label: 'Impuestos' },
-  { value: 'software', label: 'Software' },
-  { value: 'libros_bibliografia', label: 'Libros / Bibliografía' },
-  { value: 'otro', label: 'Otro' },
+  { value: 'timbrado', label: 'Timbrado', grupo: 'Causas' },
+  { value: 'tasas_bonos', label: 'Tasas, bonos y aportes', grupo: 'Causas' },
+  { value: 'oficios', label: 'Oficios', grupo: 'Causas' },
+  { value: 'pericia', label: 'Pericia', grupo: 'Causas' },
+  { value: 'cedulas', label: 'Cédulas / Notificaciones', grupo: 'Causas' },
+  { value: 'cartas_documento', label: 'Cartas documento', grupo: 'Causas' },
+  { value: 'viaticos', label: 'Movilidad y envíos', grupo: 'Causas' },
+  { value: 'fotocopias', label: 'Fotocopias', grupo: 'Causas' },
+  { value: 'estacionamiento', label: 'Estacionamiento', grupo: 'Causas' },
+  { value: 'alquiler', label: 'Alquiler y expensas', grupo: 'Estudio' },
+  { value: 'servicios', label: 'Servicios (luz, internet)', grupo: 'Estudio' },
+  { value: 'impuestos', label: 'Impuestos', grupo: 'Estudio' },
+  { value: 'software', label: 'Software', grupo: 'Estudio' },
+  { value: 'libreria_insumos', label: 'Librería e insumos', grupo: 'Estudio' },
+  { value: 'cafeteria_limpieza', label: 'Cafetería y limpieza', grupo: 'Estudio' },
+  { value: 'mantenimiento', label: 'Mantenimiento y reparaciones', grupo: 'Estudio' },
+  { value: 'equipamiento', label: 'Equipamiento (muebles, computadoras)', grupo: 'Estudio' },
+  { value: 'comidas_eventos', label: 'Comidas y eventos', grupo: 'Estudio' },
+  { value: 'libros_bibliografia', label: 'Libros / Bibliografía', grupo: 'Estudio' },
+  { value: 'sueldos', label: 'Sueldos del personal', grupo: 'Personas' },
+  { value: 'pagos_abogados', label: 'Pagos a abogados del estudio', grupo: 'Personas' },
+  { value: 'honorarios_externos', label: 'Honorarios externos', grupo: 'Personas' },
+  { value: 'otro', label: 'Otro', grupo: 'Otro' },
 ] as const
+
+/** Categorías en las que se pide a quién se le pagó. */
+export const CATEGORIAS_CON_BENEFICIARIO = new Set(['sueldos', 'pagos_abogados', 'honorarios_externos'])
 
 export const INGRESO_TIPOS = [
   { value: 'abono_mensual', label: 'Abono mensual' },
@@ -46,6 +57,7 @@ export interface Gasto {
   comprobante_path: string | null
   recuperable: boolean
   recuperado_at: string | null
+  beneficiario_id: string | null
   cargado_por: string
   created_at: string
 }
@@ -60,6 +72,7 @@ export interface GastoFijo {
   fecha_fin: string | null
   activo: boolean
   notas: string | null
+  beneficiario_id: string | null
   created_by: string
   created_at: string
 }
@@ -71,7 +84,17 @@ export interface GastoFijoPendiente {
   moneda: MonedaCaja
   categoria: string
   notas: string | null
+  beneficiario_id: string | null
   estado: 'registrado' | 'pendiente'
+  /** Suma de lo registrado este mes para este gasto fijo (null si está pendiente). */
+  monto_registrado: number | null
+}
+
+/** Un gasto fijo cuenta para el mes si está activo y su vigencia lo incluye. */
+export function gastoFijoVigente(g: Pick<GastoFijo, 'activo' | 'fecha_inicio' | 'fecha_fin'>, year: number, month: number) {
+  const inicio = `${year}-${String(month).padStart(2, '0')}-01`
+  const fin = month === 12 ? `${year + 1}-01-01` : `${year}-${String(month + 1).padStart(2, '0')}-01`
+  return g.activo && g.fecha_inicio < fin && (!g.fecha_fin || g.fecha_fin >= inicio)
 }
 
 export interface Ingreso {
@@ -282,10 +305,11 @@ export function useCreateGasto() {
   const supabase = createClient()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async (input: Omit<Gasto, 'id' | 'created_at' | 'cargado_por' | 'recuperado_at' | 'gasto_fijo_id'> & { cargado_por: string; gasto_fijo_id?: string | null }) => {
+    mutationFn: async (input: Omit<Gasto, 'id' | 'created_at' | 'cargado_por' | 'recuperado_at' | 'gasto_fijo_id' | 'beneficiario_id'> & { cargado_por: string; gasto_fijo_id?: string | null; beneficiario_id?: string | null }): Promise<string> => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { error } = await (supabase.from as any)('gastos').insert(input)
+      const { data, error } = await (supabase.from as any)('gastos').insert(input).select('id').single()
       if (error) throw error
+      return (data as { id: string }).id
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['gastos'] })
@@ -301,10 +325,11 @@ export function useCreateIngreso() {
   const supabase = createClient()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async (input: Omit<Ingreso, 'id' | 'created_at'>) => {
+    mutationFn: async (input: Omit<Ingreso, 'id' | 'created_at'>): Promise<string> => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { error } = await (supabase.from as any)('ingresos').insert(input)
+      const { data, error } = await (supabase.from as any)('ingresos').insert(input).select('id').single()
       if (error) throw error
+      return (data as { id: string }).id
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['ingresos'] })
@@ -339,13 +364,14 @@ export function useUpdateGasto() {
   const supabase = createClient()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async ({ id, ...patch }: { id: string; fecha?: string; monto?: number; moneda?: MonedaCaja; categoria?: string; descripcion?: string | null; recuperable?: boolean; expediente_id?: string | null }) => {
+    mutationFn: async ({ id, ...patch }: { id: string; fecha?: string; monto?: number; moneda?: MonedaCaja; categoria?: string; descripcion?: string | null; recuperable?: boolean; expediente_id?: string | null; gasto_fijo_id?: string | null; beneficiario_id?: string | null }) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { error } = await (supabase.from as any)('gastos').update(patch).eq('id', id)
       if (error) throw error
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['gastos'] })
+      qc.invalidateQueries({ queryKey: ['gastos-fijos-pendientes'] })
       qc.invalidateQueries({ queryKey: ['caja-resumen'] })
       qc.invalidateQueries({ queryKey: ['caja-por-expediente'] })
       qc.invalidateQueries({ queryKey: ['cuenta-corriente'] })
@@ -397,9 +423,14 @@ export function useDeleteGasto() {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { error } = await (supabase.rpc as any)('soft_delete_gasto', { p_id: id })
       if (error) throw error
+      // Si un socio lo había pagado de su bolsillo, el aporte se va con el gasto
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await (supabase.from as any)('caja_movimientos_socios').update({ deleted_at: new Date().toISOString() }).eq('gasto_id', id).is('deleted_at', null)
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['gastos'] })
+      qc.invalidateQueries({ queryKey: ['gastos-fijos-pendientes'] })
+      qc.invalidateQueries({ queryKey: ['caja-socios-movimientos'] })
       qc.invalidateQueries({ queryKey: ['caja-resumen'] })
       qc.invalidateQueries({ queryKey: ['caja-por-expediente'] })
       qc.invalidateQueries({ queryKey: ['cuenta-corriente'] })
@@ -415,9 +446,13 @@ export function useDeleteIngreso() {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { error } = await (supabase.rpc as any)('soft_delete_ingreso', { p_id: id })
       if (error) throw error
+      // Si un socio se había quedado con el cobro, ese retiro se va con el ingreso
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await (supabase.from as any)('caja_movimientos_socios').update({ deleted_at: new Date().toISOString() }).eq('ingreso_id', id).is('deleted_at', null)
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['ingresos'] })
+      qc.invalidateQueries({ queryKey: ['caja-socios-movimientos'] })
       qc.invalidateQueries({ queryKey: ['caja-resumen'] })
       qc.invalidateQueries({ queryKey: ['caja-pagos-pendientes'] })
       qc.invalidateQueries({ queryKey: ['caja-por-expediente'] })
@@ -494,6 +529,7 @@ export function useUpdateGastoFijo() {
       fecha_fin?: string | null
       notas?: string | null
       activo?: boolean
+      beneficiario_id?: string | null
     }) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { error } = await (supabase.from as any)('gastos_fijos').update(patch).eq('id', id)
@@ -622,4 +658,250 @@ export function useEnviarResumenTelegram() {
       return res.json()
     },
   })
+}
+
+// ---------------------------------------------------------------------------
+// Socios: participación, retiros y aportes
+// ---------------------------------------------------------------------------
+//
+// Los retiros no son gastos del estudio: el socio se lleva parte del resultado.
+// Saldo de cada socio (por moneda) = porcentaje × (ingresos − gastos) − retiros + aportes.
+// Un retiro puede salir de un cobro que el socio se quedó (ingreso_id); un aporte puede ser
+// un gasto del estudio que el socio pagó de su bolsillo (gasto_id).
+
+export interface Socio {
+  socio_id: string
+  porcentaje: number
+  activo: boolean
+  nombre: string
+}
+
+export type TipoMovimientoSocio = 'retiro' | 'aporte'
+
+export interface MovimientoSocio {
+  id: string
+  socio_id: string
+  tipo: TipoMovimientoSocio
+  fecha: string
+  monto: number
+  moneda: MonedaCaja
+  descripcion: string | null
+  gasto_id: string | null
+  ingreso_id: string | null
+  gasto_origen_id: string | null
+  cargado_por: string
+  created_at: string
+}
+
+export interface PersonaEstudio {
+  id: string
+  nombre: string
+  rol: string
+  activo: boolean
+}
+
+const nombrePropio = (s: string) => s.trim().toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase())
+export const nombreCompleto = (p: { nombre?: string | null; apellido?: string | null }) =>
+  nombrePropio(`${p.nombre ?? ''} ${p.apellido ?? ''}`)
+
+export function useSocios() {
+  const supabase = createClient()
+  return useQuery<Socio[]>({
+    queryKey: ['caja-socios'],
+    staleTime: 10 * 60_000,
+    queryFn: async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data, error } = await (supabase.from as any)('caja_socios')
+        .select('socio_id, porcentaje, activo, perfil:profiles!caja_socios_socio_id_fkey(nombre, apellido)')
+      if (error) throw error
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return ((data ?? []) as any[])
+        .map((s) => ({ socio_id: s.socio_id, porcentaje: Number(s.porcentaje), activo: s.activo, nombre: nombreCompleto(s.perfil ?? {}) }))
+        .sort((a, b) => a.nombre.localeCompare(b.nombre))
+    },
+  })
+}
+
+/** Personas del estudio a las que se les puede pagar (abogados y personal), activas o no. */
+export function usePersonasEstudio() {
+  const supabase = createClient()
+  return useQuery<PersonaEstudio[]>({
+    queryKey: ['caja-personas-estudio'],
+    staleTime: 10 * 60_000,
+    queryFn: async () => {
+      const { data, error } = await supabase.from('profiles').select('id, nombre, apellido, rol, activo').order('nombre')
+      if (error) throw error
+      return (data ?? []).map((p) => ({ id: p.id, nombre: nombreCompleto(p), rol: p.rol, activo: p.activo }))
+    },
+  })
+}
+
+export function useMovimientosSocios() {
+  const supabase = createClient()
+  return useQuery<MovimientoSocio[]>({
+    queryKey: ['caja-socios-movimientos'],
+    staleTime: 30_000,
+    queryFn: async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data, error } = await (supabase.from as any)('caja_movimientos_socios')
+        .select('*').is('deleted_at', null).order('fecha', { ascending: false }).order('created_at', { ascending: false })
+      if (error) throw error
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return ((data ?? []) as any[]).map((m) => ({ ...m, monto: Number(m.monto) })) as MovimientoSocio[]
+    },
+  })
+}
+
+function invalidarSocios(qc: ReturnType<typeof useQueryClient>) {
+  qc.invalidateQueries({ queryKey: ['caja-socios-movimientos'] })
+}
+
+export interface MovimientoSocioInput {
+  socio_id: string
+  tipo: TipoMovimientoSocio
+  fecha: string
+  monto: number
+  moneda: MonedaCaja
+  descripcion: string | null
+}
+
+export function useGuardarMovimientoSocio() {
+  const supabase = createClient()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ id, cargado_por, ...input }: MovimientoSocioInput & { id?: string; cargado_por: string }) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const tabla = (supabase.from as any)('caja_movimientos_socios')
+      const { error } = id
+        ? await tabla.update(input).eq('id', id)
+        : await tabla.insert({ ...input, cargado_por })
+      if (error) throw error
+    },
+    onSuccess: () => invalidarSocios(qc),
+  })
+}
+
+export function useBorrarMovimientoSocio() {
+  const supabase = createClient()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (id: string) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { error } = await (supabase.from as any)('caja_movimientos_socios')
+        .update({ deleted_at: new Date().toISOString() }).eq('id', id)
+      if (error) throw error
+    },
+    onSuccess: () => invalidarSocios(qc),
+  })
+}
+
+/** El retiro o aporte atado a un cobro o a un gasto (para mostrarlo al editar). */
+export function useMovimientoVinculado(campo: 'gasto_id' | 'ingreso_id', id: string | undefined) {
+  const supabase = createClient()
+  return useQuery<MovimientoSocio | null>({
+    queryKey: ['caja-socios-movimientos', 'vinculado', campo, id],
+    enabled: Boolean(id),
+    queryFn: async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data, error } = await (supabase.from as any)('caja_movimientos_socios')
+        .select('*').eq(campo, id).is('deleted_at', null).maybeSingle()
+      if (error) throw error
+      return (data as MovimientoSocio | null) ?? null
+    },
+  })
+}
+
+/**
+ * Deja el aporte (gasto pagado por un socio) o el retiro (cobro que se quedó un socio) atado a un
+ * gasto o ingreso según lo elegido: socio_id null = la plata es de la caja del estudio.
+ */
+export function useSincronizarVinculoSocio() {
+  const supabase = createClient()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (v: {
+      campo: 'gasto_id' | 'ingreso_id'
+      id: string
+      socio_id: string | null
+      fecha: string
+      monto: number
+      moneda: MonedaCaja
+      descripcion: string | null
+      cargado_por: string
+    }) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const tabla = () => (supabase.from as any)('caja_movimientos_socios')
+      const { data: actual, error: e1 } = await tabla().select('id').eq(v.campo, v.id).is('deleted_at', null).maybeSingle()
+      if (e1) throw e1
+      if (!v.socio_id) {
+        if (actual) {
+          const { error } = await tabla().update({ deleted_at: new Date().toISOString() }).eq('id', actual.id)
+          if (error) throw error
+        }
+        return
+      }
+      const fila = {
+        socio_id: v.socio_id,
+        tipo: v.campo === 'gasto_id' ? 'aporte' : 'retiro',
+        fecha: v.fecha, monto: v.monto, moneda: v.moneda, descripcion: v.descripcion,
+      }
+      const { error } = actual
+        ? await tabla().update(fila).eq('id', actual.id)
+        : await tabla().insert({ ...fila, [v.campo]: v.id, cargado_por: v.cargado_por })
+      if (error) throw error
+    },
+    onSuccess: () => invalidarSocios(qc),
+  })
+}
+
+// ─── Cuenta de socios ───────────────────────────────────────────────────────
+
+export interface CuentaSocioMoneda {
+  parte: number
+  retiros: number
+  aportes: number
+  saldo: number
+}
+
+export interface CuentaSocios {
+  ingresos: Record<MonedaCaja, number>
+  gastos: Record<MonedaCaja, number>
+  resultado: Record<MonedaCaja, number>
+  retiros: Record<MonedaCaja, number>
+  aportes: Record<MonedaCaja, number>
+  /** Lo que tendría que haber en la caja según lo cargado: resultado − retiros + aportes. */
+  enCaja: Record<MonedaCaja, number>
+  porSocio: { socio: Socio; ARS: CuentaSocioMoneda; USD: CuentaSocioMoneda }[]
+}
+
+type Mov = { fecha: string; monto: number | string; moneda: MonedaCaja }
+
+/** desde/hasta en AAAA-MM-DD (hasta exclusivo). Sin límites = toda la historia. */
+export function calcularCuentaSocios(
+  socios: Socio[], ingresos: Mov[], gastos: Mov[], movimientos: MovimientoSocio[],
+  desde?: string, hasta?: string,
+): CuentaSocios {
+  const enPeriodo = (f: string) => (!desde || f >= desde) && (!hasta || f < hasta)
+  const sumar = (xs: Mov[], m: MonedaCaja) => xs.reduce((a, x) => (x.moneda === m && enPeriodo(x.fecha) ? a + Number(x.monto) : a), 0)
+  const cero = (): Record<MonedaCaja, number> => ({ ARS: 0, USD: 0 })
+  const ing = cero(), gas = cero(), res = cero(), ret = cero(), apo = cero(), caja = cero()
+  for (const m of ['ARS', 'USD'] as const) {
+    ing[m] = sumar(ingresos, m)
+    gas[m] = sumar(gastos, m)
+    res[m] = ing[m] - gas[m]
+    ret[m] = sumar(movimientos.filter((x) => x.tipo === 'retiro'), m)
+    apo[m] = sumar(movimientos.filter((x) => x.tipo === 'aporte'), m)
+    caja[m] = res[m] - ret[m] + apo[m]
+  }
+  const porSocio = socios.filter((s) => s.activo).map((socio) => {
+    const propios = movimientos.filter((x) => x.socio_id === socio.socio_id)
+    const cuenta = (m: MonedaCaja): CuentaSocioMoneda => {
+      const parte = res[m] * socio.porcentaje / 100
+      const retiros = sumar(propios.filter((x) => x.tipo === 'retiro'), m)
+      const aportes = sumar(propios.filter((x) => x.tipo === 'aporte'), m)
+      return { parte, retiros, aportes, saldo: parte - retiros + aportes }
+    }
+    return { socio, ARS: cuenta('ARS'), USD: cuenta('USD') }
+  })
+  return { ingresos: ing, gastos: gas, resultado: res, retiros: ret, aportes: apo, enCaja: caja, porSocio }
 }

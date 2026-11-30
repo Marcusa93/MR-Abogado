@@ -4,8 +4,11 @@ import { X, Loader2, Plus, AlertTriangle } from 'lucide-react'
 import {
   useCreateGasto, useUpdateGasto, useCreateIngreso, useUpdateIngreso,
   useCreateAbono, useCreateGastoFijo, useUpdateGastoFijo,
-  GASTO_CATEGORIAS, INGRESO_TIPOS,
-  type MonedaCaja, type Gasto, type Ingreso, type GastoFijo,
+  useGastosFijos, useSocios, usePersonasEstudio, useMovimientoVinculado, useSincronizarVinculoSocio,
+  useGuardarMovimientoSocio,
+  GASTO_CATEGORIAS, INGRESO_TIPOS, CATEGORIAS_CON_BENEFICIARIO, gastoFijoVigente,
+  type MonedaCaja, type Gasto, type Ingreso, type GastoFijo, type GastoFijoPendiente,
+  type MovimientoSocio, type TipoMovimientoSocio,
 } from '@/hooks/use-caja'
 import { useClientes } from '@/hooks/use-clientes'
 import { useAuth } from '@/hooks/use-auth'
@@ -49,66 +52,151 @@ export function FormRow({ label, children }: { label: string; children: React.Re
   )
 }
 
+// ─── Selectores de caja ──────────────────────────────────────────────────────
+
+const GRUPOS_CATEGORIA = ['Causas', 'Estudio', 'Personas', 'Otro'] as const
+
+export function SelectorCategoria({ value, onChange, vacio }: { value: string; onChange: (v: string) => void; vacio?: boolean }) {
+  return (
+    <select value={value} onChange={e => onChange(e.target.value)} className={inputCls} required>
+      {vacio && <option value="" disabled>— elegí una categoría —</option>}
+      {GRUPOS_CATEGORIA.map(g => (
+        <optgroup key={g} label={g}>
+          {GASTO_CATEGORIAS.filter(c => c.grupo === g).map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
+        </optgroup>
+      ))}
+    </select>
+  )
+}
+
+/** A quién del estudio se le pagó (abogados y personal; los socios no: lo suyo son retiros). */
+export function SelectorPersona({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const { data: personas = [] } = usePersonasEstudio()
+  const { data: socios = [] } = useSocios()
+  const esSocio = new Set(socios.map(s => s.socio_id))
+  const candidatas = personas.filter(p => !esSocio.has(p.id))
+  const activas = candidatas.filter(p => p.activo)
+  const inactivas = candidatas.filter(p => !p.activo)
+  return (
+    <select value={value} onChange={e => onChange(e.target.value)} className={inputCls}>
+      <option value="">— sin indicar —</option>
+      <optgroup label="En el estudio">
+        {activas.map(p => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+      </optgroup>
+      {inactivas.length > 0 && (
+        <optgroup label="Ya no están">
+          {inactivas.map(p => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+        </optgroup>
+      )}
+    </select>
+  )
+}
+
+/** De quién es la plata: '' = la caja del estudio; si no, el socio. */
+function SelectorSocioPlata({ value, onChange, opcionCaja, sufijo }: { value: string; onChange: (v: string) => void; opcionCaja: string; sufijo: string }) {
+  const { data: socios = [] } = useSocios()
+  return (
+    <select value={value} onChange={e => onChange(e.target.value)} className={inputCls}>
+      <option value="">{opcionCaja}</option>
+      {socios.filter(s => s.activo).map(s => <option key={s.socio_id} value={s.socio_id}>{s.nombre} {sufijo}</option>)}
+    </select>
+  )
+}
+
 // ─── DialogGasto ─────────────────────────────────────────────────────────────
 
-const CATEGORIAS_JUDICIALES = new Set(['timbrado', 'oficios', 'pericia', 'cedulas', 'viaticos'])
+const CATEGORIAS_JUDICIALES = new Set(['timbrado', 'tasas_bonos', 'oficios', 'pericia', 'cedulas', 'cartas_documento'])
 
 export function DialogGasto({ onClose, initial }: { onClose: () => void; initial?: Gasto }) {
   const { user } = useAuth()
   const createGasto = useCreateGasto()
   const updateGasto = useUpdateGasto()
+  const sincronizar = useSincronizarVinculoSocio()
+  const { data: fijos = [] } = useGastosFijos()
   const isEditing = Boolean(initial)
   const [fecha, setFecha] = useState(initial?.fecha ?? new Date().toISOString().slice(0, 10))
   const [monto, setMonto] = useState(initial ? String(initial.monto) : '')
   const [moneda, setMoneda] = useState<MonedaCaja>(initial?.moneda ?? 'ARS')
-  const [categoria, setCategoria] = useState(initial?.categoria ?? 'timbrado')
+  const [categoria, setCategoria] = useState<string>(initial?.categoria ?? '')
   const [descripcion, setDescripcion] = useState(initial?.descripcion ?? '')
   const [recuperable, setRecuperable] = useState(initial?.recuperable ?? false)
+  const [gastoFijoId, setGastoFijoId] = useState(initial?.gasto_fijo_id ?? '')
+  const [beneficiarioId, setBeneficiarioId] = useState(initial?.beneficiario_id ?? '')
+  const [pagadoPor, setPagadoPor] = useState('')
   const [expediente, setExpediente] = useState<ExpedienteOpcion | null>(null)
   const { data: expInicial } = useExpedienteOpcion(initial?.expediente_id)
-  const [expCargado, setExpCargado] = useState(false)
+  const { data: aporteInicial } = useMovimientoVinculado('gasto_id', initial?.id)
+  const [cargados, setCargados] = useState({ exp: false, aporte: false })
   useEffect(() => {
-    if (!expCargado && expInicial) { setExpediente(expInicial); setExpCargado(true) }
-  }, [expInicial, expCargado])
+    if (!cargados.exp && expInicial) { setExpediente(expInicial); setCargados(v => ({ ...v, exp: true })) }
+    if (!cargados.aporte && aporteInicial) { setPagadoPor(aporteInicial.socio_id); setCargados(v => ({ ...v, aporte: true })) }
+  }, [expInicial, aporteInicial, cargados])
+
+  const hoy = new Date()
+  const fijosElegibles = fijos.filter(f => f.id === gastoFijoId || gastoFijoVigente(f, hoy.getFullYear(), hoy.getMonth() + 1))
+
+  const elegirFijo = (id: string) => {
+    setGastoFijoId(id)
+    const f = fijos.find(x => x.id === id)
+    if (!f) return
+    setCategoria(f.categoria)
+    setMoneda(f.moneda)
+    if (!monto) setMonto(String(f.monto))
+    if (!descripcion.trim()) setDescripcion(f.descripcion)
+    if (f.beneficiario_id && !beneficiarioId) setBeneficiarioId(f.beneficiario_id)
+  }
 
   const esJudicial = CATEGORIAS_JUDICIALES.has(categoria)
+  const pideBeneficiario = CATEGORIAS_CON_BENEFICIARIO.has(categoria) || Boolean(beneficiarioId)
   const mostrarAlertaExpediente = (esJudicial || recuperable) && !expediente
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!monto) return
+    if (!categoria) return toast.error('Elegí una categoría')
     const n = parseFloat(monto)
     if (!isFinite(n) || n <= 0) return toast.error('Monto inválido')
+    if (!user?.id) return
+    const datos = {
+      fecha, monto: n, moneda, categoria,
+      expediente_id: expediente?.id ?? null,
+      descripcion: descripcion || null, recuperable,
+      gasto_fijo_id: gastoFijoId || null,
+      beneficiario_id: pideBeneficiario ? (beneficiarioId || null) : null,
+    }
     try {
+      let id = initial?.id
       if (isEditing && initial) {
-        await updateGasto.mutateAsync({
-          id: initial.id, fecha, monto: n, moneda, categoria,
-          expediente_id: expediente?.id ?? null,
-          descripcion: descripcion || null, recuperable,
-        })
-        toast.success('Gasto actualizado')
+        await updateGasto.mutateAsync({ id: initial.id, ...datos })
       } else {
-        if (!user?.id) return
-        await createGasto.mutateAsync({
-          fecha, monto: n, moneda, categoria,
-          expediente_id: expediente?.id ?? null,
-          descripcion: descripcion || null,
-          comprobante_path: null, recuperable,
-          cargado_por: user.id,
-        })
-        toast.success('Gasto registrado')
+        id = await createGasto.mutateAsync({ ...datos, comprobante_path: null, cargado_por: user.id })
       }
+      if (id && (pagadoPor || aporteInicial)) {
+        await sincronizar.mutateAsync({
+          campo: 'gasto_id', id, socio_id: pagadoPor || null,
+          fecha, monto: n, moneda, descripcion: descripcion || null, cargado_por: user.id,
+        })
+      }
+      toast.success(isEditing ? 'Gasto actualizado' : 'Gasto registrado')
       onClose()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'No se pudo guardar')
     }
   }
 
-  const isPending = createGasto.isPending || updateGasto.isPending
+  const isPending = createGasto.isPending || updateGasto.isPending || sincronizar.isPending
 
   return (
     <DialogShell title={isEditing ? 'Editar gasto' : 'Nuevo gasto'} onClose={onClose}>
       <form onSubmit={submit} className="space-y-3">
+        {fijosElegibles.length > 0 && (
+          <FormRow label="¿Es un gasto fijo? (opcional)">
+            <select value={gastoFijoId} onChange={e => elegirFijo(e.target.value)} className={inputCls}>
+              <option value="">— no —</option>
+              {fijosElegibles.map(f => <option key={f.id} value={f.id}>{f.descripcion} · {fmt(Number(f.monto), f.moneda)}</option>)}
+            </select>
+          </FormRow>
+        )}
         <FormRow label="Fecha"><input type="date" value={fecha} onChange={e => setFecha(e.target.value)} className={inputCls} required /></FormRow>
         <div className="grid grid-cols-3 gap-2">
           <div className="col-span-2">
@@ -122,10 +210,14 @@ export function DialogGasto({ onClose, initial }: { onClose: () => void; initial
           </FormRow>
         </div>
         <FormRow label="Categoría">
-          <select value={categoria} onChange={e => setCategoria(e.target.value)} className={inputCls}>
-            {GASTO_CATEGORIAS.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
-          </select>
+          <SelectorCategoria value={categoria} onChange={setCategoria} vacio />
         </FormRow>
+        {pideBeneficiario && (
+          <FormRow label="¿A quién se le pagó?">
+            <SelectorPersona value={beneficiarioId} onChange={setBeneficiarioId} />
+            <p className="mt-0.5 text-[11px] text-zinc-500">Lo que se llevan Marco y Facundo Castillo no es un gasto: es un retiro (pestaña Socios).</p>
+          </FormRow>
+        )}
         <FormRow label={esJudicial ? 'Expediente' : 'Expediente (opcional)'}>
           <SelectorExpediente value={expediente} onChange={setExpediente} />
         </FormRow>
@@ -139,6 +231,10 @@ export function DialogGasto({ onClose, initial }: { onClose: () => void; initial
         )}
         <FormRow label="Descripción (opcional)">
           <input type="text" value={descripcion} onChange={e => setDescripcion(e.target.value)} className={inputCls} placeholder="Ej: cédula a Marcheton" />
+        </FormRow>
+        <FormRow label="¿Quién lo pagó?">
+          <SelectorSocioPlata value={pagadoPor} onChange={setPagadoPor} opcionCaja="La caja del estudio" sufijo="(de su bolsillo)" />
+          {pagadoPor && <p className="mt-0.5 text-[11px] text-zinc-500">Se le suma como aporte en su cuenta de socio.</p>}
         </FormRow>
         <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
           <input type="checkbox" checked={recuperable} onChange={e => setRecuperable(e.target.checked)} className="rounded border-white/10 bg-white/5" />
@@ -169,7 +265,14 @@ export function DialogIngreso({ onClose, initial }: { onClose: () => void; initi
   const { user } = useAuth()
   const createIngreso = useCreateIngreso()
   const updateIngreso = useUpdateIngreso()
+  const sincronizar = useSincronizarVinculoSocio()
   const isEditing = Boolean(initial)
+  const [seLoQuedo, setSeLoQuedo] = useState('')
+  const { data: retiroInicial } = useMovimientoVinculado('ingreso_id', initial?.id)
+  const [retiroCargado, setRetiroCargado] = useState(false)
+  useEffect(() => {
+    if (!retiroCargado && retiroInicial) { setSeLoQuedo(retiroInicial.socio_id); setRetiroCargado(true) }
+  }, [retiroInicial, retiroCargado])
   const [fecha, setFecha] = useState(initial?.fecha ?? new Date().toISOString().slice(0, 10))
   const [monto, setMonto] = useState(initial ? String(initial.monto) : '')
   const [moneda, setMoneda] = useState<MonedaCaja>(initial?.moneda ?? 'ARS')
@@ -198,7 +301,9 @@ export function DialogIngreso({ onClose, initial }: { onClose: () => void; initi
     if (!monto) return
     const n = parseFloat(monto)
     if (!isFinite(n) || n <= 0) return toast.error('Monto inválido')
+    if (!user?.id) return
     try {
+      let id = initial?.id
       if (isEditing && initial) {
         await updateIngreso.mutateAsync({
           id: initial.id, fecha, monto: n, moneda, tipo,
@@ -206,10 +311,8 @@ export function DialogIngreso({ onClose, initial }: { onClose: () => void; initi
           expediente_id: expediente?.id ?? null,
           descripcion: descripcion || null,
         })
-        toast.success('Ingreso actualizado')
       } else {
-        if (!user?.id) return
-        await createIngreso.mutateAsync({
+        id = await createIngreso.mutateAsync({
           fecha, monto: n, moneda, tipo, categoria: null,
           cliente_id: cliente?.id ?? null,
           expediente_id: expediente?.id ?? null,
@@ -217,15 +320,21 @@ export function DialogIngreso({ onClose, initial }: { onClose: () => void; initi
           descripcion: descripcion || null,
           comprobante_path: null, cargado_por: user.id,
         })
-        toast.success('Ingreso registrado')
       }
+      if (id && (seLoQuedo || retiroInicial)) {
+        await sincronizar.mutateAsync({
+          campo: 'ingreso_id', id, socio_id: seLoQuedo || null,
+          fecha, monto: n, moneda, descripcion: descripcion ? `Cobro: ${descripcion}` : 'Cobro que se quedó', cargado_por: user.id,
+        })
+      }
+      toast.success(isEditing ? 'Ingreso actualizado' : 'Ingreso registrado')
       onClose()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'No se pudo guardar')
     }
   }
 
-  const isPending = createIngreso.isPending || updateIngreso.isPending
+  const isPending = createIngreso.isPending || updateIngreso.isPending || sincronizar.isPending
 
   return (
     <DialogShell title={isEditing ? 'Editar ingreso' : 'Nuevo ingreso'} onClose={onClose}>
@@ -274,6 +383,10 @@ export function DialogIngreso({ onClose, initial }: { onClose: () => void; initi
         )}
         <FormRow label="Descripción (opcional)">
           <input type="text" value={descripcion} onChange={e => setDescripcion(e.target.value)} className={inputCls} placeholder="Ej: anticipo escrito apelación" />
+        </FormRow>
+        <FormRow label="¿Dónde quedó la plata?">
+          <SelectorSocioPlata value={seLoQuedo} onChange={setSeLoQuedo} opcionCaja="En la caja del estudio" sufijo="se la quedó" />
+          {seLoQuedo && <p className="mt-0.5 text-[11px] text-zinc-500">El cobro suma al resultado del estudio y se le anota como retiro.</p>}
         </FormRow>
         <button type="submit" disabled={isPending} className="w-full rounded-md bg-emerald-500/15 px-3 py-2 text-sm font-medium text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50 flex items-center justify-center gap-2">
           {isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
@@ -380,6 +493,9 @@ export function DialogGastoFijo({ onClose, initial }: { onClose: () => void; ini
   const [fechaInicio, setFechaInicio] = useState(initial?.fecha_inicio ?? new Date().toISOString().slice(0, 10))
   const [fechaFin, setFechaFin] = useState(initial?.fecha_fin ?? '')
   const [notas, setNotas] = useState(initial?.notas ?? '')
+  const [beneficiarioId, setBeneficiarioId] = useState(initial?.beneficiario_id ?? '')
+  const [activo, setActivo] = useState(initial?.activo ?? true)
+  const pideBeneficiario = CATEGORIAS_CON_BENEFICIARIO.has(categoria) || Boolean(beneficiarioId)
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -395,6 +511,8 @@ export function DialogGastoFijo({ onClose, initial }: { onClose: () => void; ini
           fecha_inicio: fechaInicio,
           fecha_fin: fechaFin || null,
           notas: notas || null,
+          activo,
+          beneficiario_id: pideBeneficiario ? (beneficiarioId || null) : null,
         })
         toast.success('Gasto fijo actualizado')
       } else {
@@ -406,6 +524,7 @@ export function DialogGastoFijo({ onClose, initial }: { onClose: () => void; ini
           fecha_fin: fechaFin || null,
           activo: true,
           notas: notas || null,
+          beneficiario_id: pideBeneficiario ? (beneficiarioId || null) : null,
           created_by: user.id,
         })
         toast.success('Gasto fijo creado')
@@ -444,10 +563,13 @@ export function DialogGastoFijo({ onClose, initial }: { onClose: () => void; ini
           </FormRow>
         </div>
         <FormRow label="Categoría">
-          <select value={categoria} onChange={e => setCategoria(e.target.value)} className={inputCls}>
-            {GASTO_CATEGORIAS.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
-          </select>
+          <SelectorCategoria value={categoria} onChange={setCategoria} />
         </FormRow>
+        {pideBeneficiario && (
+          <FormRow label="¿A quién se le paga?">
+            <SelectorPersona value={beneficiarioId} onChange={setBeneficiarioId} />
+          </FormRow>
+        )}
         <div className="grid grid-cols-2 gap-2">
           <FormRow label="Vigente desde">
             <input type="date" value={fechaInicio} onChange={e => setFechaInicio(e.target.value)} className={inputCls} required />
@@ -459,12 +581,180 @@ export function DialogGastoFijo({ onClose, initial }: { onClose: () => void; ini
         <FormRow label="Notas (opcional)">
           <input type="text" value={notas} onChange={e => setNotas(e.target.value)} className={inputCls} placeholder="Ej: incluye expensas" />
         </FormRow>
+        {isEditing && (
+          <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+            <input type="checkbox" checked={activo} onChange={e => setActivo(e.target.checked)} className="rounded border-white/10 bg-white/5" />
+            Activo (aparece cada mes para registrarlo)
+          </label>
+        )}
         <button
           type="submit" disabled={isPending}
           className="w-full rounded-md bg-orange-500/15 px-3 py-2 text-sm font-medium text-orange-300 hover:bg-orange-500/25 disabled:opacity-50 flex items-center justify-center gap-2"
         >
           {isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
           {isEditing ? 'Guardar cambios' : 'Crear gasto fijo'}
+        </button>
+      </form>
+    </DialogShell>
+  )
+}
+
+// ─── DialogRegistrarFijo ─────────────────────────────────────────────────────
+// Registra el gasto fijo del mes con el monto real (el alquiler sube, la luz varía) y, si cambió,
+// permite dejar ese monto como el nuevo del gasto fijo.
+
+export function DialogRegistrarFijo({ fijo, onClose }: { fijo: GastoFijoPendiente; onClose: () => void }) {
+  const { user } = useAuth()
+  const createGasto = useCreateGasto()
+  const updateGastoFijo = useUpdateGastoFijo()
+  const sincronizar = useSincronizarVinculoSocio()
+  const [fecha, setFecha] = useState(new Date().toISOString().slice(0, 10))
+  const [monto, setMonto] = useState(String(Number(fijo.monto)))
+  const [descripcion, setDescripcion] = useState(fijo.descripcion)
+  const [pagadoPor, setPagadoPor] = useState('')
+  const [actualizarFijo, setActualizarFijo] = useState(true)
+  const n = parseFloat(monto)
+  const cambio = isFinite(n) && n > 0 && n !== Number(fijo.monto)
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!user?.id) return
+    if (!isFinite(n) || n <= 0) return toast.error('Monto inválido')
+    try {
+      const id = await createGasto.mutateAsync({
+        fecha, monto: n, moneda: fijo.moneda, categoria: fijo.categoria,
+        expediente_id: null, gasto_fijo_id: fijo.gasto_fijo_id, beneficiario_id: fijo.beneficiario_id,
+        descripcion: descripcion || fijo.descripcion, comprobante_path: null, recuperable: false,
+        cargado_por: user.id,
+      })
+      if (pagadoPor) {
+        await sincronizar.mutateAsync({
+          campo: 'gasto_id', id, socio_id: pagadoPor, fecha, monto: n, moneda: fijo.moneda,
+          descripcion: descripcion || fijo.descripcion, cargado_por: user.id,
+        })
+      }
+      if (cambio && actualizarFijo) await updateGastoFijo.mutateAsync({ id: fijo.gasto_fijo_id, monto: n })
+      toast.success(`Registrado: ${fijo.descripcion}`)
+      onClose()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'No se pudo registrar')
+    }
+  }
+
+  const isPending = createGasto.isPending || updateGastoFijo.isPending || sincronizar.isPending
+
+  return (
+    <DialogShell title={`Registrar ${fijo.descripcion}`} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-3">
+        <div className="grid grid-cols-2 gap-2">
+          <FormRow label="Fecha de pago"><input type="date" value={fecha} onChange={e => setFecha(e.target.value)} className={inputCls} required /></FormRow>
+          <FormRow label={`Monto (${fijo.moneda})`}>
+            <input type="number" step="0.01" min="0" value={monto} onChange={e => setMonto(e.target.value)} className={inputCls} required autoFocus />
+          </FormRow>
+        </div>
+        {cambio && (
+          <label className="flex items-start gap-2 text-xs text-zinc-300 cursor-pointer">
+            <input type="checkbox" checked={actualizarFijo} onChange={e => setActualizarFijo(e.target.checked)} className="mt-0.5 rounded border-white/10 bg-white/5" />
+            <span>Usar {fmt(n, fijo.moneda)} como monto del gasto fijo de ahora en más (antes {fmt(Number(fijo.monto), fijo.moneda)})</span>
+          </label>
+        )}
+        <FormRow label="Descripción">
+          <input type="text" value={descripcion} onChange={e => setDescripcion(e.target.value)} className={inputCls} />
+        </FormRow>
+        <FormRow label="¿Quién lo pagó?">
+          <SelectorSocioPlata value={pagadoPor} onChange={setPagadoPor} opcionCaja="La caja del estudio" sufijo="(de su bolsillo)" />
+        </FormRow>
+        <button type="submit" disabled={isPending} className="w-full rounded-md bg-orange-500/15 px-3 py-2 text-sm font-medium text-orange-300 hover:bg-orange-500/25 disabled:opacity-50 flex items-center justify-center gap-2">
+          {isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+          Registrar
+        </button>
+      </form>
+    </DialogShell>
+  )
+}
+
+// ─── DialogMovimientoSocio ───────────────────────────────────────────────────
+
+export function DialogMovimientoSocio({ onClose, initial, tipoInicial = 'retiro' }: {
+  onClose: () => void
+  initial?: MovimientoSocio
+  tipoInicial?: TipoMovimientoSocio
+}) {
+  const { user } = useAuth()
+  const guardar = useGuardarMovimientoSocio()
+  const { data: socios = [] } = useSocios()
+  const isEditing = Boolean(initial)
+  const [tipo, setTipo] = useState<TipoMovimientoSocio>(initial?.tipo ?? tipoInicial)
+  const [socioId, setSocioId] = useState(initial?.socio_id ?? '')
+  const [fecha, setFecha] = useState(initial?.fecha ?? new Date().toISOString().slice(0, 10))
+  const [monto, setMonto] = useState(initial ? String(initial.monto) : '')
+  const [moneda, setMoneda] = useState<MonedaCaja>(initial?.moneda ?? 'ARS')
+  const [descripcion, setDescripcion] = useState(initial?.descripcion ?? '')
+  const vinculado = initial?.gasto_id ? 'un gasto' : initial?.ingreso_id ? 'un cobro' : null
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!user?.id) return
+    if (!socioId) return toast.error('Elegí el socio')
+    const n = parseFloat(monto)
+    if (!isFinite(n) || n <= 0) return toast.error('Monto inválido')
+    try {
+      await guardar.mutateAsync({
+        id: initial?.id, cargado_por: user.id,
+        socio_id: socioId, tipo, fecha, monto: n, moneda, descripcion: descripcion || null,
+      })
+      toast.success(tipo === 'retiro' ? 'Retiro registrado' : 'Aporte registrado')
+      onClose()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'No se pudo guardar')
+    }
+  }
+
+  return (
+    <DialogShell title={isEditing ? 'Editar movimiento de socio' : tipo === 'retiro' ? 'Nuevo retiro' : 'Nuevo aporte'} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-3">
+        <div className="segmented w-full" role="group" aria-label="Tipo">
+          {(['retiro', 'aporte'] as const).map(t => (
+            <button key={t} type="button" aria-pressed={tipo === t} onClick={() => setTipo(t)} className="flex-1 text-xs font-semibold">
+              {t === 'retiro' ? 'Retiro' : 'Aporte'}
+            </button>
+          ))}
+        </div>
+        <p className="text-[11px] text-zinc-500">
+          {tipo === 'retiro'
+            ? 'Plata del estudio que se lleva el socio. No es un gasto: se descuenta de su parte.'
+            : 'Plata que pone el socio (o un gasto del estudio que pagó de su bolsillo). Se suma a su parte.'}
+        </p>
+        <FormRow label="Socio">
+          <select value={socioId} onChange={e => setSocioId(e.target.value)} className={inputCls} required>
+            <option value="" disabled>— elegí —</option>
+            {socios.filter(s => s.activo || s.socio_id === socioId).map(s => <option key={s.socio_id} value={s.socio_id}>{s.nombre}</option>)}
+          </select>
+        </FormRow>
+        <FormRow label="Fecha"><input type="date" value={fecha} onChange={e => setFecha(e.target.value)} className={inputCls} required /></FormRow>
+        <div className="grid grid-cols-3 gap-2">
+          <div className="col-span-2">
+            <FormRow label="Monto"><input type="number" step="0.01" min="0" value={monto} onChange={e => setMonto(e.target.value)} className={inputCls} placeholder="0" required /></FormRow>
+          </div>
+          <FormRow label="Moneda">
+            <select value={moneda} onChange={e => setMoneda(e.target.value as MonedaCaja)} className={inputCls}>
+              <option value="ARS">ARS</option>
+              <option value="USD">USD</option>
+            </select>
+          </FormRow>
+        </div>
+        <FormRow label="Descripción (opcional)">
+          <input type="text" value={descripcion} onChange={e => setDescripcion(e.target.value)} className={inputCls} placeholder="Ej: retiro de noviembre" />
+        </FormRow>
+        {vinculado && (
+          <p className="flex items-start gap-1.5 text-[11px] text-amber-400/90">
+            <AlertTriangle className="h-3 w-3 mt-px shrink-0" />
+            Está atado a {vinculado}: si cambiás el monto acá, revisá también {vinculado === 'un gasto' ? 'el gasto' : 'el cobro'}.
+          </p>
+        )}
+        <button type="submit" disabled={guardar.isPending} className="w-full rounded-md bg-cyan-500/15 px-3 py-2 text-sm font-medium text-cyan-300 hover:bg-cyan-500/25 disabled:opacity-50 flex items-center justify-center gap-2">
+          {guardar.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+          {isEditing ? 'Guardar cambios' : tipo === 'retiro' ? 'Registrar retiro' : 'Registrar aporte'}
         </button>
       </form>
     </DialogShell>

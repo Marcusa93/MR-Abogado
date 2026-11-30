@@ -92,6 +92,10 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   UTC: para mostrarla tomá `fecha_emision.slice(0, 10)` (con `new Date` cae un día antes en Argentina). No la
   modifiques en la base: el trigger `compute_sae_notif_hash` la usa para el hash de duplicados y cambiarla
   reingresa notificaciones con aviso doble. Cada control del casillero queda en `sae_notif_corridas`.
+- **Caja: los retiros de socios no son gastos.** Marco y Facundo Castillo se reparten el resultado según
+  `caja_socios` (50/50); lo que se llevan va a `caja_movimientos_socios` (retiro/aporte), nunca a `gastos`
+  (hasta el 29/11/2026 se cargaban como "Sueldos" e inflaban los gastos). Los pagos a otros abogados y al
+  personal sí son gastos, con `gastos.beneficiario_id`. Lo reclasificado ese día está en `caja_reclasificacion_20261129`.
 - **Antes de pushear algo de `frontend/`**, `cd frontend && npm run build` tiene que pasar. **Después**, verificá que la Action quedó en verde: `gh run list --workflow deploy-frontend-cloudflare.yml -L 1`. Si falla, producción sigue con la versión anterior sin avisar a nadie.
 
 ## Comandos útiles

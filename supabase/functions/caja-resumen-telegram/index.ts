@@ -39,7 +39,7 @@ interface GastoFijoPendiente {
   estado: 'registrado' | 'pendiente'
 }
 
-interface GastoFijo { monto: number; moneda: string }
+interface GastoFijo { monto: number; moneda: string; fecha_inicio: string; fecha_fin: string | null }
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders(req) })
@@ -73,7 +73,9 @@ Deno.serve(async (req: Request) => {
   if (!tgToken || !marcoChat) return json(req, { error: 'Telegram no configurado' }, 500)
 
   // Fetch en paralelo
-  const [resumenRes, pagosRes, gastosFijosMesRes, gastosFijosActivosRes] = await Promise.all([
+  const hoyAR = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10)
+  const inicioMes = `${hoyAR.slice(0, 7)}-01`
+  const [resumenRes, pagosRes, gastosFijosMesRes, gastosFijosActivosRes, retirosRes, sociosRes] = await Promise.all([
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (admin.rpc as any)('caja_resumen'),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -81,7 +83,12 @@ Deno.serve(async (req: Request) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (admin.rpc as any)('gastos_fijos_pendientes_mes', { p_year: null, p_month: null }),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (admin.from as any)('gastos_fijos').select('monto, moneda').eq('activo', true),
+    (admin.from as any)('gastos_fijos').select('monto, moneda, fecha_inicio, fecha_fin').eq('activo', true),
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (admin.from as any)('caja_movimientos_socios').select('socio_id, monto, moneda').eq('tipo', 'retiro')
+      .is('deleted_at', null).gte('fecha', inicioMes),
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (admin.from as any)('caja_socios').select('socio_id, perfil:profiles!caja_socios_socio_id_fkey(nombre)').eq('activo', true),
   ])
 
   if (resumenRes.error) return json(req, { error: resumenRes.error.message }, 500)
@@ -99,8 +106,10 @@ Deno.serve(async (req: Request) => {
   const balanceARS = ingresosARS - gastosARS
 
   // Punto de equilibrio
+  // Solo los fijos vigentes este mes
+  const finMes = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 10)
   const compromisosFijosARS = gastosFijosActivos
-    .filter(g => g.moneda === 'ARS')
+    .filter(g => g.moneda === 'ARS' && g.fecha_inicio < finMes && (!g.fecha_fin || g.fecha_fin >= inicioMes))
     .reduce((s, g) => s + Number(g.monto), 0)
   const baseAseguradaARS = Number(resumen.abonos_total_mensual_ars ?? 0)
   const delta = compromisosFijosARS - baseAseguradaARS
@@ -122,6 +131,21 @@ Deno.serve(async (req: Request) => {
   lines.push(`💰 Ingresos: <b>$${fmt(ingresosARS)}</b>${ingresosUSD > 0 ? ` + US$${fmt(ingresosUSD)}` : ''}`)
   lines.push(`📤 Gastos: <b>$${fmt(gastosARS)}</b>${gastosUSD > 0 ? ` + US$${fmt(gastosUSD)}` : ''}`)
   lines.push(`⚖️ Balance: <b>${sign}$${fmt(balanceARS)}</b>`)
+
+  // Retiros de socios del mes (no son gastos del estudio)
+  const retiros = (retirosRes.data ?? []) as { socio_id: string; monto: number; moneda: string }[]
+  const socios = (sociosRes.data ?? []) as { socio_id: string; perfil: { nombre: string } | null }[]
+  if (socios.length > 0) {
+    const partes = socios.map(s => {
+      const propios = retiros.filter(r => r.socio_id === s.socio_id)
+      const ars = propios.filter(r => r.moneda === 'ARS').reduce((a, r) => a + Number(r.monto), 0)
+      const usd = propios.filter(r => r.moneda === 'USD').reduce((a, r) => a + Number(r.monto), 0)
+      const primer = (s.perfil?.nombre ?? 'Socio').trim().split(' ')[0]
+      const nombre = primer.charAt(0).toUpperCase() + primer.slice(1)
+      return `${nombre} $${fmt(ars)}${usd > 0 ? ` + US$${fmt(usd)}` : ''}`
+    })
+    lines.push(`🤝 Retiros del mes: ${partes.join(' · ')}`)
+  }
 
   // Punto de equilibrio (solo si hay datos)
   if (compromisosFijosARS > 0 || baseAseguradaARS > 0) {

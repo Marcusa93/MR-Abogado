@@ -3,21 +3,22 @@ import { Link } from 'react-router-dom'
 import {
   Wallet, TrendingUp, TrendingDown, Calendar, Plus, AlertTriangle,
   Loader2, Trash2, Lock, Users, Repeat, Pencil, ChevronLeft, ChevronRight,
-  DollarSign, Search, RotateCcw, CheckCircle2, Sparkles, Send,
+  DollarSign, Search, RotateCcw, CheckCircle2, Sparkles, Send, Handshake,
 } from 'lucide-react'
 import {
   useTieneAccesoCaja, useCajaResumen, useGastos, useIngresos, useAbonos,
   usePagosPendientes, useCreateGasto, useCreateIngreso,
   useToggleAbono, useDeleteGasto, useDeleteIngreso,
   useGastosFijosPendientes, useGastosFijos, useGastosRecuperablesPendientes, useMarcarGastoRecuperado,
-  useEnviarResumenTelegram,
-  GASTO_CATEGORIAS, INGRESO_TIPOS,
+  useEnviarResumenTelegram, usePersonasEstudio,
+  GASTO_CATEGORIAS, INGRESO_TIPOS, gastoFijoVigente,
   type GastoFilter, type MonedaCaja, type PagoPendiente, type Gasto, type Ingreso,
-  type GastoFijo,
+  type GastoFijo, type MovimientoSocio, type TipoMovimientoSocio,
 } from '@/hooks/use-caja'
 import {
-  DialogGasto, DialogIngreso, DialogAbono, DialogGastoFijo, Loader,
+  DialogGasto, DialogIngreso, DialogAbono, DialogGastoFijo, DialogMovimientoSocio, Loader,
 } from '@/components/caja/caja-dialogs'
+import { TabSocios, SociosResumenCard } from '@/components/caja/tab-socios'
 import { GastosFijosCard, TabGastosFijos } from '@/components/caja/tab-gastos-fijos'
 import { TabCajaIA } from '@/components/caja/tab-caja-ia'
 import { useCajaIaObservaciones } from '@/hooks/use-caja-ia'
@@ -33,7 +34,7 @@ import { cn } from '@/lib/utils'
 import { useUsdRate, type CotizacionUSD } from '@/hooks/use-cotizacion'
 import { useCuentasSaldos } from '@/hooks/use-cuenta-corriente'
 
-type Tab = 'resumen' | 'ingresos' | 'gastos' | 'cuentas' | 'abonos' | 'gastos_fijos' | 'ia'
+type Tab = 'resumen' | 'ingresos' | 'gastos' | 'socios' | 'cuentas' | 'abonos' | 'gastos_fijos' | 'ia'
 
 const fmt = (n: number, moneda: MonedaCaja = 'ARS') => {
   const formatter = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 })
@@ -65,6 +66,7 @@ export default function CajaPage() {
   const [editingGasto, setEditingGasto] = useState<Gasto | null>(null)
   const [editingIngreso, setEditingIngreso] = useState<Ingreso | null>(null)
   const [editingGastoFijo, setEditingGastoFijo] = useState<GastoFijo | null>(null)
+  const [movSocio, setMovSocio] = useState<null | { tipo: TipoMovimientoSocio; initial?: MovimientoSocio }>(null)
   const { data: tieneAcceso, isLoading: loadingAcceso } = useTieneAccesoCaja()
   const { profile } = useAuth()
   const isDirector = profile?.rol === 'DIRECTOR'
@@ -118,6 +120,24 @@ export default function CajaPage() {
                 Gasto
               </button>
             ) : null}
+            {activeTab === 'socios' && (
+              <>
+                <button
+                  onClick={() => setMovSocio({ tipo: 'aporte' })}
+                  className="btn border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                >
+                  <Plus className="h-4 w-4" />
+                  Aporte
+                </button>
+                <button
+                  onClick={() => setMovSocio({ tipo: 'retiro' })}
+                  className="btn border border-amber-500/30 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+                >
+                  <Plus className="h-4 w-4" />
+                  Retiro
+                </button>
+              </>
+            )}
             {activeTab === 'abonos' && (
               <button
                 onClick={() => setDialogOpen('abono')}
@@ -147,6 +167,7 @@ export default function CajaPage() {
             { id: 'resumen' as const, label: 'Resumen', icon: Wallet },
             { id: 'ingresos' as const, label: 'Ingresos', icon: TrendingUp },
             { id: 'gastos' as const, label: 'Gastos', icon: TrendingDown },
+            { id: 'socios' as const, label: 'Socios', icon: Handshake },
             { id: 'cuentas' as const, label: 'Cuentas corrientes', icon: Users },
             { id: 'abonos' as const, label: 'Abonos mensuales', icon: Repeat },
             { id: 'gastos_fijos' as const, label: 'Gastos fijos', icon: TrendingDown },
@@ -183,9 +204,10 @@ export default function CajaPage() {
         </nav>
       </div>
 
-      {activeTab === 'resumen' && <TabResumen onGoTab={setActiveTab} />}
+      {activeTab === 'resumen' && <TabResumen onGoTab={setActiveTab} onEditFijo={(gf) => setEditingGastoFijo(gf)} />}
       {activeTab === 'ingresos' && <TabIngresos onEdit={(i) => setEditingIngreso(i)} />}
       {activeTab === 'gastos' && <TabGastos onEdit={(g) => setEditingGasto(g)} />}
+      {activeTab === 'socios' && <TabSocios onEditar={(m) => setMovSocio({ tipo: m.tipo, initial: m })} />}
       {activeTab === 'cuentas' && <TabCuentas onIrIngresos={() => setActiveTab('ingresos')} />}
       {activeTab === 'abonos' && <TabAbonos />}
       {activeTab === 'gastos_fijos' && <TabGastosFijos onEdit={(gf) => setEditingGastoFijo(gf)} />}
@@ -204,6 +226,13 @@ export default function CajaPage() {
         />
       )}
       {dialogOpen === 'abono' && <DialogAbono onClose={() => setDialogOpen(null)} />}
+      {movSocio && (
+        <DialogMovimientoSocio
+          tipoInicial={movSocio.tipo}
+          initial={movSocio.initial}
+          onClose={() => setMovSocio(null)}
+        />
+      )}
       {(dialogOpen === 'gasto_fijo' || editingGastoFijo) && (
         <DialogGastoFijo
           initial={editingGastoFijo ?? undefined}
@@ -276,7 +305,7 @@ function GastosRecuperablesPanel() {
 
 // ─── Resumen ────────────────────────────────────────────────────────────────
 
-function TabResumen({ onGoTab }: { onGoTab: (t: Tab) => void }) {
+function TabResumen({ onGoTab, onEditFijo }: { onGoTab: (t: Tab) => void; onEditFijo: (gf: GastoFijo) => void }) {
   const { data: resumen, isLoading } = useCajaResumen()
   const { data: pendientes = [] } = usePagosPendientes()
   const { data: gastosFijos = [] } = useGastosFijosPendientes()
@@ -290,8 +319,9 @@ function TabResumen({ onGoTab }: { onGoTab: (t: Tab) => void }) {
   const mes = resumen.mes_actual
   const balance = mes.ingresos_ars - mes.gastos_ars
 
+  // Solo los fijos vigentes este mes (un gasto fijo con fecha de fin vencida ya no compromete nada)
   const compromisosFijosARS = gastosFijosActivos
-    .filter(g => g.activo && g.moneda === 'ARS')
+    .filter(g => g.moneda === 'ARS' && gastoFijoVigente(g, resumen.periodo.year, resumen.periodo.month))
     .reduce((s, g) => s + Number(g.monto), 0)
   const baseAseguradaARS = Number(resumen.abonos_total_mensual_ars ?? 0)
   const delta = compromisosFijosARS - baseAseguradaARS
@@ -385,7 +415,10 @@ function TabResumen({ onGoTab }: { onGoTab: (t: Tab) => void }) {
       )}
 
       {/* Gastos fijos del mes */}
-      {gastosFijos.length > 0 && <GastosFijosCard gastosFijos={gastosFijos} />}
+      {gastosFijos.length > 0 && <GastosFijosCard gastosFijos={gastosFijos} onEdit={onEditFijo} />}
+
+      {/* Socios: saldo de cada uno */}
+      <SociosResumenCard onVer={() => onGoTab('socios')} />
 
       {/* Gastos recuperables pendientes */}
       <GastosRecuperablesPanel />
@@ -1016,21 +1049,25 @@ function TabGastos({ onEdit }: { onEdit: (g: Gasto) => void }) {
   const [mes, setMes] = useState<Mes>({ year: now.getFullYear(), month: now.getMonth() + 1 })
   const [anioNav, setAnioNav] = useState(now.getFullYear())
   const [search, setSearch] = useState('')
+  const [categoriaFiltro, setCategoriaFiltro] = useState('')
+  const { data: personas = [] } = usePersonasEstudio()
+  const persona = (id: string | null) => (id ? personas.find(p => p.id === id)?.nombre ?? null : null)
   const deleteGasto = useDeleteGasto()
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
 
   const filter: GastoFilter = modo === 'mes' ? mes : modo === 'anio' ? { year: anioNav } : undefined
   const { data: gastosRaw = [], isLoading } = useGastos(filter)
 
-  const gastos = search.trim()
-    ? gastosRaw.filter((g) => {
-        const q = search.toLowerCase()
-        return (
-          (g.descripcion ?? '').toLowerCase().includes(q) ||
-          (CATEGORIA_GASTO_LABEL[g.categoria] ?? g.categoria).toLowerCase().includes(q)
-        )
-      })
-    : gastosRaw
+  const gastos = gastosRaw.filter((g) => {
+    if (categoriaFiltro && g.categoria !== categoriaFiltro) return false
+    const q = search.trim().toLowerCase()
+    if (!q) return true
+    return (
+      (g.descripcion ?? '').toLowerCase().includes(q) ||
+      (CATEGORIA_GASTO_LABEL[g.categoria] ?? g.categoria).toLowerCase().includes(q) ||
+      (persona(g.beneficiario_id) ?? '').toLowerCase().includes(q)
+    )
+  })
 
   const countNoun = gastos.length === 1 ? 'gasto' : 'gastos'
 
@@ -1098,14 +1135,24 @@ function TabGastos({ onEdit }: { onEdit: (g: Gasto) => void }) {
         {modo === 'todo' && <span className="text-xs font-medium tabular-nums text-zinc-500">{gastos.length} {countNoun}</span>}
       </div>
 
-      {/* Buscador */}
-      <div className="relative">
+      {/* Buscador y categoría */}
+      <div className="flex flex-col gap-2 sm:flex-row">
+      <select
+        value={categoriaFiltro}
+        onChange={(e) => setCategoriaFiltro(e.target.value)}
+        className="field h-11 sm:w-60"
+        aria-label="Filtrar por categoría"
+      >
+        <option value="">Todas las categorías</option>
+        {GASTO_CATEGORIAS.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+      </select>
+      <div className="relative flex-1">
         <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
         <input
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Buscar por descripción o categoría..."
+          placeholder="Buscar por descripción, categoría o persona..."
           className="field h-11 pl-10 pr-10"
         />
         {search && (
@@ -1116,6 +1163,7 @@ function TabGastos({ onEdit }: { onEdit: (g: Gasto) => void }) {
             ×
           </button>
         )}
+      </div>
       </div>
 
       <TotalesMes items={gastos} tipo="gasto" label={totalLabel} />
@@ -1168,6 +1216,7 @@ function TabGastos({ onEdit }: { onEdit: (g: Gasto) => void }) {
                         </span>
                       )}
                     </div>
+                    {persona(g.beneficiario_id) && <p className="text-xs font-medium text-sky-300">{persona(g.beneficiario_id)}</p>}
                     {g.descripcion && <p className="text-xs text-zinc-500 dark:text-zinc-400 line-clamp-1">{g.descripcion}</p>}
                     {g.expediente_id && (
                       <p className="mt-0.5 text-[11px] text-violet-600 dark:text-violet-400/70">Vinculado a expediente</p>
@@ -1230,7 +1279,10 @@ function TabGastos({ onEdit }: { onEdit: (g: Gasto) => void }) {
                         )}
                       </div>
                     </td>
-                    <td className="px-3 py-2 text-zinc-500 dark:text-zinc-400 line-clamp-1">{g.descripcion || '—'}</td>
+                    <td className="px-3 py-2 text-zinc-500 dark:text-zinc-400">
+                      {persona(g.beneficiario_id) && <span className="mr-1.5 font-medium text-sky-300">{persona(g.beneficiario_id)}</span>}
+                      <span className="line-clamp-1 inline">{g.descripcion || (persona(g.beneficiario_id) ? '' : '—')}</span>
+                    </td>
                     <td className="px-3 py-2 text-right font-medium text-zinc-900 dark:text-zinc-100 tabular-nums">{fmt(Number(g.monto), g.moneda)}</td>
                     <td className="px-3 py-2">
                       <div className="flex items-center gap-1">

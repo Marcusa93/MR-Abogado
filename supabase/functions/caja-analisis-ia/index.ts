@@ -23,12 +23,14 @@ function json(req: Request, body: unknown, status = 200) {
 }
 
 const GASTO_CAT: Record<string, string> = {
-  timbrado: 'Timbrado judicial', oficios: 'Oficios', pericia: 'Pericia',
-  viaticos: 'Viáticos', cedulas: 'Cédulas/Notificaciones', fotocopias: 'Fotocopias',
-  estacionamiento: 'Estacionamiento', alquiler: 'Alquiler',
-  servicios: 'Servicios (luz/internet)', sueldos: 'Sueldos',
-  honorarios_externos: 'Honorarios externos', impuestos: 'Impuestos',
-  software: 'Software', libros_bibliografia: 'Libros/Bibliografía', otro: 'Otro',
+  timbrado: 'Timbrado judicial', tasas_bonos: 'Tasas, bonos y aportes', oficios: 'Oficios', pericia: 'Pericia',
+  cedulas: 'Cédulas/Notificaciones', cartas_documento: 'Cartas documento', viaticos: 'Movilidad y envíos',
+  fotocopias: 'Fotocopias', estacionamiento: 'Estacionamiento', alquiler: 'Alquiler y expensas',
+  servicios: 'Servicios (luz/internet)', impuestos: 'Impuestos', software: 'Software',
+  libreria_insumos: 'Librería e insumos', cafeteria_limpieza: 'Cafetería y limpieza',
+  mantenimiento: 'Mantenimiento y reparaciones', equipamiento: 'Equipamiento', comidas_eventos: 'Comidas y eventos',
+  sueldos: 'Sueldos del personal', pagos_abogados: 'Pagos a abogados del estudio',
+  honorarios_externos: 'Honorarios externos', libros_bibliografia: 'Libros/Bibliografía', otro: 'Otro',
 }
 
 const INGRESO_TIPO: Record<string, string> = {
@@ -59,6 +61,10 @@ Detectá específicamente:
 7. Ingresos de tipo "otro" que tienen tipo más específico disponible
 8. Posibles duplicados: misma fecha + mismo monto + misma categoría/tipo
 9. Montos inusuales para su categoría (ej: un "timbrado" de $500.000, un "estacionamiento" de $50.000)
+10. Retiros de socios cargados como gasto: Marco Rossi y Facundo Castillo son los socios; lo que se llevan no es un gasto (ni "Sueldos") sino un retiro, que se registra en la pestaña Socios. Si un gasto dice "marco", "facundo castillo", "facu" (sin "casadey") o "retiro", marcalo como "error" y sugerí borrarlo como gasto y cargarlo como retiro.
+11. Cambios de moneda cargados como ingreso o gasto ("cambio 800 dólares", "cambio a pesos"): avisá que pueden duplicar el ingreso si los dólares ya estaban cargados como ingreso en USD.
+
+Códigos de categoría de gasto válidos (usá el código en valor_sugerido): ${Object.keys(GASTO_CAT).join(', ')}.
 
 Devolvé SOLO un JSON array válido. Sin markdown. Sin texto extra antes o después del JSON.
 Si no encontrás problemas, devolvé: []
