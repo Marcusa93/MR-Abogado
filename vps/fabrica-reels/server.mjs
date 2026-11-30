@@ -238,7 +238,8 @@ async function procesar(id, pedido) {
     const fuente = join(dirTrabajo, 'fuente');
     await descargar(pedido.video_url, fuente);
     const info = await probar(fuente);
-    const cierre = pedido.cierre ? escaparAss(pedido.cierre).replace(/\n/g, '\\N') : CIERRE_DEF;
+    // Cada línea se limpia aparte: escaparAss colapsa los saltos de línea.
+    const cierre = pedido.cierre ? String(pedido.cierre).split('\n').map(escaparAss).filter(Boolean).join('\\N') : CIERRE_DEF;
     for (const clip of trabajo.clips) {
       const datos = pedido.clips.find((c) => c.id === clip.id);
       try {
