@@ -1,0 +1,45 @@
+# Fábrica de reels (vps/fabrica-reels/server.mjs). Copia en /etc/systemd/system/.
+# Código en /opt/fabrica-reels; token en /etc/fabrica-reels/env (FABRICA_TOKEN).
+# Caddy: vps.marcorossi.com.ar/reels/* → 127.0.0.1:8724 (handle_path, en /etc/caddy/Caddyfile).
+
+[Unit]
+Description=Fábrica de reels (ffmpeg): clips verticales con subtítulos para MR System
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fabrica-reels
+Group=fabrica-reels
+EnvironmentFile=/etc/fabrica-reels/env
+Environment=PORT=8724
+Environment=DIR_FUENTES=/opt/fabrica-reels/fuentes
+StateDirectory=fabrica-reels
+ExecStart=/opt/node22/bin/node /opt/fabrica-reels/server.mjs
+Restart=always
+RestartSec=5
+
+# ffmpeg es pesado: que no le saque CPU ni memoria a los sitios
+Nice=15
+CPUWeight=30
+IOWeight=30
+MemoryHigh=1200M
+MemoryMax=1600M
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,334 @@
+#!/usr/bin/env node
+// ---------------------------------------------------------------------------
+// Fábrica de reels (VPS): corta clips verticales de un video largo, con
+// subtítulos quemados con la estética del estudio, título al principio y cierre
+// con la llamada a la consulta. Sin dependencias npm: Node + ffmpeg.
+//
+// La edge function `reels-fabrica` de MR System elige los momentos (con la
+// transcripción con tiempos) y le pide acá los cortes. Los clips terminados se
+// suben a Supabase Storage con URLs firmadas que manda MR System, y al final
+// se avisa a MR System por POST.
+//
+// POST /clips   (Authorization: Bearer <FABRICA_TOKEN>)
+//   {
+//     video_url: "https://…"                  // video fuente (URL firmada)
+//     clips: [{
+//       id: "…",
+//       inicio: 12.4, fin: 58.1,               // segundos en el video fuente
+//       titulo: "¿Te despidieron?",            // opcional, arriba los primeros 4 s
+//       recorte_x: 0.5,                        // 0 a 1: dónde centrar el recorte vertical
+//       subtitulos: [{ inicio, fin, texto }],  // tiempos del video fuente
+//       subir_video_a: "https://…",            // URL firmada de subida (PUT)
+//       subir_portada_a: "https://…"           // opcional, JPG
+//     }],
+//     cierre: "Consulta gratis · 20 min\nmarcorossi.com.ar",  // opcional
+//     avisar_a: "https://…/functions/v1/reels-fabrica",       // opcional
+//     avisar_secreto: "…"                                     // header x-fabrica-secreto
+//   }
+//   → 202 { trabajo }
+// GET /trabajos/<id>  → estado del trabajo
+// GET /health         → 200 ok
+//
+// Un trabajo a la vez (la VPS tiene 2 núcleos y otros servicios).
+//
+// Env: PORT (8724), FABRICA_TOKEN (obligatorio), DIR_TRABAJO (StateDirectory),
+//      DIR_FUENTES (Montserrat .ttf), MAX_FUENTE_MB (1500), MAX_CLIPS (8)
+// ---------------------------------------------------------------------------
+
+import http from 'node:http';
+import { spawn } from 'node:child_process';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+
+const PORT = Number(process.env.PORT || 8724);
+const TOKEN = process.env.FABRICA_TOKEN || '';
+const DIR = process.env.DIR_TRABAJO || process.env.STATE_DIRECTORY || '/var/lib/fabrica-reels';
+const FUENTES = process.env.DIR_FUENTES || '/opt/fabrica-reels/fuentes';
+const MAX_FUENTE = Number(process.env.MAX_FUENTE_MB || 1500) * 1024 * 1024;
+const MAX_CLIPS = Number(process.env.MAX_CLIPS || 8);
+const CIERRE_DEF = 'Consulta gratis · 20 min\\Nmarcorossi.com.ar';
+
+if (!TOKEN) {
+  console.error('Falta FABRICA_TOKEN');
+  process.exit(1);
+}
+
+const trabajos = new Map(); // id → { estado, creado, clips: [{id, estado, error}] }
+const cola = [];
+let ocupado = false;
+
+// ---------------------------------------------------------------------------
+// Utilidades
+// ---------------------------------------------------------------------------
+
+function autorizado(req) {
+  const h = String(req.headers.authorization || '');
+  const recibido = Buffer.from(h.replace(/^Bearer\s+/i, ''));
+  const esperado = Buffer.from(TOKEN);
+  return recibido.length === esperado.length && timingSafeEqual(recibido, esperado);
+}
+
+function json(res, status, cuerpo) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(cuerpo));
+}
+
+async function leerJson(req, max = 2 * 1024 * 1024) {
+  let total = 0;
+  const partes = [];
+  for await (const p of req) {
+    total += p.length;
+    if (total > max) throw new Error('cuerpo demasiado grande');
+    partes.push(p);
+  }
+  return JSON.parse(Buffer.concat(partes).toString('utf8') || '{}');
+}
+
+function correr(cmd, args) {
+  return new Promise((resolve, reject) => {
+    const p = spawn(cmd, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = '';
+    p.stderr.on('data', (d) => {
+      err = (err + d).slice(-4000);
+    });
+    p.on('error', reject);
+    p.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`${cmd} salió con ${code}: ${err.slice(-600)}`))));
+  });
+}
+
+function probar(ruta) {
+  return new Promise((resolve, reject) => {
+    const p = spawn('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-show_entries', 'format=duration', '-of', 'json', ruta]);
+    let out = '';
+    p.stdout.on('data', (d) => (out += d));
+    p.on('close', (code) => {
+      if (code !== 0) return reject(new Error('ffprobe no pudo leer el video'));
+      const j = JSON.parse(out);
+      resolve({ ancho: j.streams?.[0]?.width, alto: j.streams?.[0]?.height, duracion: Number(j.format?.duration) });
+    });
+  });
+}
+
+const numero = (v, def) => (Number.isFinite(Number(v)) ? Number(v) : def);
+const limitar = (v, min, max) => Math.min(max, Math.max(min, v));
+
+// ---------------------------------------------------------------------------
+// Subtítulos ASS (estética del estudio: Montserrat, blanco con borde navy)
+// ---------------------------------------------------------------------------
+
+function tiempoAss(s) {
+  const t = Math.max(0, s);
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  const seg = (t % 60).toFixed(2).padStart(5, '0');
+  return `${h}:${String(m).padStart(2, '0')}:${seg}`;
+}
+
+const escaparAss = (t) => String(t).replace(/[{}\\]/g, '').replace(/\s+/g, ' ').trim();
+
+/** Parte cada subtítulo en pedazos de hasta 5 palabras, repartiendo el tiempo por palabra. */
+function trocear(subtitulos, inicioClip, finClip) {
+  const salida = [];
+  for (const s of subtitulos) {
+    const ini = Math.max(numero(s.inicio, 0), inicioClip);
+    const fin = Math.min(numero(s.fin, 0), finClip);
+    if (fin <= ini) continue;
+    const palabras = escaparAss(s.texto).split(' ').filter(Boolean);
+    if (!palabras.length) continue;
+    const porPalabra = (fin - ini) / palabras.length;
+    for (let i = 0; i < palabras.length; i += 5) {
+      const grupo = palabras.slice(i, i + 5);
+      salida.push({
+        inicio: ini + i * porPalabra - inicioClip,
+        fin: ini + (i + grupo.length) * porPalabra - inicioClip,
+        texto: grupo.join(' '),
+      });
+    }
+  }
+  return salida;
+}
+
+function armarAss({ titulo, subtitulos, duracion, cierre }) {
+  const eventos = [];
+  if (titulo) eventos.push(`Dialogue: 1,${tiempoAss(0)},${tiempoAss(Math.min(4, duracion))},Titulo,,0,0,0,,${escaparAss(titulo)}`);
+  for (const s of subtitulos) eventos.push(`Dialogue: 0,${tiempoAss(s.inicio)},${tiempoAss(s.fin)},Sub,,0,0,0,,${s.texto}`);
+  const iniCierre = Math.max(0, duracion - 2.5);
+  eventos.push(`Dialogue: 2,${tiempoAss(iniCierre)},${tiempoAss(duracion)},Cierre,,0,0,0,,${cierre}`);
+  return [
+    '[Script Info]',
+    'ScriptType: v4.00+',
+    'PlayResX: 1080',
+    'PlayResY: 1920',
+    'WrapStyle: 0',
+    '',
+    '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    // Colores ASS en &HAABBGGRR. Navy #0a1929 → &H0029190A.
+    'Style: Sub,Montserrat ExtraBold,84,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H64000000,-1,0,0,0,100,100,0,0,1,8,0,2,80,80,520,1',
+    'Style: Titulo,Montserrat ExtraBold,66,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H0029190A,-1,0,0,0,100,100,0,0,3,22,0,8,80,80,230,1',
+    'Style: Cierre,Montserrat ExtraBold,76,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H0029190A,-1,0,0,0,100,100,0,0,3,34,0,5,80,80,0,1',
+    '',
+    '[Events]',
+    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    ...eventos,
+    '',
+  ].join('\n');
+}
+
+// ---------------------------------------------------------------------------
+// Trabajo
+// ---------------------------------------------------------------------------
+
+async function descargar(url, destino) {
+  const r = await fetch(url);
+  if (!r.ok || !r.body) throw new Error(`no pude bajar el video (${r.status})`);
+  const largo = Number(r.headers.get('content-length') || 0);
+  if (largo > MAX_FUENTE) throw new Error('el video supera el tamaño máximo');
+  await pipeline(Readable.fromWeb(r.body), createWriteStream(destino));
+  if (statSync(destino).size > MAX_FUENTE) throw new Error('el video supera el tamaño máximo');
+}
+
+async function subir(url, ruta, tipo) {
+  const r = await fetch(url, { method: 'PUT', headers: { 'Content-Type': tipo, 'x-upsert': 'true' }, body: readFileSync(ruta) });
+  if (!r.ok) throw new Error(`no pude subir el clip (${r.status}): ${(await r.text()).slice(0, 200)}`);
+}
+
+async function hacerClip(fuente, info, clip, dirTrabajo, cierre) {
+  const inicio = limitar(numero(clip.inicio, 0), 0, info.duracion);
+  const fin = limitar(numero(clip.fin, inicio + 30), inicio + 3, Math.min(info.duracion, inicio + 90));
+  const duracion = fin - inicio;
+  const ass = join(dirTrabajo, `${clip.id}.ass`);
+  writeFileSync(ass, armarAss({ titulo: clip.titulo, subtitulos: trocear(clip.subtitulos || [], inicio, fin), duracion, cierre }));
+
+  // Recorte vertical 9:16. Si la fuente ya es vertical, solo se escala.
+  const vertical = info.alto / info.ancho >= 16 / 9 - 0.01;
+  const x = limitar(numero(clip.recorte_x, 0.5), 0, 1).toFixed(3);
+  const encuadre = vertical
+    ? 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920'
+    : `crop=w=ih*9/16:h=ih:x=(iw-ih*9/16)*${x}:y=0,scale=1080:1920`;
+  const filtro = `${encuadre},setsar=1,fps=30,ass=${ass}:fontsdir=${FUENTES}`;
+  const salida = join(dirTrabajo, `${clip.id}.mp4`);
+  await correr('ffmpeg', [
+    '-y', '-hide_banner', '-loglevel', 'error',
+    '-ss', inicio.toFixed(2), '-to', fin.toFixed(2), '-i', fuente,
+    '-vf', filtro,
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-profile:v', 'high',
+    '-c:a', 'aac', '-b:a', '128k', '-ar', '44100',
+    '-movflags', '+faststart', '-threads', '2',
+    salida,
+  ]);
+  await subir(clip.subir_video_a, salida, 'video/mp4');
+  if (clip.subir_portada_a) {
+    const portada = join(dirTrabajo, `${clip.id}.jpg`);
+    await correr('ffmpeg', ['-y', '-loglevel', 'error', '-ss', Math.min(1, duracion / 2).toFixed(2), '-i', salida, '-frames:v', '1', '-q:v', '3', portada]);
+    await subir(clip.subir_portada_a, portada, 'image/jpeg');
+  }
+  return { duracion: Number(duracion.toFixed(1)) };
+}
+
+async function procesar(id, pedido) {
+  const trabajo = trabajos.get(id);
+  const dirTrabajo = join(DIR, id);
+  mkdirSync(dirTrabajo, { recursive: true });
+  trabajo.estado = 'procesando';
+  try {
+    const fuente = join(dirTrabajo, 'fuente');
+    await descargar(pedido.video_url, fuente);
+    const info = await probar(fuente);
+    const cierre = pedido.cierre ? escaparAss(pedido.cierre).replace(/\n/g, '\\N') : CIERRE_DEF;
+    for (const clip of trabajo.clips) {
+      const datos = pedido.clips.find((c) => c.id === clip.id);
+      try {
+        Object.assign(clip, await hacerClip(fuente, info, datos, dirTrabajo, cierre), { estado: 'listo' });
+      } catch (e) {
+        Object.assign(clip, { estado: 'error', error: String(e.message || e).slice(0, 300) });
+      }
+    }
+    trabajo.estado = trabajo.clips.every((c) => c.estado === 'error') ? 'error' : 'listo';
+  } catch (e) {
+    trabajo.estado = 'error';
+    trabajo.error = String(e.message || e).slice(0, 300);
+  } finally {
+    rmSync(dirTrabajo, { recursive: true, force: true });
+    console.log(`[fabrica] trabajo ${id}: ${trabajo.estado} (${trabajo.clips.filter((c) => c.estado === 'listo').length}/${trabajo.clips.length} clips)`);
+  }
+  if (pedido.avisar_a) {
+    try {
+      await fetch(pedido.avisar_a, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-fabrica-secreto': String(pedido.avisar_secreto || '') },
+        body: JSON.stringify({ trabajo: id, estado: trabajo.estado, error: trabajo.error, clips: trabajo.clips }),
+      });
+    } catch (e) {
+      console.error(`[fabrica] no pude avisar a MR System: ${e.message}`);
+    }
+  }
+}
+
+async function siguiente() {
+  if (ocupado) return;
+  const proximo = cola.shift();
+  if (!proximo) return;
+  ocupado = true;
+  try {
+    await procesar(proximo.id, proximo.pedido);
+  } finally {
+    ocupado = false;
+    // Se olvidan los trabajos de más de un día.
+    for (const [id, t] of trabajos) if (Date.now() - t.creado > 86_400_000) trabajos.delete(id);
+    setImmediate(siguiente);
+  }
+}
+
+function validar(p) {
+  if (!/^https:\/\//.test(p?.video_url || '')) return 'falta video_url (https)';
+  if (!Array.isArray(p.clips) || !p.clips.length) return 'faltan clips';
+  if (p.clips.length > MAX_CLIPS) return `máximo ${MAX_CLIPS} clips por trabajo`;
+  for (const c of p.clips) {
+    if (!c?.id || !/^[\w-]{1,64}$/.test(String(c.id))) return 'cada clip necesita un id simple';
+    if (!/^https:\/\//.test(c.subir_video_a || '')) return `al clip ${c.id} le falta subir_video_a`;
+  }
+  if (p.avisar_a && !/^https:\/\//.test(p.avisar_a)) return 'avisar_a tiene que ser https';
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// HTTP
+// ---------------------------------------------------------------------------
+
+mkdirSync(DIR, { recursive: true });
+if (!existsSync(join(FUENTES, 'Montserrat-ExtraBold.ttf'))) console.warn(`[fabrica] falta Montserrat-ExtraBold.ttf en ${FUENTES}`);
+
+http
+  .createServer(async (req, res) => {
+    const url = new URL(req.url || '/', 'http://localhost');
+    if (req.method === 'GET' && url.pathname === '/health') return json(res, 200, { ok: true, en_cola: cola.length, ocupado });
+    if (!autorizado(req)) return json(res, 401, { error: 'No autorizado' });
+
+    if (req.method === 'POST' && url.pathname === '/clips') {
+      let pedido;
+      try {
+        pedido = await leerJson(req);
+      } catch (e) {
+        return json(res, 400, { error: e.message });
+      }
+      const problema = validar(pedido);
+      if (problema) return json(res, 400, { error: problema });
+      const id = randomUUID();
+      trabajos.set(id, { estado: 'en_cola', creado: Date.now(), clips: pedido.clips.map((c) => ({ id: String(c.id), estado: 'pendiente' })) });
+      cola.push({ id, pedido });
+      setImmediate(siguiente);
+      return json(res, 202, { trabajo: id, en_cola: cola.length });
+    }
+
+    const m = url.pathname.match(/^\/trabajos\/([\w-]+)$/);
+    if (req.method === 'GET' && m) {
+      const t = trabajos.get(m[1]);
+      return t ? json(res, 200, { trabajo: m[1], ...t }) : json(res, 404, { error: 'No existe' });
+    }
+    json(res, 404, { error: 'No existe' });
+  })
+  .listen(PORT, '127.0.0.1', () => console.log(`[fabrica] escuchando en 127.0.0.1:${PORT}`));
