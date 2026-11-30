@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { TrendingDown, Loader2, Plus, Pencil, Trash2 } from 'lucide-react'
 import {
-  useGastosFijos, useToggleGastoFijo, useDeleteGastoFijo, usePersonasEstudio, usePuedeAdministrarCaja,
+  useGastosFijos, useToggleGastoFijo, useDeleteGastoFijo, usePersonasEstudio, usePuedeAdministrarCaja, useSocios,
   GASTO_CATEGORIAS, detalleCompartido,
   type GastoFijo, type GastoFijoPendiente,
 } from '@/hooks/use-caja'
@@ -15,6 +15,18 @@ import { fmt, DialogRegistrarFijo } from './caja-dialogs'
 const CATEGORIA_GASTO_LABEL: Record<string, string> = Object.fromEntries(GASTO_CATEGORIAS.map(c => [c.value, c.label]))
 
 // ─── GastosFijosCard ──────────────────────────────────────────────────────────
+
+/** "lo paga Marco Rossi · se registra solo el día 6" */
+function useDetallePago() {
+  const { data: socios = [] } = useSocios()
+  return (g: { pagado_por: string | null; automatico: boolean; fecha_inicio: string }) => {
+    const partes: string[] = []
+    const socio = g.pagado_por ? socios.find(s => s.socio_id === g.pagado_por)?.nombre : null
+    if (socio) partes.push(`lo paga ${socio}`)
+    if (g.automatico) partes.push(`se registra solo el día ${Math.min(Number(g.fecha_inicio.slice(8, 10)) || 1, 28)}`)
+    return partes.length ? partes.join(' · ') : null
+  }
+}
 
 export function GastosFijosCard({ gastosFijos, onEdit }: { gastosFijos: GastoFijoPendiente[]; onEdit?: (gf: GastoFijo) => void }) {
   const { data: todos = [] } = useGastosFijos()
@@ -70,6 +82,7 @@ export function GastosFijosCard({ gastosFijos, onEdit }: { gastosFijos: GastoFij
 // ─── GastoFijoPendienteRow ────────────────────────────────────────────────────
 
 export function GastoFijoPendienteRow({ gasto, onRegistrar, onEdit }: { gasto: GastoFijoPendiente; onRegistrar: () => void; onEdit?: () => void }) {
+  const detallePago = useDetallePago()
   const registrado = gasto.estado === 'registrado'
   const distinto = registrado && gasto.monto_registrado != null && Number(gasto.monto_registrado) !== Number(gasto.monto)
   return (
@@ -82,6 +95,7 @@ export function GastoFijoPendienteRow({ gasto, onRegistrar, onEdit }: { gasto: G
         <p className="text-[11px] text-zinc-500">
           {CATEGORIA_GASTO_LABEL[gasto.categoria] ?? gasto.categoria}
           {detalleCompartido(gasto) && <> · {detalleCompartido(gasto)}</>}
+          {detallePago(gasto) && <> · {detallePago(gasto)}</>}
           {distinto && <> · se registró {fmt(Number(gasto.monto_registrado), gasto.moneda)}</>}
         </p>
       </div>
@@ -119,6 +133,7 @@ export function TabGastosFijos({ onEdit }: { onEdit: (gf: GastoFijo) => void }) 
   const hoy = hoyISO()
   const vencido = (gf: GastoFijo) => Boolean(gf.fecha_fin && gf.fecha_fin < hoy)
   const esAdmin = usePuedeAdministrarCaja()
+  const detallePago = useDetallePago()
   const toggle = useToggleGastoFijo()
   const deleteGastoFijo = useDeleteGastoFijo()
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
@@ -152,6 +167,7 @@ export function TabGastosFijos({ onEdit }: { onEdit: (gf: GastoFijo) => void }) 
                   {CATEGORIA_GASTO_LABEL[gf.categoria] ?? gf.categoria}
                   {persona(gf.beneficiario_id) && <> · {persona(gf.beneficiario_id)}</>}
                   {detalleCompartido(gf) && <> · {detalleCompartido(gf)}</>}
+                  {detallePago(gf) && <> · {detallePago(gf)}</>}
                   {' · '}desde {formatDate(gf.fecha_inicio)}
                   {gf.fecha_fin && <> · {vencido(gf) ? 'terminó el' : 'hasta'} {formatDate(gf.fecha_fin)}</>}
                 </p>
@@ -206,6 +222,7 @@ export function TabGastosFijos({ onEdit }: { onEdit: (gf: GastoFijo) => void }) 
                   {gf.descripcion}
                   {persona(gf.beneficiario_id) && <span className="block text-[11px] font-normal text-zinc-500">{persona(gf.beneficiario_id)}</span>}
                   {detalleCompartido(gf) && <span className="block text-[11px] font-normal text-zinc-500">{detalleCompartido(gf)}</span>}
+                  {detallePago(gf) && <span className="block text-[11px] font-normal text-zinc-500">{detallePago(gf)}</span>}
                 </td>
                 <td className="px-3 py-2">
                   <span className="inline-flex items-center rounded-full bg-rose-500/10 px-2 py-0.5 text-[10px] font-medium text-rose-300">

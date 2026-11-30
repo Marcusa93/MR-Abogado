@@ -77,6 +77,10 @@ export interface GastoFijo {
   monto_total: number | null
   porcentaje_estudio: number
   compartido_con: string | null
+  /** Socio que lo paga de su bolsillo: al registrarlo se le anota un aporte. */
+  pagado_por: string | null
+  /** Se registra solo cada mes, el día de fecha_inicio. */
+  automatico: boolean
   created_by: string
   created_at: string
 }
@@ -92,6 +96,9 @@ export interface GastoFijoPendiente {
   monto_total: number | null
   porcentaje_estudio: number
   compartido_con: string | null
+  pagado_por: string | null
+  automatico: boolean
+  fecha_inicio: string
   estado: 'registrado' | 'pendiente'
   /** Suma de lo registrado este mes para este gasto fijo (null si está pendiente). */
   monto_registrado: number | null
@@ -564,6 +571,8 @@ export function useUpdateGastoFijo() {
       monto_total?: number | null
       porcentaje_estudio?: number
       compartido_con?: string | null
+      pagado_por?: string | null
+      automatico?: boolean
     }) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { error } = await (supabase.from as any)('gastos_fijos').update(patch).eq('id', id)

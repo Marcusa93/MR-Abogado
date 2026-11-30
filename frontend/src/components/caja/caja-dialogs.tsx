@@ -501,6 +501,8 @@ export function DialogGastoFijo({ onClose, initial }: { onClose: () => void; ini
   const [notas, setNotas] = useState(initial?.notas ?? '')
   const [beneficiarioId, setBeneficiarioId] = useState(initial?.beneficiario_id ?? '')
   const [activo, setActivo] = useState(initial?.activo ?? true)
+  const [pagadoPor, setPagadoPor] = useState(initial?.pagado_por ?? '')
+  const [automatico, setAutomatico] = useState(initial?.automatico ?? false)
   const pideBeneficiario = CATEGORIAS_CON_BENEFICIARIO.has(categoria) || Boolean(beneficiarioId)
 
   const submit = async (e: React.FormEvent) => {
@@ -523,6 +525,8 @@ export function DialogGastoFijo({ onClose, initial }: { onClose: () => void; ini
           fecha_fin: fechaFin || null,
           notas: notas || null,
           activo,
+          pagado_por: pagadoPor || null,
+          automatico,
           beneficiario_id: pideBeneficiario ? (beneficiarioId || null) : null,
         })
         toast.success('Gasto fijo actualizado')
@@ -533,6 +537,8 @@ export function DialogGastoFijo({ onClose, initial }: { onClose: () => void; ini
           ...reparto, moneda, categoria,
           fecha_inicio: fechaInicio,
           fecha_fin: fechaFin || null,
+          pagado_por: pagadoPor || null,
+          automatico,
           activo: true,
           notas: notas || null,
           beneficiario_id: pideBeneficiario ? (beneficiarioId || null) : null,
@@ -608,6 +614,14 @@ export function DialogGastoFijo({ onClose, initial }: { onClose: () => void; ini
             <input type="date" value={fechaFin} onChange={e => setFechaFin(e.target.value)} className={inputCls} />
           </FormRow>
         </div>
+        <FormRow label="¿Quién lo paga?">
+          <SelectorSocioPlata value={pagadoPor} onChange={setPagadoPor} opcionCaja="La caja del estudio" sufijo="(de su bolsillo)" />
+          {pagadoPor && <p className="mt-0.5 text-[11px] text-zinc-500">Cada vez que se registra, se le anota como aporte a su favor.</p>}
+        </FormRow>
+        <label className="flex items-start gap-2 text-xs text-zinc-300 cursor-pointer">
+          <input type="checkbox" checked={automatico} onChange={e => setAutomatico(e.target.checked)} className="mt-0.5 rounded border-white/10 bg-white/5" />
+          <span>Se registra solo cada mes (débito o tarjeta), el día {Math.min(Number(fechaInicio.slice(8, 10)) || 1, 28)} según “Vigente desde”</span>
+        </label>
         <FormRow label="Notas (opcional)">
           <input type="text" value={notas} onChange={e => setNotas(e.target.value)} className={inputCls} placeholder="Ej: incluye expensas" />
         </FormRow>
@@ -646,7 +660,7 @@ export function DialogRegistrarFijo({ fijo, onClose }: { fijo: GastoFijoPendient
   // Con gasto compartido se carga el total de la factura y se registra la parte del estudio
   const [monto, setMonto] = useState(String(base))
   const [descripcion, setDescripcion] = useState(fijo.descripcion)
-  const [pagadoPor, setPagadoPor] = useState('')
+  const [pagadoPor, setPagadoPor] = useState(fijo.pagado_por ?? '')
   const [actualizarFijo, setActualizarFijo] = useState(true)
   const n = parseFloat(monto)
   const parte = compartido ? Math.round(n * pct) / 100 : n
