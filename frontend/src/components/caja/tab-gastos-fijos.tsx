@@ -8,7 +8,7 @@ import {
 import { EmptyState } from '@/components/shared/empty-state'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { toast } from '@/stores/toast-store'
-import { formatDate } from '@/lib/utils/date-helpers'
+import { formatDate, hoyISO } from '@/lib/utils/date-helpers'
 import { cn } from '@/lib/utils'
 import { fmt, DialogRegistrarFijo } from './caja-dialogs'
 
@@ -115,7 +115,7 @@ export function TabGastosFijos({ onEdit }: { onEdit: (gf: GastoFijo) => void }) 
   const { data: gastosFijos = [], isLoading } = useGastosFijos()
   const { data: personas = [] } = usePersonasEstudio()
   const persona = (id: string | null) => (id ? personas.find(p => p.id === id)?.nombre : null)
-  const hoy = new Date().toISOString().slice(0, 10)
+  const hoy = hoyISO()
   const vencido = (gf: GastoFijo) => Boolean(gf.fecha_fin && gf.fecha_fin < hoy)
   const toggle = useToggleGastoFijo()
   const deleteGastoFijo = useDeleteGastoFijo()

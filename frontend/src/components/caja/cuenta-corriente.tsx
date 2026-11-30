@@ -10,6 +10,7 @@ import { SelectorExpediente, useExpedienteOpcion, type ExpedienteOpcion } from '
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { toast } from '@/stores/toast-store'
 import { cn } from '@/lib/utils'
+import { hoyISO } from '@/lib/utils/date-helpers'
 
 // Cuenta corriente de un cliente (todos sus expedientes y abonos) o de un
 // expediente. Debe = honorarios pactados, abonos devengados, gastos
@@ -24,7 +25,6 @@ const fechaCorta = (iso: string | null) => {
   return `${d}/${m}/${y.slice(2)}`
 }
 
-const hoyISO = () => new Date().toISOString().slice(0, 10)
 
 interface Totales { saldo: number; vencido: number; cargos: number; pagos: number }
 

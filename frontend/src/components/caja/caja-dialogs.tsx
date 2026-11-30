@@ -13,6 +13,7 @@ import {
 import { useClientes } from '@/hooks/use-clientes'
 import { useAuth } from '@/hooks/use-auth'
 import { toast } from '@/stores/toast-store'
+import { hoyISO } from '@/lib/utils/date-helpers'
 
 // ─── Helpers compartidos ─────────────────────────────────────────────────────
 
@@ -114,7 +115,7 @@ export function DialogGasto({ onClose, initial }: { onClose: () => void; initial
   const sincronizar = useSincronizarVinculoSocio()
   const { data: fijos = [] } = useGastosFijos()
   const isEditing = Boolean(initial)
-  const [fecha, setFecha] = useState(initial?.fecha ?? new Date().toISOString().slice(0, 10))
+  const [fecha, setFecha] = useState(initial?.fecha ?? hoyISO())
   const [monto, setMonto] = useState(initial ? String(initial.monto) : '')
   const [moneda, setMoneda] = useState<MonedaCaja>(initial?.moneda ?? 'ARS')
   const [categoria, setCategoria] = useState<string>(initial?.categoria ?? '')
@@ -273,7 +274,7 @@ export function DialogIngreso({ onClose, initial }: { onClose: () => void; initi
   useEffect(() => {
     if (!retiroCargado && retiroInicial) { setSeLoQuedo(retiroInicial.socio_id); setRetiroCargado(true) }
   }, [retiroInicial, retiroCargado])
-  const [fecha, setFecha] = useState(initial?.fecha ?? new Date().toISOString().slice(0, 10))
+  const [fecha, setFecha] = useState(initial?.fecha ?? hoyISO())
   const [monto, setMonto] = useState(initial ? String(initial.monto) : '')
   const [moneda, setMoneda] = useState<MonedaCaja>(initial?.moneda ?? 'ARS')
   const [tipo, setTipo] = useState(initial?.tipo ?? 'honorario_expediente')
@@ -408,7 +409,7 @@ export function DialogAbono({ onClose }: { onClose: () => void }) {
   const [monto, setMonto] = useState('')
   const [moneda, setMoneda] = useState<MonedaCaja>('ARS')
   const [diaDeCobro, setDiaDeCobro] = useState(10)
-  const [fechaInicio, setFechaInicio] = useState(new Date().toISOString().slice(0, 10))
+  const [fechaInicio, setFechaInicio] = useState(hoyISO())
   const [notas, setNotas] = useState('')
 
   const clientesOrdenados = useMemo(
@@ -490,7 +491,7 @@ export function DialogGastoFijo({ onClose, initial }: { onClose: () => void; ini
   const [monto, setMonto] = useState(initial ? String(initial.monto) : '')
   const [moneda, setMoneda] = useState<MonedaCaja>(initial?.moneda ?? 'ARS')
   const [categoria, setCategoria] = useState(initial?.categoria ?? 'otro')
-  const [fechaInicio, setFechaInicio] = useState(initial?.fecha_inicio ?? new Date().toISOString().slice(0, 10))
+  const [fechaInicio, setFechaInicio] = useState(initial?.fecha_inicio ?? hoyISO())
   const [fechaFin, setFechaFin] = useState(initial?.fecha_fin ?? '')
   const [notas, setNotas] = useState(initial?.notas ?? '')
   const [beneficiarioId, setBeneficiarioId] = useState(initial?.beneficiario_id ?? '')
@@ -608,7 +609,7 @@ export function DialogRegistrarFijo({ fijo, onClose }: { fijo: GastoFijoPendient
   const createGasto = useCreateGasto()
   const updateGastoFijo = useUpdateGastoFijo()
   const sincronizar = useSincronizarVinculoSocio()
-  const [fecha, setFecha] = useState(new Date().toISOString().slice(0, 10))
+  const [fecha, setFecha] = useState(hoyISO())
   const [monto, setMonto] = useState(String(Number(fijo.monto)))
   const [descripcion, setDescripcion] = useState(fijo.descripcion)
   const [pagadoPor, setPagadoPor] = useState('')
@@ -686,7 +687,7 @@ export function DialogMovimientoSocio({ onClose, initial, tipoInicial = 'retiro'
   const isEditing = Boolean(initial)
   const [tipo, setTipo] = useState<TipoMovimientoSocio>(initial?.tipo ?? tipoInicial)
   const [socioId, setSocioId] = useState(initial?.socio_id ?? '')
-  const [fecha, setFecha] = useState(initial?.fecha ?? new Date().toISOString().slice(0, 10))
+  const [fecha, setFecha] = useState(initial?.fecha ?? hoyISO())
   const [monto, setMonto] = useState(initial ? String(initial.monto) : '')
   const [moneda, setMoneda] = useState<MonedaCaja>(initial?.moneda ?? 'ARS')
   const [descripcion, setDescripcion] = useState(initial?.descripcion ?? '')

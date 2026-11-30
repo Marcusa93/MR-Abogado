@@ -213,3 +213,12 @@ export function isWithinDays(
   if (remaining === null) return false
   return remaining <= days
 }
+
+/**
+ * Fecha de hoy (AAAA-MM-DD) en la hora local. `new Date().toISOString()` da la fecha UTC:
+ * en Argentina, después de las 21 ya es "mañana".
+ */
+export function hoyISO(): string {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
