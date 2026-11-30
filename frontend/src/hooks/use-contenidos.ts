@@ -36,6 +36,12 @@ export interface Contenido {
   enlace_referencia: string | null
   imagen_url: string | null
   publicar_el: string | null
+  // Instagram: video_url → reel; publicar_hora es hora de Argentina (null = 10:00) para el cron.
+  video_url?: string | null
+  publicar_hora?: string | null
+  instagram_media_id?: string | null
+  instagram_error?: string | null
+  instagram_container_id?: string | null
   publicado_at: string | null
   publicado_url: string | null
   created_by: string
@@ -77,6 +83,8 @@ export function useCreateContenido() {
       hashtags?: string | null
       imagen_url?: string | null
       publicar_el?: string | null
+      video_url?: string | null
+      publicar_hora?: string | null
       created_by: string
     }) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
