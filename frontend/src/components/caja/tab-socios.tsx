@@ -195,7 +195,7 @@ export function TabSocios({ onEditar }: { onEditar: (m: MovimientoSocio) => void
         ))}
       </div>
       <p className="-mt-2 text-[11px] text-zinc-500">
-        Saldo = {cuenta.porSocio[0]?.socio.porcentaje ?? 50} % de (ingresos − gastos) − retiros + aportes. Los retiros no son gastos del estudio; ARS y USD se cuentan por separado, sin convertir.
+        Saldo = {cuenta.porSocio[0]?.socio.porcentaje ?? 50} % de (ingresos − gastos ± cambios de moneda) − retiros + aportes. Los retiros no son gastos del estudio; pesos y dólares se cuentan por separado.
       </p>
 
       {/* Retiros por mes */}
