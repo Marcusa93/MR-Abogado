@@ -21,6 +21,10 @@
 // nota ("Llegó desde Google por /areas/laboral-y-art"). Si la novedad se suma a
 // una consulta que ya tenía origen, se conserva el que tenía.
 //
+// También guarda y consulta el registro de informes de integridad del
+// hasheador de la web: tipos `informe_registrar` e `informe_consultar`
+// (ver _shared/informes-integridad.ts). No crean consultas ni avisan a nadie.
+//
 // Si la persona ya tiene una consulta abierta (mismo email, últimos 60 días),
 // la novedad se agrega a esa consulta en lugar de crear otra.
 // Las consultas nuevas o con novedades avisan a DIRECTOR y SECRETARIA activos
@@ -31,6 +35,7 @@
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { secretoIgual } from '../_shared/secreto.ts'
+import { manejarInforme, TIPOS_INFORME } from '../_shared/informes-integridad.ts'
 import { type Atribucion, describirOrigen, leerAtribucion } from '../_shared/web-atribucion.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -435,6 +440,17 @@ Deno.serve(async (req) => {
   if (!body || typeof body !== 'object') return json(req, { error: 'Body inválido' }, 400)
 
   const admin: Admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY)
+
+  // Registro de informes del hasheador: aparte del circuito de consultas.
+  if (TIPOS_INFORME.has(body.tipo)) {
+    try {
+      const r = await manejarInforme(admin, body)
+      return json(req, r.cuerpo, r.estado)
+    } catch (e) {
+      console.error('[ingesta-web] informe:', e instanceof Error ? e.message : e)
+      return json(req, { ok: false, error: 'Error interno' }, 500)
+    }
+  }
 
   try {
     let r: Resultado
