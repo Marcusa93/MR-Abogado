@@ -144,7 +144,7 @@ function FilaPlazo({ p, vencido }: { p: PlazoPropuesto; vencido: boolean }) {
           </button>
         )}
         {p.expediente_id && (
-          <Link to={`/expedientes/${p.expediente_id}?nid=${p.id}`} className="btn btn-ghost btn-sm" title="Abrir en el expediente">
+          <Link to={`/expedientes/${p.expediente_id}?vista=lm&nid=${p.id}`} className="btn btn-ghost btn-sm" title="Abrir en el expediente">
             <FileText className="h-3 w-3" />
           </Link>
         )}
@@ -285,7 +285,7 @@ function Notificacion({ n, abierta, onAlternar }: { n: SaeNotificacion; abierta:
 
           <div className="flex flex-wrap items-center gap-2">
             {n.expediente_id ? (
-              <Link to={`/expedientes/${n.expediente_id}?nid=${n.id}`} className="btn btn-secondary btn-sm">
+              <Link to={`/expedientes/${n.expediente_id}?vista=lm&nid=${n.id}`} className="btn btn-secondary btn-sm">
                 <FileText className="h-3.5 w-3.5" /> Abrir en el expediente
               </Link>
             ) : (

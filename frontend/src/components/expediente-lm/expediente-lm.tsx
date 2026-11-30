@@ -6,7 +6,7 @@
 // Celular: tres pestañas, se abre en la conversación.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useLocation } from 'react-router-dom'
 import { ArrowLeft, Download, FileCog, LayoutList, MessageSquare, MoreHorizontal, PanelLeft, Pencil, RefreshCw } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useVistaInmersiva } from '@/stores/vista-inmersiva-store'
@@ -38,7 +38,6 @@ type Any = any
 export function ExpedienteLm({ expediente, onVistaClasica }: Props) {
   const e = expediente as Any
   const id: string = e.id
-  const navigate = useNavigate()
   const location = useLocation()
   const setInmersiva = useVistaInmersiva((s) => s.setActiva)
   useEffect(() => { setInmersiva(true); return () => setInmersiva(false) }, [setInmersiva])
@@ -136,7 +135,7 @@ export function ExpedienteLm({ expediente, onVistaClasica }: Props) {
     <div className="flex h-full min-h-0 flex-col">
       {/* Cabecera mínima */}
       <header className="flex items-center gap-2 border-b border-zinc-200/70 px-3 py-2.5 dark:border-white/5 sm:px-4">
-        <button type="button" onClick={() => navigate('/expedientes')} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-white/5 dark:hover:text-white" aria-label="Volver a expedientes">
+        <button type="button" onClick={onVistaClasica} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-white/5 dark:hover:text-white" aria-label="Volver al expediente (vista SAE)" title="Volver al expediente (vista SAE)">
           <ArrowLeft className="h-4 w-4" />
         </button>
         <div className="min-w-0 flex-1">
@@ -162,6 +161,12 @@ export function ExpedienteLm({ expediente, onVistaClasica }: Props) {
           ))}
         </div>
 
+        <button type="button" onClick={onVistaClasica}
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-zinc-200 px-2.5 text-xs font-semibold text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:border-white/10 dark:text-zinc-300 dark:hover:bg-white/5 dark:hover:text-white"
+          title="Ver el expediente con las pestañas del SAE">
+          <LayoutList className="h-3.5 w-3.5" /><span className="hidden sm:inline">Vista SAE</span>
+        </button>
+
         <div ref={menuRef} className="relative">
           <button type="button" onClick={() => setMenu((v) => !v)} className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-white/5 dark:hover:text-white" aria-label="Más opciones" aria-expanded={menu}>
             <MoreHorizontal className="h-4 w-4" />
@@ -172,7 +177,7 @@ export function ExpedienteLm({ expediente, onVistaClasica }: Props) {
               <ItemMenu icono={RefreshCw} onClick={() => { setDialogo('estado'); setMenu(false) }}>Cambiar estado</ItemMenu>
               <ItemMenu icono={Download} onClick={() => { setDialogo('descargar'); setMenu(false) }}>Descargar expediente</ItemMenu>
               <div className="my-1 border-t border-zinc-100 dark:border-white/5" />
-              <ItemMenu icono={LayoutList} onClick={() => { setMenu(false); onVistaClasica() }}>Vista clásica</ItemMenu>
+              <ItemMenu icono={LayoutList} onClick={() => { setMenu(false); onVistaClasica() }}>Vista SAE (clásica)</ItemMenu>
             </div>
           )}
         </div>

@@ -67,7 +67,6 @@ import { exportTramitePDF } from '@/lib/utils/export-tramite-pdf'
 import { NovedadesPanel } from '@/components/expedientes/novedades-panel'
 import { NotificarClienteModal } from '@/components/expedientes/notificar-cliente-modal'
 import { useToggleSeguimientoActivo } from '@/hooks/use-expediente-seguimiento'
-import { useVistaExpediente } from '@/hooks/use-expediente-lm'
 import { ExpedienteLm, ExpedienteLmCargando } from '@/components/expediente-lm/expediente-lm'
 
 // ---------------------------------------------------------------------------
@@ -116,17 +115,30 @@ type TabId = (typeof TABS)[number]['id']
 export default function ExpedienteDetailPage() {
   const { id } = useParams<{ id: string }>()
   const location = useLocation()
-  const { vista, cambiar } = useVistaExpediente()
+  const navigate = useNavigate()
   const params = new URLSearchParams(location.search)
-  // ?vista= fuerza una vista; un enlace a una pestaña puntual abre la clásica.
-  const forzada = params.get('vista')
-  const elegida = forzada === 'lm' || forzada === 'clasica' ? forzada : params.get('tab') && !params.get('mid') ? 'clasica' : vista
+  // El expediente abre siempre en la vista clásica (la del SAE). Expediente LM es una vista encima:
+  // se entra con ?vista=lm (botón o enlace de una notificación, ?nid=) y "atrás" vuelve a la clásica.
+  const elegida = params.get('vista') === 'lm' || (params.get('nid') && params.get('vista') !== 'clasica') ? 'lm' : 'clasica'
   const { data: expediente, isLoading, isError } = useExpediente(id!)
+
+  const abrirLm = () => {
+    const p = new URLSearchParams(location.search)
+    p.delete('tab'); p.delete('mid')
+    p.set('vista', 'lm')
+    navigate({ search: `?${p.toString()}` }, { state: { desdeClasica: true } })
+  }
+  const volverAClasica = () => {
+    // Si se entró a LM desde la clásica, "atrás" del navegador; si no (enlace directo), la clásica sin dejar LM en el historial
+    if ((location.state as { desdeClasica?: boolean } | null)?.desdeClasica) navigate(-1)
+    else navigate(`/expedientes/${id}`, { replace: true })
+  }
+
   if (elegida === 'lm') {
     if (isLoading) return <ExpedienteLmCargando />
-    if (!isError && expediente) return <ExpedienteLm key={id} expediente={expediente} onVistaClasica={() => cambiar('clasica')} />
+    if (!isError && expediente) return <ExpedienteLm key={id} expediente={expediente} onVistaClasica={volverAClasica} />
   }
-  return <ExpedienteClasico onExpedienteLm={() => cambiar('lm')} />
+  return <ExpedienteClasico onExpedienteLm={abrirLm} />
 }
 
 function ExpedienteClasico({ onExpedienteLm }: { onExpedienteLm: () => void }) {
