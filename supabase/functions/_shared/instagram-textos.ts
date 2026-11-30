@@ -66,7 +66,7 @@ export const AVISO_ERROR_PROGRAMADO_MENSAJE =
   '{error} Corregilo y guardá el contenido: se vuelve a intentar en la próxima corrida.'
 export const AVISO_RECONECTAR_TITULO = 'Reconectá Instagram en MR System'
 export const AVISO_RECONECTAR_MENSAJE =
-  'La conexión con la cuenta {cuenta} venció y no se puede renovar sola. Entrá a Contenidos y tocá «Conectar Instagram».'
+  'La conexión con la cuenta {cuenta} dejó de funcionar o está por vencer. Entrá a Contenidos y tocá «Conectar Instagram».'
 
 // ── 4. Errores que ve el equipo ─────────────────────────────────────────────
 export const ERROR_SIN_MEDIA = 'Instagram necesita una imagen o un video.'

@@ -9,7 +9,7 @@ import {
   ahoraEnArgentina, armarCaption, contarHashtags, contarMenciones, elegirMedia, extracto, firmarState,
   firmaWebhookValida, hmacSha256Hex, IG_GRAPH, IG_GRAPH_VERSION, IgError, leerState, mensajeGraph,
   normalizarHashtags, palabrasClaveEn, publicarEnInstagram, STATE_VIGENCIA_MS, sumarDias, tocaPublicar,
-  urlAutorizacion,
+  urlAutorizacion, canjearCode, cuentasAsignadas, suscribirWebhooks,
 } from '../../../supabase/functions/_shared/instagram.ts'
 import {
   AUTORESPUESTA_DM, completar, ERROR_SIN_MEDIA, RESPUESTA_PUBLICA_COMENTARIO,
@@ -147,14 +147,63 @@ describe('state del OAuth', () => {
     expect(await leerState('a.b.c', 'secreto', t0)).toBeNull()
   })
 
-  it('la URL de autorización pide los cuatro permisos', async () => {
-    const u = new URL(urlAutorizacion('123', 'https://x.supabase.co/functions/v1/instagram-oauth-callback', 'st'))
-    expect(u.origin + u.pathname).toBe('https://www.instagram.com/oauth/authorize')
-    expect(u.searchParams.get('response_type')).toBe('code')
-    expect(u.searchParams.get('scope')).toBe(
-      'instagram_business_basic,instagram_business_content_publish,instagram_business_manage_messages,instagram_business_manage_comments',
-    )
-    expect(IG_GRAPH).toBe(`https://graph.instagram.com/${IG_GRAPH_VERSION}`)
+  it('el enlace de login es el diálogo de Facebook Login for Business con la configuración', () => {
+    const u = new URL(urlAutorizacion({
+      appId: '123', configId: 'cfg-9', redirectUri: 'https://x.supabase.co/functions/v1/instagram-oauth-callback', state: 'st',
+    }))
+    expect(u.origin + u.pathname).toBe('https://www.facebook.com/dialog/oauth')
+    expect(Object.fromEntries(u.searchParams)).toEqual({
+      client_id: '123', config_id: 'cfg-9', redirect_uri: 'https://x.supabase.co/functions/v1/instagram-oauth-callback',
+      response_type: 'code', prompt: 'login', state: 'st',
+    })
+    expect(u.searchParams.has('scope')).toBe(false) // los permisos los fija la configuración
+    expect(IG_GRAPH).toBe(`https://graph.facebook.com/${IG_GRAPH_VERSION}`)
+  })
+
+  it('canjea el code con la app de Meta y acepta tokens que no vencen', async () => {
+    const fetchMock = vi.fn(async (url: URL | string) => {
+      const u = new URL(String(url))
+      expect(u.origin + u.pathname).toBe(`https://graph.facebook.com/${IG_GRAPH_VERSION}/oauth/access_token`)
+      expect(u.searchParams.get('client_id')).toBe('app-1')
+      expect(u.searchParams.get('client_secret')).toBe('sec')
+      expect(u.searchParams.get('code')).toBe('abc')
+      return new Response(JSON.stringify({ access_token: 'tok', token_type: 'bearer' }), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      expect(await canjearCode({ appId: 'app-1', appSecret: 'sec', redirectUri: 'https://r', code: 'abc#_' }))
+        .toEqual({ accessToken: 'tok', expiresIn: null })
+      fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ access_token: 't2', expires_in: 5_184_000 }), { status: 200 }))
+      expect(await canjearCode({ appId: 'app-1', appSecret: 'sec', redirectUri: 'https://r', code: 'abc' }))
+        .toEqual({ accessToken: 't2', expiresIn: 5_184_000 })
+      fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ error: { message: 'Invalid verification code', code: 100 } }), { status: 400 }))
+      await expect(canjearCode({ appId: 'app-1', appSecret: 'sec', redirectUri: 'https://r', code: 'x' }))
+        .rejects.toThrow('Instagram rechazó el código de autorización: Invalid verification code')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('lee las cuentas compartidas y suscribe la cuenta en graph.facebook.com', async () => {
+    const llamadas: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: URL | string, init?: RequestInit) => {
+      const u = new URL(String(url))
+      llamadas.push(`${init?.method ?? 'GET'} ${u.host}${u.pathname}${u.search}`)
+      if (u.pathname.endsWith('/me/assigned_instagram_accounts')) {
+        return new Response(JSON.stringify({ data: [{ id: '17841400000000001', username: 'estudio' }, { username: 'sin id' }] }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ success: true }), { status: 200 })
+    }))
+    try {
+      expect(await cuentasAsignadas('tok')).toEqual([{ id: '17841400000000001', username: 'estudio' }])
+      expect(await suscribirWebhooks('17841400000000001', 'tok')).toEqual({ success: true })
+      expect(llamadas).toEqual([
+        `GET graph.facebook.com/${IG_GRAPH_VERSION}/me/assigned_instagram_accounts?fields=id%2Cusername`,
+        `POST graph.facebook.com/${IG_GRAPH_VERSION}/17841400000000001/subscribed_apps`,
+      ])
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
 

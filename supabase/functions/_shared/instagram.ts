@@ -1,9 +1,13 @@
-// Instagram API con Instagram Login (Business Login for Instagram): cuenta
-// profesional del estudio, sin página de Facebook.
+// Instagram API con inicio de sesión unificado (Unified Login, sobre Facebook Login for Business): cuenta
+// profesional del estudio, sin página de Facebook. Las apps de Meta creadas desde fines de 2026 ya no pueden usar
+// "Instagram Login" (graph.instagram.com): la app "MR Abogado Contenidos" es del portfolio comercial
+// "Marco Rossi Abogado" y usa una configuración de Unified Login (config_id) con token de usuario del sistema
+// que no vence.
 //
 // Documentación de Meta revisada el 30/11/2026 (versión vigente: v27.0):
-//   Login y tokens  https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/business-login
-//   /me (user_id)   https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/get-started
+//   Unified Login   https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/get-started
+//   Tokens          https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/authentication
+//   Permisos        https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/permissions
 //   Publicación     https://developers.facebook.com/docs/instagram-platform/content-publishing
 //   Contenedores    https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/media
 //   Webhooks        https://developers.facebook.com/documentation/instagram-platform/webhooks/setup
@@ -23,18 +27,22 @@ import { ERROR_SIN_MEDIA, PALABRAS_CLAVE } from './instagram-textos.ts'
 
 /** Única versión de la Graph API que usa la integración. */
 export const IG_GRAPH_VERSION = 'v27.0'
-export const IG_GRAPH = `https://graph.instagram.com/${IG_GRAPH_VERSION}`
+/** Con Unified Login todo va a graph.facebook.com, con el id de la cuenta de Instagram en la ruta. */
+export const IG_GRAPH = `https://graph.facebook.com/${IG_GRAPH_VERSION}`
 
-export const IG_AUTHORIZE_URL = 'https://www.instagram.com/oauth/authorize'
-export const IG_CODE_URL = 'https://api.instagram.com/oauth/access_token'
-export const IG_LONG_LIVED_URL = 'https://graph.instagram.com/access_token'
-export const IG_REFRESH_URL = 'https://graph.instagram.com/refresh_access_token'
+/** Diálogo de Facebook Login for Business: deja entrar con Instagram o con Facebook. */
+export const IG_AUTHORIZE_URL = 'https://www.facebook.com/dialog/oauth'
+export const IG_CODE_URL = `${IG_GRAPH}/oauth/access_token`
 
+/**
+ * Permisos de la configuración de Unified Login. Los pide la configuración (config_id), no el enlace: acá
+ * quedan para registrar la conexión. Meta agrega ads_management y ads_read por defecto; no se usan.
+ */
 export const IG_SCOPES = [
-  'instagram_business_basic',
-  'instagram_business_content_publish',
-  'instagram_business_manage_messages',
-  'instagram_business_manage_comments',
+  'instagram_basic',
+  'instagram_content_publish',
+  'instagram_manage_messages',
+  'instagram_manage_comments',
 ]
 /** Campos del webhook a los que se suscribe la cuenta al conectarla. */
 export const IG_WEBHOOK_FIELDS = ['messages', 'comments']
@@ -358,7 +366,7 @@ async function leerJson(res: Response): Promise<unknown> {
   try { return t ? JSON.parse(t) : {} } catch { return { error_message: t.slice(0, 200) } }
 }
 
-/** Llamada a graph.instagram.com/<versión> con el token en el encabezado. */
+/** Llamada a graph.facebook.com/<versión> con el token en el encabezado. */
 export async function igGraph<T>(
   path: string, token: string, accion: string,
   opciones: { method?: 'GET' | 'POST'; query?: Record<string, string>; form?: Record<string, string>; json?: unknown } = {},
@@ -382,74 +390,86 @@ export async function igGraph<T>(
 
 // OAuth ----------------------------------------------------------------------
 
-export function urlAutorizacion(appId: string, redirectUri: string, state: string): string {
+/**
+ * Enlace del diálogo de Facebook Login for Business para la configuración de Unified Login. Los permisos y el
+ * vencimiento del token los fija la configuración. prompt=login muestra siempre las dos opciones (Instagram y
+ * Facebook): sin eso, quien ya tiene abierto Facebook sigue con esa cuenta.
+ */
+export function urlAutorizacion(p: { appId: string; configId: string; redirectUri: string; state: string }): string {
   const u = new URL(IG_AUTHORIZE_URL)
-  u.searchParams.set('client_id', appId)
-  u.searchParams.set('redirect_uri', redirectUri)
+  u.searchParams.set('client_id', p.appId)
+  u.searchParams.set('config_id', p.configId)
+  u.searchParams.set('redirect_uri', p.redirectUri)
   u.searchParams.set('response_type', 'code')
-  u.searchParams.set('scope', IG_SCOPES.join(','))
-  u.searchParams.set('state', state)
+  u.searchParams.set('prompt', 'login')
+  u.searchParams.set('state', p.state)
   return u.toString()
 }
 
-/** code (válido 1 hora, un solo uso) → token corto. Instagram puede agregar "#_" al final del code. */
-export async function canjearCode(p: { appId: string; appSecret: string; redirectUri: string; code: string }) {
-  const res = await fetch(IG_CODE_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      client_id: p.appId,
-      client_secret: p.appSecret,
-      grant_type: 'authorization_code',
-      redirect_uri: p.redirectUri,
-      code: p.code.replace(/#_$/, ''),
-    }),
-  })
-  const data = await leerJson(res) as {
-    data?: { access_token?: string; user_id?: string | number; permissions?: string | string[] }[]
-    access_token?: string; user_id?: string | number; permissions?: string | string[]
-  }
-  const d = data.data?.[0] ?? data
-  if (!res.ok || !d.access_token) throw mensajeGraph(res.status, data, 'el código de autorización')
-  const permisos = Array.isArray(d.permissions) ? d.permissions.join(',') : d.permissions ?? null
-  return { accessToken: d.access_token, permisos }
-}
-
-export interface TokenLargo {
+export interface TokenSistema {
   accessToken: string
-  expiresIn: number
+  /** Segundos hasta que vence; null si no vence (así está la configuración del estudio). */
+  expiresIn: number | null
 }
 
-async function pedirToken(url: string, params: Record<string, string>, accion: string): Promise<TokenLargo> {
-  const u = new URL(url)
-  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v)
+/**
+ * code → token de usuario del sistema de la integración (lo emite el portfolio comercial de la cuenta, no la
+ * persona que entró). Con el id y la clave de la app de Meta, no los de Instagram. Solo desde el servidor.
+ */
+export async function canjearCode(p: { appId: string; appSecret: string; redirectUri: string; code: string }): Promise<TokenSistema> {
+  const u = new URL(IG_CODE_URL)
+  u.searchParams.set('client_id', p.appId)
+  u.searchParams.set('client_secret', p.appSecret)
+  u.searchParams.set('redirect_uri', p.redirectUri)
+  u.searchParams.set('code', p.code.replace(/#_$/, ''))
   const res = await fetch(u)
-  const data = await leerJson(res) as { access_token?: string; expires_in?: number }
-  if (!res.ok || !data.access_token) throw mensajeGraph(res.status, data, accion)
-  return { accessToken: data.access_token, expiresIn: data.expires_in ?? 60 * 24 * 3600 }
+  const data = await leerJson(res) as { access_token?: string; expires_in?: number | string }
+  if (!res.ok || !data.access_token) throw mensajeGraph(res.status, data, 'el código de autorización')
+  const exp = Number(data.expires_in)
+  return { accessToken: data.access_token, expiresIn: Number.isFinite(exp) && exp > 0 ? exp : null }
 }
 
-/** Token corto → token largo (60 días). Solo desde el servidor: lleva el app secret. */
-export function tokenLargo(appSecret: string, tokenCorto: string): Promise<TokenLargo> {
-  return pedirToken(IG_LONG_LIVED_URL, {
-    grant_type: 'ig_exchange_token', client_secret: appSecret, access_token: tokenCorto,
-  }, 'el canje por el token largo')
+export interface CuentaInstagram {
+  /** Id de la cuenta profesional: el que publica y el que llega como entry.id en el webhook. */
+  id: string
+  username: string | null
 }
 
-/** Renueva un token largo vigente de al menos 24 h por otros 60 días. */
-export function refrescarToken(token: string): Promise<TokenLargo> {
-  return pedirToken(IG_REFRESH_URL, { grant_type: 'ig_refresh_token', access_token: token }, 'la renovación del token')
+/** Cuentas de Instagram que el portfolio compartió con la app al conectarse (con este token, /me no es la cuenta). */
+export async function cuentasAsignadas(token: string): Promise<CuentaInstagram[]> {
+  const r = await igGraph<{ data?: { id?: string | number; username?: string }[] }>(
+    'me/assigned_instagram_accounts', token, 'la lectura de la cuenta', { query: { fields: 'id,username' } },
+  )
+  return (r.data ?? [])
+    .filter((c) => c.id !== undefined && c.id !== null && String(c.id) !== '')
+    .map((c) => ({ id: String(c.id), username: c.username ?? null }))
 }
 
-/** user_id es el id de la cuenta profesional: el que llega como entry.id en el webhook y el que publica. */
-export function leerMe(token: string): Promise<{ user_id: string; username?: string; id?: string }> {
-  return igGraph('me', token, 'la lectura de la cuenta', { query: { fields: 'user_id,username' } })
-}
-
-export function suscribirWebhooks(token: string): Promise<{ success?: boolean }> {
-  return igGraph('me/subscribed_apps', token, 'la suscripción a mensajes y comentarios', {
+/** Suscribe la cuenta a los avisos del webhook (mensajes y comentarios). */
+export function suscribirWebhooks(igId: string, token: string): Promise<{ success?: boolean }> {
+  return igGraph(`${igId}/subscribed_apps`, token, 'la suscripción a mensajes y comentarios', {
     method: 'POST', form: { subscribed_fields: IG_WEBHOOK_FIELDS.join(',') },
   })
+}
+
+/**
+ * Comprueba que Meta acepte el id y la clave de la app: pide un token de app (client_credentials), que no se
+ * guarda ni se muestra. Sirve para separar "la clave está mal cargada" de otros errores del login.
+ */
+export async function verificarAppMeta(appId: string, appSecret: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const u = new URL(IG_CODE_URL)
+  u.searchParams.set('client_id', appId)
+  u.searchParams.set('client_secret', appSecret)
+  u.searchParams.set('grant_type', 'client_credentials')
+  const res = await fetch(u)
+  const data = await leerJson(res) as { access_token?: string }
+  if (res.ok && data.access_token) return { ok: true }
+  return { ok: false, error: mensajeGraph(res.status, data, 'la clave de la app').message }
+}
+
+/** Lectura barata para saber si el token sigue sirviendo (la usa el control diario de la conexión). */
+export function leerCuenta(igId: string, token: string): Promise<{ id: string; username?: string }> {
+  return igGraph(igId, token, 'la lectura de la cuenta', { query: { fields: 'id,username' } })
 }
 
 // Publicación ------------------------------------------------------------------

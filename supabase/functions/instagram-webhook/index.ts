@@ -1,9 +1,10 @@
-// Edge function: instagram-webhook (webhooks de la API de Instagram con Instagram Login)
+// Edge function: instagram-webhook (webhooks de la API de Instagram con inicio de sesión unificado)
 //
 //   GET  verificación de Meta: si hub.mode = subscribe y hub.verify_token = INSTAGRAM_WEBHOOK_VERIFY_TOKEN,
 //        devuelve hub.challenge.
-//   POST avisos de Meta, firmados en X-Hub-Signature-256 (HMAC-SHA256 del cuerpo con
-//        INSTAGRAM_APP_SECRET, o META_APP_SECRET si está; se compara en tiempo constante).
+//   POST avisos de Meta, firmados en X-Hub-Signature-256 (HMAC-SHA256 del cuerpo con META_APP_SECRET, la clave
+//        de la app de Meta; INSTAGRAM_APP_SECRET queda por si vuelve una app con Instagram Login). Se compara en
+//        tiempo constante.
 //        Campos: messages y comments.
 //
 // Mensajes directos: cada mensaje recibido crea una alerta para dirección y secretaría (extracto de
@@ -20,7 +21,9 @@
 //
 // Siempre contesta 200 a un aviso con firma válida (Meta reintenta por 36 h los que fallan).
 // Deploy con --no-verify-jwt (registrada en supabase/config.toml).
-// En el panel de Meta: URL <SUPABASE_URL>/functions/v1/instagram-webhook, campos messages y comments.
+// En el panel de Meta ("API setup with Unified login" › Configure webhooks): URL
+// <SUPABASE_URL>/functions/v1/instagram-webhook, campos messages y comments. Meta solo manda avisos de
+// personas ajenas a la app con la app en modo Live; en modo desarrollo, la publicación funciona igual.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { secretoIgual } from '../_shared/secreto.ts'
@@ -36,10 +39,10 @@ import {
 const FN = 'instagram-webhook'
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? ''
 const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
-const APP_SECRET = Deno.env.get('INSTAGRAM_APP_SECRET') ?? ''
-// Opcional: si Meta firmara los avisos con el secreto de la app de Meta (Configuración > Básica)
-// en lugar del de Instagram, se prueba también con este.
+// Unified Login: Meta firma los avisos con la clave de la app de Meta (Configuración › Básica).
 const META_APP_SECRET = Deno.env.get('META_APP_SECRET') ?? ''
+// Solo para una app con Instagram Login (las apps nuevas ya no lo tienen).
+const APP_SECRET = Deno.env.get('INSTAGRAM_APP_SECRET') ?? ''
 const VERIFY_TOKEN = Deno.env.get('INSTAGRAM_WEBHOOK_VERIFY_TOKEN') ?? ''
 
 type Accion = 'sin_palabras_clave' | 'solo_alerta' | 'en_seco' | 'autorespuesta' | 'ya_respondido' | 'sin_conexion' | 'error'
@@ -281,8 +284,8 @@ Deno.serve(async (req) => {
 
   const crudo = new Uint8Array(await req.arrayBuffer())
   const firma = req.headers.get('x-hub-signature-256')
-  const valida = await firmaWebhookValida(crudo, firma, APP_SECRET) ||
-    (!!META_APP_SECRET && await firmaWebhookValida(crudo, firma, META_APP_SECRET))
+  const valida = await firmaWebhookValida(crudo, firma, META_APP_SECRET) ||
+    (!!APP_SECRET && await firmaWebhookValida(crudo, firma, APP_SECRET))
   if (!valida) {
     console.error(`[${FN}] firma inválida`)
     return texto('Firma inválida', 401)

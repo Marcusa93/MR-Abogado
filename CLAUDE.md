@@ -119,6 +119,12 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   CAROUSEL con las placas de `contenidos.imagenes`. En las plantillas, nada de `filter: blur()` grandes (la VPS no tiene
   placa de video) y la línea de tiempo se registra en el momento (HyperFrames no espera una que llegue después).
   Voz argentina gratis en la VPS: Piper (`/opt/piper`, voz `es_AR-daniela-high`).
+- **Conexión con Instagram (30/11/2026):** inicio de sesión unificado (Unified Login, Facebook Login for Business), no
+  "Instagram Login": Meta ya no lo habilita en apps nuevas. App de Meta "MR Abogado Contenidos" del portfolio comercial
+  "Marco Rossi Abogado", en modo desarrollo (alcanza para la cuenta propia). Secretos `META_APP_ID`, `META_APP_SECRET`,
+  `INSTAGRAM_CONFIG_ID`; todo va a `graph.facebook.com` con el id de la cuenta en la ruta. El token es de usuario del
+  sistema y no vence: `instagram-token-refresh` solo controla que siga sirviendo. Publicación programada: interruptor
+  `INSTAGRAM_PROGRAMADOS_ACTIVO`.
 - **Antes de pushear algo de `frontend/`**, `cd frontend && npm run build` tiene que pasar. **Después**, verificá que la Action quedó en verde: `gh run list --workflow deploy-frontend-cloudflare.yml -L 1`. Si falla, producción sigue con la versión anterior sin avisar a nadie.
 
 ## Comandos útiles

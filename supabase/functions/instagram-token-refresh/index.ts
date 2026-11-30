@@ -1,18 +1,20 @@
-// Edge function: instagram-token-refresh
+// Edge function: instagram-token-refresh (control diario de la conexión con Instagram)
 //
-// Invocada por pg_cron todos los días a las 06:00 UTC (job instagram-token-refresh). Renueva por
-// 60 días los tokens de Instagram que vencen en menos de RENOVAR_DIAS días (Meta exige que el
-// token tenga al menos 24 h y siga vigente; social_connections.updated_at marca cuándo se emitió).
-// Si un token ya venció, o Meta lo rechaza, no hay forma de renovarlo: se avisa al dueño
-// "Reconectá Instagram en MR System" (como mucho una vez por semana).
+// Invocada por pg_cron todos los días a las 06:00 UTC (job instagram-token-refresh). Con el inicio de sesión
+// unificado el token es de usuario del sistema y, con la configuración del estudio, no vence: no hay nada que
+// renovar. Lo que hace es comprobar que el token siga sirviendo (una lectura de la cuenta). Si Meta lo rechaza
+// (se quitó la app del portfolio, se movió la cuenta a otro portfolio, se revocó) o vence en menos de
+// AVISO_VENCE_DIAS días, avisa al dueño "Reconectá Instagram en MR System" (como mucho una vez por semana).
+// Renovar un token que vence pediría el permiso business_management, que la configuración no tiene.
 //
-// Body opcional { "dry_run": true }: informa qué renovaría, sin tocar nada.
+// Body opcional { "dry_run": true }: informa qué haría, sin avisar.
+// Body { "verificar_app": true }: solo comprueba que Meta acepte META_APP_ID y META_APP_SECRET (no muestra la clave).
 // Auth: header x-cron-secret == CRON_SECRET. Deploy con --no-verify-jwt (registrada en supabase/config.toml).
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { secretoIgual } from '../_shared/secreto.ts'
-import { IgError, refrescarToken } from '../_shared/instagram.ts'
+import { IgError, leerCuenta, verificarAppMeta } from '../_shared/instagram.ts'
 import { type Admin, avisar } from '../_shared/instagram-contenidos.ts'
 import { AVISO_RECONECTAR_MENSAJE, AVISO_RECONECTAR_TITULO, completar } from '../_shared/instagram-textos.ts'
 
@@ -22,7 +24,7 @@ const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
 const CRON_SECRET = Deno.env.get('CRON_SECRET') ?? ''
 
 const DIA_MS = 24 * 3600 * 1000
-const RENOVAR_DIAS = 15
+const AVISO_VENCE_DIAS = 7
 const AVISO_CADA_DIAS = 7
 
 function json(req: Request, body: unknown, status = 200) {
@@ -35,6 +37,7 @@ function json(req: Request, body: unknown, status = 200) {
 interface Conexion {
   id: string
   user_id: string
+  account_id: string | null
   account_name: string | null
   access_token: string
   expires_at: string | null
@@ -64,13 +67,29 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders(req) })
   if (!secretoIgual(req.headers.get('x-cron-secret'), CRON_SECRET)) return json(req, { error: 'No autorizado' }, 401)
 
-  const body = await req.json().catch(() => ({})) as { dry_run?: boolean }
+  const body = await req.json().catch(() => ({})) as { dry_run?: boolean; verificar_app?: boolean }
   const enSeco = body?.dry_run === true
+
+  if (body?.verificar_app === true) {
+    const appId = Deno.env.get('META_APP_ID')?.trim() ?? ''
+    const appSecret = Deno.env.get('META_APP_SECRET') ?? ''
+    if (!appId || !appSecret.trim()) return json(req, { ok: false, error: 'Faltan META_APP_ID o META_APP_SECRET' })
+    try {
+      const r = await verificarAppMeta(appId, appSecret.trim())
+      // Pistas sin mostrar la clave: largo y si traía espacios o saltos de línea alrededor.
+      return json(req, {
+        ...r, largo_clave: appSecret.trim().length, con_espacios: appSecret !== appSecret.trim(),
+        solo_hex: /^[0-9a-f]+$/i.test(appSecret.trim()),
+      })
+    } catch (e) {
+      return json(req, { ok: false, error: e instanceof Error ? e.message : String(e) })
+    }
+  }
   const admin: Admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false } })
 
   try {
     const { data, error } = await admin.from('social_connections')
-      .select('id, user_id, account_name, access_token, expires_at, updated_at')
+      .select('id, user_id, account_id, account_name, access_token, expires_at, updated_at')
       .eq('provider', 'instagram')
     if (error) throw error
     const ahora = Date.now()
@@ -83,36 +102,31 @@ Deno.serve(async (req) => {
         resultados.push({ conexion_id: c.id, accion: avisado ? 'vencida_avisada' : 'vencida' })
         continue
       }
-      if (vence !== null && vence - ahora > RENOVAR_DIAS * DIA_MS) {
-        resultados.push({ conexion_id: c.id, accion: 'vigente' })
-        continue
-      }
-      if (ahora - new Date(c.updated_at).getTime() < DIA_MS) {
-        resultados.push({ conexion_id: c.id, accion: 'muy_nueva' }) // Meta no renueva tokens de menos de 24 h
-        continue
-      }
-      if (enSeco) {
-        resultados.push({ conexion_id: c.id, accion: 'renovaria' })
+      if (!c.account_id) {
+        const avisado = enSeco ? false : await avisarReconectar(admin, c)
+        resultados.push({ conexion_id: c.id, accion: avisado ? 'sin_cuenta_avisada' : 'sin_cuenta' })
         continue
       }
       try {
-        const t = await refrescarToken(c.access_token)
-        const { error: upErr } = await admin.from('social_connections').update({
-          access_token: t.accessToken,
-          expires_at: new Date(Date.now() + t.expiresIn * 1000).toISOString(),
-          updated_at: new Date().toISOString(),
-        }).eq('id', c.id)
-        if (upErr) throw new Error(`no se pudo guardar: ${upErr.message}`)
-        resultados.push({ conexion_id: c.id, accion: 'renovada' })
+        await leerCuenta(c.account_id, c.access_token)
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e)
         console.error(`[${FN}] ${c.id}:`, msg)
-        // Token rechazado (revocado, contraseña cambiada) o a punto de vencer: hay que reconectar.
-        const rechazado = e instanceof IgError && e.code === 190
-        const porVencer = vence !== null && vence - ahora < 3 * DIA_MS
-        if (rechazado || porVencer) await avisarReconectar(admin, c)
-        resultados.push({ conexion_id: c.id, accion: 'error', error: msg.slice(0, 200) })
+        // Token rechazado: hay que reconectar. Otros errores (Meta caído, límite) se reintentan mañana.
+        if (e instanceof IgError && e.code === 190) {
+          const avisado = enSeco ? false : await avisarReconectar(admin, c)
+          resultados.push({ conexion_id: c.id, accion: avisado ? 'rechazada_avisada' : 'rechazada' })
+        } else {
+          resultados.push({ conexion_id: c.id, accion: 'error', error: msg.slice(0, 200) })
+        }
+        continue
       }
+      if (vence !== null && vence - ahora < AVISO_VENCE_DIAS * DIA_MS) {
+        const avisado = enSeco ? false : await avisarReconectar(admin, c)
+        resultados.push({ conexion_id: c.id, accion: avisado ? 'por_vencer_avisada' : 'por_vencer' })
+        continue
+      }
+      resultados.push({ conexion_id: c.id, accion: 'vigente' })
     }
 
     console.log(`[${FN}] ${resultados.map((r) => `${r.conexion_id}:${r.accion}`).join(', ') || 'sin conexiones'}`)
