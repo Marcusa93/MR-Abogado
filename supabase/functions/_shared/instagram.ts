@@ -1,0 +1,528 @@
+// Instagram API con Instagram Login (Business Login for Instagram): cuenta
+// profesional del estudio, sin página de Facebook.
+//
+// Documentación de Meta revisada el 30/11/2026 (versión vigente: v27.0):
+//   Login y tokens  https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/business-login
+//   /me (user_id)   https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/get-started
+//   Publicación     https://developers.facebook.com/docs/instagram-platform/content-publishing
+//   Contenedores    https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/media
+//   Webhooks        https://developers.facebook.com/documentation/instagram-platform/webhooks/setup
+//                   https://developers.facebook.com/documentation/instagram-platform/webhooks/examples
+//                   https://developers.facebook.com/documentation/instagram-platform/webhooks/fields
+//   Mensajes        https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/messaging-api
+//   Perfil (IGSID)  https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/messaging-api/user-profile
+//   Resp. privada   https://developers.facebook.com/documentation/instagram-platform/private-replies
+//   Resp. pública   https://developers.facebook.com/documentation/instagram-platform/comment-moderation
+//
+// Lo usan instagram-oauth-callback, instagram-publish, instagram-programados,
+// instagram-token-refresh e instagram-webhook. Sin APIs de Deno (solo fetch y
+// WebCrypto): lo testea vitest desde frontend/src/test/instagram.test.ts.
+
+import { secretoIgual } from './secreto.ts'
+import { ERROR_SIN_MEDIA, PALABRAS_CLAVE } from './instagram-textos.ts'
+
+/** Única versión de la Graph API que usa la integración. */
+export const IG_GRAPH_VERSION = 'v27.0'
+export const IG_GRAPH = `https://graph.instagram.com/${IG_GRAPH_VERSION}`
+
+export const IG_AUTHORIZE_URL = 'https://www.instagram.com/oauth/authorize'
+export const IG_CODE_URL = 'https://api.instagram.com/oauth/access_token'
+export const IG_LONG_LIVED_URL = 'https://graph.instagram.com/access_token'
+export const IG_REFRESH_URL = 'https://graph.instagram.com/refresh_access_token'
+
+export const IG_SCOPES = [
+  'instagram_business_basic',
+  'instagram_business_content_publish',
+  'instagram_business_manage_messages',
+  'instagram_business_manage_comments',
+]
+/** Campos del webhook a los que se suscribe la cuenta al conectarla. */
+export const IG_WEBHOOK_FIELDS = ['messages', 'comments']
+
+export const CAPTION_MAX_CARACTERES = 2200
+export const CAPTION_MAX_HASHTAGS = 30
+export const CAPTION_MAX_MENCIONES = 20
+/** Hora de Argentina en que se publica un contenido programado sin hora. */
+export const HORA_POR_DEFECTO = '10:00'
+export const TZ_AR = 'America/Argentina/Buenos_Aires'
+/** Un video que sigue en proceso más de esto se da por fallido. */
+export const CONTENEDOR_MAX_MIN = 60
+
+// ── Errores ─────────────────────────────────────────────────────────────────
+
+/** Error con mensaje en castellano para mostrar al equipo. */
+export class IgError extends Error {
+  code?: number
+  subcode?: number
+  constructor(message: string, code?: number, subcode?: number) {
+    super(message)
+    this.name = 'IgError'
+    this.code = code
+    this.subcode = subcode
+  }
+}
+
+interface GraphError {
+  message?: string
+  code?: number
+  error_subcode?: number
+  error_user_msg?: string
+  error_message?: string
+}
+
+export function mensajeGraph(status: number, body: unknown, accion: string): IgError {
+  const raw = (body ?? {}) as { error?: GraphError | string; error_message?: string }
+  const e: GraphError = typeof raw.error === 'object' && raw.error
+    ? raw.error
+    : { message: raw.error_message ?? (typeof raw.error === 'string' ? raw.error : undefined) }
+  if (e.code === 190) {
+    return new IgError('La conexión con Instagram venció o se revocó. Reconectá Instagram en MR System.', 190, e.error_subcode)
+  }
+  if (e.error_subcode === 2207042) {
+    return new IgError('Instagram no deja publicar más por hoy: se llegó al límite de publicaciones de las últimas 24 horas.', e.code, e.error_subcode)
+  }
+  const detalle = (e.error_user_msg || e.message || e.error_message || `HTTP ${status}`).slice(0, 300)
+  return new IgError(`Instagram rechazó ${accion}: ${detalle}`, e.code, e.error_subcode)
+}
+
+// ── Caption ─────────────────────────────────────────────────────────────────
+
+const RE_HASHTAG = /(?<![\p{L}\p{N}_])#[\p{L}\p{N}_]+/gu
+// Sin letra antes de la @, para no contar mails (juan@mail.com) como menciones.
+const RE_MENCION = /(?<![\p{L}\p{N}_.])@[\p{L}\p{N}_.]+/gu
+
+/** Normaliza el campo hashtags: "derecho, #laboral tucuman" → "#derecho #laboral #tucuman". */
+export function normalizarHashtags(hashtags: string | null | undefined): string {
+  const vistos = new Set<string>()
+  const out: string[] = []
+  for (const t of (hashtags ?? '').split(/[\s,;]+/)) {
+    const limpio = t.replace(/^#+/, '').trim()
+    if (!limpio) continue
+    const k = limpio.toLowerCase()
+    if (vistos.has(k)) continue
+    vistos.add(k)
+    out.push(`#${limpio}`)
+  }
+  return out.join(' ')
+}
+
+export function contarHashtags(texto: string): number {
+  return (texto.match(RE_HASHTAG) ?? []).length
+}
+
+export function contarMenciones(texto: string): number {
+  return (texto.match(RE_MENCION) ?? []).length
+}
+
+/** cuerpo + hashtags, validado contra los límites de Instagram. */
+export function armarCaption(cuerpo: string | null | undefined, hashtags: string | null | undefined): string {
+  const caption = [(cuerpo ?? '').trim(), normalizarHashtags(hashtags)].filter(Boolean).join('\n\n')
+  const largo = Array.from(caption).length
+  if (largo > CAPTION_MAX_CARACTERES) {
+    throw new IgError(`El texto tiene ${largo} caracteres con los hashtags; Instagram acepta hasta ${CAPTION_MAX_CARACTERES}.`)
+  }
+  const hs = contarHashtags(caption)
+  if (hs > CAPTION_MAX_HASHTAGS) {
+    throw new IgError(`El texto tiene ${hs} hashtags; Instagram acepta hasta ${CAPTION_MAX_HASHTAGS}.`)
+  }
+  const ms = contarMenciones(caption)
+  if (ms > CAPTION_MAX_MENCIONES) {
+    throw new IgError(`El texto tiene ${ms} menciones (@); Instagram acepta hasta ${CAPTION_MAX_MENCIONES}.`)
+  }
+  return caption
+}
+
+// ── Imagen o video ──────────────────────────────────────────────────────────
+
+export type TipoMedia = 'IMAGE' | 'REELS'
+
+export interface MediaElegida {
+  tipo: TipoMedia
+  url: string
+}
+
+const EXT_NO_JPEG = new Set(['png', 'webp', 'gif', 'heic', 'heif', 'avif', 'bmp', 'tif', 'tiff', 'svg'])
+
+function extension(url: string): string | null {
+  try {
+    const m = new URL(url).pathname.toLowerCase().match(/\.([a-z0-9]{2,5})$/)
+    return m ? m[1] : null
+  } catch {
+    return null
+  }
+}
+
+function urlHttps(url: string, que: string): string {
+  let u: URL
+  try { u = new URL(url) } catch { throw new IgError(`El link ${que} no es válido.`) }
+  if (u.protocol !== 'https:') throw new IgError(`El link ${que} tiene que empezar con https://.`)
+  return u.toString()
+}
+
+/** Video → reel; si no, imagen (Instagram solo acepta JPEG); si no hay ninguno, error. */
+export function elegirMedia(c: { imagen_url?: string | null; video_url?: string | null }): MediaElegida {
+  const video = c.video_url?.trim()
+  if (video) return { tipo: 'REELS', url: urlHttps(video, 'del video') }
+  const imagen = c.imagen_url?.trim()
+  if (imagen) {
+    const ext = extension(imagen)
+    if (ext && EXT_NO_JPEG.has(ext)) {
+      throw new IgError(`Instagram solo acepta imágenes JPEG y esta es .${ext}. Exportala como .jpg y volvé a adjuntarla.`)
+    }
+    return { tipo: 'IMAGE', url: urlHttps(imagen, 'de la imagen') }
+  }
+  throw new IgError(ERROR_SIN_MEDIA)
+}
+
+// ── Palabras clave de mensajes y comentarios ────────────────────────────────
+
+/** Minúsculas y sin tildes ni diéresis (la ñ también pasa a n). */
+export function normalizarTexto(s: string): string {
+  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+}
+
+function escaparRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** Palabras clave (tal como están en la lista, sin repetir variantes) que aparecen en el texto. */
+export function palabrasClaveEn(texto: string | null | undefined, lista: readonly string[] = PALABRAS_CLAVE): string[] {
+  if (!texto) return []
+  const t = normalizarTexto(texto)
+  const encontradas: string[] = []
+  const vistas = new Set<string>()
+  for (const p of lista) {
+    const n = normalizarTexto(p).trim()
+    if (!n || vistas.has(n)) continue
+    const cuerpo = n.split(/\s+/).map(escaparRegex).join('\\s+')
+    const fin = n.length <= 3 ? '(?![\\p{L}\\p{N}])' : ''
+    const re = new RegExp(`(?<![\\p{L}\\p{N}])${cuerpo}${fin}`, 'u')
+    if (re.test(t)) {
+      vistas.add(n)
+      encontradas.push(p)
+    }
+  }
+  return encontradas
+}
+
+/** Extracto de una línea, de hasta `max` caracteres. */
+export function extracto(texto: string | null | undefined, max = 200): string {
+  const limpio = (texto ?? '').replace(/\s+/g, ' ').trim()
+  const cps = Array.from(limpio)
+  return cps.length <= max ? limpio : cps.slice(0, max - 1).join('').trimEnd() + '…'
+}
+
+// ── Firma del webhook (X-Hub-Signature-256) ─────────────────────────────────
+
+function aBytes(datos: string | Uint8Array): Uint8Array {
+  return typeof datos === 'string' ? new TextEncoder().encode(datos) : datos
+}
+
+function hex(buf: ArrayBuffer): string {
+  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+export async function hmacSha256Hex(clave: string, datos: string | Uint8Array): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    'raw', new TextEncoder().encode(clave) as BufferSource, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'],
+  )
+  return hex(await crypto.subtle.sign('HMAC', key, aBytes(datos) as BufferSource))
+}
+
+/** Meta firma el cuerpo crudo con el app secret: "sha256=<hex>". Comparación en tiempo constante. */
+export async function firmaWebhookValida(
+  cuerpoCrudo: string | Uint8Array, encabezado: string | null | undefined, appSecret: string,
+): Promise<boolean> {
+  if (!encabezado || !appSecret) return false
+  const m = encabezado.trim().match(/^sha256=([0-9a-fA-F]{64})$/)
+  if (!m) return false
+  const esperado = await hmacSha256Hex(appSecret, cuerpoCrudo)
+  return secretoIgual(m[1].toLowerCase(), esperado)
+}
+
+// ── state del OAuth (firmado, vence en 15 minutos) ──────────────────────────
+
+const STATE_CONTEXTO = 'mr-system:instagram-oauth:'
+export const STATE_VIGENCIA_MS = 15 * 60 * 1000
+
+function b64url(s: string): string {
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+function desdeB64url(s: string): string {
+  const b = s.replace(/-/g, '+').replace(/_/g, '/')
+  return atob(b + '='.repeat((4 - (b.length % 4)) % 4))
+}
+
+export async function firmarState(userId: string, secreto: string, ahoraMs = Date.now()): Promise<string> {
+  const nonce = hex(crypto.getRandomValues(new Uint8Array(8)).buffer as ArrayBuffer)
+  const payload = b64url(JSON.stringify({ u: userId, e: ahoraMs + STATE_VIGENCIA_MS, n: nonce }))
+  return `${payload}.${await hmacSha256Hex(secreto, STATE_CONTEXTO + payload)}`
+}
+
+/** Devuelve el user id si la firma es válida y no venció; si no, null. */
+export async function leerState(state: string | null | undefined, secreto: string, ahoraMs = Date.now()): Promise<string | null> {
+  if (!state || !secreto) return null
+  const [payload, firma, sobra] = state.split('.')
+  if (!payload || !firma || sobra !== undefined) return null
+  if (!secretoIgual(firma, await hmacSha256Hex(secreto, STATE_CONTEXTO + payload))) return null
+  try {
+    const d = JSON.parse(desdeB64url(payload)) as { u?: unknown; e?: unknown }
+    if (typeof d.u !== 'string' || typeof d.e !== 'number' || d.e < ahoraMs) return null
+    return d.u
+  } catch {
+    return null
+  }
+}
+
+// ── Programación (hora de Argentina) ────────────────────────────────────────
+
+/** Fecha 'YYYY-MM-DD' y hora 'HH:MM' de Argentina para un instante. */
+export function ahoraEnArgentina(d: Date): { fecha: string; hora: string } {
+  const partes = Object.fromEntries(
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: TZ_AR, year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).formatToParts(d).map((p) => [p.type, p.value]),
+  ) as Record<string, string>
+  return { fecha: `${partes.year}-${partes.month}-${partes.day}`, hora: `${partes.hour}:${partes.minute}` }
+}
+
+/** 'YYYY-MM-DD' corrido `dias` días (negativo = para atrás). */
+export function sumarDias(fecha: string, dias: number): string {
+  const d = new Date(`${fecha}T12:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + dias)
+  return d.toISOString().slice(0, 10)
+}
+
+/** ¿Ya llegó la fecha y hora (de Argentina) programada? Sin hora = 10:00. */
+export function tocaPublicar(publicarEl: string | null | undefined, publicarHora: string | null | undefined, ahora: Date): boolean {
+  if (!publicarEl || !/^\d{4}-\d{2}-\d{2}$/.test(publicarEl.slice(0, 10))) return false
+  const hora = (publicarHora && /^\d{2}:\d{2}/.test(publicarHora) ? publicarHora : HORA_POR_DEFECTO).slice(0, 5)
+  const { fecha, hora: horaAhora } = ahoraEnArgentina(ahora)
+  return `${publicarEl.slice(0, 10)} ${hora}` <= `${fecha} ${horaAhora}`
+}
+
+// ── Graph API ───────────────────────────────────────────────────────────────
+
+async function leerJson(res: Response): Promise<unknown> {
+  const t = await res.text()
+  try { return t ? JSON.parse(t) : {} } catch { return { error_message: t.slice(0, 200) } }
+}
+
+/** Llamada a graph.instagram.com/<versión> con el token en el encabezado. */
+export async function igGraph<T>(
+  path: string, token: string, accion: string,
+  opciones: { method?: 'GET' | 'POST'; query?: Record<string, string>; form?: Record<string, string>; json?: unknown } = {},
+): Promise<T> {
+  const u = new URL(`${IG_GRAPH}/${path.replace(/^\//, '')}`)
+  for (const [k, v] of Object.entries(opciones.query ?? {})) u.searchParams.set(k, v)
+  const headers: Record<string, string> = { Authorization: `Bearer ${token}` }
+  let body: BodyInit | undefined
+  if (opciones.form) {
+    headers['Content-Type'] = 'application/x-www-form-urlencoded'
+    body = new URLSearchParams(opciones.form)
+  } else if (opciones.json !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    body = JSON.stringify(opciones.json)
+  }
+  const res = await fetch(u, { method: opciones.method ?? (body ? 'POST' : 'GET'), headers, body })
+  const data = await leerJson(res)
+  if (!res.ok || (data as { error?: unknown }).error) throw mensajeGraph(res.status, data, accion)
+  return data as T
+}
+
+// OAuth ----------------------------------------------------------------------
+
+export function urlAutorizacion(appId: string, redirectUri: string, state: string): string {
+  const u = new URL(IG_AUTHORIZE_URL)
+  u.searchParams.set('client_id', appId)
+  u.searchParams.set('redirect_uri', redirectUri)
+  u.searchParams.set('response_type', 'code')
+  u.searchParams.set('scope', IG_SCOPES.join(','))
+  u.searchParams.set('state', state)
+  return u.toString()
+}
+
+/** code (válido 1 hora, un solo uso) → token corto. Instagram puede agregar "#_" al final del code. */
+export async function canjearCode(p: { appId: string; appSecret: string; redirectUri: string; code: string }) {
+  const res = await fetch(IG_CODE_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: p.appId,
+      client_secret: p.appSecret,
+      grant_type: 'authorization_code',
+      redirect_uri: p.redirectUri,
+      code: p.code.replace(/#_$/, ''),
+    }),
+  })
+  const data = await leerJson(res) as {
+    data?: { access_token?: string; user_id?: string | number; permissions?: string | string[] }[]
+    access_token?: string; user_id?: string | number; permissions?: string | string[]
+  }
+  const d = data.data?.[0] ?? data
+  if (!res.ok || !d.access_token) throw mensajeGraph(res.status, data, 'el código de autorización')
+  const permisos = Array.isArray(d.permissions) ? d.permissions.join(',') : d.permissions ?? null
+  return { accessToken: d.access_token, permisos }
+}
+
+export interface TokenLargo {
+  accessToken: string
+  expiresIn: number
+}
+
+async function pedirToken(url: string, params: Record<string, string>, accion: string): Promise<TokenLargo> {
+  const u = new URL(url)
+  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v)
+  const res = await fetch(u)
+  const data = await leerJson(res) as { access_token?: string; expires_in?: number }
+  if (!res.ok || !data.access_token) throw mensajeGraph(res.status, data, accion)
+  return { accessToken: data.access_token, expiresIn: data.expires_in ?? 60 * 24 * 3600 }
+}
+
+/** Token corto → token largo (60 días). Solo desde el servidor: lleva el app secret. */
+export function tokenLargo(appSecret: string, tokenCorto: string): Promise<TokenLargo> {
+  return pedirToken(IG_LONG_LIVED_URL, {
+    grant_type: 'ig_exchange_token', client_secret: appSecret, access_token: tokenCorto,
+  }, 'el canje por el token largo')
+}
+
+/** Renueva un token largo vigente de al menos 24 h por otros 60 días. */
+export function refrescarToken(token: string): Promise<TokenLargo> {
+  return pedirToken(IG_REFRESH_URL, { grant_type: 'ig_refresh_token', access_token: token }, 'la renovación del token')
+}
+
+/** user_id es el id de la cuenta profesional: el que llega como entry.id en el webhook y el que publica. */
+export function leerMe(token: string): Promise<{ user_id: string; username?: string; id?: string }> {
+  return igGraph('me', token, 'la lectura de la cuenta', { query: { fields: 'user_id,username' } })
+}
+
+export function suscribirWebhooks(token: string): Promise<{ success?: boolean }> {
+  return igGraph('me/subscribed_apps', token, 'la suscripción a mensajes y comentarios', {
+    method: 'POST', form: { subscribed_fields: IG_WEBHOOK_FIELDS.join(',') },
+  })
+}
+
+// Publicación ------------------------------------------------------------------
+
+export interface ContenidoInstagram {
+  cuerpo?: string | null
+  hashtags?: string | null
+  imagen_url?: string | null
+  video_url?: string | null
+}
+
+export type ResultadoInstagram =
+  | { estado: 'publicado'; mediaId: string; permalink: string | null }
+  | { estado: 'en_proceso'; containerId: string }
+
+export interface OpcionesPublicacion {
+  /** Para links de Storage privados: devuelve un link firmado que Instagram pueda descargar. */
+  resolverUrl?: (url: string) => Promise<string>
+  /** Cuánto esperar a que Instagram procese un video antes de devolver 'en_proceso'. */
+  esperarMs?: number
+  intervaloMs?: number
+  dormir?: (ms: number) => Promise<void>
+}
+
+export interface EstadoContenedor {
+  status_code?: 'EXPIRED' | 'ERROR' | 'FINISHED' | 'IN_PROGRESS' | 'PUBLISHED' | string
+  status?: string
+}
+
+export function estadoContenedor(containerId: string, token: string): Promise<EstadoContenedor> {
+  return igGraph(containerId, token, 'la consulta del video', { query: { fields: 'status_code,status' } })
+}
+
+/** Publica un contenedor listo y trae el link de la publicación (si Instagram lo da). */
+export async function publicarContenedor(igId: string, token: string, containerId: string): Promise<ResultadoInstagram> {
+  const pub = await igGraph<{ id: string }>(`${igId}/media_publish`, token, 'la publicación', {
+    method: 'POST', form: { creation_id: containerId },
+  })
+  let permalink: string | null = null
+  try {
+    const m = await igGraph<{ permalink?: string }>(pub.id, token, 'la lectura del link', { query: { fields: 'permalink' } })
+    permalink = m.permalink ?? null
+  } catch (e) {
+    console.error('[instagram] permalink:', e instanceof Error ? e.message : e)
+  }
+  return { estado: 'publicado', mediaId: pub.id, permalink }
+}
+
+export function errorDeContenedor(st: EstadoContenedor): IgError {
+  if (st.status_code === 'EXPIRED') return new IgError('El video no se publicó dentro de las 24 horas y Instagram lo descartó. Volvé a publicarlo.')
+  if (st.status_code === 'PUBLISHED') return new IgError('Instagram indica que este video ya se publicó. Revisá el perfil antes de reintentar.')
+  return new IgError(`Instagram no pudo procesar el archivo${st.status ? ` (${st.status.slice(0, 200)})` : ''}. Revisá que el link sea público y que el formato sea compatible.`)
+}
+
+/**
+ * Revisa un contenedor y, si está listo, lo publica. Si sigue procesando devuelve 'en_proceso'.
+ * Errores (ERROR, EXPIRED, rechazo al publicar) salen como IgError.
+ */
+export async function continuarContenedor(igId: string, token: string, containerId: string): Promise<ResultadoInstagram> {
+  const st = await estadoContenedor(containerId, token)
+  if (st.status_code === 'FINISHED') return publicarContenedor(igId, token, containerId)
+  if (st.status_code === 'IN_PROGRESS' || !st.status_code) return { estado: 'en_proceso', containerId }
+  throw errorDeContenedor(st)
+}
+
+/**
+ * Núcleo de la publicación: arma el texto, elige imagen o reel, crea el contenedor,
+ * espera el procesamiento del video (hasta esperarMs) y publica.
+ */
+export async function publicarEnInstagram(
+  contenido: ContenidoInstagram, token: string, igId: string, op: OpcionesPublicacion = {},
+): Promise<ResultadoInstagram> {
+  const caption = armarCaption(contenido.cuerpo, contenido.hashtags)
+  const media = elegirMedia(contenido)
+  const url = op.resolverUrl ? await op.resolverUrl(media.url) : media.url
+
+  const form: Record<string, string> = media.tipo === 'REELS'
+    ? { media_type: 'REELS', video_url: url, share_to_feed: 'true' }
+    : { image_url: url }
+  if (caption) form.caption = caption
+  const cont = await igGraph<{ id: string }>(`${igId}/media`, token, 'la imagen o el video', { method: 'POST', form })
+
+  if (media.tipo === 'IMAGE') {
+    // Las imágenes suelen quedar listas enseguida; si no, se espera un poco como con los videos.
+    try { return await publicarContenedor(igId, token, cont.id) } catch (e) {
+      if (!(e instanceof IgError) || e.code !== 9007) throw e // 9007: el contenedor todavía no está listo
+    }
+  }
+
+  const dormir = op.dormir ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+  const intervalo = op.intervaloMs ?? 10_000
+  const hasta = Date.now() + (op.esperarMs ?? 0)
+  while (true) {
+    const r = await continuarContenedor(igId, token, cont.id)
+    if (r.estado === 'publicado') return r
+    if (Date.now() + intervalo > hasta) return r
+    await dormir(intervalo)
+  }
+}
+
+// Mensajes y comentarios ---------------------------------------------------------
+
+/** Mensaje directo a una persona (IGSID) o respuesta privada a un comentario (comment_id). */
+export function enviarMensaje(
+  igId: string, token: string, destinatario: { id: string } | { comment_id: string }, texto: string,
+): Promise<{ recipient_id?: string; message_id?: string }> {
+  return igGraph(`${igId}/messages`, token, 'el mensaje', {
+    method: 'POST', json: { recipient: destinatario, message: { text: texto } },
+  })
+}
+
+export function responderComentario(commentId: string, token: string, texto: string): Promise<{ id?: string }> {
+  return igGraph(`${commentId}/replies`, token, 'la respuesta al comentario', { method: 'POST', form: { message: texto } })
+}
+
+/** username de quien escribió (requiere que la persona haya mandado un mensaje). */
+export async function usernameDe(igsid: string, token: string): Promise<string | null> {
+  try {
+    const p = await igGraph<{ username?: string }>(igsid, token, 'el perfil', { query: { fields: 'username' } })
+    return p.username ?? null
+  } catch {
+    return null
+  }
+}

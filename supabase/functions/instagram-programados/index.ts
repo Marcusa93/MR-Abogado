@@ -1,0 +1,135 @@
+// Edge function: instagram-programados
+//
+// Invocada por pg_cron cada 15 minutos (job instagram-programados). Publica en Instagram los
+// contenidos de categoría 'instagram' en estado 'aprobado' cuya fecha y hora (de Argentina;
+// sin hora, 10:00) ya llegaron, que no se publicaron, tienen imagen o video y no tienen un
+// error pendiente. Solo toma fechas de hasta DIAS_ATRAS días atrás: un contenido viejo que
+// quedó aprobado no sale de golpe al prender el cron.
+//
+// Antes termina los videos que Instagram estaba procesando (de una corrida anterior o del botón).
+//
+// Usa la conexión de quien creó el contenido o, si no tiene, la de un director. Si falla, guarda
+// contenidos.instagram_error y avisa una sola vez a quien lo tiene asignado y a quien lo creó:
+// mientras el error esté cargado no se reintenta; guardar el contenido desde la app lo limpia.
+//
+// Interruptor: INSTAGRAM_PROGRAMADOS_ACTIVO. Si no es exactamente 'true', corre en seco: registra
+// qué publicaría, sin publicar ni marcar nada. Body opcional { "dry_run": true } fuerza la corrida en seco.
+//
+// Auth: header x-cron-secret == CRON_SECRET. Deploy con --no-verify-jwt (registrada en supabase/config.toml).
+
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { corsHeaders } from '../_shared/cors.ts'
+import { secretoIgual } from '../_shared/secreto.ts'
+import { ahoraEnArgentina, sumarDias, tocaPublicar } from '../_shared/instagram.ts'
+import {
+  type Admin, avisar, COLUMNAS_CONTENIDO, conexionPara, type ContenidoRow, continuarContenido, publicarContenido,
+  type Resultado,
+} from '../_shared/instagram-contenidos.ts'
+import { AVISO_ERROR_PROGRAMADO_MENSAJE, AVISO_ERROR_PROGRAMADO_TITULO, completar } from '../_shared/instagram-textos.ts'
+
+const FN = 'instagram-programados'
+const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? ''
+const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+const CRON_SECRET = Deno.env.get('CRON_SECRET') ?? ''
+
+const DIAS_ATRAS = 2
+const MAX_POR_CORRIDA = 5
+/** Espera por video dentro de la corrida; si no alcanza, lo termina la corrida siguiente. */
+const ESPERA_VIDEO_MS = 20_000
+/** Tiempo total de la corrida (el límite de la edge function es 150 s). */
+const PRESUPUESTO_MS = 100_000
+
+function json(req: Request, body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders(req), 'Content-Type': 'application/json' },
+  })
+}
+
+async function avisarError(admin: Admin, c: ContenidoRow, error: string) {
+  await avisar(admin, [c.asignado_a, c.created_by], {
+    titulo: completar(AVISO_ERROR_PROGRAMADO_TITULO, { titulo: c.titulo }),
+    mensaje: completar(AVISO_ERROR_PROGRAMADO_MENSAJE, { error }),
+    prioridad: 'ALTA',
+    payload: { contenido_id: c.id },
+  })
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders(req) })
+  if (!secretoIgual(req.headers.get('x-cron-secret'), CRON_SECRET)) return json(req, { error: 'No autorizado' }, 401)
+
+  const body = await req.json().catch(() => ({})) as { dry_run?: boolean }
+  const activo = Deno.env.get('INSTAGRAM_PROGRAMADOS_ACTIVO') === 'true'
+  const enSeco = !activo || body?.dry_run === true
+  const motivoSeco = !activo ? 'INSTAGRAM_PROGRAMADOS_ACTIVO no es true' : 'dry_run'
+  const inicio = Date.now()
+  const ahora = new Date()
+  const admin: Admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false } })
+
+  try {
+    // 1. Videos en proceso
+    const { data: pend, error: pErr } = await admin.from('contenidos')
+      .select(COLUMNAS_CONTENIDO)
+      .not('instagram_container_id', 'is', null)
+      .is('instagram_media_id', null)
+      .is('deleted_at', null)
+      .limit(20)
+    if (pErr) throw pErr
+    const enProceso = (pend ?? []) as unknown as ContenidoRow[]
+
+    // 2. Programados que ya tocan
+    const hoy = ahoraEnArgentina(ahora).fecha
+    const { data: cand, error: cErr } = await admin.from('contenidos')
+      .select(COLUMNAS_CONTENIDO)
+      .eq('categoria', 'instagram')
+      .eq('estado', 'aprobado')
+      .is('deleted_at', null)
+      .is('publicado_at', null)
+      .is('instagram_media_id', null)
+      .is('instagram_container_id', null)
+      .is('instagram_error', null)
+      .gte('publicar_el', sumarDias(hoy, -DIAS_ATRAS))
+      .lte('publicar_el', hoy)
+      .or('imagen_url.not.is.null,video_url.not.is.null')
+      .order('publicar_el', { ascending: true })
+      .order('publicar_hora', { ascending: true, nullsFirst: false })
+      .limit(50)
+    if (cErr) throw cErr
+    const listos = ((cand ?? []) as unknown as ContenidoRow[])
+      .filter((c) => tocaPublicar(c.publicar_el, c.publicar_hora, ahora))
+      .slice(0, MAX_POR_CORRIDA)
+
+    if (enSeco) {
+      console.log(`[${FN}] en seco (${motivoSeco}): publicaría [${listos.map((c) => c.id).join(', ')}]; videos en proceso [${enProceso.map((c) => c.id).join(', ')}]`)
+      return json(req, {
+        ok: true, dry_run: true, motivo: motivoSeco,
+        para_publicar: listos.map((c) => ({ id: c.id, titulo: c.titulo, publicar_el: c.publicar_el, publicar_hora: c.publicar_hora })),
+        en_proceso: enProceso.map((c) => c.id),
+      })
+    }
+
+    const resultados: { id: string; estado: Resultado['estado']; error?: string }[] = []
+    const registrar = async (c: ContenidoRow, r: Resultado) => {
+      resultados.push({ id: c.id, estado: r.estado, ...(r.estado === 'error' ? { error: r.error } : {}) })
+      if (r.estado === 'error') await avisarError(admin, c, r.error)
+    }
+
+    for (const c of enProceso) {
+      if (Date.now() - inicio > PRESUPUESTO_MS) break
+      await registrar(c, await continuarContenido(admin, c, await conexionPara(admin, [c.created_by])))
+    }
+    for (const c of listos) {
+      if (Date.now() - inicio > PRESUPUESTO_MS) break
+      const conn = await conexionPara(admin, [c.created_by])
+      await registrar(c, await publicarContenido(admin, SUPABASE_URL, c, conn, ESPERA_VIDEO_MS))
+    }
+
+    const cuenta = (e: string) => resultados.filter((r) => r.estado === e).length
+    console.log(`[${FN}] ${cuenta('publicado')} publicados, ${cuenta('en_proceso')} en proceso, ${cuenta('error')} con error, ${cuenta('ocupado')} ocupados`)
+    return json(req, { ok: true, resultados })
+  } catch (e) {
+    console.error(`[${FN}] error:`, e instanceof Error ? e.message : e)
+    return json(req, { error: 'Error interno' }, 500)
+  }
+})

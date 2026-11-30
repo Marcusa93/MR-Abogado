@@ -19,7 +19,10 @@ import {
 import { GuionReelDialog, GuionReelViewer } from '@/components/contenidos/guion-reel'
 import { IdeasQueue } from '@/components/contenidos/ideas-queue'
 import { useGoogleDriveStatus, startGoogleDriveOAuth } from '@/hooks/use-google-drive'
-import { useLinkedInStatus, connectLinkedIn, useLinkedInPublish } from '@/hooks/use-social'
+import {
+  useLinkedInStatus, connectLinkedIn, useLinkedInPublish,
+  useInstagramStatus, connectInstagram, useInstagramPublish,
+} from '@/hooks/use-social'
 import { createClient } from '@/lib/supabase/client'
 import { useAuth } from '@/hooks/use-auth'
 import { Breadcrumb } from '@/components/shared/breadcrumb'
@@ -259,12 +262,14 @@ export default function ContenidosPage() {
     runGenerar({ file })
   }
 
-  // Aviso al volver del OAuth de LinkedIn
+  // Aviso al volver del OAuth de LinkedIn o Instagram
   useEffect(() => {
     const p = new URLSearchParams(window.location.search)
     if (p.get('linkedin') === 'connected') toast.success('LinkedIn conectado')
     else if (p.get('linkedin_error')) toast.error(`LinkedIn: ${p.get('linkedin_error')}`)
-    if (p.has('linkedin') || p.has('linkedin_error')) {
+    if (p.get('instagram') === 'conectado') toast.success('Instagram conectado')
+    else if (p.get('instagram_error')) toast.error(`Instagram: ${p.get('instagram_error')}`)
+    if (['linkedin', 'linkedin_error', 'instagram', 'instagram_error'].some((k) => p.has(k))) {
       window.history.replaceState({}, '', window.location.pathname)
     }
   }, [])
@@ -1112,7 +1117,7 @@ function composerDestino(categoria: CategoriaContenido, texto: string): { url: s
 }
 
 function ContenidoDialog({ editing, defaultPublicarEl, onClose }: { editing: Contenido | null; defaultPublicarEl?: string; onClose: () => void }) {
-  const { user } = useAuth()
+  const { user, profile } = useAuth()
   const createContenido = useCreateContenido()
   const updateContenido = useUpdateContenido()
   const uploadImagen = useUploadContenidoImagen()
@@ -1124,23 +1129,37 @@ function ContenidoDialog({ editing, defaultPublicarEl, onClose }: { editing: Con
   const [hashtags, setHashtags] = useState(editing?.hashtags ?? '')
   const [publicarEl, setPublicarEl] = useState(editing?.publicar_el ?? defaultPublicarEl ?? '')
   const [imagenUrl, setImagenUrl] = useState<string | null>(editing?.imagen_url ?? null)
+  const [videoUrl, setVideoUrl] = useState(editing?.video_url ?? '')
+  const [publicarHora, setPublicarHora] = useState(editing?.publicar_hora?.slice(0, 5) ?? '')
   const imagenRef = useRef<HTMLInputElement>(null)
+  const esInstagram = categoria === 'instagram'
+
+  // Campos de Instagram: guardar limpia el error para que el cron vuelva a intentar
+  // (salvo que haya un video procesándose).
+  const camposInstagram = () => ({
+    video_url: videoUrl.trim() || null,
+    publicar_hora: publicarHora || null,
+    ...(esInstagram && !editing?.instagram_container_id ? { instagram_error: null } : {}),
+  })
+  const guardarEdicion = (id: string) => updateContenido.mutateAsync({
+    id,
+    titulo: titulo.trim(),
+    categoria,
+    estado,
+    cuerpo: cuerpo.trim() || null,
+    hashtags: hashtags.trim() || null,
+    imagen_url: imagenUrl,
+    publicar_el: publicarEl || null,
+    ...camposInstagram(),
+  })
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!user?.id || !titulo.trim()) return
+    if (videoUrl.trim() && !/^https:\/\//i.test(videoUrl.trim())) { toast.error('El link del video tiene que empezar con https://'); return }
     try {
       if (editing) {
-        await updateContenido.mutateAsync({
-          id: editing.id,
-          titulo: titulo.trim(),
-          categoria,
-          estado,
-          cuerpo: cuerpo.trim() || null,
-          hashtags: hashtags.trim() || null,
-          imagen_url: imagenUrl,
-          publicar_el: publicarEl || null,
-        })
+        await guardarEdicion(editing.id)
         toast.success('Contenido actualizado')
       } else {
         await createContenido.mutateAsync({
@@ -1150,6 +1169,8 @@ function ContenidoDialog({ editing, defaultPublicarEl, onClose }: { editing: Con
           hashtags: hashtags.trim() || null,
           imagen_url: imagenUrl,
           publicar_el: publicarEl || null,
+          video_url: videoUrl.trim() || null,
+          publicar_hora: publicarHora || null,
           created_by: user.id,
         })
         toast.success('Contenido creado')
@@ -1197,6 +1218,24 @@ function ContenidoDialog({ editing, defaultPublicarEl, onClose }: { editing: Con
     try { await navigator.clipboard.writeText(t) } catch { /* ignore */ }
     window.open(`https://x.com/intent/tweet?text=${encodeURIComponent(t)}`, '_blank', 'noopener')
   }
+  // Instagram: publica ahora con la cuenta del estudio (guarda antes lo editado en el diálogo).
+  const { data: igStatus } = useInstagramStatus()
+  const igPublish = useInstagramPublish()
+  const igSinMedia = !imagenUrl && !videoUrl.trim()
+  const esDirector = profile?.rol === 'DIRECTOR'
+  const handlePublicarInstagram = async () => {
+    if (!editing) return
+    if (videoUrl.trim() && !/^https:\/\//i.test(videoUrl.trim())) { toast.error('El link del video tiene que empezar con https://'); return }
+    try {
+      await guardarEdicion(editing.id)
+      const r = await igPublish.mutateAsync({ contenido_id: editing.id })
+      if (r.estado === 'publicado') {
+        toast.success('¡Publicado en Instagram!')
+        onClose()
+      } else toast.success(r.mensaje)
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'No se pudo publicar en Instagram') }
+  }
+
   const handlePublicarLinkedIn = async () => {
     if (!editing) return
     try {
@@ -1232,8 +1271,24 @@ function ContenidoDialog({ editing, defaultPublicarEl, onClose }: { editing: Con
               </select>
             </div>
             <div className="space-y-1.5">
-              <label className="block text-[11px] font-bold uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-400">Publicar el (opcional)</label>
-              <input type="date" value={publicarEl} onChange={e => setPublicarEl(e.target.value)} className={inputCls} />
+              <label className="block text-[11px] font-bold uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-400">
+                {esInstagram ? 'Publicar el · hora (opcional)' : 'Publicar el (opcional)'}
+              </label>
+              {esInstagram ? (
+                <div className="flex flex-wrap gap-1.5">
+                  <input type="date" value={publicarEl} onChange={e => setPublicarEl(e.target.value)} className={cn(inputCls, 'min-w-[9rem] flex-1')} />
+                  <input
+                    type="time"
+                    value={publicarHora}
+                    onChange={e => setPublicarHora(e.target.value)}
+                    className={cn(inputCls, 'w-[6.5rem] shrink-0')}
+                    aria-label="Hora de publicación (Argentina)"
+                    title="Hora de Argentina. Sin hora, se publica a las 10:00."
+                  />
+                </div>
+              ) : (
+                <input type="date" value={publicarEl} onChange={e => setPublicarEl(e.target.value)} className={inputCls} />
+              )}
             </div>
           </div>
 
@@ -1319,6 +1374,22 @@ function ContenidoDialog({ editing, defaultPublicarEl, onClose }: { editing: Con
             />
           </div>
 
+          {esInstagram && (
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-bold uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-400">Video para reel (opcional)</label>
+              <input
+                type="url"
+                value={videoUrl}
+                onChange={e => setVideoUrl(e.target.value)}
+                className={inputCls}
+                placeholder="https://… (link público al MP4 o MOV)"
+              />
+              <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                Si hay video, se publica como reel. Si no, va la imagen (Instagram solo acepta JPEG).
+              </p>
+            </div>
+          )}
+
           {/* Tips de horario por plataforma */}
           {HORARIOS_TIPS[categoria] && (
             <div className="flex items-start gap-2 rounded-xl border border-cyan-500/25 bg-cyan-500/[0.06] px-3 py-2">
@@ -1363,7 +1434,46 @@ function ContenidoDialog({ editing, defaultPublicarEl, onClose }: { editing: Con
                 </div>
               )}
 
+              {esInstagram && editing.instagram_error && (
+                <p role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/[0.06] px-2.5 py-1.5 text-[11.5px] leading-relaxed text-rose-700 dark:text-rose-300">
+                  {editing.instagram_error}
+                </p>
+              )}
+              {esInstagram && editing.instagram_container_id && (
+                <p className="text-[11.5px] leading-relaxed text-zinc-600 dark:text-zinc-400">
+                  Instagram está procesando el video de este contenido.
+                </p>
+              )}
+              {esInstagram && igStatus?.connected && igStatus.accountName && (
+                <p className="text-[11.5px] text-zinc-600 dark:text-zinc-400">@{igStatus.accountName} conectado</p>
+              )}
+
               <div className="flex flex-wrap gap-2">
+                {esInstagram && (igStatus?.connected ? (
+                  <span title={igSinMedia ? 'Instagram necesita una imagen o un video' : undefined}>
+                    <button
+                      type="button"
+                      onClick={handlePublicarInstagram}
+                      disabled={igSinMedia || igPublish.isPending || updateContenido.isPending || !!editing.instagram_media_id}
+                      className="btn btn-primary btn-sm"
+                    >
+                      {igPublish.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Instagram className="h-3.5 w-3.5" />}
+                      {editing.instagram_media_id ? 'Publicado en Instagram' : 'Publicar en Instagram'}
+                    </button>
+                  </span>
+                ) : esDirector ? (
+                  <button
+                    type="button"
+                    onClick={() => connectInstagram().catch((e) => toast.error(e instanceof Error ? e.message : 'No se pudo conectar Instagram'))}
+                    className="btn btn-secondary btn-sm"
+                  >
+                    <Instagram className="h-3.5 w-3.5" /> {igStatus?.expired ? 'Reconectar Instagram' : 'Conectar Instagram'}
+                  </button>
+                ) : (
+                  <p className="text-[11.5px] text-zinc-600 dark:text-zinc-400">
+                    Instagram no está conectado: pedile a un director que lo conecte.
+                  </p>
+                ))}
                 {esLinkedin && (liStatus?.connected ? (
                   <button
                     type="button"

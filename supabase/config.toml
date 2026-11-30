@@ -184,3 +184,17 @@ verify_jwt = false
 
 [functions.web-notas-publicas]
 verify_jwt = false
+
+# Instagram (30/11/2026): callback del OAuth (el GET no trae JWT; el POST valida al director adentro),
+# webhook de Meta (firma X-Hub-Signature-256) y crons (x-cron-secret). instagram-publish sí usa el JWT.
+[functions.instagram-oauth-callback]
+verify_jwt = false
+
+[functions.instagram-webhook]
+verify_jwt = false
+
+[functions.instagram-programados]
+verify_jwt = false
+
+[functions.instagram-token-refresh]
+verify_jwt = false
