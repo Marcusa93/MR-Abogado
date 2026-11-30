@@ -1,0 +1,59 @@
+# Fábrica de contenidos (vps/fabrica-contenidos/server.mjs). Copia en /etc/systemd/system/.
+# Código en /opt/fabrica-contenidos (server.mjs, node_modules con hyperframes, plantillas/).
+# Token: el mismo de la fábrica de reels (/etc/fabrica-reels/env, FABRICA_TOKEN; systemd lo lee como root).
+# Chrome de HyperFrames en /var/cache/fabrica-contenidos (hyperframes browser ensure).
+# Caddy: vps.marcorossi.com.ar/contenidos/* → 127.0.0.1:8725 (handle_path, en /etc/caddy/Caddyfile).
+
+[Unit]
+Description=Fábrica de contenidos (HyperFrames): historias con la marca del estudio para MR System
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fabrica-contenidos
+Group=fabrica-contenidos
+EnvironmentFile=/etc/fabrica-reels/env
+Environment=PORT=8725
+Environment=DIR_PLANTILLAS=/opt/fabrica-contenidos/plantillas
+Environment=HF_BIN=/opt/fabrica-contenidos/node_modules/.bin/hyperframes
+Environment=HOME=/var/cache/fabrica-contenidos
+Environment=HYPERFRAMES_CACHE_DIR=/var/cache/fabrica-contenidos
+Environment=HYPERFRAMES_NO_TELEMETRY=1
+Environment=DO_NOT_TRACK=1
+Environment=HYPERFRAMES_NO_UPDATE_CHECK=1
+Environment=HYPERFRAMES_NO_AUTO_INSTALL=1
+# El servicio ya corre aislado (usuario propio, sistema de archivos de solo lectura, sin namespaces):
+# Chrome va sin su sandbox propio, que necesita namespaces.
+Environment=HYPERFRAMES_CHROME_SANDBOX=0
+Environment=PATH=/opt/node22/bin:/usr/bin:/bin
+StateDirectory=fabrica-contenidos
+CacheDirectory=fabrica-contenidos
+ExecStart=/opt/node22/bin/node /opt/fabrica-contenidos/server.mjs
+Restart=always
+RestartSec=5
+
+# Chrome + ffmpeg son pesados: que no le saquen CPU ni memoria a los sitios
+Nice=15
+CPUWeight=30
+IOWeight=30
+MemoryHigh=1200M
+MemoryMax=1800M
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

@@ -50,6 +50,14 @@ describe('elegirMedia', () => {
     expect(elegirMedia({ imagen_url: 'https://x.com/sin-extension' }).tipo).toBe('IMAGE')
   })
 
+  it('historia: el video (o la imagen) va como STORIES', () => {
+    expect(elegirMedia({ video_url: 'https://x.com/v.mp4', imagen_url: 'https://x.com/i.jpg', instagram_formato: 'historia' }))
+      .toEqual({ tipo: 'STORIES', url: 'https://x.com/v.mp4', esVideo: true })
+    expect(elegirMedia({ imagen_url: 'https://x.com/i.jpg', instagram_formato: 'historia' }))
+      .toEqual({ tipo: 'STORIES', url: 'https://x.com/i.jpg', esVideo: false })
+    expect(() => elegirMedia({ instagram_formato: 'historia' })).toThrow(ERROR_SIN_MEDIA)
+  })
+
   it('sin imagen ni video da el error claro', () => {
     expect(() => elegirMedia({})).toThrow(ERROR_SIN_MEDIA)
     expect(() => elegirMedia({ imagen_url: '  ', video_url: null })).toThrow('Instagram necesita una imagen o un video')
@@ -237,6 +245,32 @@ describe('publicarEnInstagram', () => {
     try {
       const r = await publicarEnInstagram({ video_url: 'https://x/v.mp4' }, 'tok', 'ig-1', { esperarMs: 0 })
       expect(r).toEqual({ estado: 'en_proceso', containerId: 'cont-2' })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('historia de video: STORIES, sin texto ni portada aunque haya cuerpo e imagen', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: URL | string, init?: RequestInit) => {
+      const u = new URL(String(url))
+      if (u.pathname.endsWith('/media')) {
+        const form = new URLSearchParams(String(init?.body))
+        expect(form.get('media_type')).toBe('STORIES')
+        expect(form.get('video_url')).toBe('https://s/historias/a.mp4')
+        expect(form.get('caption')).toBeNull()
+        expect(form.get('cover_url')).toBeNull()
+        expect(form.get('share_to_feed')).toBeNull()
+        return respuesta({ id: 'cont-h' })
+      }
+      if (u.pathname.endsWith('/cont-h')) return respuesta({ status_code: 'IN_PROGRESS' })
+      return respuesta({ error: { message: 'inesperado' } }, 400)
+    }))
+    try {
+      const r = await publicarEnInstagram(
+        { video_url: 'https://s/historias/a.mp4', imagen_url: 'https://s/historias/a.jpg', cuerpo: 'Texto', instagram_formato: 'historia' },
+        'tok', 'ig-1', { esperarMs: 0 },
+      )
+      expect(r).toEqual({ estado: 'en_proceso', containerId: 'cont-h' })
     } finally {
       vi.unstubAllGlobals()
     }

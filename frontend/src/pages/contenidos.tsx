@@ -7,7 +7,7 @@ import {
   Sparkles, Plus, Edit2, Trash2, Loader2, X, FileText,
   Instagram, Linkedin, Facebook, Twitter, Mail, Send, MessageSquare,
   BookOpen, Video, Hash, LayoutGrid, List as ListIcon, ChevronLeft, ChevronRight,
-  CalendarDays, CalendarRange, FolderOpen, Clapperboard, ImagePlus, Clock, Scissors,
+  CalendarDays, CalendarRange, FolderOpen, Clapperboard, ImagePlus, Clock, Scissors, Smartphone,
 } from 'lucide-react'
 import {
   useContenidos, useCreateContenido, useUpdateContenido, useDeleteContenido,
@@ -19,6 +19,7 @@ import {
 import { GuionReelDialog, GuionReelViewer } from '@/components/contenidos/guion-reel'
 import { IdeasQueue } from '@/components/contenidos/ideas-queue'
 import { HacerReelsDialog, MediaContenido } from '@/components/contenidos/reels'
+import { HacerHistoriaDialog } from '@/components/contenidos/historias'
 import { useGoogleDriveStatus, startGoogleDriveOAuth } from '@/hooks/use-google-drive'
 import {
   useLinkedInStatus, connectLinkedIn, useLinkedInPublish,
@@ -216,6 +217,7 @@ export default function ContenidosPage() {
   const [initialPublicarEl, setInitialPublicarEl] = useState('')
   const [guionDialogOpen, setGuionDialogOpen] = useState(false)
   const [reelsOpen, setReelsOpen] = useState(false)
+  const [historiaOpen, setHistoriaOpen] = useState(false)
   const [viewingGuion, setViewingGuion] = useState<Contenido | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const [view, setView] = useState<'tablero' | 'calendario' | 'lista'>('tablero')
@@ -352,6 +354,14 @@ export default function ContenidosPage() {
           >
             <Scissors className="h-4 w-4" />
             <span className="hidden sm:inline">Hacer reels</span>
+          </button>
+          <button
+            onClick={() => setHistoriaOpen(true)}
+            className="btn btn-ghost"
+            title="Escribí un dato o un aviso del estudio y se arma una historia de Instagram con la marca, con o sin voz"
+          >
+            <Smartphone className="h-4 w-4" />
+            <span className="hidden sm:inline">Historia</span>
           </button>
           <button
             onClick={() => setGuionDialogOpen(true)}
@@ -603,6 +613,7 @@ export default function ContenidosPage() {
       {dialogOpen && <ContenidoDialog editing={editing} defaultPublicarEl={initialPublicarEl} onClose={() => { setDialogOpen(false); setEditing(null); setInitialPublicarEl('') }} />}
       {guionDialogOpen && <GuionReelDialog onClose={() => setGuionDialogOpen(false)} />}
       {reelsOpen && <HacerReelsDialog onClose={() => setReelsOpen(false)} />}
+      {historiaOpen && <HacerHistoriaDialog onClose={() => setHistoriaOpen(false)} />}
       {viewingGuion && <GuionReelViewer contenido={viewingGuion} onClose={() => setViewingGuion(null)} />}
       {calendarioOpen && (
         <CalendarioGenerarDialog

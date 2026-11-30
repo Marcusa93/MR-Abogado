@@ -106,6 +106,15 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   Llegan a Marco por Telegram con Publicar / Corregir / Descartar (callbacks `nota_*` en `telegram-escrito-webhook`,
   comando `/nota`). Publicar es solo de Marco (trigger `web_notas_control_publicacion`). Cron `web-notas-generar` lunes
   y jueves. Las búsquedas automáticas del editorial (sentencias, radar, actualización) quedaron pausadas el 30/11/2026.
+- **Tope de functions (30/11/2026):** el proyecto tiene 100 publicadas, el máximo del plan; crear una nueva da error 402.
+  Lo nuevo va como `action` dentro de una function existente del mismo tema (ej. `reels-fabrica`: `stock`, `historia`;
+  `ingesta-web`: informes) o como ruta en la VPS.
+- **Historias de Instagram (30/11/2026):** `reels-fabrica` action `historia` (la IA escribe solo con lo que dice el
+  material, Pixabay elige el fondo, caché de 24 h en `stock_busquedas`) → servicio `fabrica-contenidos` de la VPS
+  (`vps/fabrica-contenidos`, HyperFrames, plantillas en `vps/plantillas-video`) → aviso `tipo: 'piezas'` → borrador en
+  Contenidos y video a Marco por Telegram. `contenidos.instagram_formato = 'historia'` se publica como STORIES (sin texto).
+  En las plantillas, nada de `filter: blur()` grandes: la VPS no tiene placa de video y una historia pasa de 1 minuto a
+  más de 10. Voz argentina gratis disponible en la VPS: Piper (`/opt/piper`, voz `es_AR-daniela-high`).
 - **Antes de pushear algo de `frontend/`**, `cd frontend && npm run build` tiene que pasar. **Después**, verificá que la Action quedó en verde: `gh run list --workflow deploy-frontend-cloudflare.yml -L 1`. Si falla, producción sigue con la versión anterior sin avisar a nadie.
 
 ## Comandos útiles

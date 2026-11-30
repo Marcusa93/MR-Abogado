@@ -134,6 +134,7 @@ export function HacerReelsDialog({ onClose }: { onClose: () => void }) {
 export function MediaContenido({ c, compacto = false }: { c: Contenido; compacto?: boolean }) {
   // Mismas medidas que tenía la imagen en cada vista; el reel, un poco más alto.
   const caja = compacto ? 'mb-2 h-36 rounded-lg' : 'mb-3 h-44 rounded-xl'
+  const historia = c.instagram_formato === 'historia'
   if (c.reel_estado === 'procesando' && !c.video_url) {
     const demorado = Date.now() - new Date(c.created_at).getTime() > ESPERA_MAX_MS
     return (
@@ -143,7 +144,9 @@ export function MediaContenido({ c, compacto = false }: { c: Contenido; compacto
           ? <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-300" />
           : <Loader2 className="h-4 w-4 animate-spin text-cyan-700 dark:text-cyan-300" />}
         <p className={cn('text-[11px] font-semibold', demorado ? 'text-amber-800 dark:text-amber-200' : 'text-cyan-800 dark:text-cyan-200')}>
-          {demorado ? 'La fábrica no avisó. Revisá la VPS o volvé a hacer los reels.' : 'Procesando el reel…'}
+          {demorado
+            ? `La fábrica no avisó. Revisá la VPS o volvé a hacer ${historia ? 'la historia' : 'los reels'}.`
+            : historia ? 'Armando la historia…' : 'Procesando el reel…'}
         </p>
       </div>
     )
@@ -152,11 +155,23 @@ export function MediaContenido({ c, compacto = false }: { c: Contenido; compacto
     return (
       <div className={cn('flex flex-col items-center justify-center gap-1.5 border border-rose-500/30 bg-rose-500/10 px-3 text-center', caja)}>
         <AlertTriangle className="h-4 w-4 text-rose-600 dark:text-rose-300" />
-        <p className="text-[11px] font-semibold text-rose-800 dark:text-rose-200">No se pudo cortar el video. El motivo está en las notas.</p>
+        <p className="text-[11px] font-semibold text-rose-800 dark:text-rose-200">
+          {historia ? 'No se pudo armar la historia.' : 'No se pudo cortar el video.'} El motivo está en las notas.
+        </p>
       </div>
     )
   }
-  if (c.video_url) return <VistaVideo url={c.video_url} portada={c.imagen_url} caja={caja} />
+  if (c.video_url) {
+    if (!historia) return <VistaVideo url={c.video_url} portada={c.imagen_url} caja={caja} />
+    return (
+      <div className="relative">
+        <span className="pointer-events-none absolute left-2 top-2 z-10 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-white">
+          Historia
+        </span>
+        <VistaVideo url={c.video_url} portada={c.imagen_url} caja={caja} />
+      </div>
+    )
+  }
   if (c.imagen_url) {
     return <img src={c.imagen_url} alt="" className={compacto ? 'mb-2 h-24 w-full rounded-lg object-cover' : 'mb-3 h-32 w-full rounded-xl object-cover'} loading="lazy" />
   }

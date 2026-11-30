@@ -134,11 +134,13 @@ export function armarCaption(cuerpo: string | null | undefined, hashtags: string
 
 // ── Imagen o video ──────────────────────────────────────────────────────────
 
-export type TipoMedia = 'IMAGE' | 'REELS'
+export type TipoMedia = 'IMAGE' | 'REELS' | 'STORIES'
 
 export interface MediaElegida {
   tipo: TipoMedia
   url: string
+  /** Solo en historias: true si es un video, false si es una imagen. */
+  esVideo?: boolean
 }
 
 const EXT_NO_JPEG = new Set(['png', 'webp', 'gif', 'heic', 'heif', 'avif', 'bmp', 'tif', 'tiff', 'svg'])
@@ -159,18 +161,30 @@ function urlHttps(url: string, que: string): string {
   return u.toString()
 }
 
-/** Video → reel; si no, imagen (Instagram solo acepta JPEG); si no hay ninguno, error. */
-export function elegirMedia(c: { imagen_url?: string | null; video_url?: string | null }): MediaElegida {
-  const video = c.video_url?.trim()
-  if (video) return { tipo: 'REELS', url: urlHttps(video, 'del video') }
-  const imagen = c.imagen_url?.trim()
-  if (imagen) {
-    const ext = extension(imagen)
-    if (ext && EXT_NO_JPEG.has(ext)) {
-      throw new IgError(`Instagram solo acepta imágenes JPEG y esta es .${ext}. Exportala como .jpg y volvé a adjuntarla.`)
-    }
-    return { tipo: 'IMAGE', url: urlHttps(imagen, 'de la imagen') }
+function imagenJpeg(imagen: string): string {
+  const ext = extension(imagen)
+  if (ext && EXT_NO_JPEG.has(ext)) {
+    throw new IgError(`Instagram solo acepta imágenes JPEG y esta es .${ext}. Exportala como .jpg y volvé a adjuntarla.`)
   }
+  return urlHttps(imagen, 'de la imagen')
+}
+
+/**
+ * Video → reel; si no, imagen (Instagram solo acepta JPEG); si no hay ninguno, error.
+ * Con instagram_formato 'historia' va como historia (el video si hay; si no, la imagen).
+ */
+export function elegirMedia(
+  c: { imagen_url?: string | null; video_url?: string | null; instagram_formato?: string | null },
+): MediaElegida {
+  const video = c.video_url?.trim()
+  const imagen = c.imagen_url?.trim()
+  if (c.instagram_formato === 'historia') {
+    if (video) return { tipo: 'STORIES', url: urlHttps(video, 'del video'), esVideo: true }
+    if (imagen) return { tipo: 'STORIES', url: imagenJpeg(imagen), esVideo: false }
+    throw new IgError(ERROR_SIN_MEDIA)
+  }
+  if (video) return { tipo: 'REELS', url: urlHttps(video, 'del video') }
+  if (imagen) return { tipo: 'IMAGE', url: imagenJpeg(imagen) }
   throw new IgError(ERROR_SIN_MEDIA)
 }
 
@@ -427,6 +441,8 @@ export interface ContenidoInstagram {
   hashtags?: string | null
   imagen_url?: string | null
   video_url?: string | null
+  /** 'historia' → se publica como historia (sin texto de publicación). */
+  instagram_formato?: string | null
 }
 
 export type ResultadoInstagram =
@@ -490,19 +506,22 @@ export async function continuarContenedor(igId: string, token: string, container
 export async function publicarEnInstagram(
   contenido: ContenidoInstagram, token: string, igId: string, op: OpcionesPublicacion = {},
 ): Promise<ResultadoInstagram> {
-  const caption = armarCaption(contenido.cuerpo, contenido.hashtags)
   const media = elegirMedia(contenido)
+  // Las historias no llevan texto de publicación.
+  const caption = media.tipo === 'STORIES' ? '' : armarCaption(contenido.cuerpo, contenido.hashtags)
   const url = op.resolverUrl ? await op.resolverUrl(media.url) : media.url
 
   const form: Record<string, string> = media.tipo === 'REELS'
     ? { media_type: 'REELS', video_url: url, share_to_feed: 'true' }
-    : { image_url: url }
+    : media.tipo === 'STORIES'
+      ? (media.esVideo ? { media_type: 'STORIES', video_url: url } : { media_type: 'STORIES', image_url: url })
+      : { image_url: url }
   const portada = media.tipo === 'REELS' ? portadaDelReel(contenido) : null
   if (portada) form.cover_url = op.resolverUrl ? await op.resolverUrl(portada) : portada
   if (caption) form.caption = caption
   const cont = await igGraph<{ id: string }>(`${igId}/media`, token, 'la imagen o el video', { method: 'POST', form })
 
-  if (media.tipo === 'IMAGE') {
+  if (media.tipo === 'IMAGE' || (media.tipo === 'STORIES' && !media.esVideo)) {
     // Las imágenes suelen quedar listas enseguida; si no, se espera un poco como con los videos.
     try { return await publicarContenedor(igId, token, cont.id) } catch (e) {
       if (!(e instanceof IgError) || e.code !== 9007) throw e // 9007: el contenedor todavía no está listo
