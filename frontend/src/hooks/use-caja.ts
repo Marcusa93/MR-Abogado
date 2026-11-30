@@ -73,6 +73,10 @@ export interface GastoFijo {
   activo: boolean
   notas: string | null
   beneficiario_id: string | null
+  /** Si se comparte (ej. con BruCa): total de la factura; monto = la parte del estudio. */
+  monto_total: number | null
+  porcentaje_estudio: number
+  compartido_con: string | null
   created_by: string
   created_at: string
 }
@@ -85,6 +89,9 @@ export interface GastoFijoPendiente {
   categoria: string
   notas: string | null
   beneficiario_id: string | null
+  monto_total: number | null
+  porcentaje_estudio: number
+  compartido_con: string | null
   estado: 'registrado' | 'pendiente'
   /** Suma de lo registrado este mes para este gasto fijo (null si está pendiente). */
   monto_registrado: number | null
@@ -183,6 +190,30 @@ export function useTieneAccesoCaja() {
       return Boolean(data)
     },
   })
+}
+
+/** Solo el administrador de caja (Marco) modifica o borra; el resto de quienes tienen acceso solo carga. */
+export function usePuedeAdministrarCaja() {
+  const supabase = createClient()
+  const { data } = useQuery<boolean>({
+    queryKey: ['caja-admin'],
+    staleTime: 5 * 60_000,
+    queryFn: async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data, error } = await (supabase.rpc as any)('can_admin_caja')
+      if (error) return false
+      return Boolean(data)
+    },
+  })
+  return data === true
+}
+
+/** "50 % de $ 1.128.000 · BruCa paga el resto" para un gasto fijo compartido. */
+export function detalleCompartido(g: { monto_total: number | null; porcentaje_estudio: number; compartido_con: string | null; moneda: MonedaCaja }) {
+  if (!g.monto_total || Number(g.porcentaje_estudio) >= 100) return null
+  const total = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 }).format(Number(g.monto_total))
+  const pct = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 2 }).format(Number(g.porcentaje_estudio))
+  return `${pct} % de ${g.moneda === 'USD' ? 'US$ ' : '$ '}${total}${g.compartido_con ? ` · el resto lo paga ${g.compartido_con}` : ''}`
 }
 
 // ---------------------------------------------------------------------------
@@ -530,6 +561,9 @@ export function useUpdateGastoFijo() {
       notas?: string | null
       activo?: boolean
       beneficiario_id?: string | null
+      monto_total?: number | null
+      porcentaje_estudio?: number
+      compartido_con?: string | null
     }) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { error } = await (supabase.from as any)('gastos_fijos').update(patch).eq('id', id)

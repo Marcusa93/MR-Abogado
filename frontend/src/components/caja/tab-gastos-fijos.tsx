@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { TrendingDown, Loader2, Plus, Pencil, Trash2 } from 'lucide-react'
 import {
-  useGastosFijos, useToggleGastoFijo, useDeleteGastoFijo, usePersonasEstudio,
-  GASTO_CATEGORIAS,
+  useGastosFijos, useToggleGastoFijo, useDeleteGastoFijo, usePersonasEstudio, usePuedeAdministrarCaja,
+  GASTO_CATEGORIAS, detalleCompartido,
   type GastoFijo, type GastoFijoPendiente,
 } from '@/hooks/use-caja'
 import { EmptyState } from '@/components/shared/empty-state'
@@ -81,6 +81,7 @@ export function GastoFijoPendienteRow({ gasto, onRegistrar, onEdit }: { gasto: G
         <p className="text-sm font-medium text-zinc-100 truncate">{gasto.descripcion}</p>
         <p className="text-[11px] text-zinc-500">
           {CATEGORIA_GASTO_LABEL[gasto.categoria] ?? gasto.categoria}
+          {detalleCompartido(gasto) && <> · {detalleCompartido(gasto)}</>}
           {distinto && <> · se registró {fmt(Number(gasto.monto_registrado), gasto.moneda)}</>}
         </p>
       </div>
@@ -117,6 +118,7 @@ export function TabGastosFijos({ onEdit }: { onEdit: (gf: GastoFijo) => void }) 
   const persona = (id: string | null) => (id ? personas.find(p => p.id === id)?.nombre : null)
   const hoy = hoyISO()
   const vencido = (gf: GastoFijo) => Boolean(gf.fecha_fin && gf.fecha_fin < hoy)
+  const esAdmin = usePuedeAdministrarCaja()
   const toggle = useToggleGastoFijo()
   const deleteGastoFijo = useDeleteGastoFijo()
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
@@ -149,6 +151,7 @@ export function TabGastosFijos({ onEdit }: { onEdit: (gf: GastoFijo) => void }) 
                 <p className="mt-0.5 text-[11px] text-zinc-500">
                   {CATEGORIA_GASTO_LABEL[gf.categoria] ?? gf.categoria}
                   {persona(gf.beneficiario_id) && <> · {persona(gf.beneficiario_id)}</>}
+                  {detalleCompartido(gf) && <> · {detalleCompartido(gf)}</>}
                   {' · '}desde {formatDate(gf.fecha_inicio)}
                   {gf.fecha_fin && <> · {vencido(gf) ? 'terminó el' : 'hasta'} {formatDate(gf.fecha_fin)}</>}
                 </p>
@@ -157,20 +160,25 @@ export function TabGastosFijos({ onEdit }: { onEdit: (gf: GastoFijo) => void }) 
                 <span className="text-sm font-semibold text-zinc-100 tabular-nums">{fmt(Number(gf.monto), gf.moneda )}</span>
                 <div className="flex items-center gap-1">
                   <button
-                    onClick={() => toggle.mutate({ id: gf.id, activo: !gf.activo })}
+                    onClick={() => esAdmin && toggle.mutate({ id: gf.id, activo: !gf.activo })}
+                    disabled={!esAdmin}
                     className={cn(
-                      'inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium',
+                      'inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium disabled:cursor-default',
                       gf.activo ? 'bg-emerald-500/15 text-emerald-300' : 'bg-zinc-500/15 text-zinc-400'
                     )}
                   >
                     {gf.activo ? 'Activo' : 'Inactivo'}
                   </button>
-                  <button onClick={() => onEdit(gf)} className="rounded p-1 text-zinc-500 hover:text-cyan-400">
-                    <Pencil className="h-3.5 w-3.5" />
-                  </button>
-                  <button onClick={() => setConfirmDelete(gf.id)} className="rounded p-1 text-zinc-500 hover:text-rose-400">
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  {esAdmin && (
+                    <>
+                      <button onClick={() => onEdit(gf)} className="rounded p-1 text-zinc-500 hover:text-cyan-400">
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button onClick={() => setConfirmDelete(gf.id)} className="rounded p-1 text-zinc-500 hover:text-rose-400">
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
@@ -197,6 +205,7 @@ export function TabGastosFijos({ onEdit }: { onEdit: (gf: GastoFijo) => void }) 
                 <td className="px-3 py-2 font-medium text-zinc-100">
                   {gf.descripcion}
                   {persona(gf.beneficiario_id) && <span className="block text-[11px] font-normal text-zinc-500">{persona(gf.beneficiario_id)}</span>}
+                  {detalleCompartido(gf) && <span className="block text-[11px] font-normal text-zinc-500">{detalleCompartido(gf)}</span>}
                 </td>
                 <td className="px-3 py-2">
                   <span className="inline-flex items-center rounded-full bg-rose-500/10 px-2 py-0.5 text-[10px] font-medium text-rose-300">
@@ -210,9 +219,10 @@ export function TabGastosFijos({ onEdit }: { onEdit: (gf: GastoFijo) => void }) 
                 </td>
                 <td className="px-3 py-2 text-center">
                   <button
-                    onClick={() => toggle.mutate({ id: gf.id, activo: !gf.activo })}
+                    onClick={() => esAdmin && toggle.mutate({ id: gf.id, activo: !gf.activo })}
+                    disabled={!esAdmin}
                     className={cn(
-                      'inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium',
+                      'inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium disabled:cursor-default',
                       gf.activo ? 'bg-emerald-500/15 text-emerald-300' : 'bg-zinc-500/15 text-zinc-400'
                     )}
                   >
@@ -220,14 +230,16 @@ export function TabGastosFijos({ onEdit }: { onEdit: (gf: GastoFijo) => void }) 
                   </button>
                 </td>
                 <td className="px-3 py-2">
-                  <div className="flex items-center gap-1">
-                    <button onClick={() => onEdit(gf)} className="rounded p-1 text-zinc-500 hover:text-cyan-400" title="Editar">
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                    <button onClick={() => setConfirmDelete(gf.id)} className="rounded p-1 text-zinc-500 hover:text-rose-400" title="Eliminar">
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                  {esAdmin && (
+                    <div className="flex items-center gap-1">
+                      <button onClick={() => onEdit(gf)} className="rounded p-1 text-zinc-500 hover:text-cyan-400" title="Editar">
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button onClick={() => setConfirmDelete(gf.id)} className="rounded p-1 text-zinc-500 hover:text-rose-400" title="Eliminar">
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </td>
               </tr>
             ))}

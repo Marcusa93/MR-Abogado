@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight, Handshake, Loader2, Pencil, Trash2, Users } from 'lucide-react'
 import {
   useSocios, useMovimientosSocios, useBorrarMovimientoSocio, useGastos, useIngresos, usePersonasEstudio,
+  usePuedeAdministrarCaja,
   calcularCuentaSocios, CATEGORIAS_CON_BENEFICIARIO, GASTO_CATEGORIAS,
   type MonedaCaja, type MovimientoSocio, type Gasto, type CuentaSocioMoneda,
 } from '@/hooks/use-caja'
@@ -81,6 +82,7 @@ export function TabSocios({ onEditar }: { onEditar: (m: MovimientoSocio) => void
   const { data: ingresos = [], isLoading: li } = useIngresos()
   const { data: personas = [] } = usePersonasEstudio()
   const borrar = useBorrarMovimientoSocio()
+  const esAdmin = usePuedeAdministrarCaja()
   const [confirmar, setConfirmar] = useState<string | null>(null)
 
   const r = rango(modo, anio, mes)
@@ -241,8 +243,12 @@ export function TabSocios({ onEditar }: { onEditar: (m: MovimientoSocio) => void
                 <span className={cn('shrink-0 text-sm font-bold tabular-nums', m.tipo === 'retiro' ? 'text-amber-200' : 'text-emerald-300')}>
                   {m.tipo === 'retiro' ? '−' : '+'}{fmt(m.monto, m.moneda)}
                 </span>
-                <button onClick={() => onEditar(m)} className="rounded p-1 text-zinc-500 hover:text-cyan-400" title="Editar"><Pencil className="h-3.5 w-3.5" /></button>
-                <button onClick={() => setConfirmar(m.id)} className="rounded p-1 text-zinc-500 hover:text-rose-400" title="Eliminar"><Trash2 className="h-3.5 w-3.5" /></button>
+                {esAdmin && (
+                  <>
+                    <button onClick={() => onEditar(m)} className="rounded p-1 text-zinc-500 hover:text-cyan-400" title="Editar"><Pencil className="h-3.5 w-3.5" /></button>
+                    <button onClick={() => setConfirmar(m.id)} className="rounded p-1 text-zinc-500 hover:text-rose-400" title="Eliminar"><Trash2 className="h-3.5 w-3.5" /></button>
+                  </>
+                )}
               </div>
             ))}
           </div>

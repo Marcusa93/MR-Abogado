@@ -5,7 +5,7 @@ import {
   useCreateGasto, useUpdateGasto, useCreateIngreso, useUpdateIngreso,
   useCreateAbono, useCreateGastoFijo, useUpdateGastoFijo,
   useGastosFijos, useSocios, usePersonasEstudio, useMovimientoVinculado, useSincronizarVinculoSocio,
-  useGuardarMovimientoSocio,
+  useGuardarMovimientoSocio, usePuedeAdministrarCaja,
   GASTO_CATEGORIAS, INGRESO_TIPOS, CATEGORIAS_CON_BENEFICIARIO, gastoFijoVigente,
   type MonedaCaja, type Gasto, type Ingreso, type GastoFijo, type GastoFijoPendiente,
   type MovimientoSocio, type TipoMovimientoSocio,
@@ -488,7 +488,12 @@ export function DialogGastoFijo({ onClose, initial }: { onClose: () => void; ini
   const isEditing = Boolean(initial)
 
   const [descripcion, setDescripcion] = useState(initial?.descripcion ?? '')
-  const [monto, setMonto] = useState(initial ? String(initial.monto) : '')
+  const compartidoInicial = Boolean(initial && initial.monto_total && Number(initial.porcentaje_estudio) < 100)
+  const [compartido, setCompartido] = useState(compartidoInicial)
+  const [compartidoCon, setCompartidoCon] = useState(initial?.compartido_con ?? 'BruCa')
+  const [porcentaje, setPorcentaje] = useState(String(compartidoInicial ? Number(initial!.porcentaje_estudio) : 50))
+  // Con gasto compartido, el campo de monto es el total de la factura
+  const [monto, setMonto] = useState(initial ? String(compartidoInicial ? initial.monto_total : initial.monto) : '')
   const [moneda, setMoneda] = useState<MonedaCaja>(initial?.moneda ?? 'ARS')
   const [categoria, setCategoria] = useState(initial?.categoria ?? 'otro')
   const [fechaInicio, setFechaInicio] = useState(initial?.fecha_inicio ?? hoyISO())
@@ -503,12 +508,17 @@ export function DialogGastoFijo({ onClose, initial }: { onClose: () => void; ini
     const n = parseFloat(monto)
     if (!isFinite(n) || n <= 0) return toast.error('Monto inválido')
     if (!descripcion.trim()) return toast.error('Ingresá una descripción')
+    const pct = parseFloat(porcentaje)
+    if (compartido && (!isFinite(pct) || pct <= 0 || pct >= 100)) return toast.error('El porcentaje del estudio va entre 1 y 99')
+    const reparto = compartido
+      ? { monto: Math.round(n * pct) / 100, monto_total: n, porcentaje_estudio: pct, compartido_con: compartidoCon.trim() || null }
+      : { monto: n, monto_total: null, porcentaje_estudio: 100, compartido_con: null }
     try {
       if (isEditing && initial) {
         await updateGastoFijo.mutateAsync({
           id: initial.id,
           descripcion: descripcion.trim(),
-          monto: n, moneda, categoria,
+          ...reparto, moneda, categoria,
           fecha_inicio: fechaInicio,
           fecha_fin: fechaFin || null,
           notas: notas || null,
@@ -520,7 +530,7 @@ export function DialogGastoFijo({ onClose, initial }: { onClose: () => void; ini
         if (!user?.id) return
         await createGastoFijo.mutateAsync({
           descripcion: descripcion.trim(),
-          monto: n, moneda, categoria,
+          ...reparto, moneda, categoria,
           fecha_inicio: fechaInicio,
           fecha_fin: fechaFin || null,
           activo: true,
@@ -549,7 +559,7 @@ export function DialogGastoFijo({ onClose, initial }: { onClose: () => void; ini
         </FormRow>
         <div className="grid grid-cols-3 gap-2">
           <div className="col-span-2">
-            <FormRow label="Monto">
+            <FormRow label={compartido ? 'Total de la factura' : 'Monto'}>
               <input
                 type="number" step="0.01" min="0" value={monto}
                 onChange={e => setMonto(e.target.value)} className={inputCls} placeholder="0" required
@@ -563,6 +573,25 @@ export function DialogGastoFijo({ onClose, initial }: { onClose: () => void; ini
             </select>
           </FormRow>
         </div>
+        <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+          <input type="checkbox" checked={compartido} onChange={e => setCompartido(e.target.checked)} className="rounded border-white/10 bg-white/5" />
+          Se comparte con otra oficina (el estudio paga una parte)
+        </label>
+        {compartido && (
+          <div className="grid grid-cols-2 gap-2 rounded-md border border-white/10 bg-white/[0.02] p-2.5">
+            <FormRow label="Con quién">
+              <input type="text" value={compartidoCon} onChange={e => setCompartidoCon(e.target.value)} className={inputCls} placeholder="BruCa" />
+            </FormRow>
+            <FormRow label="El estudio paga (%)">
+              <input type="number" min="1" max="99" step="0.01" value={porcentaje} onChange={e => setPorcentaje(e.target.value)} className={inputCls} />
+            </FormRow>
+            {parseFloat(monto) > 0 && parseFloat(porcentaje) > 0 && (
+              <p className="col-span-2 text-[11px] text-zinc-400">
+                El estudio paga <span className="font-semibold text-zinc-100">{fmt(Math.round(parseFloat(monto) * parseFloat(porcentaje)) / 100, moneda)}</span> por mes; es lo que se registra.
+              </p>
+            )}
+          </div>
+        )}
         <FormRow label="Categoría">
           <SelectorCategoria value={categoria} onChange={setCategoria} />
         </FormRow>
@@ -609,13 +638,24 @@ export function DialogRegistrarFijo({ fijo, onClose }: { fijo: GastoFijoPendient
   const createGasto = useCreateGasto()
   const updateGastoFijo = useUpdateGastoFijo()
   const sincronizar = useSincronizarVinculoSocio()
+  const esAdmin = usePuedeAdministrarCaja()
+  const pct = Number(fijo.porcentaje_estudio)
+  const compartido = Boolean(fijo.monto_total) && pct < 100
+  const base = compartido ? Number(fijo.monto_total) : Number(fijo.monto)
   const [fecha, setFecha] = useState(hoyISO())
-  const [monto, setMonto] = useState(String(Number(fijo.monto)))
+  // Con gasto compartido se carga el total de la factura y se registra la parte del estudio
+  const [monto, setMonto] = useState(String(base))
   const [descripcion, setDescripcion] = useState(fijo.descripcion)
   const [pagadoPor, setPagadoPor] = useState('')
   const [actualizarFijo, setActualizarFijo] = useState(true)
   const n = parseFloat(monto)
-  const cambio = isFinite(n) && n > 0 && n !== Number(fijo.monto)
+  const parte = compartido ? Math.round(n * pct) / 100 : n
+  const cambio = isFinite(n) && n > 0 && n !== base
+  const fmtPct = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 2 }).format(pct)
+  const descripcionFinal = () => {
+    const d = descripcion || fijo.descripcion
+    return compartido ? `${d} — ${fmtPct} % de ${fmt(n, fijo.moneda)}${fijo.compartido_con ? ` (el resto, ${fijo.compartido_con})` : ''}` : d
+  }
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -623,18 +663,22 @@ export function DialogRegistrarFijo({ fijo, onClose }: { fijo: GastoFijoPendient
     if (!isFinite(n) || n <= 0) return toast.error('Monto inválido')
     try {
       const id = await createGasto.mutateAsync({
-        fecha, monto: n, moneda: fijo.moneda, categoria: fijo.categoria,
+        fecha, monto: parte, moneda: fijo.moneda, categoria: fijo.categoria,
         expediente_id: null, gasto_fijo_id: fijo.gasto_fijo_id, beneficiario_id: fijo.beneficiario_id,
-        descripcion: descripcion || fijo.descripcion, comprobante_path: null, recuperable: false,
+        descripcion: descripcionFinal(), comprobante_path: null, recuperable: false,
         cargado_por: user.id,
       })
       if (pagadoPor) {
         await sincronizar.mutateAsync({
-          campo: 'gasto_id', id, socio_id: pagadoPor, fecha, monto: n, moneda: fijo.moneda,
-          descripcion: descripcion || fijo.descripcion, cargado_por: user.id,
+          campo: 'gasto_id', id, socio_id: pagadoPor, fecha, monto: parte, moneda: fijo.moneda,
+          descripcion: descripcionFinal(), cargado_por: user.id,
         })
       }
-      if (cambio && actualizarFijo) await updateGastoFijo.mutateAsync({ id: fijo.gasto_fijo_id, monto: n })
+      if (esAdmin && cambio && actualizarFijo) {
+        await updateGastoFijo.mutateAsync(compartido
+          ? { id: fijo.gasto_fijo_id, monto_total: n, monto: parte }
+          : { id: fijo.gasto_fijo_id, monto: n })
+      }
       toast.success(`Registrado: ${fijo.descripcion}`)
       onClose()
     } catch (err) {
@@ -649,15 +693,23 @@ export function DialogRegistrarFijo({ fijo, onClose }: { fijo: GastoFijoPendient
       <form onSubmit={submit} className="space-y-3">
         <div className="grid grid-cols-2 gap-2">
           <FormRow label="Fecha de pago"><input type="date" value={fecha} onChange={e => setFecha(e.target.value)} className={inputCls} required /></FormRow>
-          <FormRow label={`Monto (${fijo.moneda})`}>
+          <FormRow label={compartido ? `Total de la factura (${fijo.moneda})` : `Monto (${fijo.moneda})`}>
             <input type="number" step="0.01" min="0" value={monto} onChange={e => setMonto(e.target.value)} className={inputCls} required autoFocus />
           </FormRow>
         </div>
-        {cambio && (
+        {compartido && isFinite(n) && n > 0 && (
+          <p className="text-[11px] text-zinc-400">
+            Se registra la parte del estudio: <span className="font-semibold text-zinc-100">{fmt(parte, fijo.moneda)}</span> ({fmtPct} %{fijo.compartido_con ? `; el resto lo paga ${fijo.compartido_con}` : ''}).
+          </p>
+        )}
+        {cambio && esAdmin && (
           <label className="flex items-start gap-2 text-xs text-zinc-300 cursor-pointer">
             <input type="checkbox" checked={actualizarFijo} onChange={e => setActualizarFijo(e.target.checked)} className="mt-0.5 rounded border-white/10 bg-white/5" />
-            <span>Usar {fmt(n, fijo.moneda)} como monto del gasto fijo de ahora en más (antes {fmt(Number(fijo.monto), fijo.moneda)})</span>
+            <span>Usar {fmt(n, fijo.moneda)} como {compartido ? 'total' : 'monto'} del gasto fijo de ahora en más (antes {fmt(base, fijo.moneda)})</span>
           </label>
+        )}
+        {cambio && !esAdmin && (
+          <p className="text-[11px] text-zinc-500">El monto del gasto fijo no cambia: eso lo actualiza Marco.</p>
         )}
         <FormRow label="Descripción">
           <input type="text" value={descripcion} onChange={e => setDescripcion(e.target.value)} className={inputCls} />

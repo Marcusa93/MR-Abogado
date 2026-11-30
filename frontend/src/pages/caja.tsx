@@ -10,7 +10,7 @@ import {
   usePagosPendientes, useCreateGasto, useCreateIngreso,
   useToggleAbono, useDeleteGasto, useDeleteIngreso,
   useGastosFijosPendientes, useGastosFijos, useGastosRecuperablesPendientes, useMarcarGastoRecuperado,
-  useEnviarResumenTelegram, usePersonasEstudio,
+  useEnviarResumenTelegram, usePersonasEstudio, usePuedeAdministrarCaja,
   GASTO_CATEGORIAS, INGRESO_TIPOS, gastoFijoVigente,
   type GastoFilter, type MonedaCaja, type PagoPendiente, type Gasto, type Ingreso,
   type GastoFijo, type MovimientoSocio, type TipoMovimientoSocio,
@@ -71,6 +71,7 @@ export default function CajaPage() {
   const { profile } = useAuth()
   const isDirector = profile?.rol === 'DIRECTOR'
   const { data: iaObs = [] } = useCajaIaObservaciones()
+  const esAdmin = usePuedeAdministrarCaja()
 
   if (loadingAcceso) {
     return (
@@ -99,7 +100,9 @@ export default function CajaPage() {
 
       <PageHeader
         title="Caja del estudio"
-        subtitle="Ingresos, gastos y abonos mensuales. Restringido a socios autorizados."
+        subtitle={esAdmin
+          ? 'Ingresos, gastos y abonos mensuales. Restringido a socios autorizados.'
+          : 'Ingresos, gastos y abonos mensuales. Podés cargar movimientos; para corregir o borrar uno, pedíselo a Marco.'}
         actions={
           <>
             {activeTab === 'ingresos' || activeTab === 'resumen' ? (
@@ -204,7 +207,7 @@ export default function CajaPage() {
         </nav>
       </div>
 
-      {activeTab === 'resumen' && <TabResumen onGoTab={setActiveTab} onEditFijo={(gf) => setEditingGastoFijo(gf)} />}
+      {activeTab === 'resumen' && <TabResumen onGoTab={setActiveTab} onEditFijo={esAdmin ? (gf) => setEditingGastoFijo(gf) : undefined} />}
       {activeTab === 'ingresos' && <TabIngresos onEdit={(i) => setEditingIngreso(i)} />}
       {activeTab === 'gastos' && <TabGastos onEdit={(g) => setEditingGasto(g)} />}
       {activeTab === 'socios' && <TabSocios onEditar={(m) => setMovSocio({ tipo: m.tipo, initial: m })} />}
@@ -248,6 +251,7 @@ export default function CajaPage() {
 function GastosRecuperablesPanel() {
   const { data: items = [], isLoading } = useGastosRecuperablesPendientes()
   const marcar = useMarcarGastoRecuperado()
+  const esAdmin = usePuedeAdministrarCaja()
 
   if (isLoading || items.length === 0) return null
 
@@ -277,7 +281,7 @@ function GastosRecuperablesPanel() {
             <span className="shrink-0 text-sm font-bold tabular-nums text-amber-700 dark:text-amber-300">
               {fmt(Number(g.monto), g.moneda)}
             </span>
-            <button
+            {esAdmin && <button
               onClick={async () => {
                 try {
                   await marcar.mutateAsync(g.id)
@@ -295,7 +299,7 @@ function GastosRecuperablesPanel() {
                 <CheckCircle2 className="h-3 w-3" />
               )}
               Recuperado
-            </button>
+            </button>}
           </div>
         ))}
       </div>
@@ -305,7 +309,7 @@ function GastosRecuperablesPanel() {
 
 // ─── Resumen ────────────────────────────────────────────────────────────────
 
-function TabResumen({ onGoTab, onEditFijo }: { onGoTab: (t: Tab) => void; onEditFijo: (gf: GastoFijo) => void }) {
+function TabResumen({ onGoTab, onEditFijo }: { onGoTab: (t: Tab) => void; onEditFijo?: (gf: GastoFijo) => void }) {
   const { data: resumen, isLoading } = useCajaResumen()
   const { data: pendientes = [] } = usePagosPendientes()
   const { data: gastosFijos = [] } = useGastosFijosPendientes()
@@ -770,6 +774,7 @@ function TotalesMes({ items, tipo, label }: { items: { monto: number | string; m
 // ─── Ingresos ───────────────────────────────────────────────────────────────
 
 function TabIngresos({ onEdit }: { onEdit: (i: Ingreso) => void }) {
+  const esAdmin = usePuedeAdministrarCaja()
   const now = new Date()
   const [mes, setMes] = useState<Mes>({ year: now.getFullYear(), month: now.getMonth() + 1 })
   const { data: ingresos = [], isLoading } = useIngresos(mes)
@@ -832,12 +837,14 @@ function TabIngresos({ onEdit }: { onEdit: (i: Ingreso) => void }) {
                           <p className={cn('text-[10.5px] tabular-nums', ARS_EQ)}>{arsEquivalente(Number(i.monto))}</p>
                         )}
                       </div>
+                      {esAdmin && (<>
                       <button onClick={() => onEdit(i)} className={ICON_EDIT} title="Editar">
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
                       <button onClick={() => setConfirmDelete(i.id)} className={ICON_DELETE} title="Eliminar">
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
+                      </>)}
                     </div>
                   </div>
                 </div>
@@ -890,12 +897,14 @@ function TabIngresos({ onEdit }: { onEdit: (i: Ingreso) => void }) {
                       </td>
                       <td className="px-3 py-2">
                         <div className="flex items-center gap-1">
+                          {esAdmin && (<>
                           <button onClick={() => onEdit(i)} className={ICON_EDIT} title="Editar">
                             <Pencil className="h-3.5 w-3.5" />
                           </button>
                           <button onClick={() => setConfirmDelete(i.id)} className={ICON_DELETE} title="Eliminar">
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
+                          </>)}
                         </div>
                       </td>
                     </tr>
@@ -1044,6 +1053,7 @@ function PromediosMensuales({ modo, anio }: { modo: ModoPeriodo; anio: number })
 }
 
 function TabGastos({ onEdit }: { onEdit: (g: Gasto) => void }) {
+  const esAdmin = usePuedeAdministrarCaja()
   const now = new Date()
   const [modo, setModo] = useState<ModoPeriodo>('mes')
   const [mes, setMes] = useState<Mes>({ year: now.getFullYear(), month: now.getMonth() + 1 })
@@ -1224,12 +1234,14 @@ function TabGastos({ onEdit }: { onEdit: (g: Gasto) => void }) {
                   </div>
                   <div className="flex items-center gap-0.5 shrink-0">
                     <span className="mr-1 text-sm font-bold tabular-nums text-zinc-900 dark:text-zinc-100">{fmt(Number(g.monto), g.moneda)}</span>
+                    {esAdmin && (<>
                     <button onClick={() => onEdit(g)} className={ICON_EDIT} title="Editar">
                       <Pencil className="h-3.5 w-3.5" />
                     </button>
                     <button onClick={() => setConfirmDelete(g.id)} className={ICON_DELETE} title="Eliminar">
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
+                    </>)}
                   </div>
                 </div>
               </div>
@@ -1286,12 +1298,14 @@ function TabGastos({ onEdit }: { onEdit: (g: Gasto) => void }) {
                     <td className="px-3 py-2 text-right font-medium text-zinc-900 dark:text-zinc-100 tabular-nums">{fmt(Number(g.monto), g.moneda)}</td>
                     <td className="px-3 py-2">
                       <div className="flex items-center gap-1">
+                        {esAdmin && (<>
                         <button onClick={() => onEdit(g)} className={ICON_EDIT} title="Editar">
                           <Pencil className="h-3.5 w-3.5" />
                         </button>
                         <button onClick={() => setConfirmDelete(g.id)} className={ICON_DELETE} title="Eliminar">
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
+                        </>)}
                       </div>
                     </td>
                   </tr>
@@ -1426,6 +1440,7 @@ function TabAbonos() {
   const { data: clientesResult } = useClientes({ pageSize: 500 })
   const clientes = clientesResult?.data ?? []
   const toggle = useToggleAbono()
+  const esAdmin = usePuedeAdministrarCaja()
 
   if (isLoading) return <Loader />
 
@@ -1466,7 +1481,8 @@ function TabAbonos() {
                 <div className="flex flex-col items-end gap-1.5 shrink-0">
                   <span className="text-sm font-bold tabular-nums text-zinc-900 dark:text-zinc-100">{fmt(Number(a.monto), a.moneda)}</span>
                   <button
-                    onClick={() => toggle.mutate({ id: a.id, activo: !a.activo })}
+                    onClick={() => esAdmin && toggle.mutate({ id: a.id, activo: !a.activo })}
+                    disabled={!esAdmin}
                     className={cn(
                       TAG, 'transition-colors',
                       a.activo ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300' : 'border-zinc-500/25 bg-zinc-500/10 text-zinc-600 hover:bg-zinc-500/20 dark:text-zinc-400'
@@ -1515,7 +1531,8 @@ function TabAbonos() {
                   </td>
                   <td className="px-3 py-2 text-center">
                     <button
-                      onClick={() => toggle.mutate({ id: a.id, activo: !a.activo })}
+                      onClick={() => esAdmin && toggle.mutate({ id: a.id, activo: !a.activo })}
+                    disabled={!esAdmin}
                       className={cn(
                         TAG, 'transition-colors',
                         a.activo ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300' : 'border-zinc-500/25 bg-zinc-500/10 text-zinc-600 hover:bg-zinc-500/20 dark:text-zinc-400'

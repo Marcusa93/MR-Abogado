@@ -4,7 +4,7 @@ import { Loader2, Plus, Receipt, Trash2, Wallet } from 'lucide-react'
 import {
   useCuentaCorriente, useCrearCargo, useEliminarCargo, useRegistrarPago, type MovimientoCC, type NuevoCargo,
 } from '@/hooks/use-cuenta-corriente'
-import type { MonedaCaja } from '@/hooks/use-caja'
+import { usePuedeAdministrarCaja, type MonedaCaja } from '@/hooks/use-caja'
 import { DialogShell, FormRow, inputCls } from '@/components/caja/caja-dialogs'
 import { SelectorExpediente, useExpedienteOpcion, type ExpedienteOpcion } from '@/components/caja/selectores'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
@@ -69,6 +69,7 @@ export function CuentaCorriente({ clienteId, expedienteId }: {
 }) {
   const { data: movs = [], isLoading } = useCuentaCorriente(expedienteId ? { expedienteId } : { clienteId: clienteId ?? undefined })
   const eliminar = useEliminarCargo()
+  const esAdmin = usePuedeAdministrarCaja()
   const [dialogo, setDialogo] = useState<'cargo' | 'pago' | null>(null)
   const [borrar, setBorrar] = useState<MovimientoCC | null>(null)
 
@@ -162,7 +163,7 @@ export function CuentaCorriente({ clienteId, expedienteId }: {
                       {fmt(m.saldo, m.moneda)}
                     </td>
                     <td className="px-2 py-2">
-                      {m.ref_tabla === 'honorarios_cargos' && (
+                      {esAdmin && m.ref_tabla === 'honorarios_cargos' && (
                         <button type="button" onClick={() => setBorrar(m)} className="rounded p-1 text-zinc-500 hover:text-rose-400" title="Eliminar cargo">
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
