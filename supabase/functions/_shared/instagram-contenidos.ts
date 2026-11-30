@@ -23,6 +23,8 @@ import { ERROR_CONEXION_VENCIDA, ERROR_SIN_CONEXION } from './instagram-textos.t
 export type Admin = SupabaseClient<any, any, any>
 
 const MARCA_VENCIDA_MIN = 10
+/** Cada cuánto se vuelve a mirar un video que Instagram está procesando. */
+const INTERVALO_VIDEO_MS = 10_000
 const FIRMA_SEGUNDOS = 6 * 3600
 
 export const COLUMNAS_CONTENIDO =
@@ -160,7 +162,7 @@ function validarConexion(conn: ConexionInstagram | null): string | null {
 export async function publicarContenido(
   admin: Admin, supabaseUrl: string, c: ContenidoRow, conn: ConexionInstagram | null, esperarMs: number,
 ): Promise<Resultado> {
-  if (c.instagram_container_id) return continuarContenido(admin, c, conn)
+  if (c.instagram_container_id) return continuarContenido(admin, c, conn, esperarMs)
   const errConn = validarConexion(conn)
   if (errConn) {
     await guardarError(admin, c.id, errConn)
@@ -181,8 +183,13 @@ export async function publicarContenido(
   }
 }
 
-/** Revisa un video en proceso y lo publica si Instagram ya lo tiene listo. */
-export async function continuarContenido(admin: Admin, c: ContenidoRow, conn: ConexionInstagram | null): Promise<Resultado> {
+/**
+ * Revisa un video en proceso y lo publica si Instagram ya lo tiene listo. Con esperarMs (el botón) vuelve a
+ * mirar cada 10 s hasta ese tiempo; el cron lo llama sin espera y lo retoma en la corrida siguiente.
+ */
+export async function continuarContenido(
+  admin: Admin, c: ContenidoRow, conn: ConexionInstagram | null, esperarMs = 0,
+): Promise<Resultado> {
   const containerId = c.instagram_container_id
   if (!containerId) return { estado: 'error', error: 'No hay un video en proceso.' }
   const errConn = validarConexion(conn)
@@ -193,7 +200,12 @@ export async function continuarContenido(admin: Admin, c: ContenidoRow, conn: Co
   const igId = conn!.account_id!
   const token = conn!.access_token
   try {
-    const st = await estadoContenedor(containerId, token)
+    const hasta = Date.now() + esperarMs
+    let st = await estadoContenedor(containerId, token)
+    while ((st.status_code === 'IN_PROGRESS' || !st.status_code) && Date.now() + INTERVALO_VIDEO_MS <= hasta) {
+      await new Promise((r) => setTimeout(r, INTERVALO_VIDEO_MS))
+      st = await estadoContenedor(containerId, token)
+    }
     if (st.status_code === 'IN_PROGRESS' || !st.status_code) {
       const inicio = c.instagram_publicando_at ? new Date(c.instagram_publicando_at).getTime() : Date.now()
       if (Date.now() - inicio > CONTENEDOR_MAX_MIN * 60_000) {

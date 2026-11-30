@@ -92,22 +92,36 @@ export type InstagramPublishResult =
   | { ok: true; estado: 'publicado'; url: string | null; media_id: string }
   | { ok: true; estado: 'en_proceso'; mensaje: string }
 
+/** Llamadas a instagram-publish mientras Instagram procesa un video (cada una espera hasta ~50 s). */
+const INTENTOS_VIDEO = 4
+
 export function useInstagramPublish() {
   const supabase = createClient()
   const qc = useQueryClient()
   return useMutation({
+    // Un reel o una historia con video: Instagram tarda en procesarlo. Cada llamada espera hasta ~50 s; si sigue
+    // en proceso, se vuelve a pedir sola (hasta INTENTOS_VIDEO veces) para que alcance con un solo clic. Si aun así
+    // no termina, lo publica el cron instagram-programados.
     mutationFn: async (input: { contenido_id: string }): Promise<InstagramPublishResult> => {
-      const { data, error } = await supabase.functions.invoke('instagram-publish', { body: input })
-      if (error) {
-        const ctx = (error as { context?: Response }).context
-        if (ctx instanceof Response) {
-          const b = await ctx.json().catch(() => null)
-          if (b?.error) throw new Error(b.error)
+      const pedir = async (): Promise<InstagramPublishResult> => {
+        const { data, error } = await supabase.functions.invoke('instagram-publish', { body: input })
+        if (error) {
+          const ctx = (error as { context?: Response }).context
+          if (ctx instanceof Response) {
+            const b = await ctx.json().catch(() => null)
+            if (b?.error) throw new Error(b.error)
+          }
+          throw new Error(error.message || 'No se pudo publicar en Instagram')
         }
-        throw new Error(error.message || 'No se pudo publicar en Instagram')
+        if ((data as { error?: string })?.error) throw new Error((data as { error: string }).error)
+        return data as InstagramPublishResult
       }
-      if ((data as { error?: string })?.error) throw new Error((data as { error: string }).error)
-      return data as InstagramPublishResult
+      let r = await pedir()
+      for (let i = 1; r.estado === 'en_proceso' && i < INTENTOS_VIDEO; i++) {
+        await new Promise((res) => setTimeout(res, 5_000))
+        r = await pedir()
+      }
+      return r
     },
     // También con error: la function deja instagram_error en el contenido.
     onSettled: () => qc.invalidateQueries({ queryKey: ['contenidos'] }),

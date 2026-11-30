@@ -1246,6 +1246,9 @@ function ContenidoDialog({ editing, defaultPublicarEl, onClose }: { editing: Con
     if (videoUrl.trim() && !/^https:\/\//i.test(videoUrl.trim())) { toast.error('El link del video tiene que empezar con https://'); return }
     try {
       await guardarEdicion(editing.id)
+      if (videoUrl.trim() || editing.instagram_container_id) {
+        toast.info('Publicando en Instagram', 'Instagram procesa el video: puede tardar un par de minutos. No hace falta volver a tocar.')
+      }
       const r = await igPublish.mutateAsync({ contenido_id: editing.id })
       if (r.estado === 'publicado') {
         toast.success('¡Publicado en Instagram!')
@@ -1487,7 +1490,7 @@ function ContenidoDialog({ editing, defaultPublicarEl, onClose }: { editing: Con
                       className="btn btn-primary btn-sm"
                     >
                       {igPublish.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Instagram className="h-3.5 w-3.5" />}
-                      {editing.instagram_media_id ? 'Publicado en Instagram' : 'Publicar en Instagram'}
+                      {editing.instagram_media_id ? 'Publicado en Instagram' : igPublish.isPending ? 'Publicando…' : 'Publicar en Instagram'}
                     </button>
                   </span>
                 ) : esDirector ? (
