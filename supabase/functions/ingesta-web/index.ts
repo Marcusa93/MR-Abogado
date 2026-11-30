@@ -15,6 +15,12 @@
 // POST { tipo: 'contacto', nombre, email, telefono?, mensaje }
 //   → { ok, accion: 'creada' | 'actualizada' | 'duplicada' | 'sin_consulta', consulta_id? }
 //
+// Los dos aceptan, opcional, `atribucion`: { fuente?, referrer?, entrada?,
+// utm_source?, utm_medium?, utm_campaign?, boton? } (ver _shared/web-atribucion.ts).
+// Se guarda en consultas.origen_web al crear la consulta y se menciona en la
+// nota ("Llegó desde Google por /areas/laboral-y-art"). Si la novedad se suma a
+// una consulta que ya tenía origen, se conserva el que tenía.
+//
 // Si la persona ya tiene una consulta abierta (mismo email, últimos 60 días),
 // la novedad se agrega a esa consulta en lugar de crear otra.
 // Las consultas nuevas o con novedades avisan a DIRECTOR y SECRETARIA activos
@@ -24,6 +30,8 @@
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import { secretoIgual } from '../_shared/secreto.ts'
+import { type Atribucion, describirOrigen, leerAtribucion } from '../_shared/web-atribucion.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = SupabaseClient<any, any, any>
@@ -58,16 +66,6 @@ function json(req: Request, body: unknown, status = 200) {
 
 // ── Validación de entrada ──────────────────────────────────────────────────
 
-function secretoValido(recibido: string | null): boolean {
-  if (!recibido || !INGESTA_SECRET) return false
-  const a = new TextEncoder().encode(recibido)
-  const b = new TextEncoder().encode(INGESTA_SECRET)
-  if (a.length !== b.length) return false
-  let diff = 0
-  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i]
-  return diff === 0
-}
-
 function texto(v: unknown, max: number): string {
   return typeof v === 'string' ? v.trim().slice(0, max) : ''
 }
@@ -97,6 +95,7 @@ interface Reserva {
   area: string
   origen: string
   motivo: string
+  atribucion: Atribucion | null
 }
 
 interface Contacto {
@@ -104,6 +103,7 @@ interface Contacto {
   email: string
   telefono: string
   mensaje: string
+  atribucion: Atribucion | null
 }
 
 // deno-lint-ignore no-explicit-any
@@ -131,6 +131,7 @@ function leerReserva(b: any): Reserva | string {
     area: texto(b.area, 60),
     origen: texto(b.origen, 80),
     motivo: texto(b.motivo, 500),
+    atribucion: leerAtribucion(b.atribucion),
   }
 }
 
@@ -142,7 +143,7 @@ function leerContacto(b: any): Contacto | string {
   if (!nombre) return 'falta nombre'
   if (!email) return 'email inválido'
   if (!mensaje) return 'falta mensaje'
-  return { nombre, email, telefono: texto(b.telefono, 40), mensaje }
+  return { nombre, email, telefono: texto(b.telefono, 40), mensaje, atribucion: leerAtribucion(b.atribucion) }
 }
 
 // ── Helpers de formato ─────────────────────────────────────────────────────
@@ -179,6 +180,7 @@ function lineasReserva(d: Reserva): string[] {
     d.telefono ? `Teléfono: ${d.telefono}` : '',
     area ? `Área elegida en la web: ${area.titulo}` : '',
     d.origen ? `Reservó desde: ${d.origen}` : '',
+    describirOrigen(d.atribucion),
     ...d.respuestas.map((r) => `${r.label}: ${r.value}`),
   ]
 }
@@ -193,9 +195,10 @@ interface ConsultaMin {
   estado: string
   fecha_turno: string | null
   notas_libres: string | null
+  origen_web: Atribucion | null
 }
 
-const COLS = 'id, nombre, apellido, telefono, estado, fecha_turno, notas_libres'
+const COLS = 'id, nombre, apellido, telefono, estado, fecha_turno, notas_libres, origen_web'
 
 async function porUid(admin: Admin, uid: string): Promise<ConsultaMin | null> {
   if (!uid) return null
@@ -247,6 +250,11 @@ interface Resultado {
   aviso?: { titulo: string; mensaje: string }
 }
 
+// Al sumar la novedad a una consulta existente, el origen que ya tenía manda.
+function origenSiFalta(c: ConsultaMin, a: Atribucion | null): Record<string, unknown> {
+  return !c.origen_web && a ? { origen_web: a } : {}
+}
+
 function nombreDe(c: { nombre: string; apellido: string | null }): string {
   return [c.nombre, c.apellido].filter(Boolean).join(' ')
 }
@@ -267,6 +275,7 @@ async function reservaCreada(admin: Admin, d: Reserva): Promise<Resultado> {
       cal_booking_uid: d.uid,
       telefono: abierta.telefono ?? (d.telefono || null),
       notas_libres: anexar(abierta.notas_libres, bloque),
+      ...origenSiFalta(abierta, d.atribucion),
     })
     return {
       accion: 'actualizada',
@@ -287,6 +296,7 @@ async function reservaCreada(admin: Admin, d: Reserva): Promise<Resultado> {
     notas_libres: bloque,
     fecha_turno: d.inicio,
     cal_booking_uid: d.uid,
+    origen_web: d.atribucion,
   })
   if (!id) {
     const ya = await porUid(admin, d.uid)
@@ -342,6 +352,7 @@ async function reservaCancelada(admin: Admin, d: Reserva): Promise<Resultado> {
 async function contacto(admin: Admin, d: Contacto): Promise<Resultado> {
   const bloque = bloqueNota('Mensaje desde el formulario web', [
     d.telefono ? `Teléfono: ${d.telefono}` : '',
+    describirOrigen(d.atribucion),
     d.mensaje,
   ])
   const abierta = await abiertaPorEmail(admin, d.email)
@@ -349,6 +360,7 @@ async function contacto(admin: Admin, d: Contacto): Promise<Resultado> {
     await actualizar(admin, abierta.id, {
       telefono: abierta.telefono ?? (d.telefono || null),
       notas_libres: anexar(abierta.notas_libres, bloque),
+      ...origenSiFalta(abierta, d.atribucion),
     })
     return {
       accion: 'actualizada',
@@ -366,6 +378,7 @@ async function contacto(admin: Admin, d: Contacto): Promise<Resultado> {
     tipo_asunto: 'otro',
     areas_derecho: ['otro'],
     notas_libres: bloque,
+    origen_web: d.atribucion,
   })
   return {
     accion: 'creada',
@@ -415,7 +428,7 @@ async function avisarEquipo(admin: Admin, consultaId: string, titulo: string, me
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders(req) })
   if (req.method !== 'POST') return json(req, { error: 'Método no permitido' }, 405)
-  if (!secretoValido(req.headers.get('x-ingesta-secret'))) return json(req, { error: 'No autorizado' }, 401)
+  if (!secretoIgual(req.headers.get('x-ingesta-secret'), INGESTA_SECRET)) return json(req, { error: 'No autorizado' }, 401)
   if (!OWNER_ID) return json(req, { error: 'WEB_INGEST_OWNER_ID no configurado' }, 500)
 
   const body = await req.json().catch(() => null)

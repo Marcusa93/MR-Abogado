@@ -55,6 +55,17 @@ export interface IntimacionDoc {
   generado_at?: string
 }
 
+/** De dónde llegó la persona al sitio web (lo carga ingesta-web). */
+export interface OrigenWeb {
+  fuente?: string
+  referrer?: string
+  entrada?: string
+  utm_source?: string
+  utm_medium?: string
+  utm_campaign?: string
+  boton?: string
+}
+
 export interface Consulta {
   id: string
   nombre: string
@@ -78,6 +89,10 @@ export interface Consulta {
   hechos_ordenados_at: string | null
   estado_changed_at: string | null
   recordatorio_enviado_at: string | null
+  fecha_turno?: string | null
+  origen_web?: OrigenWeb | null
+  seguimiento_web_enviado_at?: string | null
+  resena_pedida_at?: string | null
   created_by: string
   created_at: string
   updated_at: string
@@ -448,6 +463,34 @@ export function useAddConsultaActividad() {
     },
     onSuccess: (_d, vars) => {
       qc.invalidateQueries({ queryKey: ['consulta-actividad', vars.consulta_id] })
+    },
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Pedido de reseña en Google (edge function pedido-resena, solo DIRECTOR)
+// ---------------------------------------------------------------------------
+
+export function usePedirResena() {
+  const supabase = createClient()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (consultaId: string) => {
+      const { data, error } = await supabase.functions.invoke('pedido-resena', { body: { consulta_id: consultaId } })
+      if (error) {
+        const ctx = (error as { context?: Response }).context
+        if (ctx instanceof Response) {
+          const body = await ctx.json().catch(() => null)
+          if (body?.error) throw new Error(body.error)
+        }
+        throw new Error(error.message || 'No se pudo pedir la reseña')
+      }
+      if ((data as { error?: string })?.error) throw new Error((data as { error: string }).error)
+      return data as { ok: true; resena_pedida_at: string }
+    },
+    onSuccess: (_d, consultaId) => {
+      qc.invalidateQueries({ queryKey: ['consulta', consultaId] })
+      qc.invalidateQueries({ queryKey: ['consulta-actividad', consultaId] })
     },
   })
 }

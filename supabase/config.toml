@@ -32,6 +32,17 @@ verify_jwt = false
 [functions.ingesta-web]
 verify_jwt = false
 
+# Vigía del sitio (x-ingesta-secret) y crons de mails a consultantes (x-cron-secret).
+# pedido-resena también la llama el botón "Pedir reseña": valida el JWT adentro.
+[functions.estadisticas-web]
+verify_jwt = false
+
+[functions.seguimiento-web]
+verify_jwt = false
+
+[functions.pedido-resena]
+verify_jwt = false
+
 [functions.sae-sync-all]
 verify_jwt = false
 

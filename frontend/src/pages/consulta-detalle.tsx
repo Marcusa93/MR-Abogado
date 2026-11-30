@@ -5,9 +5,9 @@ import { createClient } from '@/lib/supabase/client'
 import {
   useConsulta, useUpdateConsulta, useDeleteConsulta,
   usePresupuestos,
-  useConsultaActividad, useAddConsultaActividad, useOrdenarHechos,
+  useConsultaActividad, useAddConsultaActividad, useOrdenarHechos, usePedirResena,
   TIPO_ASUNTO_LABEL, CANAL_LABEL, ESTADO_LABEL,
-  type ConsultaEstado, type ConsultaTipoAsunto, type ConsultaCanal, type TipoHonorario,
+  type ConsultaEstado, type ConsultaTipoAsunto, type ConsultaCanal, type TipoHonorario, type OrigenWeb,
   type DiagnosticoIA, type DiagnosticoModulo, type IntimacionDoc,
 } from '@/hooks/use-consultas'
 import { useCotizacionConsulta } from '@/hooks/use-cotizacion-consulta'
@@ -37,7 +37,7 @@ import {
   Phone, Mail, Calendar, MessageSquare,
   CheckCircle2, AlertTriangle, Save,
   Loader2, Download, FileText, NotebookPen, Wand2, ListChecks,
-  Pencil, Trash2, Plus, X, ListTodo, Check, ExternalLink, Eye, EyeOff, Printer,
+  Pencil, Trash2, Plus, X, ListTodo, Check, ExternalLink, Eye, EyeOff, Printer, Globe, Star,
 } from 'lucide-react'
 import { timeAgo } from '@/lib/utils/date-helpers'
 
@@ -374,6 +374,23 @@ function IntimacionSection({ consulta }: { consulta: { id: string; nombre: strin
       </div>
     </div>
   )
+}
+
+// ── Origen web ──────────────────────────────────────────────────────────────
+
+/** "Google · /areas/laboral-y-art": de dónde llegó por el sitio web (consultas.origen_web). */
+function etiquetaOrigenWeb(o: OrigenWeb | null | undefined): string {
+  if (!o) return ''
+  return [o.fuente ?? o.utm_source ?? o.referrer, o.entrada].filter(Boolean).join(' · ')
+}
+
+function detalleOrigenWeb(o: OrigenWeb): string {
+  const utm = [o.utm_source, o.utm_medium, o.utm_campaign].filter(Boolean).join(' / ')
+  return [
+    o.referrer ? `Sitio de origen: ${o.referrer}` : '',
+    utm ? `UTM: ${utm}` : '',
+    o.boton ? `Botón: ${o.boton}` : '',
+  ].filter(Boolean).join('\n')
 }
 
 // ── Actividad section ───────────────────────────────────────────────────────
@@ -996,6 +1013,8 @@ export default function ConsultaDetallePage() {
   const presupuestoSectionRef = useRef<HTMLDivElement>(null)
 
   const isSecretaria = profile?.rol === 'SECRETARIA'
+  const isDirector = profile?.rol === 'DIRECTOR'
+  const pedirResena = usePedirResena()
 
   if (!notasInitialized && consulta) {
     setNotas(consulta.notas_libres ?? '')
@@ -1232,6 +1251,17 @@ export default function ConsultaDetallePage() {
     }
   }, [consulta, update])
 
+  const handlePedirResena = useCallback(async () => {
+    if (!consulta?.email) return
+    if (!window.confirm(`Se le va a mandar a ${consulta.email} un mail pidiéndole una reseña en Google. ¿Seguir?`)) return
+    try {
+      await pedirResena.mutateAsync(consulta.id)
+      toast.success('Pedido de reseña enviado')
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'No se pudo pedir la reseña')
+    }
+  }, [consulta, pedirResena])
+
   if (isLoading) return (
     <div className="max-w-2xl mx-auto space-y-4 animate-pulse">
       {[1, 2, 3].map(i => <div key={i} className="h-32 rounded-2xl bg-zinc-100 dark:bg-white/[0.05]" />)}
@@ -1247,6 +1277,7 @@ export default function ConsultaDetallePage() {
 
   const diag = consulta.diagnostico_ia
   const hasModulos = !!(diag?.modulos && diag.modulos.length > 0)
+  const origenWeb = etiquetaOrigenWeb(consulta.origen_web)
 
   return (
     <div className="max-w-2xl mx-auto space-y-5">
@@ -1358,6 +1389,14 @@ export default function ConsultaDetallePage() {
                 {consulta.telefono && <><span className="text-zinc-400 dark:text-zinc-600" aria-hidden>·</span><span className="flex items-center gap-1 tabular-nums"><Phone className="h-3.5 w-3.5" />{consulta.telefono}</span></>}
                 {consulta.email && <><span className="text-zinc-400 dark:text-zinc-600" aria-hidden>·</span><span className="flex min-w-0 items-center gap-1 break-all"><Mail className="h-3.5 w-3.5 shrink-0" />{consulta.email}</span></>}
               </div>
+              {origenWeb && consulta.origen_web && (
+                <div className="mt-2 flex min-w-0">
+                  <span className="tag-mono max-w-full" title={detalleOrigenWeb(consulta.origen_web) || undefined}>
+                    <Globe className="h-3 w-3 shrink-0" />
+                    <span className="min-w-0 truncate">Origen web: {origenWeb}</span>
+                  </span>
+                </div>
+              )}
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               {/* Estado badge (solo lectura — el pipeline maneja transiciones) */}
@@ -1966,7 +2005,26 @@ export default function ConsultaDetallePage() {
 
       {/* Actividad / Seguimiento */}
       <div className="app-card space-y-3 p-5">
-        <h2 className={CARD_TITLE}>Seguimiento administrativo</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className={CARD_TITLE}>Seguimiento administrativo</h2>
+          {consulta.resena_pedida_at ? (
+            <span className="tag-mono" title={new Date(consulta.resena_pedida_at).toLocaleString('es-AR')}>
+              <Star className="h-3 w-3" />
+              Reseña pedida {timeAgo(consulta.resena_pedida_at)}
+            </span>
+          ) : isDirector && consulta.email ? (
+            <button
+              type="button"
+              onClick={handlePedirResena}
+              disabled={pedirResena.isPending}
+              title="Mandarle un mail pidiéndole una reseña en Google"
+              className="btn btn-ghost btn-sm"
+            >
+              {pedirResena.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Star className="h-3.5 w-3.5" />}
+              Pedir reseña
+            </button>
+          ) : null}
+        </div>
         <ActividadSection consultaId={consulta.id} />
       </div>
 
