@@ -43,7 +43,7 @@ export const AREAS_WEB: { value: string; label: string }[] = [
   { value: 'derecho-digital', label: 'Derecho digital' },
 ]
 
-export const URL_NOTA_WEB = (slug: string) => `https://marcorossi.com.ar/notas/${slug}`
+export const URL_NOTA_WEB = (slug: string) => `https://www.marcorossi.com.ar/notas/${slug}`
 
 const KEY = ['web-notas'] as const
 

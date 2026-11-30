@@ -1132,7 +1132,7 @@ Deno.serve(async (req) => {
         if (error) { await tgAnswerCallback(token, cq.id, 'No se pudo actualizar.'); return new Response('ok') }
         await tgAnswerCallback(token, cq.id, nuevo === 'publicada' ? 'Publicada' : 'Descartada')
         await tgSend(token, chat, nuevo === 'publicada'
-          ? `Publicada: "${nota.titulo}".\nhttps://marcorossi.com.ar/notas/${nota.slug}`
+          ? `Publicada: "${nota.titulo}".\nhttps://www.marcorossi.com.ar/notas/${nota.slug}`
           : `Descartada: "${nota.titulo}". No se publica.`)
         return new Response('ok')
       }
