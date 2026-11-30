@@ -174,6 +174,22 @@ export function elegirMedia(c: { imagen_url?: string | null; video_url?: string 
   throw new IgError(ERROR_SIN_MEDIA)
 }
 
+/**
+ * Portada de un reel (cover_url): la imagen del contenido cuando también hay video (la fábrica de
+ * reels deja el JPG ahí). Solo JPEG y https; si no, Instagram elige un cuadro del video.
+ */
+export function portadaDelReel(c: { imagen_url?: string | null; video_url?: string | null }): string | null {
+  const imagen = c.imagen_url?.trim()
+  if (!c.video_url?.trim() || !imagen) return null
+  const ext = extension(imagen)
+  if (ext && EXT_NO_JPEG.has(ext)) return null
+  try {
+    return new URL(imagen).protocol === 'https:' ? imagen : null
+  } catch {
+    return null
+  }
+}
+
 // ── Palabras clave de mensajes y comentarios ────────────────────────────────
 
 /** Minúsculas y sin tildes ni diéresis (la ñ también pasa a n). */
@@ -481,6 +497,8 @@ export async function publicarEnInstagram(
   const form: Record<string, string> = media.tipo === 'REELS'
     ? { media_type: 'REELS', video_url: url, share_to_feed: 'true' }
     : { image_url: url }
+  const portada = media.tipo === 'REELS' ? portadaDelReel(contenido) : null
+  if (portada) form.cover_url = op.resolverUrl ? await op.resolverUrl(portada) : portada
   if (caption) form.caption = caption
   const cont = await igGraph<{ id: string }>(`${igId}/media`, token, 'la imagen o el video', { method: 'POST', form })
 

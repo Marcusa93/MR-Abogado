@@ -1,0 +1,417 @@
+// Lógica pura de "Hacer reels" (edge function reels-fabrica): el pedido a la IA para elegir
+// los momentos de un video largo, la validación de lo que devuelve, los subtítulos de cada
+// clip y la lectura del aviso de la fábrica de reels de la VPS (vps/fabrica-reels).
+//
+// Sin APIs de Deno ni imports de esm.sh: lo testea vitest desde frontend/src/test/reels.test.ts.
+
+import { normalizarHashtags } from './instagram.ts'
+import { secretoIgual } from './secreto.ts'
+
+export const REELS_BUCKET = 'contenidos-media'
+/** Lo que se le pide a la IA. */
+export const REELS_DURACION_MIN = 30
+export const REELS_DURACION_MAX = 60
+/** Por debajo de esto un momento se descarta (entre esto y el mínimo se acepta). */
+export const REELS_DURACION_DESCARTE = 15
+export const REELS_MAX = 5
+export const REELS_TITULO_MAX = 60
+export const REELS_CAPTION_MAX = 600
+export const REELS_HASHTAGS_MAX = 10
+/** Superposición tolerada entre dos momentos (segundos). */
+const SUPERPOSICION_MAX = 3
+/** Distancia máxima para llevar un corte que cae entre frases al borde de la frase vecina. */
+const AJUSTE_MAX = 2
+const EPS = 0.05
+
+export const SITIO = 'www.marcorossi.com.ar'
+export const CTA_CONSULTA = `Si te pasa algo parecido, pedí tu consulta gratuita de 20 minutos en ${SITIO}`
+
+export interface Segmento {
+  inicio: number
+  fin: number
+  texto: string
+}
+
+export interface ClipElegido {
+  inicio: number
+  fin: number
+  titulo: string
+  caption: string
+  hashtags: string
+  por_que: string
+}
+
+export interface Descartado {
+  indice: number
+  motivo: string
+}
+
+// ── Utilidades ──────────────────────────────────────────────────────────────
+
+const largo = (s: string) => Array.from(s).length
+const redondear = (n: number) => Math.round(n * 10) / 10
+
+/** 12.4, "12.4", "0:12.4", "1:02:03" → segundos. */
+export function leerSegundos(v: unknown): number | null {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null
+  if (typeof v !== 'string') return null
+  const t = v.trim().replace(',', '.')
+  if (/^\d+(\.\d+)?$/.test(t)) return Number(t)
+  const m = t.match(/^(?:(\d+):)?(\d{1,2}):(\d{1,2}(?:\.\d+)?)$/)
+  if (!m) return null
+  return Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3])
+}
+
+/** 754.2 → "12:34"; con horas, "1:02:03". */
+export function mmss(segundos: number): string {
+  const s = Math.max(0, Math.floor(segundos))
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const ss = String(s % 60).padStart(2, '0')
+  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`
+}
+
+function recortar(texto: string, max: number, conPuntos = true): string {
+  const chars = Array.from(texto)
+  if (chars.length <= max) return texto
+  const corte = chars.slice(0, max - (conPuntos ? 1 : 0)).join('')
+  // Preferir el final de una oración; si queda muy corto, el último espacio.
+  const fin = Math.max(corte.lastIndexOf('. '), corte.lastIndexOf('! '), corte.lastIndexOf('? '), corte.lastIndexOf('.\n'))
+  if (fin >= corte.length * 0.6) return corte.slice(0, fin + 1).trim()
+  const esp = corte.lastIndexOf(' ')
+  const base = (esp >= corte.length * 0.5 ? corte.slice(0, esp) : corte).replace(/[\s,;:.\-–—]+$/u, '')
+  return conPuntos ? `${base}…` : base
+}
+
+/** Nombre legible del video: el que eligió quien lo subió o el del archivo, sin el prefijo de la subida. */
+export function tituloDelVideo(path: string, nombre?: string | null): string {
+  const archivo = nombre?.trim() || path.split('/').pop() || ''
+  const t = archivo
+    .replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-/i, '')
+    .replace(/\.[a-z0-9]{2,5}$/i, '')
+    .replace(/_+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return recortar(t || 'video', 120)
+}
+
+// ── Pedido a la IA ──────────────────────────────────────────────────────────
+
+export const REELS_SYSTEM = `Sos el editor de Reels de Marco Rossi, abogado del Estudio Jurídico MR (Tucumán, Argentina): derecho laboral, civil, familia y previsional, especialista en IA aplicada al derecho y prueba electrónica. Te paso la transcripción con tiempos de un video largo donde habla Marco (una charla, una clase, un vivo). Elegís los mejores momentos para cortarlos como Reels verticales de Instagram y escribís el texto de cada uno con su voz.
+
+CÓMO ELEGIR LOS MOMENTOS
+- Entre 3 y 5 momentos, del mejor al menos bueno. Si el video es corto y no hay tantos que se sostengan solos, devolvé menos (mínimo 1). Nunca inventes un momento.
+- Cada momento es una idea completa que se entiende sola, sin haber visto el resto del video: no depende de "como dije antes" ni queda cortado a mitad de un razonamiento.
+- Los primeros 3 segundos tienen que enganchar: una pregunta, una afirmación fuerte, un dato que sorprende o una situación que quien mira reconoce. Si el gancho está unos segundos después, empezá el corte ahí.
+- Duración: entre ${REELS_DURACION_MIN} y ${REELS_DURACION_MAX} segundos.
+- Cortá en límites de frase: "inicio" es el tiempo de inicio de un segmento y "fin" el tiempo de fin de un segmento (los números entre corchetes, en segundos). Nunca cortes a mitad de un segmento.
+- Los momentos no se superponen.
+- Descartá los momentos donde se nombra a un cliente u otra persona particular, o se dan datos que permitan identificar un caso (nombres, empresas, fechas y lugares precisos, números de expediente, montos de un caso).
+- Descartá los momentos que prometen un resultado ("vas a ganar", "te van a pagar sí o sí") o hablan de honorarios o de cuánto cuesta un juicio.
+
+TÍTULO (va sobre el video los primeros 4 segundos)
+- Hasta ${REELS_TITULO_MAX} caracteres. Un gancho corto: una pregunta o una afirmación que dé ganas de quedarse. Sin emojis, sin hashtags, sin comillas.
+
+CAPTION (el texto del post en Instagram)
+- La voz de Marco: primera persona del singular, coloquial rioplatense con voseo ("vos", "tenés", "podés", "fijate"), cálida y directa, con ironía suave cuando suma. Nada corporativo ni de manual. Nunca "Hola, soy Marco" ni "Hoy les vengo a hablar de".
+- Primera línea con gancho (es lo que se ve antes del "ver más"). Párrafos cortos con saltos de línea. Emojis con moderación, solo si suman tono.
+- Contá lo que se dice en el clip y por qué le importa a quien lo mira. No inventes datos, cifras ni casos que la transcripción no diga.
+- Sin nombres de clientes ni datos de casos, sin prometer resultados, sin hablar de honorarios.
+- Hasta ${REELS_CAPTION_MAX} caracteres contando el cierre.
+- Termina SIEMPRE invitando a la consulta gratuita de 20 minutos en ${SITIO}. Por ejemplo: "${CTA_CONSULTA}".
+- Los hashtags NO van en el caption.
+
+HASHTAGS
+- Entre 5 y ${REELS_HASHTAGS_MAX}, mezcla de temáticos (#DerechoLaboral, #PruebaElectronica…) y de alcance local (#Tucuman, #AbogadoTucuman).
+
+POR QUÉ
+- Una o dos frases para Marco: por qué elegiste ese momento y qué lo hace funcionar.
+
+Devolvé SOLO un JSON válido, sin markdown, con esta forma exacta:
+{"clips":[{"inicio":12.4,"fin":51.8,"titulo":"…","caption":"…","hashtags":"#… #…","por_que":"…"}]}`
+
+/**
+ * Transcripción con tiempos para el pedido, una línea por segmento: "[12.4-18.9] texto".
+ * Si no entra en maxChars se corta (recortada = true) y `hasta` es el último segundo incluido.
+ */
+export function transcripcionParaPrompt(segmentos: Segmento[], maxChars: number): { texto: string; recortada: boolean; hasta: number } {
+  const lineas: string[] = []
+  let total = 0
+  let hasta = 0
+  for (const s of segmentos) {
+    const linea = `[${s.inicio.toFixed(1)}-${s.fin.toFixed(1)}] ${s.texto.replace(/\s+/g, ' ').trim()}`
+    if (total + linea.length + 1 > maxChars) return { texto: lineas.join('\n'), recortada: true, hasta }
+    lineas.push(linea)
+    total += linea.length + 1
+    hasta = s.fin
+  }
+  return { texto: lineas.join('\n'), recortada: false, hasta }
+}
+
+export function mensajeUsuario(p: {
+  titulo: string
+  duracion: number
+  segmentos: Segmento[]
+  contexto?: string | null
+  maxChars: number
+}): { mensaje: string; hasta: number } {
+  const t = transcripcionParaPrompt(p.segmentos, p.maxChars)
+  const contexto = p.contexto?.trim()
+  const encabezado = [`Video: «${p.titulo}» (duración ${mmss(p.duracion)}, ${p.segmentos.length} segmentos).`]
+  if (contexto) encabezado.push(`Indicación de Marco para elegir: ${contexto.slice(0, 500)}`)
+  if (t.recortada) encabezado.push(`La transcripción está recortada: elegí solo hasta el segundo ${t.hasta.toFixed(1)}.`)
+  const mensaje = `${encabezado.join('\n')}\n\nTranscripción con tiempos (segundos):\n${t.texto}`
+  return { mensaje, hasta: t.recortada ? t.hasta : p.duracion }
+}
+
+// ── Validación de lo que devuelve la IA ─────────────────────────────────────
+
+/** Lee {"clips":[…]} o un array suelto, aunque venga entre ```json … ``` o con texto alrededor. */
+export function leerJsonClips(texto: string | null | undefined): unknown[] | null {
+  if (!texto) return null
+  const limpio = texto.replace(/```(?:json)?/gi, '').trim()
+  const candidatos = [limpio]
+  const i = limpio.search(/[[{]/)
+  if (i > 0) candidatos.push(limpio.slice(i))
+  for (const c of candidatos) {
+    for (const fin of [c.length, c.lastIndexOf('}') + 1, c.lastIndexOf(']') + 1]) {
+      if (fin <= 0) continue
+      try {
+        const j = JSON.parse(c.slice(0, fin)) as unknown
+        if (Array.isArray(j)) return j
+        const clips = (j as { clips?: unknown })?.clips
+        if (Array.isArray(clips)) return clips
+      } catch { /* probar el siguiente */ }
+    }
+  }
+  return null
+}
+
+/** Inicio que cae a mitad de frase → inicio de esa frase; entre frases → la frase siguiente, si está cerca. */
+export function ajustarInicio(t: number, segmentos: Segmento[]): number {
+  const dentro = segmentos.find((s) => s.inicio - EPS <= t && t < s.fin - EPS)
+  if (dentro) return dentro.inicio
+  const siguiente = segmentos.find((s) => s.inicio >= t)
+  return siguiente && siguiente.inicio - t <= AJUSTE_MAX ? siguiente.inicio : t
+}
+
+/** Fin que cae a mitad de frase → fin de esa frase; entre frases → la frase anterior, si está cerca. */
+export function ajustarFin(t: number, segmentos: Segmento[]): number {
+  const dentro = segmentos.find((s) => s.inicio + EPS < t && t <= s.fin + EPS)
+  if (dentro) return dentro.fin
+  const anterior = [...segmentos].reverse().find((s) => s.fin <= t)
+  return anterior && t - anterior.fin <= AJUSTE_MAX ? anterior.fin : t
+}
+
+/** Si pasa del máximo, termina en el último fin de frase que entra (o en el máximo justo). */
+function acortar(inicio: number, fin: number, segmentos: Segmento[]): number {
+  if (fin - inicio <= REELS_DURACION_MAX + EPS) return fin
+  const tope = inicio + REELS_DURACION_MAX
+  const finDeFrase = segmentos
+    .filter((s) => s.fin > inicio + REELS_DURACION_MIN && s.fin <= tope + EPS)
+    .map((s) => s.fin)
+    .pop()
+  return finDeFrase ?? tope
+}
+
+/** Saca las líneas finales que son solo hashtags (los hashtags van en su campo). */
+export function separarHashtagsFinales(texto: string): { cuerpo: string; hashtags: string } {
+  const lineas = texto.split('\n')
+  const tags: string[] = []
+  while (lineas.length && /^\s*(#[\p{L}\p{N}_]+[\s,]*)+$/u.test(lineas[lineas.length - 1])) tags.unshift(lineas.pop()!.trim())
+  while (lineas.length && !lineas[lineas.length - 1].trim()) lineas.pop()
+  return { cuerpo: lineas.join('\n'), hashtags: tags.join(' ') }
+}
+
+const RE_SITIO = /(?:https?:\/\/)?(?:www\.)?marcorossi\.com\.ar\/?/gi
+
+/** Caption de hasta REELS_CAPTION_MAX caracteres que termina invitando a la consulta en el sitio. */
+export function ajustarCaption(texto: string): string {
+  let t = texto.replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+  t = t.replace(RE_SITIO, SITIO)
+  const parrafos = t ? t.split(/\n{2,}/) : []
+  const ultimo = parrafos[parrafos.length - 1] ?? ''
+  const cierraBien = ultimo.includes(SITIO) && /consulta/i.test(ultimo)
+  if (cierraBien && largo(t) <= REELS_CAPTION_MAX) return t
+
+  // Se saca el cierre que haya (párrafos finales con el sitio) y se pone el del estudio.
+  while (parrafos.length && parrafos[parrafos.length - 1].includes(SITIO)) parrafos.pop()
+  const disponible = REELS_CAPTION_MAX - largo(CTA_CONSULTA) - 2
+  const cuerpo = recortar(parrafos.join('\n\n').trim(), disponible)
+  return cuerpo ? `${cuerpo}\n\n${CTA_CONSULTA}` : CTA_CONSULTA
+}
+
+export function ajustarTitulo(texto: string): string {
+  const t = texto
+    .replace(/[#][\p{L}\p{N}_]+/gu, '')
+    .replace(/^["'«“\s]+|["'»”\s]+$/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return recortar(t, REELS_TITULO_MAX, false)
+}
+
+function leerHashtags(crudo: string): string {
+  return normalizarHashtags(crudo).split(' ').filter(Boolean).slice(0, REELS_HASHTAGS_MAX).join(' ')
+}
+
+const texto = (v: unknown) => (typeof v === 'string' ? v : '')
+
+/**
+ * Valida y ajusta los momentos que eligió la IA:
+ * - tiempos dentro del video (o de la parte transcripta) y llevados a límites de frase;
+ * - más de REELS_DURACION_MAX se acorta; menos de REELS_DURACION_DESCARTE se descarta;
+ * - sin superposiciones; hasta REELS_MAX, en el orden que dio la IA;
+ * - título, caption (con el cierre de la consulta) y hashtags dentro de sus límites.
+ */
+export function validarClips(
+  crudos: unknown[],
+  op: { duracion: number; segmentos: Segmento[] },
+): { clips: ClipElegido[]; descartados: Descartado[] } {
+  const clips: ClipElegido[] = []
+  const descartados: Descartado[] = []
+  const segs = [...op.segmentos].sort((a, b) => a.inicio - b.inicio)
+  const duracion = op.duracion
+
+  crudos.slice(0, 12).forEach((raw, indice) => {
+    const descartar = (motivo: string) => descartados.push({ indice, motivo })
+    if (clips.length >= REELS_MAX) return descartar('ya hay suficientes momentos')
+    if (!raw || typeof raw !== 'object') return descartar('no es un objeto')
+    const r = raw as Record<string, unknown>
+
+    const ini0 = leerSegundos(r.inicio)
+    const fin0 = leerSegundos(r.fin)
+    if (ini0 == null || fin0 == null) return descartar('tiempos inválidos')
+    if (fin0 <= ini0) return descartar('el fin es anterior al inicio')
+    if (ini0 >= duracion - REELS_DURACION_DESCARTE) return descartar('fuera del video')
+
+    let inicio = Math.max(0, ajustarInicio(Math.max(0, ini0), segs))
+    let fin = Math.min(duracion, ajustarFin(Math.min(duracion, fin0), segs))
+    fin = Math.min(duracion, acortar(inicio, fin, segs))
+    inicio = redondear(inicio)
+    fin = redondear(fin)
+    if (fin - inicio < REELS_DURACION_DESCARTE) return descartar('demasiado corto')
+
+    const choca = clips.find((c) => Math.min(c.fin, fin) - Math.max(c.inicio, inicio) > SUPERPOSICION_MAX)
+    if (choca) return descartar('se superpone con otro momento')
+
+    const sep = separarHashtagsFinales(texto(r.caption).trim())
+    if (!sep.cuerpo.trim()) return descartar('sin caption')
+    const caption = ajustarCaption(sep.cuerpo)
+    const tagsIa = Array.isArray(r.hashtags) ? r.hashtags.map(String).join(' ') : texto(r.hashtags)
+    const hashtags = leerHashtags(`${tagsIa} ${sep.hashtags}`)
+    const titulo = ajustarTitulo(texto(r.titulo)) || ajustarTitulo(caption.split('\n')[0])
+
+    clips.push({ inicio, fin, titulo, caption, hashtags, por_que: recortar(texto(r.por_que).trim(), 500) })
+  })
+
+  return { clips, descartados }
+}
+
+// ── Subtítulos ──────────────────────────────────────────────────────────────
+
+/**
+ * Segmentos de Whisper que caen en el clip, con tiempos del video fuente (como los pide la fábrica).
+ * Un segmento que queda partido por el corte se recorta a las palabras que caen adentro
+ * (el tiempo se reparte parejo entre palabras, como hace la fábrica al trocear).
+ */
+export function subtitulosDelClip(segmentos: Segmento[], inicio: number, fin: number): Segmento[] {
+  const salida: Segmento[] = []
+  for (const s of segmentos) {
+    const textoSeg = s.texto.replace(/\s+/g, ' ').trim()
+    if (!textoSeg || s.fin <= inicio + EPS || s.inicio >= fin - EPS) continue
+    if (s.inicio >= inicio - EPS && s.fin <= fin + EPS) {
+      salida.push({ inicio: s.inicio, fin: s.fin, texto: textoSeg })
+      continue
+    }
+    const palabras = textoSeg.split(' ')
+    const porPalabra = (s.fin - s.inicio) / palabras.length
+    const adentro = palabras.filter((_, i) => {
+      const medio = s.inicio + (i + 0.5) * porPalabra
+      return medio >= inicio && medio <= fin
+    })
+    if (!adentro.length) continue
+    salida.push({ inicio: Math.max(s.inicio, inicio), fin: Math.min(s.fin, fin), texto: adentro.join(' ') })
+  }
+  return salida
+}
+
+// ── Storage ─────────────────────────────────────────────────────────────────
+
+export function rutasReel(contenidoId: string): { video: string; portada: string } {
+  return { video: `reels/${contenidoId}.mp4`, portada: `reels/${contenidoId}.jpg` }
+}
+
+/**
+ * Link de un archivo de Storage con el mismo formato que getPublicUrl (el que guarda la app en
+ * imagen_url). El bucket es privado: resolverUrlStorage (instagram-contenidos.ts) lo firma al publicar.
+ */
+export function urlStorage(supabaseUrl: string, bucket: string, ruta: string): string {
+  return `${supabaseUrl.replace(/\/$/, '')}/storage/v1/object/public/${bucket}/${ruta}`
+}
+
+// ── Aviso de la fábrica ─────────────────────────────────────────────────────
+
+export interface ClipAviso {
+  id: string
+  estado: string
+  error: string | null
+  duracion: number | null
+}
+
+export interface AvisoFabrica {
+  trabajo: string
+  estado: string
+  error: string | null
+  clips: ClipAviso[]
+}
+
+/** El aviso viene de la fábrica si trae el secreto compartido (comparación en tiempo constante). */
+export function avisoAutorizado(recibido: string | null | undefined, secreto: string | null | undefined): boolean {
+  return secretoIgual(recibido, secreto ?? '')
+}
+
+export function leerAviso(body: unknown): AvisoFabrica | null {
+  if (!body || typeof body !== 'object') return null
+  const b = body as Record<string, unknown>
+  if (typeof b.trabajo !== 'string' || !b.trabajo || !Array.isArray(b.clips)) return null
+  const clips = (b.clips as unknown[])
+    .filter((c): c is Record<string, unknown> => !!c && typeof c === 'object' && typeof (c as { id?: unknown }).id === 'string')
+    .map((c) => ({
+      id: String(c.id),
+      estado: typeof c.estado === 'string' ? c.estado : 'error',
+      error: typeof c.error === 'string' && c.error ? c.error.slice(0, 500) : null,
+      duracion: typeof c.duracion === 'number' && Number.isFinite(c.duracion) ? c.duracion : null,
+    }))
+  return {
+    trabajo: b.trabajo,
+    estado: typeof b.estado === 'string' ? b.estado : 'error',
+    error: typeof b.error === 'string' && b.error ? b.error.slice(0, 500) : null,
+    clips,
+  }
+}
+
+export interface ResultadoClip {
+  id: string
+  listo: boolean
+  error: string | null
+  duracion: number | null
+}
+
+/** Qué pasó con cada contenido del trabajo (los que la fábrica no menciona, con error). */
+export function resultadosDelAviso(aviso: AvisoFabrica, contenidoIds: string[]): ResultadoClip[] {
+  return contenidoIds.map((id) => {
+    const c = aviso.clips.find((x) => x.id === id)
+    if (c?.estado === 'listo') return { id, listo: true, error: null, duracion: c.duracion }
+    return { id, listo: false, error: c?.error ?? aviso.error ?? 'La fábrica no terminó este clip.', duracion: null }
+  })
+}
+
+export function mensajeReelsListos(listos: number, total: number, titulo: string): string {
+  const fallidos = total - listos
+  if (!listos) return `No se pudieron cortar los reels de «${titulo}». El error quedó en las notas de los borradores, en Contenidos.`
+  const base = listos === 1
+    ? `🎬 Tu reel de «${titulo}» está listo para revisar en Contenidos`
+    : `🎬 Tus ${listos} reels de «${titulo}» están listos para revisar en Contenidos`
+  if (!fallidos) return base
+  return `${base}\n(${fallidos === 1 ? 'Uno no se pudo cortar' : `${fallidos} no se pudieron cortar`}: el error quedó en las notas del borrador.)`
+}

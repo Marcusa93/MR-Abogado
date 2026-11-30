@@ -242,6 +242,29 @@ describe('publicarEnInstagram', () => {
     }
   })
 
+  it('reel con imagen JPEG: la manda firmada como portada (cover_url)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: URL | string, init?: RequestInit) => {
+      const u = new URL(String(url))
+      if (u.pathname.endsWith('/media')) {
+        const form = new URLSearchParams(String(init?.body))
+        expect(form.get('video_url')).toBe('firmado:https://s/reels/a.mp4')
+        expect(form.get('cover_url')).toBe('firmado:https://s/reels/a.jpg')
+        return respuesta({ id: 'cont-3' })
+      }
+      if (u.pathname.endsWith('/cont-3')) return respuesta({ status_code: 'IN_PROGRESS' })
+      return respuesta({ error: { message: 'inesperado' } }, 400)
+    }))
+    try {
+      const r = await publicarEnInstagram(
+        { video_url: 'https://s/reels/a.mp4', imagen_url: 'https://s/reels/a.jpg' }, 'tok', 'ig-1',
+        { esperarMs: 0, resolverUrl: async (x) => `firmado:${x}` },
+      )
+      expect(r).toEqual({ estado: 'en_proceso', containerId: 'cont-3' })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('sin media no llama a Instagram', async () => {
     const f = vi.fn()
     vi.stubGlobal('fetch', f)

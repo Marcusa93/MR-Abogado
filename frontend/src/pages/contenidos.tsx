@@ -7,7 +7,7 @@ import {
   Sparkles, Plus, Edit2, Trash2, Loader2, X, FileText,
   Instagram, Linkedin, Facebook, Twitter, Mail, Send, MessageSquare,
   BookOpen, Video, Hash, LayoutGrid, List as ListIcon, ChevronLeft, ChevronRight,
-  CalendarDays, CalendarRange, FolderOpen, Clapperboard, ImagePlus, Clock,
+  CalendarDays, CalendarRange, FolderOpen, Clapperboard, ImagePlus, Clock, Scissors,
 } from 'lucide-react'
 import {
   useContenidos, useCreateContenido, useUpdateContenido, useDeleteContenido,
@@ -18,6 +18,7 @@ import {
 } from '@/hooks/use-contenidos'
 import { GuionReelDialog, GuionReelViewer } from '@/components/contenidos/guion-reel'
 import { IdeasQueue } from '@/components/contenidos/ideas-queue'
+import { HacerReelsDialog, MediaContenido } from '@/components/contenidos/reels'
 import { useGoogleDriveStatus, startGoogleDriveOAuth } from '@/hooks/use-google-drive'
 import {
   useLinkedInStatus, connectLinkedIn, useLinkedInPublish,
@@ -214,6 +215,7 @@ export default function ContenidosPage() {
   const [editing, setEditing] = useState<Contenido | null>(null)
   const [initialPublicarEl, setInitialPublicarEl] = useState('')
   const [guionDialogOpen, setGuionDialogOpen] = useState(false)
+  const [reelsOpen, setReelsOpen] = useState(false)
   const [viewingGuion, setViewingGuion] = useState<Contenido | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const [view, setView] = useState<'tablero' | 'calendario' | 'lista'>('tablero')
@@ -343,6 +345,14 @@ export default function ContenidosPage() {
             <span className="hidden sm:inline">Desde video</span>
           </button>
           <DriveVideoButton onPicked={(fileId) => runGenerar({ driveFileId: fileId })} disabled={generar.isPending} />
+          <button
+            onClick={() => setReelsOpen(true)}
+            className="btn btn-ghost"
+            title="Subí una charla, clase o vivo: la IA elige los mejores momentos y la fábrica los corta como reels"
+          >
+            <Scissors className="h-4 w-4" />
+            <span className="hidden sm:inline">Hacer reels</span>
+          </button>
           <button
             onClick={() => setGuionDialogOpen(true)}
             className="btn btn-ghost"
@@ -525,9 +535,7 @@ export default function ContenidosPage() {
                 key={c.id}
                 className={cn('app-card group flex flex-col p-4', tema.border)}
               >
-                {c.imagen_url && (
-                  <img src={c.imagen_url} alt="" className="mb-3 h-32 w-full rounded-xl object-cover" loading="lazy" />
-                )}
+                <MediaContenido c={c} />
                 <div className="flex items-start justify-between gap-2 mb-2">
                   <span className={cn('inline-flex shrink-0 items-center rounded-full border px-2 py-px text-[10.5px] font-semibold gap-1', tema.pill)}>
                     <Icon className="h-3 w-3" />
@@ -594,6 +602,7 @@ export default function ContenidosPage() {
 
       {dialogOpen && <ContenidoDialog editing={editing} defaultPublicarEl={initialPublicarEl} onClose={() => { setDialogOpen(false); setEditing(null); setInitialPublicarEl('') }} />}
       {guionDialogOpen && <GuionReelDialog onClose={() => setGuionDialogOpen(false)} />}
+      {reelsOpen && <HacerReelsDialog onClose={() => setReelsOpen(false)} />}
       {viewingGuion && <GuionReelViewer contenido={viewingGuion} onClose={() => setViewingGuion(null)} />}
       {calendarioOpen && (
         <CalendarioGenerarDialog
@@ -1054,9 +1063,7 @@ function BoardCard({ c, orden, onEdit, onDelete, onMover, disabled }: {
       {...listeners}
       className={cn('app-card group cursor-grab rounded-xl p-2.5 active:cursor-grabbing', tema.border)}
     >
-      {c.imagen_url && (
-        <img src={c.imagen_url} alt="" className="mb-2 h-24 w-full rounded-lg object-cover" loading="lazy" />
-      )}
+      <MediaContenido c={c} compacto />
       <div className="flex items-center gap-1.5 mb-1.5">
         <span className={cn('inline-flex items-center gap-1 rounded-full border px-1.5 py-px text-[10px] font-semibold', tema.pill)}>
           <Icon className="h-2.5 w-2.5" /> {guion ? 'Reel' : CATEGORIA_LABEL[c.categoria]}

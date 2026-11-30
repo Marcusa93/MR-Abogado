@@ -198,3 +198,8 @@ verify_jwt = false
 
 [functions.instagram-token-refresh]
 verify_jwt = false
+
+# Reels desde un video largo (30/11/2026): la fábrica de la VPS avisa con x-fabrica-secreto y sin JWT;
+# 'iniciar' valida el JWT del usuario adentro (auth.getUser + rol).
+[functions.reels-fabrica]
+verify_jwt = false

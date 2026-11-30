@@ -42,6 +42,9 @@ export interface Contenido {
   instagram_media_id?: string | null
   instagram_error?: string | null
   instagram_container_id?: string | null
+  // "Hacer reels": borrador de un reel que corta la fábrica de la VPS (edge function reels-fabrica).
+  reel_estado?: 'procesando' | 'listo' | 'error' | null
+  reel_trabajo_id?: string | null
   publicado_at: string | null
   publicado_url: string | null
   created_by: string
@@ -60,6 +63,8 @@ export function useContenidos(filtros: ContenidoFiltros = {}) {
   return useQuery<Contenido[]>({
     queryKey: ['contenidos', filtros.categoria ?? 'all', filtros.estado ?? 'all'],
     staleTime: 30_000,
+    // Mientras la fábrica corta reels, se refresca para mostrar el video apenas llega.
+    refetchInterval: (q) => ((q.state.data as Contenido[] | undefined)?.some((c) => c.reel_estado === 'procesando') ? 30_000 : false),
     queryFn: async () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let q = (supabase.from as any)('contenidos').select('*').is('deleted_at', null).order('updated_at', { ascending: false })
@@ -180,6 +185,66 @@ export function useGenerarContenidoDesdeVideo() {
       return proc as { created: number }
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['contenidos'] }) },
+  })
+}
+
+// "Hacer reels": sube un video largo (misma subida que 'Desde video') y la edge function
+// reels-fabrica transcribe, elige 3 a 5 momentos y le pide los cortes a la fábrica de la VPS.
+// Los borradores quedan en 'procesando' hasta que la fábrica avisa.
+export function useHacerReels() {
+  const supabase = createClient()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ file, contexto, onStage }: {
+      file: File
+      contexto?: string
+      onStage?: (s: string) => void
+    }): Promise<{ trabajo: string; contenidos: string[]; en_cola: number | null }> => {
+      onStage?.('Preparando subida…')
+      const { data: init, error: e1 } = await supabase.functions.invoke('contenido-desde-video', {
+        body: { action: 'init', filename: file.name },
+      })
+      if (e1) throw await fnErr(e1)
+      if ((init as { error?: string })?.error) throw new Error((init as { error: string }).error)
+      const { path, token } = init as { path: string; token: string }
+
+      onStage?.('Subiendo video…')
+      const up = await supabase.storage.from('contenidos-media').uploadToSignedUrl(path, token, file)
+      if (up.error) throw new Error(`Subida falló: ${up.error.message}`)
+
+      onStage?.('Transcribiendo y eligiendo los mejores momentos…')
+      const { data, error } = await supabase.functions.invoke('reels-fabrica', {
+        body: { action: 'iniciar', path, contexto: contexto || undefined, nombre: file.name },
+      })
+      if (error) throw await fnErr(error)
+      if ((data as { error?: string })?.error) throw new Error((data as { error: string }).error)
+      return data as { trabajo: string; contenidos: string[]; en_cola: number | null }
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['contenidos'] })
+      qc.invalidateQueries({ queryKey: ['hoy-en-el-estudio'] })
+    },
+  })
+}
+
+/** Ruta dentro de contenidos-media/reels/ de un link de Storage (como los que guarda reels-fabrica). */
+export function rutaReelEnStorage(url: string | null | undefined): string | null {
+  const m = url?.match(/\/storage\/v1\/object\/(?:public|sign|authenticated)\/contenidos-media\/(reels\/[^?#]+)/)
+  return m ? decodeURIComponent(m[1]) : null
+}
+
+/** Links firmados (1 h) para ver los reels del bucket privado: { ruta: link }. */
+export function useReelFirmado(rutas: string[]) {
+  const supabase = createClient()
+  return useQuery<Record<string, string>>({
+    queryKey: ['reels-firmados', ...rutas],
+    enabled: rutas.length > 0,
+    staleTime: 50 * 60_000,
+    queryFn: async () => {
+      const { data, error } = await supabase.storage.from('contenidos-media').createSignedUrls(rutas, 3600)
+      if (error) throw error
+      return Object.fromEntries((data ?? []).filter((d) => d.path && d.signedUrl).map((d) => [d.path as string, d.signedUrl]))
+    },
   })
 }
 
