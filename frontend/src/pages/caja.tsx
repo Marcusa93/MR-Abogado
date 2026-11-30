@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import {
   Wallet, TrendingUp, TrendingDown, Calendar, Plus, AlertTriangle,
   Loader2, Trash2, Lock, Users, Repeat, Pencil, ChevronLeft, ChevronRight,
-  DollarSign, Search, RotateCcw, CheckCircle2, Sparkles, Send, Handshake,
+  DollarSign, Search, RotateCcw, CheckCircle2, Sparkles, Send, Handshake, ArrowLeftRight,
 } from 'lucide-react'
 import {
   useTieneAccesoCaja, useCajaResumen, useGastos, useIngresos, useAbonos,
@@ -16,7 +16,7 @@ import {
   type GastoFijo, type MovimientoSocio, type TipoMovimientoSocio,
 } from '@/hooks/use-caja'
 import {
-  DialogGasto, DialogIngreso, DialogAbono, DialogGastoFijo, DialogMovimientoSocio, Loader,
+  DialogGasto, DialogIngreso, DialogAbono, DialogGastoFijo, DialogMovimientoSocio, DialogCambioMoneda, Loader,
 } from '@/components/caja/caja-dialogs'
 import { TabSocios, SociosResumenCard } from '@/components/caja/tab-socios'
 import { GastosFijosCard, TabGastosFijos } from '@/components/caja/tab-gastos-fijos'
@@ -67,6 +67,7 @@ export default function CajaPage() {
   const [editingIngreso, setEditingIngreso] = useState<Ingreso | null>(null)
   const [editingGastoFijo, setEditingGastoFijo] = useState<GastoFijo | null>(null)
   const [movSocio, setMovSocio] = useState<null | { tipo: TipoMovimientoSocio; initial?: MovimientoSocio }>(null)
+  const [cambioOpen, setCambioOpen] = useState(false)
   const { data: tieneAcceso, isLoading: loadingAcceso } = useTieneAccesoCaja()
   const { profile } = useAuth()
   const isDirector = profile?.rol === 'DIRECTOR'
@@ -123,6 +124,15 @@ export default function CajaPage() {
                 Gasto
               </button>
             ) : null}
+            {(activeTab === 'socios' || activeTab === 'ingresos') && (
+              <button
+                onClick={() => setCambioOpen(true)}
+                className="btn border border-sky-500/30 bg-sky-500/10 text-sky-700 hover:bg-sky-500/20 dark:text-sky-300"
+              >
+                <ArrowLeftRight className="h-4 w-4" />
+                Cambio de moneda
+              </button>
+            )}
             {activeTab === 'socios' && (
               <>
                 <button
@@ -229,6 +239,7 @@ export default function CajaPage() {
         />
       )}
       {dialogOpen === 'abono' && <DialogAbono onClose={() => setDialogOpen(null)} />}
+      {cambioOpen && <DialogCambioMoneda onClose={() => setCambioOpen(false)} />}
       {movSocio && (
         <DialogMovimientoSocio
           tipoInicial={movSocio.tipo}

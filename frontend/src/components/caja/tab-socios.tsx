@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react'
-import { ChevronLeft, ChevronRight, Handshake, Loader2, Pencil, Trash2, Users } from 'lucide-react'
+import { ArrowLeftRight, ChevronLeft, ChevronRight, Handshake, Loader2, Pencil, Trash2, Users } from 'lucide-react'
 import {
   useSocios, useMovimientosSocios, useBorrarMovimientoSocio, useGastos, useIngresos, usePersonasEstudio,
-  usePuedeAdministrarCaja,
+  usePuedeAdministrarCaja, useCambiosMoneda, useBorrarCambioMoneda,
   calcularCuentaSocios, CATEGORIAS_CON_BENEFICIARIO, GASTO_CATEGORIAS,
   type MonedaCaja, type MovimientoSocio, type Gasto, type CuentaSocioMoneda,
 } from '@/hooks/use-caja'
@@ -39,7 +39,8 @@ export function SociosResumenCard({ onVer }: { onVer: () => void }) {
   const { data: movimientos = [] } = useMovimientosSocios()
   const { data: gastos = [] } = useGastos(undefined)
   const { data: ingresos = [] } = useIngresos()
-  const cuenta = useMemo(() => calcularCuentaSocios(socios, ingresos, gastos, movimientos), [socios, ingresos, gastos, movimientos])
+  const { data: cambios = [] } = useCambiosMoneda()
+  const cuenta = useMemo(() => calcularCuentaSocios(socios, ingresos, gastos, movimientos, cambios), [socios, ingresos, gastos, movimientos, cambios])
   const hoy = new Date()
   const r = rango('mes', hoy.getFullYear(), hoy.getMonth() + 1)
   const delMes = movimientos.filter(m => m.tipo === 'retiro' && m.fecha >= r.desde! && m.fecha < r.hasta!)
@@ -81,6 +82,9 @@ export function TabSocios({ onEditar }: { onEditar: (m: MovimientoSocio) => void
   const { data: gastos = [], isLoading: lg } = useGastos(undefined)
   const { data: ingresos = [], isLoading: li } = useIngresos()
   const { data: personas = [] } = usePersonasEstudio()
+  const { data: cambios = [], isLoading: lc } = useCambiosMoneda()
+  const borrarCambio = useBorrarCambioMoneda()
+  const [confirmarCambio, setConfirmarCambio] = useState<string | null>(null)
   const borrar = useBorrarMovimientoSocio()
   const esAdmin = usePuedeAdministrarCaja()
   const [confirmar, setConfirmar] = useState<string | null>(null)
@@ -88,10 +92,11 @@ export function TabSocios({ onEditar }: { onEditar: (m: MovimientoSocio) => void
   const r = rango(modo, anio, mes)
   const enPeriodo = (f: string) => (!r.desde || f >= r.desde) && (!r.hasta || f < r.hasta)
   const cuenta = useMemo(
-    () => calcularCuentaSocios(socios, ingresos, gastos, movimientos, r.desde, r.hasta),
-    [socios, ingresos, gastos, movimientos, r.desde, r.hasta],
+    () => calcularCuentaSocios(socios, ingresos, gastos, movimientos, cambios, r.desde, r.hasta),
+    [socios, ingresos, gastos, movimientos, cambios, r.desde, r.hasta],
   )
-  const hayUSD = cuenta.ingresos.USD !== 0 || cuenta.gastos.USD !== 0 || cuenta.retiros.USD !== 0 || cuenta.aportes.USD !== 0
+  const hayUSD = cuenta.ingresos.USD !== 0 || cuenta.gastos.USD !== 0 || cuenta.cambios.USD !== 0 || cuenta.retiros.USD !== 0 || cuenta.aportes.USD !== 0
+  const cambiosPeriodo = cambios.filter(c => enPeriodo(c.fecha))
   const nombreSocio = (id: string) => socios.find(s => s.socio_id === id)?.nombre ?? 'Socio'
   const movsPeriodo = movimientos.filter(m => enPeriodo(m.fecha))
 
@@ -131,7 +136,7 @@ export function TabSocios({ onEditar }: { onEditar: (m: MovimientoSocio) => void
   }, [gastos, personas, r.desde, r.hasta])
   const [abierto, setAbierto] = useState<string | null>(null)
 
-  if (ls || lm || lg || li) return <div className="flex justify-center py-12"><Loader2 className="h-5 w-5 animate-spin text-zinc-500" /></div>
+  if (ls || lm || lg || li || lc) return <div className="flex justify-center py-12"><Loader2 className="h-5 w-5 animate-spin text-zinc-500" /></div>
   if (socios.length === 0) return <EmptyState icon={Users} title="Sin socios cargados" description="La participación de cada socio se configura en la base (caja_socios)." />
 
   const mover = (d: number) => {
@@ -166,10 +171,12 @@ export function TabSocios({ onEditar }: { onEditar: (m: MovimientoSocio) => void
       </div>
 
       {/* Resultado y caja */}
-      <div className={cn(PANEL, 'grid grid-cols-2 gap-3 p-4 md:grid-cols-4')}>
+      <div className={cn(PANEL, 'grid grid-cols-2 gap-3 p-4 md:grid-cols-5')}>
         <Cifra titulo="Ingresos" valor={cuenta.ingresos} hayUSD={hayUSD} color="text-emerald-300" />
         <Cifra titulo="Gastos" valor={cuenta.gastos} hayUSD={hayUSD} color="text-rose-300" />
-        <Cifra titulo="Resultado a repartir" valor={cuenta.resultado} hayUSD={hayUSD} color="text-zinc-100" />
+        <Cifra titulo="Cambios de moneda" valor={cuenta.cambios} hayUSD={hayUSD} color="text-sky-300" conSigno />
+        <Cifra titulo="Resultado a repartir" valor={cuenta.resultado} hayUSD={hayUSD} color="text-zinc-100"
+          nota={cuenta.cambios.ARS !== 0 || cuenta.cambios.USD !== 0 ? 'Ingresos − gastos ± cambios' : undefined} />
         <Cifra titulo="Debería haber en caja" valor={cuenta.enCaja} hayUSD={hayUSD} color="text-cyan-300"
           nota={modo === 'todo' ? 'Resultado − retiros + aportes' : 'Movimiento del período'} />
       </div>
@@ -255,6 +262,36 @@ export function TabSocios({ onEditar }: { onEditar: (m: MovimientoSocio) => void
         )}
       </div>
 
+      {/* Cambios de moneda */}
+      <div>
+        <h3 className="mb-1 text-sm font-semibold text-zinc-100">Cambios de moneda <span className="font-normal text-zinc-500">· {cambiosPeriodo.length}</span></h3>
+        <p className="mb-2 text-[11px] text-zinc-500">Vender o comprar dólares no es ingreso ni gasto: pasa plata de una moneda a la otra. Registralo con “Cambio de moneda”.</p>
+        {cambiosPeriodo.length === 0 ? (
+          <p className={cn(PANEL, 'px-3 py-3 text-xs text-zinc-500')}>Sin cambios de moneda en este período.</p>
+        ) : (
+          <div className={cn(PANEL, 'divide-y divide-white/5')}>
+            {cambiosPeriodo.map(c => (
+              <div key={c.id} className="flex items-center gap-3 px-3 py-2">
+                <span className="w-20 shrink-0 text-[11px] tabular-nums text-zinc-500">{formatDate(c.fecha)}</span>
+                <ArrowLeftRight className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm text-zinc-100 tabular-nums">
+                    {c.sentido === 'usd_a_ars'
+                      ? <>{fmt(c.monto_usd, 'USD')} → {fmt(c.monto_ars)}</>
+                      : <>{fmt(c.monto_ars)} → {fmt(c.monto_usd, 'USD')}</>}
+                    <span className="ml-2 text-[11px] text-zinc-500">a {fmt(Math.round(c.monto_ars / c.monto_usd))} por dólar</span>
+                  </p>
+                  {c.descripcion && <p className="truncate text-xs text-zinc-500">{c.descripcion}</p>}
+                </div>
+                {esAdmin && (
+                  <button onClick={() => setConfirmarCambio(c.id)} className="rounded p-1 text-zinc-500 hover:text-rose-400" title="Eliminar"><Trash2 className="h-3.5 w-3.5" /></button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* Pagos a abogados y personal */}
       <div>
         <h3 className="mb-1 text-sm font-semibold text-zinc-100">Pagos a abogados y personal</h3>
@@ -295,6 +332,20 @@ export function TabSocios({ onEditar }: { onEditar: (m: MovimientoSocio) => void
       </div>
 
       <ConfirmDialog
+        open={!!confirmarCambio}
+        onClose={() => setConfirmarCambio(null)}
+        onConfirm={async () => {
+          if (!confirmarCambio) return
+          try { await borrarCambio.mutateAsync(confirmarCambio); toast.success('Cambio eliminado') }
+          catch (e) { toast.error(e instanceof Error ? e.message : 'No se pudo eliminar') }
+          setConfirmarCambio(null)
+        }}
+        title="Eliminar cambio de moneda"
+        description="¿Seguro que querés eliminar este cambio de moneda?"
+        confirmLabel="Eliminar"
+        variant="danger"
+      />
+      <ConfirmDialog
         open={!!confirmar}
         onClose={() => setConfirmar(null)}
         onConfirm={async () => {
@@ -312,11 +363,11 @@ export function TabSocios({ onEditar }: { onEditar: (m: MovimientoSocio) => void
   )
 }
 
-function Cifra({ titulo, valor, hayUSD, color, nota }: { titulo: string; valor: Record<MonedaCaja, number>; hayUSD: boolean; color: string; nota?: string }) {
+function Cifra({ titulo, valor, hayUSD, color, nota, conSigno }: { titulo: string; valor: Record<MonedaCaja, number>; hayUSD: boolean; color: string; nota?: string; conSigno?: boolean }) {
   return (
     <div>
       <p className="text-[11px] text-zinc-500">{titulo}</p>
-      <p className={cn('text-lg font-extrabold tracking-tight tabular-nums', color)}>{signo(valor.ARS, 'ARS')}</p>
+      <p className={cn('text-lg font-extrabold tracking-tight tabular-nums', color)}>{conSigno && valor.ARS > 0 ? '+' : ''}{signo(valor.ARS, 'ARS')}</p>
       {hayUSD && valor.USD !== 0 && <p className={cn('text-xs tabular-nums opacity-80', color)}>{valor.USD > 0 ? '+ ' : ''}{signo(valor.USD, 'USD')}</p>}
       {nota && <p className="text-[10.5px] text-zinc-600">{nota}</p>}
     </div>

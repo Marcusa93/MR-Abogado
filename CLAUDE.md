@@ -99,7 +99,8 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   Quien tiene acceso a caja ve y carga; **modificar o borrar es solo de Marco** (`profiles.caja_admin`,
   `can_admin_caja()` en las políticas UPDATE/DELETE y en `soft_delete_*`). Una pantalla o función nueva que edite caja
   tiene que respetarlo. Alquiler, expensas y CISI se comparten con BruCa: `gastos_fijos.monto` es la parte del estudio
-  y `monto_total` la factura.
+  y `monto_total` la factura. Vender o comprar dólares va a `caja_cambios_moneda`, no a ingresos ni gastos;
+  `gastos_fijos.automatico` se registra solo (cron `caja-fijos-automaticos`) y `pagado_por` anota el aporte del socio.
 - **Antes de pushear algo de `frontend/`**, `cd frontend && npm run build` tiene que pasar. **Después**, verificá que la Action quedó en verde: `gh run list --workflow deploy-frontend-cloudflare.yml -L 1`. Si falla, producción sigue con la versión anterior sin avisar a nadie.
 
 ## Comandos útiles

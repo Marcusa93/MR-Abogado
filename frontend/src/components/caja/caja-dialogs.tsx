@@ -5,7 +5,7 @@ import {
   useCreateGasto, useUpdateGasto, useCreateIngreso, useUpdateIngreso,
   useCreateAbono, useCreateGastoFijo, useUpdateGastoFijo,
   useGastosFijos, useSocios, usePersonasEstudio, useMovimientoVinculado, useSincronizarVinculoSocio,
-  useGuardarMovimientoSocio, usePuedeAdministrarCaja,
+  useGuardarMovimientoSocio, usePuedeAdministrarCaja, useGuardarCambioMoneda, type SentidoCambio,
   GASTO_CATEGORIAS, INGRESO_TIPOS, CATEGORIAS_CON_BENEFICIARIO, gastoFijoVigente,
   type MonedaCaja, type Gasto, type Ingreso, type GastoFijo, type GastoFijoPendiente,
   type MovimientoSocio, type TipoMovimientoSocio,
@@ -384,6 +384,12 @@ export function DialogIngreso({ onClose, initial }: { onClose: () => void; initi
         )}
         <FormRow label="Descripción (opcional)">
           <input type="text" value={descripcion} onChange={e => setDescripcion(e.target.value)} className={inputCls} placeholder="Ej: anticipo escrito apelación" />
+          {/\bcambi|cotizaci/i.test(descripcion) && (
+            <p className="mt-0.5 flex items-start gap-1.5 text-[11px] text-amber-400/90">
+              <AlertTriangle className="h-3 w-3 mt-px shrink-0" />
+              Si son dólares de la caja que se cambiaron a pesos, no es un ingreso: registralo como “Cambio de moneda” (pestaña Socios). Si no, los dólares quedan contados dos veces.
+            </p>
+          )}
         </FormRow>
         <FormRow label="¿Dónde quedó la plata?">
           <SelectorSocioPlata value={seLoQuedo} onChange={setSeLoQuedo} opcionCaja="En la caja del estudio" sufijo="se la quedó" />
@@ -822,6 +828,71 @@ export function DialogMovimientoSocio({ onClose, initial, tipoInicial = 'retiro'
         <button type="submit" disabled={guardar.isPending} className="w-full rounded-md bg-cyan-500/15 px-3 py-2 text-sm font-medium text-cyan-300 hover:bg-cyan-500/25 disabled:opacity-50 flex items-center justify-center gap-2">
           {guardar.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
           {isEditing ? 'Guardar cambios' : tipo === 'retiro' ? 'Registrar retiro' : 'Registrar aporte'}
+        </button>
+      </form>
+    </DialogShell>
+  )
+}
+
+// ─── DialogCambioMoneda ──────────────────────────────────────────────────────
+
+export function DialogCambioMoneda({ onClose }: { onClose: () => void }) {
+  const { user } = useAuth()
+  const guardar = useGuardarCambioMoneda()
+  const [sentido, setSentido] = useState<SentidoCambio>('usd_a_ars')
+  const [fecha, setFecha] = useState(hoyISO())
+  const [usd, setUsd] = useState('')
+  const [ars, setArs] = useState('')
+  const [descripcion, setDescripcion] = useState('')
+  const nUsd = parseFloat(usd), nArs = parseFloat(ars)
+  const cotizacion = nUsd > 0 && nArs > 0 ? Math.round(nArs / nUsd) : null
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!user?.id) return
+    if (!(nUsd > 0) || !(nArs > 0)) return toast.error('Completá los dos montos')
+    try {
+      await guardar.mutateAsync({ cargado_por: user.id, fecha, sentido, monto_usd: nUsd, monto_ars: nArs, descripcion: descripcion || null })
+      toast.success('Cambio registrado')
+      onClose()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'No se pudo guardar')
+    }
+  }
+
+  const campoUsd = (
+    <FormRow label={sentido === 'usd_a_ars' ? 'Dólares que salieron' : 'Dólares que entraron'}>
+      <input type="number" step="0.01" min="0" value={usd} onChange={e => setUsd(e.target.value)} className={inputCls} placeholder="US$" required />
+    </FormRow>
+  )
+  const campoArs = (
+    <FormRow label={sentido === 'usd_a_ars' ? 'Pesos que entraron' : 'Pesos que salieron'}>
+      <input type="number" step="0.01" min="0" value={ars} onChange={e => setArs(e.target.value)} className={inputCls} placeholder="$" required />
+    </FormRow>
+  )
+
+  return (
+    <DialogShell title="Cambio de moneda" onClose={onClose}>
+      <form onSubmit={submit} className="space-y-3">
+        <div className="segmented w-full" role="group" aria-label="Sentido">
+          {(['usd_a_ars', 'ars_a_usd'] as const).map(t => (
+            <button key={t} type="button" aria-pressed={sentido === t} onClick={() => setSentido(t)} className="flex-1 text-xs font-semibold">
+              {t === 'usd_a_ars' ? 'Vendimos dólares' : 'Compramos dólares'}
+            </button>
+          ))}
+        </div>
+        <p className="text-[11px] text-zinc-500">No es un ingreso ni un gasto: la plata de la caja pasa de una moneda a la otra.</p>
+        <FormRow label="Fecha"><input type="date" value={fecha} onChange={e => setFecha(e.target.value)} className={inputCls} required /></FormRow>
+        <div className="grid grid-cols-2 gap-2">
+          {sentido === 'usd_a_ars' ? <>{campoUsd}{campoArs}</> : <>{campoArs}{campoUsd}</>}
+        </div>
+        {cotizacion && <p className="text-[11px] text-zinc-400">Cotización: {fmt(cotizacion)} por dólar.</p>}
+        <FormRow label="Descripción (opcional)">
+          <input type="text" value={descripcion} onChange={e => setDescripcion(e.target.value)} className={inputCls} placeholder="Ej: cambio en la financiera" />
+        </FormRow>
+        <button type="submit" disabled={guardar.isPending} className="w-full rounded-md bg-sky-500/15 px-3 py-2 text-sm font-medium text-sky-300 hover:bg-sky-500/25 disabled:opacity-50 flex items-center justify-center gap-2">
+          {guardar.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+          Registrar cambio
         </button>
       </form>
     </DialogShell>

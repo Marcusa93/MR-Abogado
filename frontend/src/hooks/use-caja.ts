@@ -897,6 +897,70 @@ export function useSincronizarVinculoSocio() {
   })
 }
 
+// ─── Cambios de moneda ──────────────────────────────────────────────────────
+// Vender o comprar dólares no es ingreso ni gasto: mueve plata de una moneda a la otra.
+
+export type SentidoCambio = 'usd_a_ars' | 'ars_a_usd'
+
+export interface CambioMoneda {
+  id: string
+  fecha: string
+  sentido: SentidoCambio
+  monto_usd: number
+  monto_ars: number
+  descripcion: string | null
+  ingreso_origen_id: string | null
+  gasto_origen_id: string | null
+  cargado_por: string
+  created_at: string
+}
+
+export function useCambiosMoneda() {
+  const supabase = createClient()
+  return useQuery<CambioMoneda[]>({
+    queryKey: ['caja-cambios-moneda'],
+    staleTime: 30_000,
+    queryFn: async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data, error } = await (supabase.from as any)('caja_cambios_moneda')
+        .select('*').is('deleted_at', null).order('fecha', { ascending: false })
+      if (error) throw error
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return ((data ?? []) as any[]).map((c) => ({ ...c, monto_usd: Number(c.monto_usd), monto_ars: Number(c.monto_ars) })) as CambioMoneda[]
+    },
+  })
+}
+
+export function useGuardarCambioMoneda() {
+  const supabase = createClient()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ id, cargado_por, ...input }: {
+      id?: string; cargado_por: string; fecha: string; sentido: SentidoCambio
+      monto_usd: number; monto_ars: number; descripcion: string | null
+    }) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const tabla = (supabase.from as any)('caja_cambios_moneda')
+      const { error } = id ? await tabla.update(input).eq('id', id) : await tabla.insert({ ...input, cargado_por })
+      if (error) throw error
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['caja-cambios-moneda'] }),
+  })
+}
+
+export function useBorrarCambioMoneda() {
+  const supabase = createClient()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (id: string) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { error } = await (supabase.from as any)('caja_cambios_moneda').update({ deleted_at: new Date().toISOString() }).eq('id', id)
+      if (error) throw error
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['caja-cambios-moneda'] }),
+  })
+}
+
 // ─── Cuenta de socios ───────────────────────────────────────────────────────
 
 export interface CuentaSocioMoneda {
@@ -909,6 +973,9 @@ export interface CuentaSocioMoneda {
 export interface CuentaSocios {
   ingresos: Record<MonedaCaja, number>
   gastos: Record<MonedaCaja, number>
+  /** Efecto neto de los cambios de moneda (vender US$ resta dólares y suma pesos). */
+  cambios: Record<MonedaCaja, number>
+  /** A repartir: ingresos − gastos ± cambios de moneda. */
   resultado: Record<MonedaCaja, number>
   retiros: Record<MonedaCaja, number>
   aportes: Record<MonedaCaja, number>
@@ -921,17 +988,23 @@ type Mov = { fecha: string; monto: number | string; moneda: MonedaCaja }
 
 /** desde/hasta en AAAA-MM-DD (hasta exclusivo). Sin límites = toda la historia. */
 export function calcularCuentaSocios(
-  socios: Socio[], ingresos: Mov[], gastos: Mov[], movimientos: MovimientoSocio[],
+  socios: Socio[], ingresos: Mov[], gastos: Mov[], movimientos: MovimientoSocio[], cambiosMoneda: CambioMoneda[],
   desde?: string, hasta?: string,
 ): CuentaSocios {
   const enPeriodo = (f: string) => (!desde || f >= desde) && (!hasta || f < hasta)
   const sumar = (xs: Mov[], m: MonedaCaja) => xs.reduce((a, x) => (x.moneda === m && enPeriodo(x.fecha) ? a + Number(x.monto) : a), 0)
   const cero = (): Record<MonedaCaja, number> => ({ ARS: 0, USD: 0 })
-  const ing = cero(), gas = cero(), res = cero(), ret = cero(), apo = cero(), caja = cero()
+  const ing = cero(), gas = cero(), cam = cero(), res = cero(), ret = cero(), apo = cero(), caja = cero()
+  for (const c of cambiosMoneda) {
+    if (!enPeriodo(c.fecha)) continue
+    const signo = c.sentido === 'usd_a_ars' ? 1 : -1
+    cam.ARS += signo * c.monto_ars
+    cam.USD -= signo * c.monto_usd
+  }
   for (const m of ['ARS', 'USD'] as const) {
     ing[m] = sumar(ingresos, m)
     gas[m] = sumar(gastos, m)
-    res[m] = ing[m] - gas[m]
+    res[m] = ing[m] - gas[m] + cam[m]
     ret[m] = sumar(movimientos.filter((x) => x.tipo === 'retiro'), m)
     apo[m] = sumar(movimientos.filter((x) => x.tipo === 'aporte'), m)
     caja[m] = res[m] - ret[m] + apo[m]
@@ -946,5 +1019,5 @@ export function calcularCuentaSocios(
     }
     return { socio, ARS: cuenta('ARS'), USD: cuenta('USD') }
   })
-  return { ingresos: ing, gastos: gas, resultado: res, retiros: ret, aportes: apo, enCaja: caja, porSocio }
+  return { ingresos: ing, gastos: gas, cambios: cam, resultado: res, retiros: ret, aportes: apo, enCaja: caja, porSocio }
 }

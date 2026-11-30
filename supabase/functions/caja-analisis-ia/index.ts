@@ -62,7 +62,7 @@ Detectá específicamente:
 8. Posibles duplicados: misma fecha + mismo monto + misma categoría/tipo
 9. Montos inusuales para su categoría (ej: un "timbrado" de $500.000, un "estacionamiento" de $50.000)
 10. Retiros de socios cargados como gasto: Marco Rossi y Facundo Castillo son los socios; lo que se llevan no es un gasto (ni "Sueldos") sino un retiro, que se registra en la pestaña Socios. Si un gasto dice "marco", "facundo castillo", "facu" (sin "casadey") o "retiro", marcalo como "error" y sugerí borrarlo como gasto y cargarlo como retiro.
-11. Cambios de moneda cargados como ingreso o gasto ("cambio 800 dólares", "cambio a pesos"): avisá que pueden duplicar el ingreso si los dólares ya estaban cargados como ingreso en USD.
+11. Cambios de moneda cargados como ingreso o gasto ("cambio 800 dólares", "cambio a pesos"): son "error". Vender o comprar dólares de la caja no es ingreso ni gasto; sugerí borrarlo y registrarlo con "Cambio de moneda" (pestaña Socios). Si no, los dólares quedan contados dos veces. Un cobro que el cliente pagó en dólares y se cargó directo en pesos ("500 dólares") sí es un ingreso: no lo marques.
 
 Códigos de categoría de gasto válidos (usá el código en valor_sugerido): ${Object.keys(GASTO_CAT).join(', ')}.
 
