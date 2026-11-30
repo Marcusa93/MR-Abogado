@@ -19,7 +19,8 @@ type Admin = any
 
 const NUMERO = /^MR-\d{8}-[0-9A-Z]{8}$/
 const SHA256 = /^[0-9a-f]{64}$/
-const TIPOS = new Set(['archivo', 'texto', 'chat'])
+// «web»: captura de una página web (el servidor de la web arma el .zip y calcula la huella).
+const TIPOS = new Set(['archivo', 'texto', 'chat', 'web'])
 
 export const TIPOS_INFORME = new Set(['informe_registrar', 'informe_consultar'])
 
