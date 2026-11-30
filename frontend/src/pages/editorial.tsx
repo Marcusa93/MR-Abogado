@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { Link, Navigate, useNavigate } from 'react-router-dom'
-import { AlertTriangle, BookMarked, Layers, PenLine, BookOpen, Sparkles, CalendarClock, ChevronDown, Clock, FileSearch, FileText, Gavel, Loader2, MessageSquareWarning, Plus, Radar, RefreshCw, Search, ShieldAlert, UserRound, X } from 'lucide-react'
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
+import { AlertTriangle, BookMarked, Globe, Layers, PenLine, BookOpen, Sparkles, CalendarClock, ChevronDown, Clock, FileSearch, FileText, Gavel, Loader2, MessageSquareWarning, Plus, Radar, RefreshCw, Search, ShieldAlert, UserRound, X } from 'lucide-react'
 import {
   useAccesoEditorial, usePropuestas, useArticulos, useEditorialIA, useActualizarPropuesta, useCrearPropuestaManual,
   usePuedeAprobarEditorial, useEquipoEditorial, useAsignarPropuesta, nombreCorto,
@@ -10,6 +10,8 @@ import { Breadcrumb } from '@/components/shared/breadcrumb'
 import { PageHeader } from '@/components/shared/page-header'
 import { InvestigarConGemini } from '@/components/editorial/investigacion-externa'
 import { LineasPanel, EstiloPanel, BibliotecaPanel } from '@/components/editorial/paneles-aprendizaje'
+import { NotasWebPanel } from '@/components/editorial/notas-web'
+import { useWebNotas } from '@/hooks/use-web-notas'
 import { toast } from '@/stores/toast-store'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
@@ -305,7 +307,9 @@ export default function EditorialPage() {
   const { data: puedeAprobar = false } = usePuedeAprobarEditorial()
   const yo = useAuthStore((s) => s.profile?.id)
   const ia = useEditorialIA()
-  const [tab, setTab] = useState<'propuestas' | 'articulos' | 'lineas' | 'estilo' | 'biblioteca'>('propuestas')
+  const [params] = useSearchParams()
+  const { data: notasWeb = [] } = useWebNotas()
+  const [tab, setTab] = useState<'notas' | 'propuestas' | 'articulos' | 'lineas' | 'estilo' | 'biblioteca'>(params.get('tab') === 'notas' ? 'notas' : 'propuestas')
   const [nueva, setNueva] = useState(false)
   const [filtroArt, setFiltroArt] = useState<'todos' | 'aprobacion' | 'curso' | 'aprobados'>('todos')
   const [filtroProp, setFiltroProp] = useState<'todas' | 'asignadas' | 'libres'>('todas')
@@ -360,7 +364,7 @@ export default function EditorialPage() {
             </button>
             <button type="button" onClick={radar} disabled={ia.isPending}
               className="btn btn-primary"
-              title="Analiza las novedades de la semana y propone de 0 a 5 temas (corre solo de lunes a viernes a las 7)">
+              title="Analiza las novedades de la semana y propone de 0 a 5 temas para artículos">
               {ia.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Radar className="h-4 w-4" />}
               {ia.isPending ? 'Buscando…' : 'Correr radar'}
             </button>
@@ -381,6 +385,7 @@ export default function EditorialPage() {
       {/* Pestañas */}
       <div className="no-scrollbar -mx-4 flex overflow-x-auto border-b border-zinc-200 px-4 sm:mx-0 sm:px-0 dark:border-white/[0.08]">
         {([
+          ['notas', 'Notas web', notasWeb.filter((n) => n.estado === 'en_aprobacion').length, Globe],
           ['propuestas', 'Propuestas', pendientes.length, BookOpen],
           ['articulos', 'Artículos', articulos.length, FileText],
           ['lineas', 'Líneas', 0, Layers],
@@ -396,6 +401,7 @@ export default function EditorialPage() {
         ))}
       </div>
 
+      {tab === 'notas' && <NotasWebPanel puedeAprobar={puedeAprobar} notaInicial={params.get('nota')} />}
       {tab === 'lineas' && <LineasPanel articulos={articulos} />}
       {tab === 'estilo' && <EstiloPanel puedeEditar={puedeAprobar} />}
       {tab === 'biblioteca' && <BibliotecaPanel />}

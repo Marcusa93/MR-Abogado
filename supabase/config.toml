@@ -178,3 +178,9 @@ verify_jwt = false
 
 [functions.transcribir-audio]
 verify_jwt = false
+
+[functions.web-notas]
+verify_jwt = false
+
+[functions.web-notas-publicas]
+verify_jwt = false

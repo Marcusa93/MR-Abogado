@@ -81,6 +81,11 @@ type TelegramPending = {
   step: 'ed_devolver'
   articulo_id: string
   titulo: string
+} | {
+  // Notas para la web: Marco tocó "Corregir" y el próximo mensaje (texto o audio) son las correcciones
+  step: 'nota_corregir'
+  nota_id: string
+  titulo: string
 }
 
 async function tgSend(token: string, chatId: number, text: string) {
@@ -201,6 +206,20 @@ async function llamarEditorial(body: Record<string, unknown>): Promise<Record<st
   if (!res.ok || out.error) throw new Error(String(out.error ?? `editorial-ia ${res.status}`))
   return out
 }
+
+/** Notas para la web (function web-notas): redacta, corrige; la nota llega sola con sus botones. */
+async function llamarNotas(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const res = await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/web-notas`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-cron-secret': Deno.env.get('CRON_SECRET') ?? '' },
+    body: JSON.stringify(body),
+  })
+  const out = await res.json().catch(() => ({})) as Record<string, unknown>
+  if (!res.ok || out.error) throw new Error(String(out.error ?? `web-notas ${res.status}`))
+  return out
+}
+
+const NOTA_WEB_RE = /^\s*(?:\/nota\b|nota\s+para\s+la\s+web\b\s*[:,.-]?)\s*/i
 
 const IDEA_ARTICULO_RE = /^\s*(?:\/art[ií]culo\b|idea\s+para\s+(?:un\s+)?art[ií]culo\b|art[ií]culo\s*[:,.-])\s*/i
 
@@ -495,7 +514,8 @@ async function handleGestion(
       '/hecho N — marcar como hecha tu tarea N\n' +
       '/audiencias — próximas 7 días\n' +
       '/sae — notificaciones SAE recientes\n' +
-      '/articulo [idea] — proponer un tema para Editorial (o un audio que empiece con "Artículo…")',
+      '/articulo [idea] — proponer un tema para Editorial (o un audio que empiece con "Artículo…")\n' +
+      '/nota [tema] — nota para la web, te llega para aprobar (sin tema: la próxima de la lista)',
     )
     return
   }
@@ -1092,6 +1112,31 @@ Deno.serve(async (req) => {
         return new Response('ok')
       }
 
+      // Notas para la web: publicar, corregir o descartar (solo Marco)
+      const nw = /^nota_(pub|cor|des):([0-9a-f-]{36})$/.exec(cq.data ?? '')
+      if (nw) {
+        if (!esAutorizado(String(cq.from.id))) { await tgAnswerCallback(token, cq.id, 'Solo Marco aprueba las notas.'); return new Response('ok') }
+        const chat = cq.message?.chat.id ?? cq.from.id
+        const { data: nd } = await admin.from('web_notas').select('id, titulo, slug, estado').eq('id', nw[2]).maybeSingle()
+        const nota = nd as { id: string; titulo: string; slug: string; estado: string } | null
+        if (!nota) { await tgAnswerCallback(token, cq.id, 'No encontré la nota.'); return new Response('ok') }
+        if (nw[1] === 'cor') {
+          await saveSession(admin, { chat_id: chat, pending: { step: 'nota_corregir', nota_id: nota.id, titulo: nota.titulo } })
+          await tgAnswerCallback(token, cq.id, 'Mandame las correcciones')
+          await tgSend(token, chat, `Escribí o dictá qué cambiar en "${nota.titulo}". Te la mando corregida para que la apruebes. (Para dejarla como está: "cancelar")`)
+          return new Response('ok')
+        }
+        if (nota.estado === 'publicada' && nw[1] === 'pub') { await tgAnswerCallback(token, cq.id, 'Ya estaba publicada.'); return new Response('ok') }
+        const nuevo = nw[1] === 'pub' ? 'publicada' : 'descartada'
+        const { error } = await admin.from('web_notas').update({ estado: nuevo }).eq('id', nota.id)
+        if (error) { await tgAnswerCallback(token, cq.id, 'No se pudo actualizar.'); return new Response('ok') }
+        await tgAnswerCallback(token, cq.id, nuevo === 'publicada' ? 'Publicada' : 'Descartada')
+        await tgSend(token, chat, nuevo === 'publicada'
+          ? `Publicada: "${nota.titulo}".\nhttps://marcorossi.com.ar/notas/${nota.slug}`
+          : `Descartada: "${nota.titulo}". No se publica.`)
+        return new Response('ok')
+      }
+
       // Editorial: aprobar o devolver un artículo desde el chat (solo Marco)
       const ed = /^ed_(aprobar|devolver):([0-9a-f-]{36})$/.exec(cq.data ?? '')
       if (ed) {
@@ -1284,6 +1329,7 @@ async function procesarMensaje(ctx: Ctx, chatId: number, msg: NonNullable<TgUpda
   const sesion = await loadSession(admin, chatId)
   const pend = isPendingValid(sesion) ? sesion.pending : null
   const devolviendo = pend?.step === 'ed_devolver' ? pend : null
+  const corrigiendoNota = pend?.step === 'nota_corregir' ? pend : null
   const cambiando = pend?.step === 'await_cambios' ? pend : null
   const observando = pend?.step === 'await_obs' ? pend : null
 
@@ -1297,6 +1343,14 @@ async function procesarMensaje(ctx: Ctx, chatId: number, msg: NonNullable<TgUpda
   }
   if (!texto) {
     await tgSend(token, chatId, 'Mandame una nota de voz o un texto diciendo el expediente (por actor/demandado o número) y qué hay que presentar.')
+    return
+  }
+  if (corrigiendoNota && !texto.startsWith('/')) {
+    await saveSession(admin, { chat_id: chatId, pending: null })
+    if (/^\s*(cancelar|cancel|no|nada)\s*$/i.test(texto)) { await tgSend(token, chatId, 'Listo, la nota queda como estaba.'); return }
+    await tgSend(token, chatId, `Corrigiendo "${corrigiendoNota.titulo}"… te la mando en uno o dos minutos.`)
+    try { await llamarNotas({ modo: 'corregir', nota_id: corrigiendoNota.nota_id, instrucciones: texto }) }
+    catch (e) { await tgSend(token, chatId, `No pude corregirla: ${e instanceof Error ? e.message : 'error'}`) }
     return
   }
   if (devolviendo) {
@@ -1314,6 +1368,16 @@ async function procesarMensaje(ctx: Ctx, chatId: number, msg: NonNullable<TgUpda
     await saveSession(admin, { chat_id: chatId, pending: null })
     if (/^\s*(cancelar|cancel|no|nada)\s*$/i.test(texto)) { await tgSend(token, chatId, 'Listo, no cambié nada.'); return }
     await aplicarCambiosDictados(ctx, chatId, cambiando.escrito_id, texto)
+    return
+  }
+  // Nota para la web: /nota [tema] (sin tema: la próxima de la lista)
+  if (NOTA_WEB_RE.test(texto)) {
+    const tema = texto.replace(NOTA_WEB_RE, '').trim()
+    await tgSend(token, chatId, tema.length >= 10 ? `Redactando una nota sobre "${tema.slice(0, 120)}"… te la mando en uno o dos minutos para aprobar.` : 'Redactando la próxima nota de la lista… te la mando en uno o dos minutos para aprobar.')
+    try {
+      const r = await llamarNotas({ modo: 'generar', ...(tema.length >= 10 ? { tema } : {}) })
+      if (r.mensaje) await tgSend(token, chatId, String(r.mensaje))
+    } catch (e) { await tgSend(token, chatId, `No pude redactar la nota: ${e instanceof Error ? e.message : 'error'}`) }
     return
   }
   // Editorial: idea para un artículo (/articulo … o audio que empieza con "Artículo…")
