@@ -20,6 +20,8 @@ import { GuionReelDialog, GuionReelViewer } from '@/components/contenidos/guion-
 import { IdeasQueue } from '@/components/contenidos/ideas-queue'
 import { HacerReelsDialog, ImagenFirmada, MediaContenido, TiraCarrusel } from '@/components/contenidos/reels'
 import { HacerPiezaDialog } from '@/components/contenidos/piezas'
+import { PropuestasPanel } from '@/components/contenidos/propuestas'
+import { BancoEstudioPanel } from '@/components/contenidos/banco-estudio'
 import { useGoogleDriveStatus, startGoogleDriveOAuth } from '@/hooks/use-google-drive'
 import {
   useLinkedInStatus, connectLinkedIn, useLinkedInPublish,
@@ -419,6 +421,12 @@ export default function ContenidosPage() {
           </span>
         </div>
       </div>
+
+      {/* Propuestas de Instagram (se confirman antes de armarlas) */}
+      <PropuestasPanel />
+
+      {/* Banco del estudio: videos y fotos propios para los fondos */}
+      <BancoEstudioPanel />
 
       {/* Cola de ideas */}
       <IdeasQueue ideas={ideas} />

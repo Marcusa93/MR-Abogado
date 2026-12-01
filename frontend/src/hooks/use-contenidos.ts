@@ -236,7 +236,7 @@ export function useHacerReels() {
 
 /** Ruta dentro de contenidos-media/reels/ o historias/ de un link de Storage (como los que guarda reels-fabrica). */
 export function rutaReelEnStorage(url: string | null | undefined): string | null {
-  const m = url?.match(/\/storage\/v1\/object\/(?:public|sign|authenticated)\/contenidos-media\/((?:reels|historias|piezas)\/[^?#]+)/)
+  const m = url?.match(/\/storage\/v1\/object\/(?:public|sign|authenticated)\/contenidos-media\/((?:reels|historias|piezas|banco)\/[^?#]+)/)
   return m ? decodeURIComponent(m[1]) : null
 }
 
@@ -248,16 +248,23 @@ export function useHacerPieza() {
   const supabase = createClient()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async ({ texto, formato, conVoz, caption }: { texto: string; formato: FormatoPieza; conVoz: boolean; caption?: string }) => {
+    // formato 'video': reel de 45 a 90 s por escenas (action 'video'); queda como reel.
+    mutationFn: async ({ texto, formato, conVoz, caption, estiloVisual }: {
+      texto: string; formato: FormatoPieza | 'video'; conVoz: boolean; caption?: string
+      /** Video largo: estilo de dibujo (supabase/functions/_shared/estilos-visuales.ts) o 'variar'. */
+      estiloVisual?: string
+    }) => {
       const { data, error } = await supabase.functions.invoke('reels-fabrica', {
-        body: { action: 'pieza', formato, texto, con_voz: conVoz, caption: caption || undefined },
+        body: formato === 'video'
+          ? { action: 'video', texto, estilo_visual: estiloVisual }
+          : { action: 'pieza', formato, texto, con_voz: conVoz, caption: caption || undefined },
       })
       if (error) throw await fnErr(error)
       if ((data as { error?: string })?.error) throw new Error((data as { error: string }).error)
       return data as {
         contenido: string
         formato: FormatoPieza
-        textos: { titulo: string; cuerpo: string; locucion: string | null; caption: string | null; placas: number | null }
+        textos: { titulo: string; cuerpo?: string; locucion?: string | null; caption: string | null; placas?: number | null; escenas?: number }
         fondo: { autor: string; pagina: string } | null
       }
     },

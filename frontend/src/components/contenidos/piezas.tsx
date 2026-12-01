@@ -1,24 +1,41 @@
 import { useState } from 'react'
-import { Clapperboard, GalleryHorizontal, Image as ImageIcon, Loader2, Mic, Smartphone, Sparkles, X, type LucideIcon } from 'lucide-react'
+import { Clapperboard, Film, GalleryHorizontal, Image as ImageIcon, Loader2, Mic, Smartphone, Sparkles, X, type LucideIcon } from 'lucide-react'
 import { useHacerPieza, type FormatoPieza } from '@/hooks/use-contenidos'
 import { toast } from '@/stores/toast-store'
 import { cn } from '@/lib/utils'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // "Crear pieza": de un texto corto a una pieza de Instagram con la marca del estudio, en el formato que se elija:
-// historia o reel (video 9:16, con voz si se quiere), publicación (placa 4:5) o carrusel (portada, puntos y cierre).
+// historia o reel (video 9:16, con voz si se quiere), publicación (placa 4:5), carrusel (portada, puntos y cierre) o
+// video largo (reel de 45 a 90 s por escenas, con la voz de Daniela, un fondo por escena y subtítulos).
 // La IA escribe las placas y el texto de la publicación, Pixabay pone el fondo y la fábrica de contenidos de la
 // VPS la arma. Edge function: reels-fabrica (action 'pieza').
 // ─────────────────────────────────────────────────────────────────────────────
 
-const FORMATOS: { id: FormatoPieza; nombre: string; icono: LucideIcon; detalle: string; listo: string }[] = [
+type FormatoDialogo = FormatoPieza | 'video'
+
+const FORMATOS: { id: FormatoDialogo; nombre: string; icono: LucideIcon; detalle: string; listo: string }[] = [
   { id: 'historia', nombre: 'Historia', icono: Smartphone, detalle: 'Video vertical con la placa sobre un video de fondo. Sin texto de publicación.', listo: 'la está armando' },
   { id: 'reel', nombre: 'Reel', icono: Clapperboard, detalle: 'El mismo video vertical, con texto de publicación y hashtags.', listo: 'lo está armando' },
   { id: 'publicacion', nombre: 'Publicación', icono: ImageIcon, detalle: 'Una placa fija 4:5 para el feed, con texto de publicación y hashtags.', listo: 'la está armando' },
   { id: 'carrusel', nombre: 'Carrusel', icono: GalleryHorizontal, detalle: 'Portada, de 2 a 5 placas con un punto cada una y cierre. Con texto de publicación y hashtags.', listo: 'lo está armando' },
+  { id: 'video', nombre: 'Video largo', icono: Film, detalle: 'Reel de 45 a 90 segundos que lee Daniela, por escenas: cada escena con su fondo (video de stock o imagen con IA) y subtítulos. Con texto de publicación y hashtags.', listo: 'lo está armando (tarda unos minutos)' },
 ]
 
-const EJEMPLOS: Record<FormatoPieza, string[]> = {
+/** Estilos de dibujo del video largo (los mismos ids que supabase/functions/_shared/estilos-visuales.ts). */
+const ESTILOS_DIBUJO: { id: string; nombre: string }[] = [
+  { id: 'plano', nombre: 'Plano' },
+  { id: 'acuarela', nombre: 'Acuarela' },
+  { id: 'tresd', nombre: '3D animado' },
+  { id: 'plastilina', nombre: 'Plastilina' },
+  { id: 'comic', nombre: 'Cómic' },
+  { id: 'retro', nombre: 'Retro 90' },
+  { id: 'recortes', nombre: 'Collage' },
+  { id: 'pizarra', nombre: 'Pizarra' },
+  { id: 'isometrico', nombre: 'Isométrico' },
+]
+
+const EJEMPLOS: Record<FormatoDialogo, string[]> = {
   historia: [
     'Subí una historia diciendo que somos especialistas en jubilaciones y pensiones.',
     'Actualizamos honorarios profesionales: consulta verbal $ 400.000, consulta escrita $ 800.000.',
@@ -34,23 +51,32 @@ const EJEMPLOS: Record<FormatoPieza, string[]> = {
   carrusel: [
     'Qué te corresponde si te despiden sin causa: indemnización de un sueldo por año trabajado (art. 245 LCT), preaviso de uno o dos meses según la antigüedad (art. 231) e integración del mes de despido (art. 233).',
   ],
+  video: [
+    'Qué hacer si te despiden sin causa: no firmes nada sin leerlo, pedí el certificado de trabajo y los recibos, revisá que te paguen la indemnización de un sueldo por año trabajado (art. 245 LCT), el preaviso (art. 231) y la integración del mes (art. 233). Si no te pagan, tenés dos años para reclamar (art. 256).',
+  ],
 }
 
 export function HacerPiezaDialog({ onClose }: { onClose: () => void }) {
   const hacer = useHacerPieza()
-  const [formato, setFormato] = useState<FormatoPieza>('historia')
+  const [formato, setFormato] = useState<FormatoDialogo>('historia')
   const [texto, setTexto] = useState('')
   const [conVoz, setConVoz] = useState(false)
   const [caption, setCaption] = useState('')
+  const [estiloVisual, setEstiloVisual] = useState('variar')
   const busy = hacer.isPending
   const elegido = FORMATOS.find((f) => f.id === formato) ?? FORMATOS[0]
   const esVideo = formato === 'historia' || formato === 'reel'
-  const llevaCaption = formato !== 'historia'
+  // El video largo siempre lleva voz y la IA escribe su texto de publicación.
+  const llevaCaption = formato !== 'historia' && formato !== 'video'
+  const minimo = formato === 'video' ? 40 : 15
 
   const crear = () => {
     const t = texto.trim()
-    if (t.length < 15) { toast.error('Escribí al menos una frase con lo que querés decir.'); return }
-    hacer.mutate({ texto: t, formato, conVoz: esVideo && conVoz, caption: llevaCaption ? caption.trim() : undefined }, {
+    if (t.length < minimo) { toast.error(formato === 'video' ? 'Para un video largo hace falta al menos un párrafo.' : 'Escribí al menos una frase con lo que querés decir.'); return }
+    hacer.mutate({
+      texto: t, formato, conVoz: esVideo && conVoz, caption: llevaCaption ? caption.trim() : undefined,
+      estiloVisual: formato === 'video' ? estiloVisual : undefined,
+    }, {
       onSuccess: (r) => {
         toast.success(`«${r.textos.titulo}»: la fábrica ${elegido.listo}. En un par de minutos te llega por Telegram y queda en Contenidos.`)
         onClose()
@@ -75,7 +101,7 @@ export function HacerPiezaDialog({ onClose }: { onClose: () => void }) {
         <div className="space-y-4 overflow-y-auto px-5 py-4">
           <div className="space-y-1.5">
             <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-400">Formato</p>
-            <div role="radiogroup" aria-label="Formato" className="grid grid-cols-4 gap-1.5">
+            <div role="radiogroup" aria-label="Formato" className="grid grid-cols-5 gap-1.5">
               {FORMATOS.map((f) => {
                 const Icono = f.icono
                 const activo = f.id === formato
@@ -117,7 +143,9 @@ export function HacerPiezaDialog({ onClose }: { onClose: () => void }) {
               className="field"
               placeholder={formato === 'carrusel'
                 ? 'Un tema con varios puntos: cada uno va en una placa'
-                : 'Por ejemplo: actualizamos honorarios, consulta verbal $ 400.000 y escrita $ 800.000'}
+                : formato === 'video'
+                  ? 'Un tema desarrollado: lo que querés explicar, con los datos. La IA lo divide en escenas.'
+                  : 'Por ejemplo: actualizamos honorarios, consulta verbal $ 400.000 y escrita $ 800.000'}
             />
             <div className="flex flex-wrap gap-1.5">
               {EJEMPLOS[formato].map((e) => (
@@ -134,6 +162,40 @@ export function HacerPiezaDialog({ onClose }: { onClose: () => void }) {
             </div>
             <p className="text-[11px] text-zinc-500">La IA usa solo lo que escribas: no agrega plazos, montos ni artículos.</p>
           </div>
+
+          {formato === 'video' && (
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-400">Estilo de dibujo</p>
+              <div role="radiogroup" aria-label="Estilo de dibujo" className="grid grid-cols-5 gap-1.5">
+                <button
+                  type="button" role="radio" aria-checked={estiloVisual === 'variar'} disabled={busy}
+                  onClick={() => setEstiloVisual('variar')}
+                  className={cn(
+                    'flex aspect-[9/16] flex-col items-center justify-center gap-1 rounded-lg border-2 px-1 text-center text-[10px] font-bold transition',
+                    estiloVisual === 'variar' ? 'border-cyan-500 bg-cyan-500/10 text-cyan-800 dark:text-cyan-200' : 'border-zinc-200 text-zinc-600 dark:border-white/10 dark:text-zinc-400',
+                  )}
+                >
+                  <Sparkles className="h-4 w-4" /> Variar
+                </button>
+                {ESTILOS_DIBUJO.map((e) => (
+                  <button
+                    key={e.id} type="button" role="radio" aria-checked={estiloVisual === e.id} disabled={busy}
+                    onClick={() => setEstiloVisual(e.id)} title={e.nombre}
+                    className={cn(
+                      'relative aspect-[9/16] overflow-hidden rounded-lg border-2 transition',
+                      estiloVisual === e.id ? 'border-cyan-500' : 'border-transparent opacity-80 hover:opacity-100',
+                    )}
+                  >
+                    <img src={`/estilos/${e.id}.jpg`} alt="" loading="lazy" className="h-full w-full object-cover" />
+                    <span className="absolute inset-x-0 bottom-0 bg-black/60 px-0.5 py-0.5 text-[9px] font-bold text-white">{e.nombre}</span>
+                  </button>
+                ))}
+              </div>
+              <p className="text-[11px] text-zinc-500">
+                Cada escena se dibuja en ese estilo y se anima. «Variar» elige uno distinto de los últimos videos.
+              </p>
+            </div>
+          )}
 
           {esVideo && (
             <label className={cn(
@@ -171,7 +233,7 @@ export function HacerPiezaDialog({ onClose }: { onClose: () => void }) {
 
         <div className="flex justify-end gap-2 border-t border-zinc-200 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/[0.08] sm:pb-4">
           <button type="button" onClick={onClose} disabled={busy} className="btn btn-ghost border-transparent">Cancelar</button>
-          <button type="button" onClick={crear} disabled={busy || texto.trim().length < 15} className="btn btn-primary">
+          <button type="button" onClick={crear} disabled={busy || texto.trim().length < minimo} className="btn btn-primary">
             {busy
               ? <><Loader2 className="h-4 w-4 animate-spin" /> Escribiendo…</>
               : <><elegido.icono className="h-4 w-4" /> Crear {elegido.nombre.toLowerCase()}</>}
