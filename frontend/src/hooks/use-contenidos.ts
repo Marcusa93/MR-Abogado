@@ -255,9 +255,13 @@ export function useHacerPieza() {
       estiloVisual?: string
     }) => {
       const { data, error } = await supabase.functions.invoke('reels-fabrica', {
+        // estiloVisual 'foto': el fondo de siempre (banco del estudio o stock; en el video largo, estilo real).
         body: formato === 'video'
-          ? { action: 'video', texto, estilo_visual: estiloVisual }
-          : { action: 'pieza', formato, texto, con_voz: conVoz, caption: caption || undefined },
+          ? (estiloVisual === 'foto' ? { action: 'video', texto, estilo: 'real' } : { action: 'video', texto, estilo_visual: estiloVisual })
+          : {
+            action: 'pieza', formato, texto, con_voz: conVoz, caption: caption || undefined,
+            estilo_visual: estiloVisual && estiloVisual !== 'foto' ? estiloVisual : undefined,
+          },
       })
       if (error) throw await fnErr(error)
       if ((data as { error?: string })?.error) throw new Error((data as { error: string }).error)

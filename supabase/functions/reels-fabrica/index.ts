@@ -486,6 +486,8 @@ interface PedidoPieza {
   /** Fecha y hora sugeridas (propuestas): quedan en el borrador para programarlo con un toque. */
   publicar_el?: string | null
   publicar_hora?: string | null
+  /** Estilo de dibujo para el fondo (estilos-visuales.ts) o 'variar'; sin él, foto del banco o de stock. */
+  estilo_visual?: string
 }
 
 /**
@@ -531,8 +533,19 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
   // id; si no, el candidato que mejor combina con la búsqueda (inglés y castellano) y no se usó en 45 días.
   // Si falla, la pieza sale con el fondo de la marca.
   const tipoFondo: TipoFondo = esVideo(formato) ? 'video' : 'foto'
+  // Estilo de dibujo: el fondo es un dibujo con IA (gratis con Cloudflare) en vez de foto o video.
+  let estiloDibujo: IdEstiloVisual | null = null
+  if (body.estilo_visual && body.estilo_visual !== 'foto' && iaImagenesDisponible()) {
+    const { data: previos } = body.estilo_visual === 'variar'
+      ? await admin.from('contenidos').select('notas_internas').eq('categoria', 'instagram')
+        .like('notas_internas', '%Estilo de dibujo:%').order('created_at', { ascending: false }).limit(6)
+      : { data: [] }
+    const ultimos = ((previos ?? []) as { notas_internas: string | null }[])
+      .map((p) => /Estilo de dibujo: [^(]*\((\w+)\)/.exec(p.notas_internas ?? '')?.[1] ?? '').filter(Boolean)
+    estiloDibujo = elegirEstilo(body.estilo_visual, ultimos)
+  }
   let fondo: FondoStock | null = null
-  try {
+  if (!estiloDibujo) try {
     const elegido = body.fondo
     if (elegido?.id && (elegido.tipo === 'video' || elegido.tipo === 'foto') && (elegido.tipo === 'video' || !esVideo(formato))) {
       fondo = await fondoPorId(admin, elegido.tipo, String(elegido.id), elegido.proveedor)
@@ -552,10 +565,11 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
   const placas = placasDe(h)
   const notas = [
     h.por_que,
+    estiloDibujo ? `Estilo de dibujo: ${ESTILOS_VISUALES[estiloDibujo].nombre} (${estiloDibujo}).` : '',
     conVoz ? `Voz (Daniela): «${h.locucion}»` : esVideo(formato) && body.con_voz ? 'Se pidió con voz, pero la IA no escribió una locución que sirva: va sin voz.' : '',
     llevaCaption(formato) ? `Texto de las placas:\n${textoPlaca(h)}` : '',
     captionPropio ? 'El texto de la publicación lo escribió el estudio.' : '',
-    fondo
+    estiloDibujo ? '' : fondo
       ? `${esVideo(formato) ? 'Video de fondo' : fondo.tipo === 'foto' ? 'Foto de la primera placa' : 'Foto de la primera placa (cuadro de un video)'}: ${fondo.proveedor === 'estudio' ? `banco del estudio${fondo.pagina ? ` (${fondo.pagina})` : ''}` : `${fondo.autor} en Pixabay (${fondo.pagina})`}.`
       : esVideo(formato) ? 'Sin video de fondo: va el fondo de la marca.' : 'Sin foto: va el fondo de la marca.',
     `Búsqueda del fondo: ${h.busqueda}${h.busqueda_en ? ` / ${h.busqueda_en}` : ''}.`,
@@ -593,8 +607,20 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
       return data.signedUrl
     }
     // Los medios del banco del estudio van con link firmado.
-    const fondoUrl = await urlParaFabrica(admin, fondo)
+    let fondoUrl = await urlParaFabrica(admin, fondo)
     await marcarUso(admin, fondo)
+    // Estilo de dibujo: se dibuja la escena y va de fondo (en video, con un acercamiento lento que arma la VPS).
+    let fondoDibujo = false
+    if (estiloDibujo) {
+      const img = await generarImagenIA(h.prompt_imagen || h.busqueda_en || h.titulo, 'ilustrado', estiloDibujo).catch(() => null)
+      if (img) {
+        const { mime, ext } = tipoImagen(img.bytes)
+        const ruta = `piezas/${id}/fondo.${ext}`
+        const { error: upErr } = await admin.storage.from(HISTORIAS_BUCKET).upload(ruta, img.bytes, { contentType: mime, upsert: true })
+        const { data: firma } = upErr ? { data: null } : await admin.storage.from(HISTORIAS_BUCKET).createSignedUrl(ruta, 6 * 3600)
+        if (firma?.signedUrl) { fondoUrl = firma.signedUrl; fondoDibujo = true }
+      }
+    }
     let piezaVps: Record<string, unknown>
     if (esVideo(formato)) {
       const [video, portada] = await Promise.all([subida(rutas.video), subida(rutas.portada)])
@@ -603,6 +629,7 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
         plantilla: PLANTILLA_HISTORIA,
         variables: { eyebrow: h.eyebrow, titulo: h.titulo, cuerpo: h.cuerpo, fuente: h.fuente, cierre: h.cierre, formato },
         fondo_url: fondoUrl,
+        fondo_tipo: fondoDibujo ? 'imagen' : undefined,
         voz: conVoz ? { texto: h.locucion } : undefined,
         subir_video_a: video,
         subir_portada_a: portada,
@@ -616,7 +643,7 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
         comunes: { eyebrow: h.eyebrow },
         placas: placas.map((p, i) => ({ ...p, subir_a: urls[i] })),
         fondo_url: fondoUrl,
-        fondo_tipo: fondo?.tipo,
+        fondo_tipo: fondoDibujo ? 'foto' : fondo?.tipo,
       }
     }
     const respuesta = await fetch(`${contenidosUrl}/piezas`, {

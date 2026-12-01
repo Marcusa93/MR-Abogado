@@ -69,6 +69,7 @@ const CAMPOS = {
   hashtags: '"hashtags": "5 a 8 hashtags en español separados por espacios, del tema y de Tucumán (ej. #DerechoLaboral #Tucumán #Abogados)"',
   busqueda: '"busqueda": "2 a 4 palabras en español para buscar el fondo en un banco de stock: algo visual y neutro que acompañe el tema (oficina, documentos, ciudad, manos firmando, personas mayores, calculadora); sin personas reconocibles ni marcas"',
   busqueda_en: '"busqueda_en": "la misma búsqueda en inglés, 2 a 4 palabras (ej. office documents, hands signing contract, elderly couple)"',
+  prompt_imagen: '"prompt_imagen": "en inglés, una escena para dibujar de fondo que acompañe el tema: el lugar, los objetos y lo que pasa, con personajes simples (sin personas reales); sin texto ni números"',
   por_que: '"por_que": "una línea para Marco: por qué sirve esta pieza"',
 }
 
@@ -90,13 +91,13 @@ function forma(f: FormatoPieza): string {
       c.fuente,
       '"pregunta_cierre": "pregunta o frase de la placa de cierre, hasta 6 palabras (ej. ¿Te pasó algo así?)"',
       '"texto_cierre": "hasta 14 palabras invitando a consultar, sin inventar condiciones"',
-      c.cierre, c.caption, c.hashtags, c.busqueda, c.busqueda_en, c.por_que,
+      c.cierre, c.caption, c.hashtags, c.busqueda, c.busqueda_en, c.prompt_imagen, c.por_que,
     ].join(',\n  ')
   }
   const campos = [c.eyebrow, c.titulo, c.cuerpo, c.fuente, c.cierre]
   if (esVideo(f)) campos.push(c.locucion)
   if (llevaCaption(f)) campos.push(c.caption, c.hashtags)
-  campos.push(c.busqueda, c.busqueda_en, c.por_que)
+  campos.push(c.busqueda, c.busqueda_en, c.prompt_imagen, c.por_que)
   return campos.join(',\n  ')
 }
 
@@ -137,6 +138,8 @@ export interface PiezaTextos {
   busqueda: string
   /** La búsqueda del fondo en inglés (Pixabay tiene más material en inglés). */
   busqueda_en: string
+  /** Escena en inglés para dibujar el fondo cuando se elige un estilo de dibujo. */
+  prompt_imagen: string
   por_que: string
 }
 
@@ -204,6 +207,7 @@ export function validarPieza(formato: FormatoPieza, crudo: string | null): { ok:
     texto_cierre: carrusel ? txt('texto_cierre', 120) : '',
     busqueda: txt('busqueda', 60),
     busqueda_en: txt('busqueda_en', 60),
+    prompt_imagen: txt('prompt_imagen', 400),
     por_que: txt('por_que', 300),
   }
 

@@ -14,6 +14,7 @@
 //       plantilla: "historia-dato",               // carpeta en DIR_PLANTILLAS
 //       variables: { eyebrow, titulo, cuerpo, fuente, cierre, web },   // ver la plantilla
 //       fondo_url: "https://cdn.pixabay.com/…",   // opcional: video de stock (hosts permitidos abajo)
+//       fondo_tipo: "imagen",                     // opcional: fondo_url es un dibujo; se anima con un acercamiento
 //       voz: { texto: "…" },                      // opcional: locución con Piper (Daniela, es_AR); la pieza
 //                                                 //   dura lo que la voz más el cierre (10 a 30 s)
 //       subir_video_a: "https://…",               // URL firmada de subida (PUT)
@@ -216,7 +217,11 @@ async function hacerPieza(pieza, dirTrabajo) {
   if (!pieza.fondo_url) pagina = pagina.replace(/<video id="fondo"[^>]*><\/video>\s*/, '');
   writeFileSync(html, pagina);
 
-  if (pieza.fondo_url) {
+  if (pieza.fondo_url && pieza.fondo_tipo === 'imagen') {
+    // Fondo dibujado (estilo de dibujo): la imagen centrada sobre su desenfoque, con un acercamiento lento.
+    await fondoEscena({ tipo: 'imagen', url: pieza.fondo_url }, dir, 0, duracion, join(dir, 'assets', 'fondo.mp4'));
+    variables.fondo_video = true;
+  } else if (pieza.fondo_url) {
     const original = join(dirTrabajo, `${pieza.id}-original`);
     await descargar(pieza.fondo_url, original);
     // Vertical 1080×1920, 10 s (en bucle si es más corto), sin sonido, suavizado para que el texto
@@ -397,7 +402,8 @@ function assEscenas({ titulo, subtitulos, duracion, cierre, grandes = false }) {
   ].join('\n');
 }
 
-const X264 = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-r', '30', '-threads', '2'];
+// -g 30: un cuadro clave por segundo (HyperFrames busca cuadros rápido cuando el fondo va en una plantilla).
+const X264 = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-r', '30', '-g', '30', '-threads', '2'];
 
 /** El fondo de una escena, como video mudo de `dur` segundos en 1080×1920. Si falla, fondo navy. */
 async function fondoEscena(visual, dir, i, dur, salida) {

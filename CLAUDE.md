@@ -148,7 +148,14 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   `IA_ANIMAR=no` lo apaga. El cierre dice «Consulta presencial y virtual»: el estudio no ofrece consulta gratis.
   Estilos de dibujo: `_shared/estilos-visuales.ts` (plano, acuarela, 3D, plastilina, cómic, retro, collage, pizarra,
   isométrico; `estilo_visual` o `variar`), con muestras en `frontend/public/estilos/` (action `muestra_estilos`).
-  Sin nombrar estudios ni artistas en los prompts.
+  Sin nombrar estudios ni artistas en los prompts. El estilo también sirve en historia, reel, publicación y carrusel:
+  `pieza` con `estilo_visual` (salvo `'foto'`) dibuja un fondo con `prompt_imagen` (lo escribe la IA en
+  `historias-core.ts`), lo guarda en `piezas/<id>/fondo.*` y lo manda a la VPS (`fondo_tipo: 'imagen'` en los videos,
+  que `fondoEscena` mueve; `'foto'` en las placas). Sin estilo, el fondo de siempre (banco del estudio o stock).
+- **Pantalla de Contenidos (01/12/2026):** cinco pestañas en `pages/contenidos.tsx` (`?tab=`): Para revisar
+  (propuestas, piezas listas para programar con un clic, armándose y con problemas: `components/contenidos/para-revisar.tsx`),
+  Crear (tarjetas: desde un texto, desde algo grabado, guion, plan del mes, a mano, ideas), Calendario (calendario o
+  lista), Todo (tablero o lista con filtros) y Banco. El encabezado solo tiene el título y «Crear».
 - **Conexión con Instagram (30/11/2026):** inicio de sesión unificado (Unified Login, Facebook Login for Business), no
   "Instagram Login": Meta ya no lo habilita en apps nuevas. App de Meta "MR Abogado Contenidos" del portfolio comercial
   "Marco Rossi Abogado", en modo desarrollo (alcanza para la cuenta propia). Secretos `META_APP_ID`, `META_APP_SECRET`,

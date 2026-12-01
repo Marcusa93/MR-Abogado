@@ -62,7 +62,9 @@ export function HacerPiezaDialog({ onClose }: { onClose: () => void }) {
   const [texto, setTexto] = useState('')
   const [conVoz, setConVoz] = useState(false)
   const [caption, setCaption] = useState('')
-  const [estiloVisual, setEstiloVisual] = useState('variar')
+  // Sin elección explícita: foto o banco en las piezas cortas y «Variar» en el video largo.
+  const [estiloElegido, setEstiloVisual] = useState<string | null>(null)
+  const estiloVisual = estiloElegido ?? (formato === 'video' ? 'variar' : 'foto')
   const busy = hacer.isPending
   const elegido = FORMATOS.find((f) => f.id === formato) ?? FORMATOS[0]
   const esVideo = formato === 'historia' || formato === 'reel'
@@ -75,7 +77,7 @@ export function HacerPiezaDialog({ onClose }: { onClose: () => void }) {
     if (t.length < minimo) { toast.error(formato === 'video' ? 'Para un video largo hace falta al menos un párrafo.' : 'Escribí al menos una frase con lo que querés decir.'); return }
     hacer.mutate({
       texto: t, formato, conVoz: esVideo && conVoz, caption: llevaCaption ? caption.trim() : undefined,
-      estiloVisual: formato === 'video' ? estiloVisual : undefined,
+      estiloVisual,
     }, {
       onSuccess: (r) => {
         toast.success(`«${r.textos.titulo}»: la fábrica ${elegido.listo}. En un par de minutos te llega por Telegram y queda en Contenidos.`)
@@ -163,39 +165,50 @@ export function HacerPiezaDialog({ onClose }: { onClose: () => void }) {
             <p className="text-[11px] text-zinc-500">La IA usa solo lo que escribas: no agrega plazos, montos ni artículos.</p>
           </div>
 
-          {formato === 'video' && (
-            <div className="space-y-1.5">
-              <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-400">Estilo de dibujo</p>
-              <div role="radiogroup" aria-label="Estilo de dibujo" className="grid grid-cols-5 gap-1.5">
+          <div className="space-y-1.5">
+            <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-400">Fondo y estilo de dibujo</p>
+            <div role="radiogroup" aria-label="Fondo y estilo de dibujo" className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
+              <button
+                type="button" role="radio" aria-checked={estiloVisual === 'foto'} disabled={busy}
+                onClick={() => setEstiloVisual('foto')}
+                className={cn(
+                  'flex aspect-[9/16] flex-col items-center justify-center gap-1 rounded-lg border-2 px-1 text-center text-[10px] font-bold transition',
+                  estiloVisual === 'foto' ? 'border-cyan-500 bg-cyan-500/10 text-cyan-800 dark:text-cyan-200' : 'border-zinc-200 text-zinc-600 dark:border-white/10 dark:text-zinc-400',
+                )}
+              >
+                <ImageIcon className="h-4 w-4" /> Foto o banco
+              </button>
+              <button
+                type="button" role="radio" aria-checked={estiloVisual === 'variar'} disabled={busy}
+                onClick={() => setEstiloVisual('variar')}
+                className={cn(
+                  'flex aspect-[9/16] flex-col items-center justify-center gap-1 rounded-lg border-2 px-1 text-center text-[10px] font-bold transition',
+                  estiloVisual === 'variar' ? 'border-cyan-500 bg-cyan-500/10 text-cyan-800 dark:text-cyan-200' : 'border-zinc-200 text-zinc-600 dark:border-white/10 dark:text-zinc-400',
+                )}
+              >
+                <Sparkles className="h-4 w-4" /> Variar
+              </button>
+              {ESTILOS_DIBUJO.map((e) => (
                 <button
-                  type="button" role="radio" aria-checked={estiloVisual === 'variar'} disabled={busy}
-                  onClick={() => setEstiloVisual('variar')}
+                  key={e.id} type="button" role="radio" aria-checked={estiloVisual === e.id} disabled={busy}
+                  onClick={() => setEstiloVisual(e.id)} title={e.nombre}
                   className={cn(
-                    'flex aspect-[9/16] flex-col items-center justify-center gap-1 rounded-lg border-2 px-1 text-center text-[10px] font-bold transition',
-                    estiloVisual === 'variar' ? 'border-cyan-500 bg-cyan-500/10 text-cyan-800 dark:text-cyan-200' : 'border-zinc-200 text-zinc-600 dark:border-white/10 dark:text-zinc-400',
+                    'relative aspect-[9/16] overflow-hidden rounded-lg border-2 transition',
+                    estiloVisual === e.id ? 'border-cyan-500' : 'border-transparent opacity-80 hover:opacity-100',
                   )}
                 >
-                  <Sparkles className="h-4 w-4" /> Variar
+                  <img src={`/estilos/${e.id}.jpg`} alt="" loading="lazy" className="h-full w-full object-cover" />
+                  <span className="absolute inset-x-0 bottom-0 bg-black/60 px-0.5 py-0.5 text-[9px] font-bold text-white">{e.nombre}</span>
                 </button>
-                {ESTILOS_DIBUJO.map((e) => (
-                  <button
-                    key={e.id} type="button" role="radio" aria-checked={estiloVisual === e.id} disabled={busy}
-                    onClick={() => setEstiloVisual(e.id)} title={e.nombre}
-                    className={cn(
-                      'relative aspect-[9/16] overflow-hidden rounded-lg border-2 transition',
-                      estiloVisual === e.id ? 'border-cyan-500' : 'border-transparent opacity-80 hover:opacity-100',
-                    )}
-                  >
-                    <img src={`/estilos/${e.id}.jpg`} alt="" loading="lazy" className="h-full w-full object-cover" />
-                    <span className="absolute inset-x-0 bottom-0 bg-black/60 px-0.5 py-0.5 text-[9px] font-bold text-white">{e.nombre}</span>
-                  </button>
-                ))}
-              </div>
-              <p className="text-[11px] text-zinc-500">
-                Cada escena se dibuja en ese estilo y se anima. «Variar» elige uno distinto de los últimos videos.
-              </p>
+              ))}
             </div>
-          )}
+            <p className="text-[11px] text-zinc-500">
+              {formato === 'video'
+                ? 'Cada escena se dibuja en ese estilo y se anima. «Foto o banco» usa los videos del banco del estudio.'
+                : 'El fondo se dibuja en ese estilo, sin costo. «Foto o banco» usa el banco del estudio o, si no hay, stock.'}
+              {' '}«Variar» elige uno distinto de los últimos.
+            </p>
+          </div>
 
           {esVideo && (
             <label className={cn(

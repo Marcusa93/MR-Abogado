@@ -78,11 +78,11 @@ function Tarjeta({ m }: { m: MedioBanco }) {
   )
 }
 
-export function BancoEstudioPanel() {
+export function BancoEstudioPanel({ abiertoInicial = false }: { abiertoInicial?: boolean }) {
   const { data: medios = [], isLoading } = useBancoMedios()
   const subir = useSubirBanco()
   const input = useRef<HTMLInputElement>(null)
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(abiertoInicial)
   const [avance, setAvance] = useState<string | null>(null)
   const listos = medios.filter((m) => m.estado === 'listo' && m.apto).length
 
