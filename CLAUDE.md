@@ -158,6 +158,10 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   lista), Todo (tablero o lista con filtros) y Banco. El encabezado solo tiene el título y «Crear».
 - **Otras redes y métricas (01/12/2026):** Facebook sale del mismo login de Meta: si la configuración trae permisos de
   páginas, `instagram-oauth-callback` guarda la página (`social_connections` provider `facebook`, token de página).
+  Crear esa configuración pide acceso avanzado a `public_profile`, que exige el portfolio verificado: Marco eligió
+  verificar el negocio, y con la configuración nueva cambia `INSTAGRAM_CONFIG_ID` y se reconecta una vez (pasos y
+  prompts en `docs/redes/prompt-facebook.md`). Queda armado también el camino sin verificación (usuario del sistema,
+  `FACEBOOK_SYSTEM_TOKEN` + `instagram-token-refresh` con `{ "conectar_facebook": true }`).
   Lo publicado en Instagram se publica también en las redes conectadas (`_shared/redes-contenidos.ts` + `redes-facebook.ts`,
   fase 3 de `instagram-programados`, interruptor `REDES_PUBLICAR_ACTIVO`); estado por contenido y red en `contenido_redes`,
   `contenidos.redes_omitidas` para excluir; el botón es `instagram-publish` con `{ contenido_id, red }`. Métricas:

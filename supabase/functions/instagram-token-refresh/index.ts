@@ -11,6 +11,8 @@
 // Body { "verificar_app": true }: solo comprueba que Meta acepte META_APP_ID y META_APP_SECRET (no muestra la clave).
 // Body { "verificar_upload_post": true }: comprueba UPLOAD_POST_API_KEY y UPLOAD_POST_USER (sin mostrar la clave) y, si
 // el perfil tiene YouTube conectado, lo marca como conectado (social_connections provider 'youtube', sin token).
+// Body { "conectar_facebook": true }: con el token de usuario del sistema que Marco cargó en FACEBOOK_SYSTEM_TOKEN, lee
+// la página asignada y la deja conectada (social_connections provider 'facebook'); informa permisos y vencimiento.
 // Body { "metricas": true }: junta las métricas de las publicaciones y los seguidores (cron redes-metricas,
 // _shared/redes-metricas.ts).
 // Auth: header x-cron-secret == CRON_SECRET. Deploy con --no-verify-jwt (registrada en supabase/config.toml).
@@ -23,6 +25,7 @@ import { type Admin, avisar } from '../_shared/instagram-contenidos.ts'
 import { AVISO_RECONECTAR_MENSAJE, AVISO_RECONECTAR_TITULO, completar } from '../_shared/instagram-textos.ts'
 import { recolectarMetricas } from '../_shared/redes-metricas.ts'
 import { canalYoutube, uploadPostConfig } from '../_shared/redes-uploadpost.ts'
+import { elegirPagina, fb, paginasAsignadas } from '../_shared/redes-facebook.ts'
 
 const FN = 'instagram-token-refresh'
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? ''
@@ -69,12 +72,88 @@ async function avisarReconectar(admin: Admin, c: Conexion) {
   return true
 }
 
+// Página de Facebook con un token de usuario del sistema del portfolio (Configuración del negocio › Usuarios del
+// sistema › Generar token). Es el camino sin App Review: crear una configuración de Facebook Login for Business pide
+// acceso avanzado a public_profile, y eso pide verificar el negocio. Marco carga el token en FACEBOOK_SYSTEM_TOKEN;
+// acá se lee la página asignada (/me/accounts) y se guarda su token, que tampoco vence.
+const PERMISOS_PAGINA = ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts']
+const PERMISOS_METRICAS = ['read_insights']
+
+async function conectarFacebookSistema(admin: Admin, sistema: string) {
+  // Permisos y vencimiento del token (debug_token con el token de la app; no muestra el token).
+  let permisos: string[] | null = null
+  let vence: string | null = null
+  let tipo: string | null = null
+  const appId = Deno.env.get('META_APP_ID')?.trim() ?? ''
+  const appSecret = Deno.env.get('META_APP_SECRET')?.trim() ?? ''
+  if (appId && appSecret) {
+    const d = await fb<{ data?: { type?: string; app_id?: string; is_valid?: boolean; expires_at?: number; scopes?: string[] } }>(
+      'debug_token', `${appId}|${appSecret}`, 'la lectura del token', { query: { input_token: sistema } },
+    )
+    if (d.data?.is_valid === false) return { ok: false, error: 'Meta dice que el token no es válido (¿se copió entero?).' }
+    if (d.data?.app_id && d.data.app_id !== appId) {
+      return { ok: false, error: `El token es de otra app (${d.data.app_id}), no de MR Abogado Contenidos (${appId}).` }
+    }
+    permisos = d.data?.scopes ?? []
+    tipo = d.data?.type ?? null
+    vence = !d.data?.expires_at ? 'nunca' : new Date(d.data.expires_at * 1000).toISOString()
+  }
+  const faltan = permisos ? PERMISOS_PAGINA.filter((p) => !permisos!.includes(p)) : []
+  const faltanMetricas = permisos ? PERMISOS_METRICAS.filter((p) => !permisos!.includes(p)) : []
+  if (faltan.length) return { ok: false, error: `Al token le faltan permisos: ${faltan.join(', ')}.`, tipo, vence, permisos }
+
+  const { data: ig } = await admin.from('social_connections').select('user_id, account_id')
+    .eq('provider', 'instagram').order('updated_at', { ascending: false }).limit(1).maybeSingle()
+  const conexionIg = ig as { user_id: string; account_id: string | null } | null
+  if (!conexionIg) return { ok: false, error: 'Instagram no está conectado: la página se guarda a nombre del mismo dueño.' }
+
+  const paginas = await paginasAsignadas(sistema)
+  if (!paginas.length) {
+    return { ok: false, error: 'El usuario del sistema no tiene páginas asignadas (Activos asignados › Páginas).', tipo, vence, permisos }
+  }
+  const p = elegirPagina(paginas, conexionIg.account_id)!
+  const { error } = await admin.from('social_connections').upsert({
+    user_id: conexionIg.user_id,
+    provider: 'facebook',
+    account_id: p.id,
+    account_name: p.nombre,
+    access_token: p.token,
+    refresh_token: null,
+    expires_at: null,
+    scope: (permisos ?? PERMISOS_PAGINA).join(','),
+    updated_at: new Date().toISOString(),
+  }, { onConflict: 'user_id,provider' })
+  if (error) return { ok: false, error: `No se pudo guardar la página: ${error.message}` }
+  return {
+    ok: true,
+    pagina: { id: p.id, nombre: p.nombre, vinculada_a_instagram: !!conexionIg.account_id && p.igId === conexionIg.account_id },
+    otras_paginas: paginas.filter((x) => x.id !== p.id).map((x) => ({ id: x.id, nombre: x.nombre })),
+    tipo, vence, permisos, faltan_para_metricas: faltanMetricas,
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders(req) })
   if (!secretoIgual(req.headers.get('x-cron-secret'), CRON_SECRET)) return json(req, { error: 'No autorizado' }, 401)
 
-  const body = await req.json().catch(() => ({})) as { dry_run?: boolean; verificar_app?: boolean; metricas?: boolean; verificar_upload_post?: boolean }
+  const body = await req.json().catch(() => ({})) as {
+    dry_run?: boolean; verificar_app?: boolean; metricas?: boolean; verificar_upload_post?: boolean; conectar_facebook?: boolean
+  }
   const enSeco = body?.dry_run === true
+
+  if (body?.conectar_facebook === true) {
+    const crudo = Deno.env.get('FACEBOOK_SYSTEM_TOKEN') ?? ''
+    const sistema = crudo.trim()
+    // Pistas sin mostrar el token: largo y si traía espacios o saltos de línea alrededor.
+    const pistas = { largo_token: sistema.length, con_espacios: crudo !== sistema }
+    if (!sistema) return json(req, { ok: false, error: 'Falta el secreto FACEBOOK_SYSTEM_TOKEN', ...pistas })
+    const admin: Admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false } })
+    try {
+      return json(req, { ...(await conectarFacebookSistema(admin, sistema)), ...pistas })
+    } catch (e) {
+      return json(req, { ok: false, error: e instanceof Error ? e.message : String(e), ...pistas })
+    }
+  }
 
   if (body?.verificar_upload_post === true) {
     const clave = Deno.env.get('UPLOAD_POST_API_KEY') ?? ''

@@ -4,6 +4,8 @@
 // páginas): el callback lee las páginas asignadas con /me/accounts y guarda el token de la página en
 // social_connections (provider 'facebook', account_id = id de la página). Con un token de usuario del sistema que no
 // vence, el de la página tampoco vence.
+// Sin App Review (la configuración con páginas pide acceso avanzado a public_profile), la página se conecta con un token
+// de usuario del sistema del portfolio: instagram-token-refresh { conectar_facebook: true } (docs/redes/prompt-facebook.md).
 //
 // Formatos (según contenidos.instagram_formato, con elegirMedia de instagram.ts):
 //   publicación  POST /{page}/photos {url, message}
