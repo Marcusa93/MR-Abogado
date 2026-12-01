@@ -120,14 +120,14 @@ export function usePublicarEnRed() {
   const supabase = createClient()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async ({ contenidoId, red }: { contenidoId: string; red: 'facebook' }) => {
+    mutationFn: async ({ contenidoId, red }: { contenidoId: string; red: PublicacionEnRed['red'] }) => {
       const { data, error } = await supabase.functions.invoke('instagram-publish', { body: { contenido_id: contenidoId, red } })
       if (error) {
         const ctx = (error as { context?: Response }).context
         const b = ctx instanceof Response ? await ctx.json().catch(() => null) : null
         throw new Error(b?.error || error.message || 'No se pudo publicar')
       }
-      return data as { estado: string; url?: string | null }
+      return data as { estado: 'publicado' | 'procesando' | 'pendiente' | 'omitido'; url?: string | null }
     },
     onSettled: (_d, _e, v) => {
       qc.invalidateQueries({ queryKey: ['contenido-redes', v.contenidoId] })

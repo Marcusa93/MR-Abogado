@@ -8,6 +8,8 @@ import {
 import { useRedesEstado, useResultados, useSeguidores, type RedSocial, type Resultado } from '@/hooks/use-redes'
 import { connectInstagram, connectLinkedIn } from '@/hooks/use-social'
 import { useAuth } from '@/hooks/use-auth'
+import { urlBanco } from '@/hooks/use-banco'
+import { ImagenFirmada } from '@/components/contenidos/reels'
 import { toast } from '@/stores/toast-store'
 import { cn } from '@/lib/utils'
 import { formatDate } from '@/lib/utils/date-helpers'
@@ -82,8 +84,8 @@ function Conexiones() {
       {fila('linkedin', !liOk
         ? <button type="button" onClick={conectarLinkedIn} className="btn btn-secondary btn-sm shrink-0">{redes.linkedin ? 'Reconectar' : 'Conectar'}</button>
         : undefined)}
-      {fila('tiktok', undefined, redes.tiktok ? undefined : 'En preparación')}
-      {fila('youtube', undefined, redes.youtube ? undefined : 'En preparación')}
+      {fila('tiktok', undefined, 'A mano: el video llega por Telegram')}
+      {fila('youtube', undefined, redes.youtube ? undefined : 'Falta conectar Upload-Post')}
     </ul>
   )
 }
@@ -208,7 +210,7 @@ export function ResultadosPanel() {
         <p className="flex items-center gap-2 text-xs text-zinc-500"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Cargando números…</p>
       ) : !pubs.length ? (
         <p className="rounded-xl border border-zinc-200 px-4 py-3 text-[13px] text-zinc-600 dark:border-white/10 dark:text-zinc-400">
-          Todavía no hay publicaciones con números en estos {dias} días.
+          Todavía no hay publicaciones con números en estos {dias} días.{dias < 60 ? ' Probá con 60 días.' : ''}
         </p>
       ) : (
         <>
@@ -254,10 +256,8 @@ export function ResultadosPanel() {
                 const { icono: Icono, color } = RED[x.red] ?? RED.instagram
                 return (
                   <li key={`${x.red}-${x.externo_id}`} className="flex items-center gap-3 py-2">
-                    {x.miniatura ? (
-                      <img src={x.miniatura} alt="" loading="lazy" referrerPolicy="no-referrer"
-                        onError={(e) => { e.currentTarget.style.visibility = 'hidden' }}
-                        className="h-14 w-11 shrink-0 rounded-md bg-zinc-100 object-cover dark:bg-white/[0.04]" />
+                    {x.miniatura && !x.miniatura.startsWith('http') ? (
+                      <ImagenFirmada src={urlBanco(x.miniatura)} className="h-14 w-11 shrink-0 rounded-md object-cover" />
                     ) : <span className="h-14 w-11 shrink-0 rounded-md bg-zinc-100 dark:bg-white/[0.04]" />}
                     <div className="min-w-0 flex-1">
                       <p className="flex items-center gap-1.5 text-[11px] text-zinc-500">

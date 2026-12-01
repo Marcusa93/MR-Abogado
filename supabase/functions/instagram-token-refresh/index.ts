@@ -9,6 +9,8 @@
 //
 // Body opcional { "dry_run": true }: informa qué haría, sin avisar.
 // Body { "verificar_app": true }: solo comprueba que Meta acepte META_APP_ID y META_APP_SECRET (no muestra la clave).
+// Body { "verificar_upload_post": true }: comprueba UPLOAD_POST_API_KEY y UPLOAD_POST_USER (sin mostrar la clave) y, si
+// el perfil tiene YouTube conectado, lo marca como conectado (social_connections provider 'youtube', sin token).
 // Body { "metricas": true }: junta las métricas de las publicaciones y los seguidores (cron redes-metricas,
 // _shared/redes-metricas.ts).
 // Auth: header x-cron-secret == CRON_SECRET. Deploy con --no-verify-jwt (registrada en supabase/config.toml).
@@ -20,6 +22,7 @@ import { IgError, leerCuenta, verificarAppMeta } from '../_shared/instagram.ts'
 import { type Admin, avisar } from '../_shared/instagram-contenidos.ts'
 import { AVISO_RECONECTAR_MENSAJE, AVISO_RECONECTAR_TITULO, completar } from '../_shared/instagram-textos.ts'
 import { recolectarMetricas } from '../_shared/redes-metricas.ts'
+import { canalYoutube, uploadPostConfig } from '../_shared/redes-uploadpost.ts'
 
 const FN = 'instagram-token-refresh'
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? ''
@@ -70,14 +73,38 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders(req) })
   if (!secretoIgual(req.headers.get('x-cron-secret'), CRON_SECRET)) return json(req, { error: 'No autorizado' }, 401)
 
-  const body = await req.json().catch(() => ({})) as { dry_run?: boolean; verificar_app?: boolean; metricas?: boolean }
+  const body = await req.json().catch(() => ({})) as { dry_run?: boolean; verificar_app?: boolean; metricas?: boolean; verificar_upload_post?: boolean }
   const enSeco = body?.dry_run === true
+
+  if (body?.verificar_upload_post === true) {
+    const clave = Deno.env.get('UPLOAD_POST_API_KEY') ?? ''
+    const pistas = { largo_clave: clave.trim().length, espacios: clave !== clave.trim() }
+    const up = uploadPostConfig()
+    if (!up) return json(req, { ok: false, error: 'Faltan UPLOAD_POST_API_KEY o UPLOAD_POST_USER', ...pistas })
+    try {
+      const { canal, plan } = await canalYoutube(up)
+      if (canal) {
+        const admin: Admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false } })
+        const { data: dir } = await admin.from('profiles').select('id').eq('rol', 'DIRECTOR').eq('activo', true)
+          .order('created_at', { ascending: true }).limit(1).maybeSingle()
+        const { error } = await admin.from('social_connections').upsert({
+          user_id: (dir as { id: string } | null)?.id, provider: 'youtube', account_id: up.user, account_name: canal,
+          access_token: 'upload-post', refresh_token: null, expires_at: null, scope: 'upload-post',
+          updated_at: new Date().toISOString(),
+        }, { onConflict: 'user_id,provider' })
+        if (error) return json(req, { ok: false, error: `No se pudo marcar YouTube como conectado: ${error.message}`, ...pistas })
+      }
+      return json(req, { ok: true, perfil: up.user, canal_youtube: canal, plan, ...pistas })
+    } catch (e) {
+      return json(req, { ok: false, error: e instanceof Error ? e.message : String(e), ...pistas })
+    }
+  }
 
   if (body?.metricas === true) {
     const admin: Admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false } })
     try {
       const r = await recolectarMetricas(admin)
-      console.log(`[${FN}] métricas ${r.fecha}: ${r.instagram} de Instagram, ${r.facebook} de Facebook; ${r.errores.length} errores`)
+      console.log(`[${FN}] métricas ${r.fecha}: ${r.instagram} de Instagram, ${r.facebook} de Facebook, ${r.youtube} de YouTube; ${r.errores.length} errores`)
       return json(req, { ok: true, ...r })
     } catch (e) {
       console.error(`[${FN}] métricas:`, e instanceof Error ? e.message : e)

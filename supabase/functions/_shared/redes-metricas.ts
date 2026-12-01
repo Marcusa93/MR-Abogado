@@ -12,6 +12,7 @@ import type { Admin } from './instagram-contenidos.ts'
 import { ahoraEnArgentina, igGraph } from './instagram.ts'
 import { fb, leerInsights, seguidoresFacebook } from './redes-facebook.ts'
 import { conexionRed } from './redes-contenidos.ts'
+import { numerosYoutube, suscriptoresYoutube, uploadPostConfig } from './redes-uploadpost.ts'
 
 const DIAS = 60
 const MAX_PUBLICACIONES = 120
@@ -29,7 +30,7 @@ export interface Numeros {
 }
 
 interface Publicacion {
-  red: 'instagram' | 'facebook'
+  red: 'instagram' | 'facebook' | 'youtube'
   externo_id: string
   contenido_id: string | null
   tipo: string
@@ -119,10 +120,47 @@ async function publicacionesFacebook(pageId: string, token: string, desde: numbe
   return r.data ?? []
 }
 
+const MAX_MINIATURAS = 40
+
+/**
+ * Instagram y Facebook no dejan mostrar sus imágenes desde otra página (Cross-Origin-Resource-Policy): la miniatura se
+ * copia una vez a contenidos-media/redes/<red>/<id>.jpg y queda la ruta. Hasta MAX_MINIATURAS por corrida.
+ */
+async function copiarMiniaturas(admin: Admin, pubs: Publicacion[]): Promise<void> {
+  const externas = pubs.filter((p) => p.miniatura?.startsWith('http'))
+  if (!externas.length) return
+  const { data } = await admin.from('redes_publicaciones').select('red, externo_id, miniatura')
+    .in('externo_id', externas.map((p) => p.externo_id))
+  const ya = new Map(((data ?? []) as { red: string; externo_id: string; miniatura: string | null }[])
+    .filter((r) => r.miniatura && !r.miniatura.startsWith('http'))
+    .map((r) => [`${r.red}:${r.externo_id}`, r.miniatura as string]))
+  const faltan: Publicacion[] = []
+  for (const p of externas) {
+    const copia = ya.get(`${p.red}:${p.externo_id}`)
+    if (copia) p.miniatura = copia
+    else faltan.push(p)
+  }
+  await enLotes(faltan.slice(0, MAX_MINIATURAS), async (p) => {
+    try {
+      const res = await fetch(p.miniatura!, { signal: AbortSignal.timeout(15_000) })
+      if (!res.ok) { p.miniatura = null; return }
+      const ruta = `redes/${p.red}/${p.externo_id.replace(/[^\w-]/g, '')}.jpg`
+      const { error } = await admin.storage.from('contenidos-media').upload(ruta, new Uint8Array(await res.arrayBuffer()), {
+        contentType: res.headers.get('content-type') ?? 'image/jpeg', upsert: true,
+      })
+      p.miniatura = error ? null : ruta
+    } catch {
+      p.miniatura = null
+    }
+  })
+  for (const p of faltan.slice(MAX_MINIATURAS)) p.miniatura = null
+}
+
 export interface ResumenMetricas {
   fecha: string
   instagram: number
   facebook: number
+  youtube: number
   seguidores: Record<string, number | null>
   /** Redes donde faltan permisos para vistas y alcance (hay que reconectar con la configuración nueva). */
   sin_insights: string[]
@@ -132,7 +170,7 @@ export interface ResumenMetricas {
 export async function recolectarMetricas(admin: Admin): Promise<ResumenMetricas> {
   const fecha = ahoraEnArgentina(new Date()).fecha
   const desde = Date.now() - DIAS * 86400_000
-  const resumen: ResumenMetricas = { fecha, instagram: 0, facebook: 0, seguidores: {}, sin_insights: [], errores: [] }
+  const resumen: ResumenMetricas = { fecha, instagram: 0, facebook: 0, youtube: 0, seguidores: {}, sin_insights: [], errores: [] }
   const pubs: Publicacion[] = []
 
   // ── Instagram ──
@@ -223,7 +261,41 @@ export async function recolectarMetricas(admin: Admin): Promise<ResumenMetricas>
     }
   }
 
+  // ── YouTube (por Upload-Post): solo lo que subió MR System ──
+  const up = uploadPostConfig()
+  if (up) {
+    const { data, error } = await admin.from('contenido_redes')
+      .select('contenido_id, externo_id, url, publicado_at, contenidos(titulo)')
+      .eq('red', 'youtube').eq('estado', 'publicado').not('externo_id', 'is', null)
+      .gte('publicado_at', new Date(desde).toISOString()).limit(100)
+    if (error) throw error
+    const filas = (data ?? []) as unknown as {
+      contenido_id: string; externo_id: string; url: string | null; publicado_at: string | null; contenidos: { titulo: string } | null
+    }[]
+    await enLotes(filas, async (f) => {
+      const p: Publicacion = {
+        red: 'youtube', externo_id: f.externo_id, contenido_id: f.contenido_id, tipo: 'video', url: f.url,
+        texto: f.contenidos?.titulo ?? null, miniatura: null, publicado_at: f.publicado_at, numeros: { datos: {} },
+      }
+      try {
+        const n = await numerosYoutube(up, f.externo_id)
+        p.numeros = { vistas: n.vistas, me_gusta: n.me_gusta, comentarios: n.comentarios, datos: { upload_post: n.datos } }
+      } catch (e) {
+        p.numeros.datos = { error: e instanceof Error ? e.message.slice(0, 200) : String(e) }
+      }
+      pubs.push(p)
+    })
+    try {
+      const s = await suscriptoresYoutube(up)
+      resumen.seguidores.youtube = s
+      if (s != null) await admin.from('redes_seguidores').upsert({ red: 'youtube', fecha, cuenta: up.user, seguidores: s }, { onConflict: 'red,fecha' })
+    } catch (e) {
+      resumen.errores.push(`suscriptores de YouTube: ${e instanceof Error ? e.message : e}`)
+    }
+  }
+
   // ── Guardar ──
+  await copiarMiniaturas(admin, pubs)
   const ahora = new Date().toISOString()
   for (const p of pubs) {
     if (p.numeros.interacciones == null && (p.numeros.me_gusta != null || p.numeros.comentarios != null)) {
@@ -248,5 +320,6 @@ export async function recolectarMetricas(admin: Admin): Promise<ResumenMetricas>
   }
   resumen.instagram = pubs.filter((p) => p.red === 'instagram').length
   resumen.facebook = pubs.filter((p) => p.red === 'facebook').length
+  resumen.youtube = pubs.filter((p) => p.red === 'youtube').length
   return resumen
 }

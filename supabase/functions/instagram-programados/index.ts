@@ -13,7 +13,7 @@
 // mientras el error esté cargado no se reintenta; guardar el contenido desde la app lo limpia.
 //
 // Después publica en las otras redes conectadas (la página de Facebook) lo que ya salió en Instagram
-// (_shared/redes-contenidos.ts), con su propio interruptor: REDES_PUBLICAR_ACTIVO.
+// (_shared/redes-contenidos.ts), con su propio interruptor: REDES_PUBLICAR_ACTIVO ('true' o la lista de redes).
 //
 // Interruptor: INSTAGRAM_PROGRAMADOS_ACTIVO. Si no es exactamente 'true', corre en seco: registra
 // qué publicaría, sin publicar ni marcar nada. Body opcional { "dry_run": true } fuerza la corrida en seco.
@@ -131,7 +131,7 @@ Deno.serve(async (req) => {
 
     // 3. Otras redes: lo que ya salió en Instagram (incluido lo publicado con el botón).
     let otrasRedes: ResultadoRed[] = []
-    if (Deno.env.get('REDES_PUBLICAR_ACTIVO') === 'true' && Date.now() - inicio < PRESUPUESTO_MS) {
+    if (Date.now() - inicio < PRESUPUESTO_MS) {
       try {
         otrasRedes = await publicarOtrasRedes(admin, SUPABASE_URL, inicio + PRESUPUESTO_MS)
       } catch (e) {

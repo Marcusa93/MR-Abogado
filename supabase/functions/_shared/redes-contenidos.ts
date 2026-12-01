@@ -1,27 +1,42 @@
-// Publicar en las otras redes lo que ya salió en Instagram (por ahora, la página de Facebook).
+// Publicar en las otras redes lo que ya salió en Instagram.
 //
-// instagram-programados lo corre después de publicar en Instagram: toma los contenidos publicados en Instagram en las
-// últimas 48 horas (y después de conectar la red), que no tengan la red en contenidos.redes_omitidas ni una fila en
-// contenido_redes, y los publica. Los videos que Facebook sigue procesando quedan 'procesando' y se cierran en la
-// corrida siguiente. Un error queda en contenido_redes.error y avisa al equipo; no se reintenta solo
-// (el botón «Reintentar» de la app vuelve a pedirlo con publicarUnoEnRed).
+//   facebook  la página del estudio, automático (redes-facebook.ts; conexión en social_connections)
+//   tiktok    a mano: TikTok no aprueba apps que publiquen solo en las cuentas propias, así que el video le llega a
+//             Marco por el bot de contenidos con el texto listo para pegar y un botón «Ya está en TikTok» (callback
+//             tt_ok en telegram-contenido-webhook). La fila queda 'pendiente' hasta que lo toca.
+//   youtube   Shorts por Upload-Post (redes-uploadpost.ts), con tope mensual del plan gratis (UPLOAD_POST_MAX_MES, 10).
+// TikTok y YouTube reciben solo los videos (reels y video largo), no historias ni placas.
 //
-// Interruptor: REDES_PUBLICAR_ACTIVO. Si no es exactamente 'true', las otras redes no se publican solas (el botón sí).
+// instagram-programados lo corre después de publicar en Instagram: toma lo publicado en Instagram en las últimas 48
+// horas (y después de conectar la red), sin la red en contenidos.redes_omitidas ni fila en contenido_redes. Los videos
+// que la red sigue procesando quedan 'procesando' y se cierran en la corrida siguiente. Un error queda en
+// contenido_redes.error y avisa al equipo; no se reintenta solo (el botón de la app sí, con publicarUnoEnRed).
+//
+// Interruptor: REDES_PUBLICAR_ACTIVO = 'true' (todas) o la lista de redes que salen solas, p. ej. 'tiktok,youtube'.
 
 import {
   type Admin, avisar, COLUMNAS_CONTENIDO, type ContenidoRow, equipoInstagram, resolverUrlStorage,
 } from './instagram-contenidos.ts'
-import { IgError } from './instagram.ts'
-import { esVideoSinTerminar, publicarEnFacebook, type ResultadoFacebook, terminarVideo } from './redes-facebook.ts'
+import { armarCaption, IgError } from './instagram.ts'
+import { esVideoSinTerminar, publicarEnFacebook, terminarVideo } from './redes-facebook.ts'
+import { estadoSubida, subirAYoutube, type UploadPost, uploadPostConfig, UploadPostError } from './redes-uploadpost.ts'
 
-export type Red = 'facebook'
-export const REDES: Red[] = ['facebook']
-export const NOMBRE_RED: Record<Red, string> = { facebook: 'Facebook' }
+export type Red = 'facebook' | 'tiktok' | 'youtube'
+export const REDES: Red[] = ['facebook', 'tiktok', 'youtube']
+export const NOMBRE_RED: Record<Red, string> = { facebook: 'Facebook', tiktok: 'TikTok', youtube: 'YouTube' }
 
 const VENTANA_HORAS = 48
 const MAX_POR_CORRIDA = 5
-/** Un video que Facebook no termina en tantas corridas (de 15 min) pasa a error. */
+/** Un video que la red no termina en tantas corridas (de 15 min) pasa a error. */
 const MAX_INTENTOS_VIDEO = 16
+const APP_URL = Deno.env.get('FRONTEND_URL') ?? 'https://app.marcorossi.com.ar'
+
+/** Redes que salen solas según REDES_PUBLICAR_ACTIVO. */
+export function redesActivas(valor = Deno.env.get('REDES_PUBLICAR_ACTIVO') ?? ''): Set<Red> {
+  const v = valor.trim().toLowerCase()
+  if (v === 'true') return new Set(REDES)
+  return new Set(v.split(/[\s,]+/).filter((x): x is Red => (REDES as string[]).includes(x)))
+}
 
 export interface ConexionRed {
   user_id: string
@@ -31,7 +46,7 @@ export interface ConexionRed {
   created_at: string
 }
 
-export async function conexionRed(admin: Admin, red: Red): Promise<ConexionRed | null> {
+export async function conexionRed(admin: Admin, red: 'facebook'): Promise<ConexionRed | null> {
   const { data, error } = await admin.from('social_connections')
     .select('user_id, account_id, account_name, access_token, created_at')
     .eq('provider', red).not('account_id', 'is', null)
@@ -40,24 +55,144 @@ export async function conexionRed(admin: Admin, red: Red): Promise<ConexionRed |
   return ((data ?? []) as ConexionRed[])[0] ?? null
 }
 
-export interface ResultadoRed {
-  contenido_id: string
-  red: Red
-  estado: 'publicado' | 'procesando' | 'error' | 'ocupado'
-  url?: string | null
-  error?: string
+// ── Destinos ────────────────────────────────────────────────────────────────
+
+type Publicado =
+  | { estado: 'publicado'; externoId: string | null; url: string | null }
+  | { estado: 'procesando'; procesoId: string }
+  | { estado: 'a_mano' }
+  | { estado: 'omitido'; motivo: string }
+
+interface Bot { token: string; chat: number }
+
+type Contexto =
+  | { red: 'facebook'; conn: ConexionRed }
+  | { red: 'tiktok'; bot: Bot }
+  | { red: 'youtube'; up: UploadPost }
+
+/** Lo que hace falta para publicar en la red, o null si no está disponible. */
+async function contexto(admin: Admin, red: Red): Promise<Contexto | null> {
+  if (red === 'facebook') {
+    const conn = await conexionRed(admin, 'facebook')
+    return conn?.account_id ? { red, conn } : null
+  }
+  if (red === 'tiktok') {
+    const chat = Number(Deno.env.get('TELEGRAM_MARCO_CHAT_ID') ?? '')
+    const token = Deno.env.get('TELEGRAM_BOT_TOKEN')
+    return chat && token ? { red, bot: { token, chat } } : null
+  }
+  const up = uploadPostConfig()
+  return up ? { red, up } : null
 }
 
-function texto(e: unknown, red: Red): string {
-  if (e instanceof IgError) return e.message
-  console.error(`[redes] ${red}:`, e instanceof Error ? e.message : e)
-  return `Error inesperado al publicar en ${NOMBRE_RED[red]}. Probá de nuevo en unos minutos.`
+/** Desde cuándo tomar contenidos: la conexión de Facebook o, en las otras, las últimas 48 horas. */
+function desdeDe(ctx: Contexto): number {
+  const ventana = Date.now() - VENTANA_HORAS * 3600_000
+  return ctx.red === 'facebook' ? Math.max(new Date(ctx.conn.created_at).getTime(), ventana) : ventana
+}
+
+/** TikTok y YouTube: solo videos que no sean historias. */
+export function aceptaFormato(red: Red, c: { video_url?: string | null; instagram_formato?: string | null }): boolean {
+  if (red === 'facebook') return true
+  return !!c.video_url?.trim() && c.instagram_formato !== 'historia'
 }
 
 async function bajar(url: string): Promise<Uint8Array> {
   const res = await fetch(url)
   if (!res.ok) throw new IgError(`No se pudo leer el video para subirlo (${res.status}).`)
   return new Uint8Array(await res.arrayBuffer())
+}
+
+function hashtagsSueltos(hashtags: string | null): string[] {
+  return (hashtags ?? '').split(/\s+/).map((h) => h.replace(/^#/, '').trim()).filter(Boolean)
+}
+
+async function tg(bot: Bot, metodo: string, cuerpo: unknown): Promise<boolean> {
+  const r = await fetch(`https://api.telegram.org/bot${bot.token}/${metodo}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo),
+  }).catch(() => null)
+  return !!r?.ok
+}
+
+/** TikTok a mano: el video, el texto aparte (para copiarlo entero) y el botón para anotarlo como publicado. */
+async function mandarParaTikTok(bot: Bot, c: ContenidoRow, videoUrl: string): Promise<void> {
+  const texto = armarCaption(c.cuerpo, c.hashtags).slice(0, 2200)
+  const aviso = `Para TikTok: «${c.titulo}». Guardá el video, subilo desde TikTok y pegá el texto del mensaje de abajo.`
+  const teclado = { inline_keyboard: [[{ text: 'Ya está en TikTok', callback_data: `tt_ok:${c.id}` }]] }
+  const conVideo = await tg(bot, 'sendVideo', { chat_id: bot.chat, video: videoUrl, caption: aviso, supports_streaming: true })
+  if (!conVideo) {
+    // Telegram baja por link hasta 20 MB: si no pudo, va el link para descargarlo.
+    await tg(bot, 'sendMessage', { chat_id: bot.chat, text: `${aviso}\n\nVideo (el link vence en 6 horas): ${videoUrl}`, disable_web_page_preview: true })
+  }
+  const ok = await tg(bot, 'sendMessage', { chat_id: bot.chat, text: texto || c.titulo, reply_markup: teclado })
+  if (!ok) throw new IgError('No se pudo mandar el video por Telegram.')
+}
+
+async function publicarEn(admin: Admin, supabaseUrl: string, ctx: Contexto, c: ContenidoRow): Promise<Publicado> {
+  const firmar = resolverUrlStorage(admin, supabaseUrl)
+  if (ctx.red === 'facebook') {
+    const r = await publicarEnFacebook(ctx.conn.account_id!, ctx.conn.access_token, c, { resolverUrl: firmar, bajar })
+    return r.estado === 'publicado'
+      ? { estado: 'publicado', externoId: r.externoId, url: r.url }
+      : { estado: 'procesando', procesoId: `${r.tipo}:${r.videoId}` }
+  }
+  const video = await firmar(c.video_url!.trim())
+  if (ctx.red === 'tiktok') {
+    await mandarParaTikTok(ctx.bot, c, video)
+    return { estado: 'a_mano' }
+  }
+  // YouTube: tope del plan gratis de Upload-Post.
+  const tope = Number(Deno.env.get('UPLOAD_POST_MAX_MES') ?? '10') || 10
+  const inicioMes = new Date(new Date().toISOString().slice(0, 7) + '-01T03:00:00Z').toISOString()
+  const { count } = await admin.from('contenido_redes').select('id', { count: 'exact', head: true })
+    .eq('red', 'youtube').in('estado', ['publicado', 'procesando']).gte('created_at', inicioMes)
+  if ((count ?? 0) >= tope) {
+    return { estado: 'omitido', motivo: `Ya se subieron ${tope} videos este mes, el máximo del plan gratis de Upload-Post.` }
+  }
+  const descripcion = [armarCaption(c.cuerpo, c.hashtags), 'Consulta presencial y virtual: marcorossi.com.ar'].filter(Boolean).join('\n\n')
+  const requestId = await subirAYoutube(ctx.up, {
+    videoUrl: video, titulo: c.titulo, descripcion, tags: hashtagsSueltos(c.hashtags),
+  })
+  return { estado: 'procesando', procesoId: requestId }
+}
+
+/** Revisa un video en proceso: null si sigue. */
+async function terminarEn(ctx: Contexto, procesoId: string, f: FilaProceso): Promise<Publicado | null> {
+  if (ctx.red === 'facebook') {
+    const [tipo, videoId] = procesoId.includes(':') ? procesoId.split(':') as ['reel' | 'historia', string] : ['reel', procesoId] as const
+    const descripcion = tipo === 'reel' ? [f.contenidos?.cuerpo, f.contenidos?.hashtags].filter(Boolean).join('\n\n') : ''
+    try {
+      const r = await terminarVideo(ctx.conn.account_id!, ctx.conn.access_token, videoId, tipo, descripcion)
+      return r.estado === 'publicado' ? { estado: 'publicado', externoId: r.externoId, url: r.url } : null
+    } catch (e) {
+      if (esVideoSinTerminar(e)) return null
+      throw e
+    }
+  }
+  if (ctx.red === 'youtube') {
+    const st = await estadoSubida(ctx.up, procesoId)
+    if (st.estado === 'procesando') return null
+    if (st.estado === 'error') throw new UploadPostError(st.error)
+    // externo_id = el pedido de Upload-Post: con él se piden después las métricas.
+    return { estado: 'publicado', externoId: procesoId, url: st.url }
+  }
+  return null
+}
+
+// ── Registro en contenido_redes ─────────────────────────────────────────────
+
+export interface ResultadoRed {
+  contenido_id: string
+  red: Red
+  estado: 'publicado' | 'procesando' | 'pendiente' | 'omitido' | 'error' | 'ocupado'
+  url?: string | null
+  error?: string
+}
+
+function texto(e: unknown, red: Red): string {
+  if (e instanceof IgError || e instanceof UploadPostError) return e.message
+  console.error(`[redes] ${red}:`, e instanceof Error ? e.message : e)
+  return `Error inesperado al publicar en ${NOMBRE_RED[red]}. Probá de nuevo en unos minutos.`
 }
 
 async function guardar(admin: Admin, contenidoId: string, red: Red, cambios: Record<string, unknown>) {
@@ -67,43 +202,38 @@ async function guardar(admin: Admin, contenidoId: string, red: Red, cambios: Rec
   if (error) console.error(`[redes] no se pudo guardar ${red} de ${contenidoId}:`, error.message)
 }
 
-async function guardarResultado(admin: Admin, c: { id: string; titulo?: string }, red: Red, r: ResultadoFacebook): Promise<ResultadoRed> {
+async function guardarResultado(admin: Admin, contenidoId: string, red: Red, r: Publicado): Promise<ResultadoRed> {
   if (r.estado === 'publicado') {
-    await guardar(admin, c.id, red, {
+    await guardar(admin, contenidoId, red, {
       estado: 'publicado', externo_id: r.externoId, url: r.url, error: null, proceso_id: null,
       publicado_at: new Date().toISOString(),
     })
-    return { contenido_id: c.id, red, estado: 'publicado', url: r.url }
+    return { contenido_id: contenidoId, red, estado: 'publicado', url: r.url }
   }
-  await guardar(admin, c.id, red, { estado: 'procesando', proceso_id: r.videoId, error: null })
-  return { contenido_id: c.id, red, estado: 'procesando' }
+  if (r.estado === 'procesando') {
+    await guardar(admin, contenidoId, red, { estado: 'procesando', proceso_id: r.procesoId, error: null })
+    return { contenido_id: contenidoId, red, estado: 'procesando' }
+  }
+  if (r.estado === 'a_mano') {
+    await guardar(admin, contenidoId, red, { estado: 'pendiente', proceso_id: null, error: null })
+    return { contenido_id: contenidoId, red, estado: 'pendiente' }
+  }
+  await guardar(admin, contenidoId, red, { estado: 'omitido', proceso_id: null, error: r.motivo })
+  return { contenido_id: contenidoId, red, estado: 'omitido', error: r.motivo }
 }
 
 async function guardarError(admin: Admin, c: { id: string; titulo: string }, red: Red, msg: string): Promise<ResultadoRed> {
   await guardar(admin, c.id, red, { estado: 'error', error: msg.slice(0, 1000), proceso_id: null })
   await avisar(admin, await equipoInstagram(admin), {
     titulo: `No salió en ${NOMBRE_RED[red]}: ${c.titulo}`.slice(0, 200),
-    mensaje: `Salió en Instagram pero ${NOMBRE_RED[red]} lo rechazó: ${msg}`,
+    mensaje: `Salió en Instagram pero ${NOMBRE_RED[red]} no lo tomó: ${msg}`,
     prioridad: 'MEDIA',
-    payload: { contenido_id: c.id, red },
+    payload: { contenido_id: c.id, red, url: `${APP_URL}/contenidos` },
   })
   return { contenido_id: c.id, red, estado: 'error', error: msg }
 }
 
-/** Publica un contenido en una red. La fila de contenido_redes ya tiene que estar tomada ('procesando'). */
-async function publicarTomado(admin: Admin, supabaseUrl: string, c: ContenidoRow, red: Red, conn: ConexionRed): Promise<ResultadoRed> {
-  try {
-    const r = await publicarEnFacebook(conn.account_id!, conn.access_token, c, {
-      resolverUrl: resolverUrlStorage(admin, supabaseUrl),
-      bajar,
-    })
-    return await guardarResultado(admin, c, red, r)
-  } catch (e) {
-    return await guardarError(admin, c, red, texto(e, red))
-  }
-}
-
-/** Toma la fila (contenido, red): true si la tomó esta corrida. Con `reintentar`, también una que quedó con error. */
+/** Toma la fila (contenido, red): true si la tomó esta corrida. Con `reintentar`, también una con error o pendiente. */
 async function tomar(admin: Admin, contenidoId: string, red: Red, reintentar: boolean): Promise<boolean> {
   const ahora = new Date().toISOString()
   const { data, error } = await admin.from('contenido_redes')
@@ -120,54 +250,66 @@ async function tomar(admin: Admin, contenidoId: string, red: Red, reintentar: bo
   return (d2 ?? []).length > 0
 }
 
-/** Cierra los videos que Facebook estaba procesando. */
-async function terminarPendientes(admin: Admin, red: Red, conn: ConexionRed, hasta: number): Promise<ResultadoRed[]> {
+async function publicarTomado(admin: Admin, supabaseUrl: string, ctx: Contexto, c: ContenidoRow): Promise<ResultadoRed> {
+  try {
+    return await guardarResultado(admin, c.id, ctx.red, await publicarEn(admin, supabaseUrl, ctx, c))
+  } catch (e) {
+    return await guardarError(admin, c, ctx.red, texto(e, ctx.red))
+  }
+}
+
+interface FilaProceso {
+  contenido_id: string
+  proceso_id: string
+  intentos: number
+  contenidos: { titulo: string; cuerpo: string | null; hashtags: string | null } | null
+}
+
+async function terminarPendientes(admin: Admin, ctx: Contexto, hasta: number): Promise<ResultadoRed[]> {
   const { data, error } = await admin.from('contenido_redes')
-    .select('contenido_id, proceso_id, intentos, contenidos(titulo, cuerpo, hashtags, instagram_formato)')
-    .eq('red', red).eq('estado', 'procesando').not('proceso_id', 'is', null).limit(10)
+    .select('contenido_id, proceso_id, intentos, contenidos(titulo, cuerpo, hashtags)')
+    .eq('red', ctx.red).eq('estado', 'procesando').not('proceso_id', 'is', null).limit(10)
   if (error) throw error
   const out: ResultadoRed[] = []
-  for (const f of (data ?? []) as unknown as {
-    contenido_id: string; proceso_id: string; intentos: number
-    contenidos: { titulo: string; cuerpo: string | null; hashtags: string | null; instagram_formato: string | null } | null
-  }[]) {
+  for (const f of (data ?? []) as unknown as FilaProceso[]) {
     if (Date.now() > hasta) break
     const c = { id: f.contenido_id, titulo: f.contenidos?.titulo ?? 'Contenido' }
-    const tipo = f.contenidos?.instagram_formato === 'historia' ? 'historia' : 'reel'
-    const descripcion = tipo === 'reel' ? [f.contenidos?.cuerpo, f.contenidos?.hashtags].filter(Boolean).join('\n\n') : ''
     try {
-      out.push(await guardarResultado(admin, c, red, await terminarVideo(conn.account_id!, conn.access_token, f.proceso_id, tipo, descripcion)))
-    } catch (e) {
-      if (esVideoSinTerminar(e) && f.intentos + 1 < MAX_INTENTOS_VIDEO) {
-        await guardar(admin, c.id, red, { intentos: f.intentos + 1 })
-        out.push({ contenido_id: c.id, red, estado: 'procesando' })
-      } else {
-        out.push(await guardarError(admin, c, red, texto(e, red)))
+      const r = await terminarEn(ctx, f.proceso_id, f)
+      if (r) { out.push(await guardarResultado(admin, c.id, ctx.red, r)); continue }
+      if (f.intentos + 1 >= MAX_INTENTOS_VIDEO) {
+        out.push(await guardarError(admin, c, ctx.red, `${NOMBRE_RED[ctx.red]} no terminó de procesar el video en 4 horas.`))
+        continue
       }
+      await guardar(admin, c.id, ctx.red, { intentos: f.intentos + 1 })
+      out.push({ contenido_id: c.id, red: ctx.red, estado: 'procesando' })
+    } catch (e) {
+      out.push(await guardarError(admin, c, ctx.red, texto(e, ctx.red)))
     }
   }
   return out
 }
 
-/** Lo que corre instagram-programados: termina videos y publica lo nuevo de Instagram en las otras redes. */
-export async function publicarOtrasRedes(admin: Admin, supabaseUrl: string, hasta: number): Promise<ResultadoRed[]> {
+/** Lo que corre instagram-programados: termina videos y publica lo nuevo de Instagram en las redes activas. */
+export async function publicarOtrasRedes(admin: Admin, supabaseUrl: string, hasta: number, activas = redesActivas()): Promise<ResultadoRed[]> {
   const out: ResultadoRed[] = []
   for (const red of REDES) {
-    const conn = await conexionRed(admin, red)
-    if (!conn?.account_id) continue
-    out.push(...await terminarPendientes(admin, red, conn, hasta))
+    const ctx = await contexto(admin, red)
+    if (!ctx) continue
+    // Lo que ya está en proceso se termina aunque la red se haya apagado.
+    out.push(...await terminarPendientes(admin, ctx, hasta))
+    if (!activas.has(red)) continue
 
-    const desde = new Date(Math.max(new Date(conn.created_at).getTime(), Date.now() - VENTANA_HORAS * 3600_000)).toISOString()
     const { data, error } = await admin.from('contenidos')
       .select(`${COLUMNAS_CONTENIDO}, redes_omitidas`)
       .not('instagram_media_id', 'is', null)
-      .gte('publicado_at', desde)
+      .gte('publicado_at', new Date(desdeDe(ctx)).toISOString())
       .is('deleted_at', null)
       .order('publicado_at', { ascending: true })
       .limit(20)
     if (error) throw error
     const cands = ((data ?? []) as unknown as (ContenidoRow & { redes_omitidas: string[] | null })[])
-      .filter((c) => !(c.redes_omitidas ?? []).includes(red))
+      .filter((c) => !(c.redes_omitidas ?? []).includes(red) && aceptaFormato(red, c))
     if (!cands.length) continue
     const { data: ya, error: yErr } = await admin.from('contenido_redes')
       .select('contenido_id').eq('red', red).in('contenido_id', cands.map((c) => c.id))
@@ -178,22 +320,27 @@ export async function publicarOtrasRedes(admin: Admin, supabaseUrl: string, hast
       if (hechos.has(c.id) || n >= MAX_POR_CORRIDA || Date.now() > hasta) continue
       if (!(await tomar(admin, c.id, red, false))) continue
       n++
-      out.push(await publicarTomado(admin, supabaseUrl, c, red, conn))
+      out.push(await publicarTomado(admin, supabaseUrl, ctx, c))
     }
   }
   return out
 }
 
-/** El botón: publica (o reintenta) un contenido en una red ahora. */
+/** El botón: publica (o reintenta, o vuelve a mandar por Telegram) un contenido en una red ahora. */
 export async function publicarUnoEnRed(admin: Admin, supabaseUrl: string, contenidoId: string, red: Red): Promise<ResultadoRed> {
-  const conn = await conexionRed(admin, red)
-  if (!conn?.account_id) {
-    return { contenido_id: contenidoId, red, estado: 'error', error: `${NOMBRE_RED[red]} no está conectado. Conectalo desde Contenidos › Resultados.` }
+  const ctx = await contexto(admin, red)
+  if (!ctx) {
+    const que = red === 'youtube' ? 'Falta conectar Upload-Post (UPLOAD_POST_API_KEY y UPLOAD_POST_USER).'
+      : red === 'tiktok' ? 'Falta el bot de contenidos de Telegram.' : 'Facebook no está conectado. Conectalo desde Contenidos › Resultados.'
+    return { contenido_id: contenidoId, red, estado: 'error', error: que }
   }
   const { data, error } = await admin.from('contenidos').select(COLUMNAS_CONTENIDO).eq('id', contenidoId).maybeSingle()
   if (error) throw error
   const c = data as unknown as ContenidoRow | null
   if (!c) return { contenido_id: contenidoId, red, estado: 'error', error: 'No encontré el contenido.' }
+  if (!aceptaFormato(red, c)) {
+    return { contenido_id: contenidoId, red, estado: 'error', error: `${NOMBRE_RED[red]} recibe solo videos (reels y video largo).` }
+  }
   if (!(await tomar(admin, c.id, red, true))) return { contenido_id: contenidoId, red, estado: 'ocupado' }
-  return await publicarTomado(admin, supabaseUrl, c, red, conn)
+  return await publicarTomado(admin, supabaseUrl, ctx, c)
 }

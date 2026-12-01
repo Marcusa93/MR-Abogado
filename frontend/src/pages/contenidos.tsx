@@ -1535,7 +1535,8 @@ function ContenidoDialog({ editing, defaultPublicarEl, onClose }: { editing: Con
               {esInstagram && igStatus?.connected && igStatus.accountName && (
                 <p className="text-[11.5px] text-zinc-600 dark:text-zinc-400">@{igStatus.accountName} conectado</p>
               )}
-              {esInstagram && <OtrasRedesDeContenido contenidoId={editing.id} publicadoEnInstagram={!!editing.instagram_media_id} />}
+              {esInstagram && <OtrasRedesDeContenido contenidoId={editing.id} publicadoEnInstagram={!!editing.instagram_media_id}
+                esVideo={!!editing.video_url && editing.instagram_formato !== 'historia'} />}
 
               <div className="flex flex-wrap gap-2">
                 {esInstagram && (igStatus?.connected ? (

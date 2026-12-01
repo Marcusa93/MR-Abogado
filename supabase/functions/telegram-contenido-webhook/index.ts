@@ -130,13 +130,24 @@ async function directorId(admin: ReturnType<typeof createClient>): Promise<strin
  *   pz_prog:<contenido> Programar: la pieza pasa a Aprobado con su fecha (sin fecha o vencida: el próximo día hábil);
  *                       instagram-programados la publica a su hora
  *   pz_no:<contenido>  Descartar la pieza (queda archivada)
+ *   tt_ok:<contenido>  Ya está en TikTok: lo subió a mano (contenido_redes, red tiktok)
  * Devuelve true si el botón era de estos.
  */
 async function callbackInstagram(token: string, callbackId: string, chatId: number, messageId: number, accion: string, id: string): Promise<boolean> {
-  if (!['cp_si', 'cp_no', 'pz_prog', 'pz_no'].includes(accion)) return false
+  if (!['cp_si', 'cp_no', 'pz_prog', 'pz_no', 'tt_ok'].includes(accion)) return false
   if (!/^[0-9a-f-]{36}$/i.test(id)) { await tgAnswerCallback(token, callbackId); return true }
   const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
   const ahoraIso = new Date().toISOString()
+
+  // tt_ok: Marco subió a mano a TikTok el video que le mandó instagram-programados (_shared/redes-contenidos.ts).
+  if (accion === 'tt_ok') {
+    const { data } = await admin.from('contenido_redes')
+      .update({ estado: 'publicado', publicado_at: ahoraIso, error: null, updated_at: ahoraIso })
+      .eq('contenido_id', id).eq('red', 'tiktok').neq('estado', 'publicado').select('id')
+    await tgAnswerCallback(token, callbackId, (data ?? []).length ? 'Anotado: está en TikTok' : 'Ya estaba anotado')
+    await tgSinBotones(token, chatId, messageId)
+    return true
+  }
 
   if (accion === 'cp_no') {
     const { data } = await admin.from('contenido_propuestas').update({ estado: 'descartada', updated_at: ahoraIso })
