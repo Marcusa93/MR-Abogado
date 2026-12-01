@@ -24,7 +24,7 @@ import { IgError, leerCuenta, verificarAppMeta } from '../_shared/instagram.ts'
 import { type Admin, avisar } from '../_shared/instagram-contenidos.ts'
 import { AVISO_RECONECTAR_MENSAJE, AVISO_RECONECTAR_TITULO, completar } from '../_shared/instagram-textos.ts'
 import { recolectarMetricas } from '../_shared/redes-metricas.ts'
-import { canalYoutube, uploadPostConfig } from '../_shared/redes-uploadpost.ts'
+import { canalYoutube, perfilesUploadPost, uploadPostConfig } from '../_shared/redes-uploadpost.ts'
 import { elegirPagina, fb, paginasAsignadas } from '../_shared/redes-facebook.ts'
 
 const FN = 'instagram-token-refresh'
@@ -157,11 +157,20 @@ Deno.serve(async (req) => {
 
   if (body?.verificar_upload_post === true) {
     const clave = Deno.env.get('UPLOAD_POST_API_KEY') ?? ''
-    const pistas = { largo_clave: clave.trim().length, espacios: clave !== clave.trim() }
+    // Pistas sin mostrar la clave: forma (las de Upload-Post son JWT de 3 partes que empiezan con "eyJ"), si quedó
+    // pegada más de una vez y si trae caracteres que no van en un JWT.
+    const limpia = clave.trim()
+    const pistas = {
+      largo_clave: limpia.length, espacios: clave !== limpia, partes: limpia ? limpia.split('.').length : 0,
+      empieza_como_jwt: limpia.startsWith('eyJ'), pegada_mas_de_una_vez: limpia.length > 60 && limpia.indexOf(limpia.slice(0, 30), 1) !== -1,
+      caracteres_raros: /[^A-Za-z0-9._-]/.test(limpia),
+    }
     const up = uploadPostConfig()
     if (!up) return json(req, { ok: false, error: 'Faltan UPLOAD_POST_API_KEY o UPLOAD_POST_USER', ...pistas })
     try {
-      const { canal, plan } = await canalYoutube(up)
+      const { canal } = await canalYoutube(up)
+      // Todos los perfiles con sus redes: si YouTube quedó en otro perfil, se ve acá (solo nombres, nada secreto).
+      const { plan, perfiles } = await perfilesUploadPost(up).catch(() => ({ plan: null, perfiles: [] }))
       if (canal) {
         const admin: Admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false } })
         const { data: dir } = await admin.from('profiles').select('id').eq('rol', 'DIRECTOR').eq('activo', true)
@@ -173,7 +182,7 @@ Deno.serve(async (req) => {
         }, { onConflict: 'user_id,provider' })
         if (error) return json(req, { ok: false, error: `No se pudo marcar YouTube como conectado: ${error.message}`, ...pistas })
       }
-      return json(req, { ok: true, perfil: up.user, canal_youtube: canal, plan, ...pistas })
+      return json(req, { ok: true, perfil: up.user, canal_youtube: canal, plan, perfiles, ...pistas })
     } catch (e) {
       return json(req, { ok: false, error: e instanceof Error ? e.message : String(e), ...pistas })
     }

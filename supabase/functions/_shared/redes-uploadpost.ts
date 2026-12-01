@@ -142,6 +142,27 @@ export async function canalYoutube(cfg: UploadPost): Promise<{ canal: string | n
   return { canal, plan: typeof r.plan === 'string' ? r.plan : null }
 }
 
+/** Nombre visible de una red conectada en social_accounts (null o "" = agregada pero sin conectar). */
+function nombreRed(v: unknown): string | null {
+  if (!v || typeof v !== 'object') return null
+  const o = v as { display_name?: string; handle?: string; username?: string }
+  return o.display_name ?? o.handle ?? o.username ?? 'conectada'
+}
+
+/** Todos los perfiles de la cuenta con sus redes conectadas y el plan (para diagnosticar un perfil mal elegido). */
+export async function perfilesUploadPost(cfg: UploadPost): Promise<{ plan: string | null; perfiles: { perfil: string; redes: Record<string, string> }[] }> {
+  const r = await llamar<{ plan?: string; profiles?: { username?: string; social_accounts?: Record<string, unknown> }[] }>(cfg, '/uploadposts/users')
+  const perfiles = (r.profiles ?? []).map((p) => {
+    const redes: Record<string, string> = {}
+    for (const [red, v] of Object.entries(p.social_accounts ?? {})) {
+      const n = nombreRed(v)
+      if (n) redes[red] = n
+    }
+    return { perfil: p.username ?? '', redes }
+  })
+  return { plan: typeof r.plan === 'string' ? r.plan : null, perfiles }
+}
+
 export async function suscriptoresYoutube(cfg: UploadPost): Promise<number | null> {
   const r = await llamar<unknown>(cfg, `/analytics/${encodeURIComponent(cfg.user)}?platforms=youtube`)
   return buscar(parteYoutube(r), ['followers', 'subscribers', 'subscriberCount'], 'number') as number | null

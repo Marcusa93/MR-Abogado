@@ -173,8 +173,10 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   video le llega por el bot de contenidos con el texto y el botón «Ya está en TikTok» (callback `tt_ok`). **YouTube**:
   Shorts por Upload-Post (`_shared/redes-uploadpost.ts`, secretos `UPLOAD_POST_API_KEY` y `UPLOAD_POST_USER`, tope
   `UPLOAD_POST_MAX_MES` = 10 del plan gratis; `instagram-token-refresh` con `{ "verificar_upload_post": true }` comprueba
-  la clave y marca YouTube conectado). TikTok y YouTube reciben solo videos. `REDES_PUBLICAR_ACTIVO` es `true` o la lista
-  de redes que salen solas (01/12/2026: `tiktok`).
+  la clave, lista los perfiles y marca YouTube conectado; el canal está en el perfil `default`). TikTok y YouTube reciben
+  solo videos. `REDES_PUBLICAR_ACTIVO` es `true` o la lista de redes que salen solas (01/12/2026: `tiktok,youtube`). Al
+  sumar una red, la fase 3 toma lo publicado en Instagram en las últimas 48 h: lo que no deba salir va a
+  `contenidos.redes_omitidas` antes de prenderla.
 - **LinkedIn diario (01/12/2026):** perfil personal de Marco, en primera persona, de lunes a viernes; nada sale sin su
   OK. Cron `linkedin-diario` (7:30 AR) → `linkedin-publish` action `preparar` (`_shared/linkedin-diario.ts`; reglas, voz
   y turnos en `_shared/linkedin-core.ts`): arma el post del día con material real (lunes actualidad: notas y Editorial;
