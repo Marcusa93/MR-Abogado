@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect } from 'react'
+import { useState, useMemo, useRef, useEffect, lazy, Suspense } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   DndContext, PointerSensor, TouchSensor, useSensor, useSensors,
@@ -9,7 +9,7 @@ import {
   Instagram, Linkedin, Facebook, Twitter, Mail, Send, MessageSquare,
   BookOpen, Video, Hash, LayoutGrid, List as ListIcon, ChevronLeft, ChevronRight,
   CalendarDays, CalendarRange, FolderOpen, Clapperboard, ImagePlus, Clock, Scissors,
-  Inbox, Library, Wand2, PenLine, Lightbulb,
+  Inbox, Library, Wand2, PenLine, Lightbulb, BarChart3,
 } from 'lucide-react'
 import {
   useContenidos, useCreateContenido, useUpdateContenido, useDeleteContenido,
@@ -24,6 +24,7 @@ import { HacerReelsDialog, ImagenFirmada, MediaContenido, TiraCarrusel } from '@
 import { HacerPiezaDialog } from '@/components/contenidos/piezas'
 import { PropuestasPanel } from '@/components/contenidos/propuestas'
 import { BancoEstudioPanel } from '@/components/contenidos/banco-estudio'
+import { OtrasRedesDeContenido } from '@/components/contenidos/otras-redes'
 import { ParaRevisar } from '@/components/contenidos/para-revisar'
 import { usePropuestasContenido } from '@/hooks/use-propuestas'
 import { useGoogleDriveStatus, startGoogleDriveOAuth } from '@/hooks/use-google-drive'
@@ -215,14 +216,18 @@ function DriveVideoButton({ onPicked, disabled }: { onPicked: (fileId: string) =
   )
 }
 
+// Resultados trae recharts: se baja solo al abrir la pestaña.
+const ResultadosPanel = lazy(() => import('@/components/contenidos/resultados'))
+
 // Pestañas de Contenidos, una por momento del trabajo (01/12/2026: antes todo estaba en una sola pantalla).
-type Pestana = 'revisar' | 'crear' | 'calendario' | 'todo' | 'banco'
+type Pestana = 'revisar' | 'crear' | 'calendario' | 'todo' | 'banco' | 'resultados'
 const PESTANAS: { id: Pestana; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'revisar', label: 'Para revisar', icon: Inbox },
   { id: 'crear', label: 'Crear', icon: Wand2 },
   { id: 'calendario', label: 'Calendario', icon: CalendarDays },
   { id: 'todo', label: 'Todo', icon: LayoutGrid },
   { id: 'banco', label: 'Banco', icon: Library },
+  { id: 'resultados', label: 'Resultados', icon: BarChart3 },
 ]
 const esPestana = (v: string | null): v is Pestana => PESTANAS.some((p) => p.id === v)
 
@@ -529,6 +534,12 @@ export default function ContenidosPage() {
       )}
 
       {pestana === 'banco' && <BancoEstudioPanel abiertoInicial />}
+
+      {pestana === 'resultados' && (
+        <Suspense fallback={cargando}>
+          <ResultadosPanel />
+        </Suspense>
+      )}
 
       {dialogOpen && <ContenidoDialog editing={editing} defaultPublicarEl={initialPublicarEl} onClose={() => { setDialogOpen(false); setEditing(null); setInitialPublicarEl('') }} />}
       {guionDialogOpen && <GuionReelDialog onClose={() => setGuionDialogOpen(false)} />}
@@ -1524,6 +1535,7 @@ function ContenidoDialog({ editing, defaultPublicarEl, onClose }: { editing: Con
               {esInstagram && igStatus?.connected && igStatus.accountName && (
                 <p className="text-[11.5px] text-zinc-600 dark:text-zinc-400">@{igStatus.accountName} conectado</p>
               )}
+              {esInstagram && <OtrasRedesDeContenido contenidoId={editing.id} publicadoEnInstagram={!!editing.instagram_media_id} />}
 
               <div className="flex flex-wrap gap-2">
                 {esInstagram && (igStatus?.connected ? (

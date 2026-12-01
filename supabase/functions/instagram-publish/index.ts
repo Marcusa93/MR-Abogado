@@ -1,5 +1,7 @@
 // Publica ahora en Instagram un contenido (botón "Publicar en Instagram" de Contenidos).
 // POST con el JWT del usuario. Body: { contenido_id }.
+// Con { contenido_id, red: 'facebook' }: lo publica (o lo reintenta) ahora en esa red; tiene que haber salido en
+// Instagram (_shared/redes-contenidos.ts).
 //
 // Pueden DIRECTOR y SECRETARIA. Usa la conexión de Instagram de quien publica o, si no
 // tiene, la de un director (la cuenta del estudio la conecta un director).
@@ -17,6 +19,7 @@ import { corsHeaders } from '../_shared/cors.ts'
 import {
   COLUMNAS_CONTENIDO, conexionPara, type ContenidoRow, publicarContenido,
 } from '../_shared/instagram-contenidos.ts'
+import { publicarUnoEnRed, type Red, REDES } from '../_shared/redes-contenidos.ts'
 
 const FN = 'instagram-publish'
 const ROLES = ['DIRECTOR', 'SECRETARIA']
@@ -49,8 +52,15 @@ Deno.serve(async (req) => {
       return json(req, { error: 'Solo dirección o secretaría pueden publicar en Instagram' }, 403)
     }
 
-    const { contenido_id } = await req.json().catch(() => ({})) as { contenido_id?: string }
+    const { contenido_id, red } = await req.json().catch(() => ({})) as { contenido_id?: string; red?: string }
     if (!contenido_id) return json(req, { error: 'Falta contenido_id' }, 400)
+    if (red !== undefined) {
+      if (!(REDES as string[]).includes(red)) return json(req, { error: 'Red desconocida' }, 400)
+      const r = await publicarUnoEnRed(admin, SUPABASE_URL, contenido_id, red as Red)
+      if (r.estado === 'error') return json(req, { error: r.error }, 502)
+      if (r.estado === 'ocupado') return json(req, { error: 'Ya se está publicando en esa red. Esperá un momento.' }, 409)
+      return json(req, { ok: true, ...r })
+    }
 
     const { data, error } = await admin.from('contenidos')
       .select(COLUMNAS_CONTENIDO).eq('id', contenido_id).is('deleted_at', null).maybeSingle()

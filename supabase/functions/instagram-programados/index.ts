@@ -12,6 +12,9 @@
 // contenidos.instagram_error y avisa una sola vez a quien lo tiene asignado y a quien lo creó:
 // mientras el error esté cargado no se reintenta; guardar el contenido desde la app lo limpia.
 //
+// Después publica en las otras redes conectadas (la página de Facebook) lo que ya salió en Instagram
+// (_shared/redes-contenidos.ts), con su propio interruptor: REDES_PUBLICAR_ACTIVO.
+//
 // Interruptor: INSTAGRAM_PROGRAMADOS_ACTIVO. Si no es exactamente 'true', corre en seco: registra
 // qué publicaría, sin publicar ni marcar nada. Body opcional { "dry_run": true } fuerza la corrida en seco.
 //
@@ -25,6 +28,7 @@ import {
   type Admin, avisar, COLUMNAS_CONTENIDO, conexionPara, type ContenidoRow, continuarContenido, publicarContenido,
   type Resultado,
 } from '../_shared/instagram-contenidos.ts'
+import { publicarOtrasRedes, type ResultadoRed } from '../_shared/redes-contenidos.ts'
 import { AVISO_ERROR_PROGRAMADO_MENSAJE, AVISO_ERROR_PROGRAMADO_TITULO, completar } from '../_shared/instagram-textos.ts'
 
 const FN = 'instagram-programados'
@@ -125,9 +129,19 @@ Deno.serve(async (req) => {
       await registrar(c, await publicarContenido(admin, SUPABASE_URL, c, conn, ESPERA_VIDEO_MS))
     }
 
+    // 3. Otras redes: lo que ya salió en Instagram (incluido lo publicado con el botón).
+    let otrasRedes: ResultadoRed[] = []
+    if (Deno.env.get('REDES_PUBLICAR_ACTIVO') === 'true' && Date.now() - inicio < PRESUPUESTO_MS) {
+      try {
+        otrasRedes = await publicarOtrasRedes(admin, SUPABASE_URL, inicio + PRESUPUESTO_MS)
+      } catch (e) {
+        console.error(`[${FN}] otras redes:`, e instanceof Error ? e.message : e)
+      }
+    }
+
     const cuenta = (e: string) => resultados.filter((r) => r.estado === e).length
-    console.log(`[${FN}] ${cuenta('publicado')} publicados, ${cuenta('en_proceso')} en proceso, ${cuenta('error')} con error, ${cuenta('ocupado')} ocupados`)
-    return json(req, { ok: true, resultados })
+    console.log(`[${FN}] ${cuenta('publicado')} publicados, ${cuenta('en_proceso')} en proceso, ${cuenta('error')} con error, ${cuenta('ocupado')} ocupados; otras redes: ${otrasRedes.length}`)
+    return json(req, { ok: true, resultados, otras_redes: otrasRedes })
   } catch (e) {
     console.error(`[${FN}] error:`, e instanceof Error ? e.message : e)
     return json(req, { error: 'Error interno' }, 500)

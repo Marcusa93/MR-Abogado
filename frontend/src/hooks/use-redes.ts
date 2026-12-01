@@ -1,0 +1,136 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { createClient } from '@/lib/supabase/client'
+
+// Redes del estudio fuera del editor de cada contenido: qué está conectado, dónde salió cada contenido
+// (contenido_redes) y los números de cada publicación (vista redes_resultados) y de seguidores (redes_seguidores).
+// Las tablas son nuevas y todavía no están en database.types.ts: se leen con `from as any`.
+
+export type RedSocial = 'instagram' | 'facebook' | 'linkedin' | 'tiktok' | 'youtube'
+
+export interface EstadoRed {
+  provider: RedSocial
+  account_name: string | null
+  expires_at: string | null
+  vencida: boolean
+}
+
+export function useRedesEstado() {
+  const supabase = createClient()
+  return useQuery({
+    queryKey: ['redes-estado'],
+    staleTime: 60_000,
+    queryFn: async (): Promise<Partial<Record<RedSocial, EstadoRed>>> => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data, error } = await (supabase.rpc as any)('redes_conexiones_estado')
+      if (error) throw error
+      const out: Partial<Record<RedSocial, EstadoRed>> = {}
+      for (const r of (data ?? []) as Omit<EstadoRed, 'vencida'>[]) {
+        out[r.provider] = { ...r, vencida: !!r.expires_at && new Date(r.expires_at).getTime() < Date.now() }
+      }
+      return out
+    },
+  })
+}
+
+export interface Resultado {
+  red: RedSocial
+  externo_id: string
+  contenido_id: string | null
+  tipo: string | null
+  url: string | null
+  texto: string | null
+  miniatura: string | null
+  publicado_at: string | null
+  fecha: string | null
+  vistas: number | null
+  alcance: number | null
+  me_gusta: number | null
+  comentarios: number | null
+  compartidos: number | null
+  guardados: number | null
+  interacciones: number | null
+  contenido_titulo: string | null
+  contenido_notas: string | null
+}
+
+export function useResultados(dias: number) {
+  const supabase = createClient()
+  return useQuery({
+    queryKey: ['redes-resultados', dias],
+    staleTime: 5 * 60_000,
+    queryFn: async (): Promise<Resultado[]> => {
+      const desde = new Date(Date.now() - dias * 86400_000).toISOString()
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data, error } = await (supabase.from as any)('redes_resultados')
+        .select('*').gte('publicado_at', desde).order('publicado_at', { ascending: false }).limit(500)
+      if (error) throw error
+      return (data ?? []) as Resultado[]
+    },
+  })
+}
+
+export interface Seguidores {
+  red: RedSocial
+  fecha: string
+  seguidores: number | null
+}
+
+export function useSeguidores(dias: number) {
+  const supabase = createClient()
+  return useQuery({
+    queryKey: ['redes-seguidores', dias],
+    staleTime: 5 * 60_000,
+    queryFn: async (): Promise<Seguidores[]> => {
+      const desde = new Date(Date.now() - dias * 86400_000).toISOString().slice(0, 10)
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data, error } = await (supabase.from as any)('redes_seguidores')
+        .select('red, fecha, seguidores').gte('fecha', desde).order('fecha', { ascending: true })
+      if (error) throw error
+      return (data ?? []) as Seguidores[]
+    },
+  })
+}
+
+export interface PublicacionEnRed {
+  red: 'facebook' | 'tiktok' | 'youtube'
+  estado: 'pendiente' | 'procesando' | 'publicado' | 'error' | 'omitido'
+  url: string | null
+  error: string | null
+  publicado_at: string | null
+}
+
+export function useContenidoRedes(contenidoId: string | null | undefined) {
+  const supabase = createClient()
+  return useQuery({
+    queryKey: ['contenido-redes', contenidoId],
+    enabled: !!contenidoId,
+    staleTime: 30_000,
+    queryFn: async (): Promise<PublicacionEnRed[]> => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data, error } = await (supabase.from as any)('contenido_redes')
+        .select('red, estado, url, error, publicado_at').eq('contenido_id', contenidoId)
+      if (error) throw error
+      return (data ?? []) as PublicacionEnRed[]
+    },
+  })
+}
+
+/** Publica (o reintenta) ahora un contenido ya publicado en Instagram en otra red. */
+export function usePublicarEnRed() {
+  const supabase = createClient()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ contenidoId, red }: { contenidoId: string; red: 'facebook' }) => {
+      const { data, error } = await supabase.functions.invoke('instagram-publish', { body: { contenido_id: contenidoId, red } })
+      if (error) {
+        const ctx = (error as { context?: Response }).context
+        const b = ctx instanceof Response ? await ctx.json().catch(() => null) : null
+        throw new Error(b?.error || error.message || 'No se pudo publicar')
+      }
+      return data as { estado: string; url?: string | null }
+    },
+    onSettled: (_d, _e, v) => {
+      qc.invalidateQueries({ queryKey: ['contenido-redes', v.contenidoId] })
+    },
+  })
+}

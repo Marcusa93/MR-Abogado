@@ -19,6 +19,7 @@ import { corsHeaders } from '../_shared/cors.ts'
 import {
   canjearCode, cuentasAsignadas, firmarState, IgError, IG_SCOPES, leerState, suscribirWebhooks, urlAutorizacion,
 } from '../_shared/instagram.ts'
+import { elegirPagina, paginasAsignadas } from '../_shared/redes-facebook.ts'
 
 const FN = 'instagram-oauth-callback'
 const FRONTEND_URL = Deno.env.get('FRONTEND_URL') ?? 'https://app.marcorossi.com.ar'
@@ -119,8 +120,32 @@ Deno.serve(async (req) => {
       console.error(`[${FN}] suscripción al webhook:`, e instanceof Error ? e.message : e)
     }
 
-    console.log(`[${FN}] conectada @${cuenta.username ?? cuenta.id} por ${userId}`)
-    return volver({ instagram: 'conectado' })
+    // Página de Facebook: si la configuración trae permisos de páginas y se compartió una, queda conectada también.
+    let pagina: string | null = null
+    try {
+      const p = elegirPagina(await paginasAsignadas(token.accessToken), cuenta.id)
+      if (p) {
+        const { error: fbErr } = await service.from('social_connections').upsert({
+          user_id: userId,
+          provider: 'facebook',
+          account_id: p.id,
+          account_name: p.nombre,
+          access_token: p.token,
+          refresh_token: null,
+          expires_at: null,
+          scope: 'pages_show_list,pages_read_engagement,pages_manage_posts,read_insights',
+          updated_at: ahora.toISOString(),
+        }, { onConflict: 'user_id,provider' })
+        if (fbErr) console.error(`[${FN}] no se pudo guardar la página:`, fbErr.message)
+        else pagina = p.nombre ?? p.id
+      }
+    } catch (e) {
+      // Sin permisos de páginas (configuración vieja) o sin página compartida: Instagram queda conectado igual.
+      console.log(`[${FN}] sin página de Facebook:`, e instanceof Error ? e.message : e)
+    }
+
+    console.log(`[${FN}] conectada @${cuenta.username ?? cuenta.id}${pagina ? ` y la página ${pagina}` : ''} por ${userId}`)
+    return volver(pagina ? { instagram: 'conectado', facebook: 'conectado' } : { instagram: 'conectado' })
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Error desconocido'
     console.error(`[${FN}]`, msg)

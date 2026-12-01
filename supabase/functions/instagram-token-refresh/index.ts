@@ -9,6 +9,8 @@
 //
 // Body opcional { "dry_run": true }: informa qué haría, sin avisar.
 // Body { "verificar_app": true }: solo comprueba que Meta acepte META_APP_ID y META_APP_SECRET (no muestra la clave).
+// Body { "metricas": true }: junta las métricas de las publicaciones y los seguidores (cron redes-metricas,
+// _shared/redes-metricas.ts).
 // Auth: header x-cron-secret == CRON_SECRET. Deploy con --no-verify-jwt (registrada en supabase/config.toml).
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
@@ -17,6 +19,7 @@ import { secretoIgual } from '../_shared/secreto.ts'
 import { IgError, leerCuenta, verificarAppMeta } from '../_shared/instagram.ts'
 import { type Admin, avisar } from '../_shared/instagram-contenidos.ts'
 import { AVISO_RECONECTAR_MENSAJE, AVISO_RECONECTAR_TITULO, completar } from '../_shared/instagram-textos.ts'
+import { recolectarMetricas } from '../_shared/redes-metricas.ts'
 
 const FN = 'instagram-token-refresh'
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? ''
@@ -67,8 +70,20 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders(req) })
   if (!secretoIgual(req.headers.get('x-cron-secret'), CRON_SECRET)) return json(req, { error: 'No autorizado' }, 401)
 
-  const body = await req.json().catch(() => ({})) as { dry_run?: boolean; verificar_app?: boolean }
+  const body = await req.json().catch(() => ({})) as { dry_run?: boolean; verificar_app?: boolean; metricas?: boolean }
   const enSeco = body?.dry_run === true
+
+  if (body?.metricas === true) {
+    const admin: Admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false } })
+    try {
+      const r = await recolectarMetricas(admin)
+      console.log(`[${FN}] métricas ${r.fecha}: ${r.instagram} de Instagram, ${r.facebook} de Facebook; ${r.errores.length} errores`)
+      return json(req, { ok: true, ...r })
+    } catch (e) {
+      console.error(`[${FN}] métricas:`, e instanceof Error ? e.message : e)
+      return json(req, { error: 'No se pudieron juntar las métricas' }, 500)
+    }
+  }
 
   if (body?.verificar_app === true) {
     const appId = Deno.env.get('META_APP_ID')?.trim() ?? ''

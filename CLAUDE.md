@@ -156,6 +156,16 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   (propuestas, piezas listas para programar con un clic, armándose y con problemas: `components/contenidos/para-revisar.tsx`),
   Crear (tarjetas: desde un texto, desde algo grabado, guion, plan del mes, a mano, ideas), Calendario (calendario o
   lista), Todo (tablero o lista con filtros) y Banco. El encabezado solo tiene el título y «Crear».
+- **Otras redes y métricas (01/12/2026):** Facebook sale del mismo login de Meta: si la configuración trae permisos de
+  páginas, `instagram-oauth-callback` guarda la página (`social_connections` provider `facebook`, token de página).
+  Lo publicado en Instagram se publica también en las redes conectadas (`_shared/redes-contenidos.ts` + `redes-facebook.ts`,
+  fase 3 de `instagram-programados`, interruptor `REDES_PUBLICAR_ACTIVO`); estado por contenido y red en `contenido_redes`,
+  `contenidos.redes_omitidas` para excluir; el botón es `instagram-publish` con `{ contenido_id, red }`. Métricas:
+  `_shared/redes-metricas.ts` (control diario `instagram-token-refresh` con `{ "metricas": true }`, cron `redes-metricas`
+  7:00 y 20:00 AR) → `redes_publicaciones` (toda la cuenta, también lo subido desde el celular), `redes_metricas` (una foto
+  por día), `redes_seguidores`; vista `redes_resultados`; pestaña «Resultados» de Contenidos. Vistas, alcance y guardados
+  piden `instagram_manage_insights`/`read_insights`. TikTok no aprueba apps que solo publican en cuentas propias, y
+  YouTube deja privados los videos de proyectos sin auditar: ver docs/redes.
 - **Conexión con Instagram (30/11/2026):** inicio de sesión unificado (Unified Login, Facebook Login for Business), no
   "Instagram Login": Meta ya no lo habilita en apps nuevas. App de Meta "MR Abogado Contenidos" del portfolio comercial
   "Marco Rossi Abogado", en modo desarrollo (alcanza para la cuenta propia). Secretos `META_APP_ID`, `META_APP_SECRET`,
