@@ -1,13 +1,20 @@
-// Publica texto (y opcionalmente imagen) en LinkedIn como el usuario autenticado.
-// Body: { cuerpo, hashtags?, imagen_url?, contenido_id? }
-// Usa el token guardado en social_connections (provider=linkedin).
+// LinkedIn: publicar en el perfil personal y el LinkedIn diario de Marco.
+//
+//   POST { cuerpo, hashtags?, imagen_url?, contenido_id? }   (JWT del usuario) publica ya como el usuario, con el
+//        token guardado en social_connections (provider=linkedin). Es el botón de la app.
+//   POST { action: 'preparar' }     (x-cron-secret) cron 7:30 AR de lunes a viernes: arma el post del día y se lo
+//        manda a Marco por Telegram para aprobar (_shared/linkedin-diario.ts).
+//   POST { action: 'programados' }  (x-cron-secret) cron cada 5 min de 9:00 a 13:55 AR: publica lo aprobado.
+//   POST { action: 'probar' }       (x-cron-secret) prueba qué versiones de la API acepta LinkedIn, sin publicar.
+//
+// Deploy con --no-verify-jwt (lo llama el cron sin JWT; el JWT del botón se valida a mano).
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
-
-const LI_VERSION = '202412'
-const POSTS_URL = 'https://api.linkedin.com/rest/posts'
-const IMAGES_INIT_URL = 'https://api.linkedin.com/rest/images?action=initializeUpload'
+import { secretoIgual } from '../_shared/secreto.ts'
+import { aLittleText, hashtagsDeTexto } from '../_shared/linkedin-core.ts'
+import { LI_VERSION, LinkedinError, probarVersion, publicarPost, subirImagen } from '../_shared/linkedin-api.ts'
+import { conexionLinkedin, prepararDelDia, publicarProgramados } from '../_shared/linkedin-diario.ts'
 
 function json(req: Request, body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -16,72 +23,45 @@ function json(req: Request, body: unknown, status = 200) {
   })
 }
 
-function liHeaders(token: string): Record<string, string> {
-  return {
-    Authorization: `Bearer ${token}`,
-    'Content-Type': 'application/json',
-    'LinkedIn-Version': LI_VERSION,
-    'X-Restli-Protocol-Version': '2.0.0',
-  }
-}
-
-async function subirImagen(token: string, accountId: string, imagenUrl: string): Promise<string> {
-  // 1. Inicializar upload: LinkedIn devuelve la URL de subida y el URN de la imagen
-  const initRes = await fetch(IMAGES_INIT_URL, {
-    method: 'POST',
-    headers: liHeaders(token),
-    body: JSON.stringify({ initializeUploadRequest: { owner: `urn:li:person:${accountId}` } }),
-  })
-  if (!initRes.ok) {
-    const t = await initRes.text()
-    throw new Error(`LinkedIn rechazó el inicio de subida de imagen (${initRes.status}): ${t.slice(0, 200)}`)
-  }
-  const initData = await initRes.json() as { value?: { uploadUrl?: string; image?: string } }
-  const uploadUrl = initData.value?.uploadUrl
-  const imageUrn = initData.value?.image
-  if (!uploadUrl || !imageUrn) throw new Error('LinkedIn no devolvió uploadUrl o image URN')
-
-  // 2. Descargar los bytes de imagen desde Supabase Storage
-  const imgRes = await fetch(imagenUrl)
-  if (!imgRes.ok) throw new Error(`No se pudo descargar la imagen (${imgRes.status})`)
-  const imageBytes = await imgRes.arrayBuffer()
-  const contentType = imgRes.headers.get('Content-Type') ?? 'image/jpeg'
-
-  // 3. Subir los bytes a LinkedIn
-  const upRes = await fetch(uploadUrl, {
-    method: 'PUT',
-    headers: { 'Content-Type': contentType },
-    body: imageBytes,
-  })
-  if (!upRes.ok) {
-    const t = await upRes.text()
-    throw new Error(`Fallo al subir imagen a LinkedIn (${upRes.status}): ${t.slice(0, 200)}`)
-  }
-
-  return imageUrn
-}
-
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders(req) })
+  if (req.method !== 'POST') return json(req, { error: 'Método no permitido' }, 405)
+
+  const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
+  const service = createClient(SUPABASE_URL, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
+  const body = await req.json().catch(() => ({})) as {
+    action?: string; cuerpo?: string; hashtags?: string; imagen_url?: string; contenido_id?: string
+  }
 
   try {
-    const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
+    // ── Cron (x-cron-secret) ──────────────────────────────────────────────
+    if (body.action) {
+      if (!secretoIgual(req.headers.get('x-cron-secret'), Deno.env.get('CRON_SECRET') ?? '')) {
+        return json(req, { error: 'No autorizado' }, 401)
+      }
+      if (body.action === 'preparar') return json(req, await prepararDelDia(service))
+      if (body.action === 'programados') return json(req, await publicarProgramados(service))
+      if (body.action === 'probar') {
+        const conn = await conexionLinkedin(service)
+        if (!conn?.account_id) return json(req, { error: 'LinkedIn no está conectado' }, 400)
+        const versiones = [LI_VERSION, '202611', '202609', '202606', '202601', '202412']
+        const out = []
+        for (const v of [...new Set(versiones)]) out.push(await probarVersion(conn.access_token, conn.account_id, v))
+        return json(req, { actual: LI_VERSION, vence: conn.expires_at, versiones: out })
+      }
+      return json(req, { error: 'Acción desconocida' }, 400)
+    }
+
+    // ── Botón de la app (JWT del usuario) ─────────────────────────────────
     const anon = createClient(SUPABASE_URL, Deno.env.get('SUPABASE_ANON_KEY')!, {
       global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } },
     })
     const { data: { user }, error: authErr } = await anon.auth.getUser()
     if (authErr || !user) return json(req, { error: 'No autorizado' }, 401)
 
-    const { cuerpo, hashtags, imagen_url, contenido_id } = await req.json().catch(() => ({})) as {
-      cuerpo?: string
-      hashtags?: string
-      imagen_url?: string
-      contenido_id?: string
-    }
-    const texto = [cuerpo, hashtags].map(s => (s ?? '').trim()).filter(Boolean).join('\n\n')
-    if (!texto) return json(req, { error: 'No hay texto para publicar' }, 400)
+    const cuerpo = (body.cuerpo ?? '').trim()
+    if (!cuerpo) return json(req, { error: 'No hay texto para publicar' }, 400)
 
-    const service = createClient(SUPABASE_URL, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
     const { data: conn } = await service
       .from('social_connections')
       .select('access_token, account_id, expires_at')
@@ -95,54 +75,22 @@ Deno.serve(async (req) => {
       return json(req, { error: 'Tu conexión con LinkedIn venció. Reconectá tu cuenta.' }, 401)
     }
 
-    // Si hay imagen: subirla primero y obtener el URN
-    let imageUrn: string | null = null
-    if (imagen_url) {
-      imageUrn = await subirImagen(c.access_token, c.account_id, imagen_url)
-    }
+    const imageUrn = body.imagen_url ? await subirImagen(c.access_token, c.account_id, body.imagen_url) : null
+    const r = await publicarPost(c.access_token, c.account_id, aLittleText(cuerpo, hashtagsDeTexto(body.hashtags, 30)), imageUrn)
 
-    // Armar el body del post
-    const postBody: Record<string, unknown> = {
-      author: `urn:li:person:${c.account_id}`,
-      commentary: texto,
-      visibility: 'PUBLIC',
-      distribution: {
-        feedDistribution: 'MAIN_FEED',
-        targetEntities: [],
-        thirdPartyDistributionChannels: [],
-      },
-      lifecycleState: 'PUBLISHED',
-      isReshareDisabledByAuthor: false,
-    }
-    if (imageUrn) {
-      postBody.content = { media: { id: imageUrn } }
-    }
-
-    const res = await fetch(POSTS_URL, {
-      method: 'POST',
-      headers: liHeaders(c.access_token),
-      body: JSON.stringify(postBody),
-    })
-    if (!res.ok) {
-      const t = await res.text()
-      return json(req, { error: `LinkedIn rechazó la publicación (${res.status}): ${t.slice(0, 200)}` }, 502)
-    }
-
-    const postId = res.headers.get('x-restli-id') ?? res.headers.get('x-linkedin-id')
-    const postUrl = postId ? `https://www.linkedin.com/feed/update/${postId}` : null
-
-    if (contenido_id) {
+    if (body.contenido_id) {
       await service.from('contenidos').update({
         estado: 'publicado',
         publicado_at: new Date().toISOString(),
-        publicado_url: postUrl,
+        publicado_url: r.url,
         updated_at: new Date().toISOString(),
-      }).eq('id', contenido_id)
+      }).eq('id', body.contenido_id)
     }
 
-    return json(req, { ok: true, post_id: postId, url: postUrl })
+    return json(req, { ok: true, post_id: r.postId, url: r.url })
   } catch (err) {
     console.error('[linkedin-publish]', err)
-    return json(req, { error: err instanceof Error ? err.message : 'Error interno' }, 500)
+    const status = err instanceof LinkedinError ? (err.status === 401 ? 401 : 502) : 500
+    return json(req, { error: err instanceof Error ? err.message : 'Error interno' }, status)
   }
 })

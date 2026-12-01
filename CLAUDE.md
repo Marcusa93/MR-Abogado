@@ -171,6 +171,18 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   `UPLOAD_POST_MAX_MES` = 10 del plan gratis; `instagram-token-refresh` con `{ "verificar_upload_post": true }` comprueba
   la clave y marca YouTube conectado). TikTok y YouTube reciben solo videos. `REDES_PUBLICAR_ACTIVO` es `true` o la lista
   de redes que salen solas (01/12/2026: `tiktok`).
+- **LinkedIn diario (01/12/2026):** perfil personal de Marco, en primera persona, de lunes a viernes; nada sale sin su
+  OK. Cron `linkedin-diario` (7:30 AR) → `linkedin-publish` action `preparar` (`_shared/linkedin-diario.ts`; reglas, voz
+  y turnos en `_shared/linkedin-core.ts`): arma el post del día con material real (lunes actualidad: notas y Editorial;
+  martes IA: hechos del sistema, `HISTORIAS_SISTEMA`; miércoles consultas: solo áreas y cantidades; jueves derecho: lo
+  publicado en Instagram; viernes la semana en cantidades) y lo manda por el bot de contenidos con Publicar / Corregir /
+  Otro tema / Descartar (callbacks `li_*`). Responder con audio o texto a un mensaje de LinkedIn del bot lo corrige;
+  `/linkedin …` arma uno con lo que cuenta Marco; desde Claude, herramienta `estudio_post_linkedin` del conector.
+  Aprobado, sale a las 9:00 del próximo día hábil libre (cron `linkedin-programados`). Voz: prosa fluida, sin «¿» ni «¡»,
+  sin exclamaciones ni fórmulas («no es X, es Y»): `limpiarPost` y `vicios` (si aparecen, pide otra versión). Tablas
+  `linkedin_posts` y `linkedin_telegram`. El token de LinkedIn dura 60 días y no se renueva: aviso por Telegram 7 días
+  antes. La API exige una `LinkedIn-Version` vigente (`_shared/linkedin-api.ts`, 202611; `{ action: 'probar' }` lo
+  prueba sin publicar; la 202412 ya no anda) y el texto va en little text (`aLittleText`: reservados escapados).
 - **Conexión con Instagram (30/11/2026):** inicio de sesión unificado (Unified Login, Facebook Login for Business), no
   "Instagram Login": Meta ya no lo habilita en apps nuevas. App de Meta "MR Abogado Contenidos" del portfolio comercial
   "Marco Rossi Abogado", en modo desarrollo (alcanza para la cuenta propia). Secretos `META_APP_ID`, `META_APP_SECRET`,

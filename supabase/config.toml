@@ -134,6 +134,10 @@ verify_jwt = false
 [functions.linkedin-oauth-callback]
 verify_jwt = false
 
+# Cron del LinkedIn diario (x-cron-secret); el botón de la app valida el JWT a mano.
+[functions.linkedin-publish]
+verify_jwt = false
+
 [functions.mcp]
 verify_jwt = false
 

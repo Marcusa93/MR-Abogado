@@ -3,6 +3,8 @@
 // accesos especiales (caja, editorial). Toda llamada queda en audit_log.
 
 import { completarTarea } from '../_shared/tareas-telegram.ts'
+import { chatMarco, duenioLinkedin, guardarYMandar } from '../_shared/linkedin-diario.ts'
+import { contarPalabras, limpiarHashtags, limpiarPost } from '../_shared/linkedin-core.ts'
 
 // deno-lint-ignore no-explicit-any
 export type Admin = any
@@ -627,6 +629,37 @@ export const HERRAMIENTAS: Herramienta[] = [
       const { data, error } = await admin.from('editorial_propuestas').insert({ origen: 'manual', titulo, problema, pregunta: texto(a, 'pregunta', 1000) || null, creado_por: p.id }).select('id').single()
       if (error) throw new Error(error.message)
       return { ok: true, propuesta_id: (data as { id: string }).id, link: `${APP}/editorial` }
+    },
+  },
+  {
+    name: 'estudio_post_linkedin',
+    title: 'Dejar un post de LinkedIn para aprobar',
+    description: 'Guarda un post para el perfil personal de LinkedIn de Marco y se lo manda por Telegram para que lo apruebe (Publicar, Corregir, Descartar). No publica nada: aprobado, sale de lunes a viernes a las 9:00. Escribilo vos como lo escribiría Marco, con lo que él contó en la conversación: primera persona, prosa corrida y fluida, de 120 a 230 palabras, párrafos de una a tres oraciones separados por una línea en blanco. Sin ¿ ni ¡ (si hay una pregunta, solo el signo de cierre), sin exclamaciones, emojis, listas, negritas ni guiones largos; que no empiece con una pregunta ni termine preguntándole al lector qué opina; sin fórmulas de posteo («Te cuento algo», «No es X, es Y»). No inventes casos ni cifras. Nada que permita reconocer a un cliente o un expediente, sin prometer resultados ni ofrecer servicios. Los hashtags van aparte (hasta 3).',
+    inputSchema: {
+      type: 'object', required: ['texto'],
+      properties: {
+        texto: { type: 'string', description: 'El post listo para publicar, sin hashtags.' },
+        titulo: { type: 'string', description: 'Título interno corto para la lista de Contenidos.' },
+        hashtags: { type: 'array', items: { type: 'string' }, maxItems: 3, description: 'Hasta 3, sin el numeral.' },
+        enlace: { type: 'string', description: 'Enlace de referencia, si hay. No va en el texto.' },
+      },
+    },
+    annotations: escritura,
+    visible: (p) => esDireccion(p),
+    run: async (admin, p, a) => {
+      const duenio = await duenioLinkedin(admin)
+      if (duenio && duenio !== p.id) throw new Pedido('Los posts de LinkedIn son del perfil de Marco: solo él puede dejarlos para aprobar.')
+      const cuerpo = limpiarPost(texto(a, 'texto', 6000))
+      if (contarPalabras(cuerpo) < 40) throw new Pedido('El post es muy corto: escribí el texto completo, de 120 a 230 palabras.')
+      const titulo = texto(a, 'titulo', 120) || cuerpo.split('\n')[0].slice(0, 80)
+      const id = await guardarYMandar(
+        admin, { titulo, cuerpo, hashtags: limpiarHashtags(a.hashtags) },
+        { pilar: 'libre', origen: 'claude', fuente: null, texto: cuerpo }, { enlace: texto(a, 'enlace', 500) || null },
+      )
+      return {
+        ok: true, contenido_id: id, link: `${APP}/contenidos?tab=todo`,
+        mensaje: chatMarco() ? 'Le llegó a Marco por Telegram para aprobarlo o corregirlo.' : 'Quedó en Contenidos para revisar.',
+      }
     },
   },
 ]

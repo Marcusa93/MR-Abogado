@@ -13,6 +13,9 @@
 // También atiende los botones de las propuestas y piezas de Instagram que manda reels-fabrica por este bot:
 // Hacer / Descartar una propuesta y Programar / Descartar una pieza terminada (callbackInstagram).
 //
+// Y el LinkedIn diario de Marco (_shared/linkedin-diario.ts): los botones li_* de los borradores, '/linkedin …' o
+// 'linkedin: …' (texto o audio con ese texto) y las respuestas a un mensaje de LinkedIn del bot.
+//
 // Secrets necesarios (supabase secrets set ...):
 //   TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, TELEGRAM_ALLOWED_USER_IDS,
 //   TELEGRAM_TARGET_PROFILE_ID, OPENROUTER_API_KEY, GROQ_API_KEY|OPENAI_API_KEY
@@ -21,6 +24,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { transcribeAudio, extraerDeUrl, generarGuion, guionAContenidoRow, guionACuerpo, materialDeCuerpo } from '../_shared/guion-reel-core.ts'
 import { ahoraEnArgentina } from '../_shared/instagram.ts'
 import { diaCorto, proximosHabiles } from '../_shared/propuestas-core.ts'
+import { callbackLinkedin, mensajeLinkedin } from '../_shared/linkedin-diario.ts'
 
 const TG_API = 'https://api.telegram.org'
 
@@ -35,6 +39,8 @@ interface TgUpdate {
     voice?: { file_id: string; mime_type?: string }
     audio?: { file_id: string; mime_type?: string }
     entities?: { type: string; offset: number; length: number }[]
+    message_id?: number
+    reply_to_message?: { message_id: number }
   }
   callback_query?: {
     id: string
@@ -225,6 +231,7 @@ async function handleCallback(token: string, apiKey: string, callbackId: string,
   if (!id) { await tgAnswerCallback(token, callbackId); return }
   if (await callbackInstagram(token, callbackId, chatId, messageId, accion, id)) return
   const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
+  if (await callbackLinkedin(admin, callbackId, chatId, messageId, accion, id)) return
 
   const { data: cont } = await admin.from('contenidos')
     .select('id, titulo, cuerpo').eq('id', id).is('deleted_at', null).maybeSingle()
@@ -308,6 +315,9 @@ Deno.serve(async (req) => {
 
   try {
     const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
+
+    // LinkedIn diario: '/linkedin …' o una respuesta a un mensaje de LinkedIn del bot.
+    if (await mensajeLinkedin(admin, msg)) return new Response('ok')
 
     // Perfil dueño del guion (created_by). Si no se configuró TELEGRAM_TARGET_PROFILE_ID,
     // se usa el perfil DIRECTOR (Marco).
