@@ -43,6 +43,22 @@
 //    La fábrica avisa acá con { tipo: 'piezas', … }: se guardan el video o las placas (carrusel: contenidos.imagenes)
 //    y le llega a Marco por Telegram.
 //
+//  POST { action: 'video', texto, contexto?, publicar_el?, publicar_hora? }   (JWT, o x-cron-secret con autor_id)
+//    Reel de 45 a 90 s por escenas (_shared/escenas-core.ts): la IA escribe el guion dividido en escenas, cada escena
+//    lleva su fondo (video de stock, imagen con IA de Cloudflare si está configurada, o foto de stock) y la fábrica de
+//    contenidos de la VPS lo arma con la voz de Daniela y subtítulos (pieza tipo 'escenas'). Queda como reel.
+//  POST { action: 'banco_subida', nombre?, ext }  /  { action: 'banco_etiquetar', id }   (JWT)
+//    Banco del estudio (_shared/banco-propio.ts, tabla banco_medios): crea la fila y el link de subida; después la VPS
+//    saca la miniatura y una IA etiqueta el archivo. La fábrica busca ahí antes que en el stock.
+//  POST { action: 'proponer' }   (cron de lunes y jueves con x-cron-secret, o "Pedir propuestas" con el JWT)
+//    Propuestas de piezas como las de Editorial (_shared/propuestas-core.ts): la IA propone un carrusel, un reel,
+//    una publicación y dos historias para los próximos 7 días con material real (artículos aprobados, notas de la
+//    web, áreas de las consultas, ideas del equipo) y cada una trae 4 fondos de stock para elegir. Quedan en
+//    contenido_propuestas y le llegan a Marco por Telegram con Hacer / Descartar. Nada se fabrica sin confirmar.
+//  POST { action: 'hacer_propuesta', propuesta_id, material?, publicar_el?, publicar_hora?, con_voz?, fondo_id? }
+//    Confirma la propuesta y la manda a la fábrica (como 'pieza'), con la fecha sugerida en el borrador. Cuando la
+//    pieza está lista llega por Telegram con Programar / Descartar (callbacks pz_* en telegram-contenido-webhook).
+//
 // verify_jwt = false (config.toml): el aviso de la fábrica no trae JWT; 'iniciar' valida al usuario adentro.
 //
 // Secrets: PIXABAY_API_KEY, CRON_SECRET, OPENROUTER_API_KEY, GROQ_API_KEY u OPENAI_API_KEY, AUDIO_COMPRESSOR_URL,
@@ -56,9 +72,25 @@ import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall, estimateBytes } from '../_shared/llm-guard.ts'
 import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
 import { fetchOpenRouter, registrarCosto } from '../_shared/openrouter.ts'
-import { APP_URL, tgSendKb } from '../_shared/tareas-telegram.ts'
+import { APP_URL, tgSendKb, type TgButton } from '../_shared/tareas-telegram.ts'
+import { ahoraEnArgentina } from '../_shared/instagram.ts'
 import { extraerAudio, transcribirConTiempos } from '../_shared/transcripcion-video.ts'
-import { buscarVideosStock, type VideoStock } from '../_shared/stock-videos.ts'
+import {
+  buscarVideosStock, candidatosFondo, claveFondo, fondoPorId, fondosUsados, type FondoStock, type TipoFondo,
+} from '../_shared/stock-videos.ts'
+import {
+  cloudflareConfigurado, cuentaCloudflare, generarImagenIA, iaImagenesDisponible, probarCloudflare, tipoImagen,
+} from '../_shared/ia-imagenes.ts'
+import { bajarAnimacion, estadoAnimacion, iniciarAnimacion } from '../_shared/ia-video.ts'
+import { elegirEstilo, ESTILOS_VISUALES, IDS_ESTILOS, type IdEstiloVisual } from '../_shared/estilos-visuales.ts'
+import {
+  BANCO_BUCKET, BANCO_CARPETA, BANCO_ETIQUETAR_SYSTEM, leerEtiquetasBanco, marcarUso, urlParaFabrica,
+} from '../_shared/banco-propio.ts'
+import { guionTexto, validarGuionVideo, VIDEO_SYSTEM, type GuionVideo } from '../_shared/escenas-core.ts'
+import {
+  DIAS_VENCE_PROPUESTA, diaCorto, type FuentesPropuestas, MEZCLA_LOTE, propuestasMensaje, propuestasSystem,
+  textoTelegramPropuesta, validarPropuestas,
+} from '../_shared/propuestas-core.ts'
 import {
   esFormato, esVideo, type FormatoPieza, HISTORIAS_BUCKET, leerAvisoPiezas, llevaCaption, NOMBRE_FORMATO, piezaSystem,
   PLANTILLA_HISTORIA, PLANTILLA_PLACA, placasDe, rutasPieza, textoPlaca, validarPieza,
@@ -239,6 +271,27 @@ async function iniciar(req: Request, admin: Admin, userId: string, body: { path?
         }).eq('id', ids[i])
       }
     }
+    // Tomas de apoyo: un video del banco del estudio por inserción que coincida con lo buscado, sin repetir entre
+    // clips (el stock no acompañaba). Si no hay nada que coincida, esa toma no va y se ve a Marco.
+    const usadosApoyo = await fondosUsados(admin).catch(() => new Set<string>())
+    const apoyos: { inicio: number; fin: number; video_url: string }[][] = []
+    for (const c of clips) {
+      const lista: { inicio: number; fin: number; video_url: string }[] = []
+      for (const ins of c.inserciones) {
+        const [v] = await candidatosFondo(admin, {
+          tipo: 'video', busqueda: ins.busqueda, busquedaEn: ins.busqueda_en, cantidad: 1, minDuracion: 3,
+          usados: usadosApoyo, estricto: true, soloPropios: true,
+        }).catch(() => [])
+        if (!v) continue
+        usadosApoyo.add(claveFondo(v))
+        const url = await urlParaFabrica(admin, v)
+        if (!url) continue
+        await marcarUso(admin, v)
+        lista.push({ inicio: ins.inicio, fin: ins.fin, video_url: url })
+      }
+      apoyos.push(lista)
+    }
+
     let pedidoClips
     try {
       pedidoClips = await Promise.all(clips.map(async (c, i) => {
@@ -257,6 +310,7 @@ async function iniciar(req: Request, admin: Admin, userId: string, body: { path?
           titulo: c.titulo,
           recorte_x: 0.5,
           subtitulos: subtitulosDelClip(t.segmentos, c.inicio, c.fin),
+          inserciones: apoyos[i],
           subir_video_a: v.data.signedUrl,
           subir_portada_a: p.data.signedUrl,
         }
@@ -275,7 +329,7 @@ async function iniciar(req: Request, admin: Admin, userId: string, body: { path?
         body: JSON.stringify({
           video_url: videoUrl,
           clips: pedidoClips,
-          // Sin `cierre`: el de la fábrica ya es «Consulta gratis · 20 min / marcorossi.com.ar».
+          // Sin `cierre`: la fábrica pega el cierre con el logo animado («Consulta presencial y virtual» y la web).
           avisar_a: `${SUPABASE_URL.replace(/\/$/, '')}/functions/v1/${FUNCTION_NAME}`,
           avisar_secreto: secretoAviso,
         }),
@@ -427,6 +481,11 @@ interface PedidoPieza {
   con_voz?: boolean
   /** Texto de la publicación escrito por el equipo: si viene, se usa tal cual en vez del de la IA. */
   caption?: string
+  /** Fondo ya elegido (propuestas): se vuelve a pedir por su id en vez de buscar. */
+  fondo?: { tipo?: string; id?: string; proveedor?: string } | null
+  /** Fecha y hora sugeridas (propuestas): quedan en el borrador para programarlo con un toque. */
+  publicar_el?: string | null
+  publicar_hora?: string | null
 }
 
 /**
@@ -468,14 +527,26 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
   // Si el texto propio ya trae hashtags, no se suman los de la IA.
   if (captionPropio && /(^|\s)#[\p{L}\p{N}_]+/u.test(captionPropio)) h.hashtags = ''
 
-  // Video de fondo (o, en las placas, el cuadro para la foto de la primera): el primero que devuelva Pixabay.
+  // Fondo: video (historia, reel) o foto (placas). Si la propuesta ya trae uno elegido, se vuelve a pedir por su
+  // id; si no, el candidato que mejor combina con la búsqueda (inglés y castellano) y no se usó en 45 días.
   // Si falla, la pieza sale con el fondo de la marca.
-  let fondo: VideoStock | null = null
+  const tipoFondo: TipoFondo = esVideo(formato) ? 'video' : 'foto'
+  let fondo: FondoStock | null = null
   try {
-    fondo = (await buscarVideosStock(admin, h.busqueda, { cantidad: 5, minDuracion: esVideo(formato) ? 6 : 3 }))[0] ?? null
+    const elegido = body.fondo
+    if (elegido?.id && (elegido.tipo === 'video' || elegido.tipo === 'foto') && (elegido.tipo === 'video' || !esVideo(formato))) {
+      fondo = await fondoPorId(admin, elegido.tipo, String(elegido.id), elegido.proveedor)
+    }
+    if (!fondo) {
+      fondo = (await candidatosFondo(admin, {
+        tipo: tipoFondo, busqueda: h.busqueda, busquedaEn: h.busqueda_en, cantidad: 1, minDuracion: esVideo(formato) ? 6 : 3,
+      }))[0] ?? null
+    }
   } catch (e) {
     console.warn(`[${FUNCTION_NAME}] stock «${h.busqueda}»:`, e instanceof Error ? e.message : e)
   }
+  const fecha = /^\d{4}-\d{2}-\d{2}$/.test(String(body.publicar_el ?? '')) ? String(body.publicar_el) : null
+  const hora = /^\d{2}:\d{2}/.test(String(body.publicar_hora ?? '')) ? String(body.publicar_hora).slice(0, 5) : null
 
   const conVoz = esVideo(formato) && body.con_voz === true && !!h.locucion
   const placas = placasDe(h)
@@ -485,9 +556,9 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
     llevaCaption(formato) ? `Texto de las placas:\n${textoPlaca(h)}` : '',
     captionPropio ? 'El texto de la publicación lo escribió el estudio.' : '',
     fondo
-      ? `${esVideo(formato) ? 'Video de fondo' : 'Foto de la primera placa (cuadro de un video)'}: ${fondo.autor} en Pixabay (${fondo.pagina}).`
+      ? `${esVideo(formato) ? 'Video de fondo' : fondo.tipo === 'foto' ? 'Foto de la primera placa' : 'Foto de la primera placa (cuadro de un video)'}: ${fondo.proveedor === 'estudio' ? `banco del estudio${fondo.pagina ? ` (${fondo.pagina})` : ''}` : `${fondo.autor} en Pixabay (${fondo.pagina})`}.`
       : esVideo(formato) ? 'Sin video de fondo: va el fondo de la marca.' : 'Sin foto: va el fondo de la marca.',
-    `Búsqueda del fondo: ${h.busqueda}.`,
+    `Búsqueda del fondo: ${h.busqueda}${h.busqueda_en ? ` / ${h.busqueda_en}` : ''}.`,
   ].filter(Boolean).join('\n\n')
   const { data: fila, error: iErr } = await admin.from('contenidos').insert({
     titulo: h.titulo,
@@ -500,6 +571,9 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
     created_by: autorId,
     reel_estado: 'procesando',
     instagram_formato: formato,
+    fondo_stock: fondo ? claveFondo(fondo) : null,
+    publicar_el: fecha,
+    publicar_hora: fecha ? hora : null,
   }).select('id').single()
   if (iErr || !fila) return json(req, { error: `No se pudo crear el borrador: ${iErr?.message}` }, 500)
   const id = (fila as { id: string }).id
@@ -518,6 +592,9 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
       if (error || !data?.signedUrl) throw new Error(`no se pudo preparar la subida (${error?.message ?? 'sin link'})`)
       return data.signedUrl
     }
+    // Los medios del banco del estudio van con link firmado.
+    const fondoUrl = await urlParaFabrica(admin, fondo)
+    await marcarUso(admin, fondo)
     let piezaVps: Record<string, unknown>
     if (esVideo(formato)) {
       const [video, portada] = await Promise.all([subida(rutas.video), subida(rutas.portada)])
@@ -525,7 +602,7 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
         id,
         plantilla: PLANTILLA_HISTORIA,
         variables: { eyebrow: h.eyebrow, titulo: h.titulo, cuerpo: h.cuerpo, fuente: h.fuente, cierre: h.cierre, formato },
-        fondo_url: fondo?.url,
+        fondo_url: fondoUrl,
         voz: conVoz ? { texto: h.locucion } : undefined,
         subir_video_a: video,
         subir_portada_a: portada,
@@ -538,7 +615,8 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
         plantilla: PLANTILLA_PLACA,
         comunes: { eyebrow: h.eyebrow },
         placas: placas.map((p, i) => ({ ...p, subir_a: urls[i] })),
-        fondo_url: fondo?.url,
+        fondo_url: fondoUrl,
+        fondo_tipo: fondo?.tipo,
       }
     }
     const respuesta = await fetch(`${contenidosUrl}/piezas`, {
@@ -569,11 +647,24 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
   }
 }
 
+/**
+ * Bot de contenidos (TELEGRAM_BOT_TOKEN), por el que llegan a Marco las propuestas y las piezas. Sus botones
+ * (Hacer, Programar, Descartar: callbacks cp_* y pz_*) los atiende telegram-contenido-webhook.
+ */
+function botContenidos(): { token: string; chat: number; botones: boolean } | null {
+  const chat = Number(Deno.env.get('TELEGRAM_MARCO_CHAT_ID') ?? '')
+  const token = Deno.env.get('TELEGRAM_BOT_TOKEN')
+  return chat && token ? { token, chat, botones: true } : null
+}
+
+const BOTON_CONTENIDOS: TgButton = { text: 'Abrir Contenidos', url: `${APP_URL}/contenidos` }
+
 /** Telegram con fotos (publicación: una; carrusel: el álbum) o el video, y si no se puede, solo el texto. */
 async function avisarPorTelegram(
   botToken: string, chat: number, texto: string, medio: { video?: string; fotos?: string[] },
+  teclado: TgButton[][] = [[BOTON_CONTENIDOS]],
 ): Promise<void> {
-  const boton = { inline_keyboard: [[{ text: 'Abrir Contenidos', url: `${APP_URL}/contenidos` }]] }
+  const boton = { inline_keyboard: teclado }
   const tg = (metodo: string, cuerpo: unknown) => fetch(`https://api.telegram.org/bot${botToken}/${metodo}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo),
   }).then((r) => r.ok).catch(() => false)
@@ -586,11 +677,11 @@ async function avisarPorTelegram(
     // Los álbumes no llevan botones: el botón va en un mensaje aparte.
     const album = medio.fotos.slice(0, 10).map((url, i) => ({ type: 'photo', media: url, ...(i === 0 ? { caption: texto } : {}) }))
     if (await tg('sendMediaGroup', { chat_id: chat, media: album })) {
-      await tgSendKb(botToken, chat, 'Para revisarlo y publicarlo:', [[{ text: 'Abrir Contenidos', url: `${APP_URL}/contenidos` }]])
+      await tgSendKb(botToken, chat, 'Para programarlo o descartarlo:', teclado)
       return
     }
   }
-  await tgSendKb(botToken, chat, texto, [[{ text: 'Abrir Contenidos', url: `${APP_URL}/contenidos` }]])
+  await tgSendKb(botToken, chat, texto, teclado)
 }
 
 /** Aviso de la fábrica de contenidos: guarda el video o las placas de cada pieza y avisa a Marco con la pieza adjunta. */
@@ -598,15 +689,18 @@ async function avisoPiezas(req: Request, admin: Admin, cuerpo: unknown) {
   const a = leerAvisoPiezas(cuerpo)
   if (!a) return json(req, { error: 'Aviso inválido' }, 400)
   const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
-  const botToken = Deno.env.get('TELEGRAM_BOT_TOKEN')
-  const marcoChat = Number(Deno.env.get('TELEGRAM_MARCO_CHAT_ID') ?? '')
+  const bot = botContenidos()
   let listos = 0
 
   for (const p of a.piezas) {
     // Solo las que siguen esperando (si la fábrica repite el aviso, no se duplica nada).
-    const { data } = await admin.from('contenidos').select('id, titulo, notas_internas, created_by, instagram_formato')
+    const { data } = await admin.from('contenidos')
+      .select('id, titulo, notas_internas, created_by, instagram_formato, publicar_el, publicar_hora')
       .eq('id', p.id).eq('reel_estado', 'procesando').maybeSingle()
-    const c = data as { id: string; titulo: string; notas_internas: string | null; created_by: string; instagram_formato: string | null } | null
+    const c = data as {
+      id: string; titulo: string; notas_internas: string | null; created_by: string; instagram_formato: string | null
+      publicar_el: string | null; publicar_hora: string | null
+    } | null
     if (!c) continue
     const formato: FormatoPieza = esFormato(c.instagram_formato) ? c.instagram_formato : 'historia'
     const nombre = NOMBRE_FORMATO[formato]
@@ -635,13 +729,29 @@ async function avisoPiezas(req: Request, admin: Admin, cuerpo: unknown) {
       }).eq('id', p.id).eq('reel_estado', 'procesando')
     }
 
+    // Si salió de una propuesta, queda hecha (o con el error).
+    await admin.from('contenido_propuestas').update({
+      estado: listo ? 'hecha' : 'error', error: listo ? null : (p.error ?? 'no se pudo guardar').slice(0, 500),
+      updated_at: new Date().toISOString(),
+    }).eq('contenido_id', p.id).eq('estado', 'en_fabrica')
+
     const Nombre = nombre.nombre[0].toUpperCase() + nombre.nombre.slice(1)
     const extra = formato === 'carrusel' && placas.length ? ` (${placas.length} placas)` : ''
+    const cuando = c.publicar_el ? diaCorto(c.publicar_el, (c.publicar_hora ?? '10:00').slice(0, 5)) : null
     const texto = listo
-      ? `${Nombre} ${nombre.listo} para revisar${extra}: «${c.titulo}». Está en Contenidos como borrador.`
+      ? `${Nombre} ${nombre.listo} para revisar${extra}: «${c.titulo}».${cuando ? ` Fecha sugerida: ${cuando}.` : ''} Está en Contenidos como borrador.`
       : `No se pudo armar ${nombre.articulo} ${nombre.nombre} «${c.titulo}»: ${p.error ?? 'no se pudo guardar'}`
-    // A Marco, con la pieza para verla desde el teléfono.
-    if (botToken && marcoChat) {
+    // A Marco, con la pieza para verla desde el teléfono y, con el bot de escritos, los botones para programarla.
+    const teclado: TgButton[][] = listo && bot?.botones
+      ? [
+        [
+          { text: cuando ? `Programar ${cuando}` : 'Programar (próximo día hábil)', callback_data: `pz_prog:${p.id}` },
+          { text: 'Descartar', callback_data: `pz_no:${p.id}` },
+        ],
+        [BOTON_CONTENIDOS],
+      ]
+      : [[BOTON_CONTENIDOS]]
+    if (bot) {
       const medio: { video?: string; fotos?: string[] } = {}
       if (listo) {
         const firmar = async (ruta: string) =>
@@ -649,7 +759,7 @@ async function avisoPiezas(req: Request, admin: Admin, cuerpo: unknown) {
         if (esVideo(formato)) medio.video = (await firmar(rutas.video)) ?? undefined
         else medio.fotos = (await Promise.all(placas.map(firmar))).filter((u): u is string => !!u)
       }
-      await avisarPorTelegram(botToken, marcoChat, texto, medio)
+      await avisarPorTelegram(bot.token, bot.chat, texto, medio, teclado)
     }
     const { error: alErr } = await admin.from('alertas').insert({
       tipo: 'SISTEMA',
@@ -664,6 +774,606 @@ async function avisoPiezas(req: Request, admin: Admin, cuerpo: unknown) {
 
   console.log(`[${FUNCTION_NAME}] aviso piezas ${a.trabajo}: ${listos}/${a.piezas.length} listas`)
   return json(req, { ok: true, listos })
+}
+
+// ── Video por escenas (reel de 45 a 90 s con la voz de Daniela) ──────────────
+
+interface VisualVps { tipo: 'video' | 'imagen'; url: string }
+
+/**
+ * El fondo de cada escena. Sin bancos de stock: no acompañaban lo que se dice (prueba del 30/11/2026). Ilustrado: un
+ * dibujo con IA por escena. Real: video o foto del banco del estudio que coincida con lo buscado; si no hay, imagen con
+ * IA de Cloudflare; si tampoco, el fondo de la marca (los subtítulos grandes alcanzan). Las imágenes con IA quedan en piezas/<contenido>/escena-<n>.
+ */
+async function fondosDeEscenas(
+  admin: Admin, contenidoId: string, g: GuionVideo, estilo: 'ilustrado' | 'real', estiloVisual?: IdEstiloVisual,
+) {
+  const usados = await fondosUsados(admin).catch(() => new Set<string>())
+  const visuales: (VisualVps | null)[] = g.escenas.map(() => null)
+  const detalle: string[] = g.escenas.map(() => '')
+  const paraIA: number[] = []
+  /** Ruta en Storage del dibujo de cada escena (para animarlo). */
+  const rutasIA: (string | null)[] = g.escenas.map(() => null)
+  let primerStock: FondoStock | null = null
+  const ilustrado = estilo === 'ilustrado'
+
+  for (const [i, e] of g.escenas.entries()) {
+    // Ilustrado: todas las escenas son dibujos (el mismo estilo de principio a fin).
+    if (ilustrado || (e.visual === 'ia' && iaImagenesDisponible() && e.prompt_imagen)) { paraIA.push(i); continue }
+    const [v] = await candidatosFondo(admin, {
+      tipo: 'video', busqueda: e.busqueda, busquedaEn: e.busqueda_en, cantidad: 1, minDuracion: 4, usados, estricto: true,
+      soloPropios: true,
+    })
+    if (v) {
+      usados.add(claveFondo(v))
+      primerStock ??= v
+      const url = await urlParaFabrica(admin, v)
+      if (!url) continue
+      await marcarUso(admin, v)
+      visuales[i] = { tipo: v.tipo === 'foto' ? 'imagen' : 'video', url }
+      detalle[i] = v.proveedor === 'estudio' ? `banco del estudio (${v.pagina || v.id})` : `video de ${v.autor} en Pixabay (${v.pagina})`
+    } else if (iaImagenesDisponible() && e.prompt_imagen) paraIA.push(i)
+  }
+
+  // Imágenes con IA, de a tres a la vez.
+  for (let k = 0; k < paraIA.length; k += 3) {
+    await Promise.all(paraIA.slice(k, k + 3).map(async (i) => {
+      const pedido = g.escenas[i].prompt_imagen || g.escenas[i].busqueda_en || g.escenas[i].locucion
+      const img = await generarImagenIA(pedido, ilustrado ? 'ilustrado' : 'foto', estiloVisual).catch(() => null)
+      if (!img) return
+      const { mime, ext } = tipoImagen(img.bytes)
+      const ruta = `piezas/${contenidoId}/escena-${i + 1}.${ext}`
+      const { error } = await admin.storage.from(HISTORIAS_BUCKET).upload(ruta, img.bytes, { contentType: mime, upsert: true })
+      if (error) { console.warn(`[${FUNCTION_NAME}] imagen IA ${i + 1}:`, error.message); return }
+      const { data } = await admin.storage.from(HISTORIAS_BUCKET).createSignedUrl(ruta, 6 * 3600)
+      if (!data?.signedUrl) return
+      visuales[i] = { tipo: 'imagen', url: data.signedUrl }
+      rutasIA[i] = ruta
+      detalle[i] = `${ilustrado ? 'dibujo' : 'imagen'} con IA (${img.modelo.startsWith('@cf/') ? 'Cloudflare' : 'OpenRouter'}, ${img.modelo.split('/').pop()})`
+    }))
+  }
+
+  // Lo que quedó sin fondo: foto de stock (en el ilustrado, el fondo de la marca, para no mezclar estilos).
+  for (const [i, e] of g.escenas.entries()) {
+    if (visuales[i]) continue
+    if (ilustrado) { detalle[i] = 'fondo de la marca (no salió el dibujo)'; continue }
+    const [f] = await candidatosFondo(admin, {
+      tipo: 'foto', busqueda: e.busqueda, busquedaEn: e.busqueda_en, cantidad: 1, usados, estricto: true, soloPropios: true,
+    })
+    if (f) {
+      usados.add(claveFondo(f))
+      const url = await urlParaFabrica(admin, f)
+      if (!url) continue
+      await marcarUso(admin, f)
+      visuales[i] = { tipo: f.tipo === 'foto' ? 'imagen' : 'video', url }
+      detalle[i] = f.proveedor === 'estudio' ? `banco del estudio (${f.pagina || f.id})` : `foto de ${f.autor} en Pixabay (${f.pagina})`
+    } else detalle[i] = 'fondo de la marca'
+  }
+  return { visuales, detalle, primerStock, rutasIA }
+}
+
+/** 'video': reel de 45 a 90 s por escenas a partir de un texto. Queda un borrador (formato reel) y la VPS lo arma. */
+async function video(
+  req: Request, admin: Admin, autorId: string,
+  body: {
+    texto?: string; contexto?: string; publicar_el?: string | null; publicar_hora?: string | null; estilo?: string
+    animar?: boolean; estilo_visual?: string
+  },
+) {
+  // Ilustrado (dibujos con IA, como los reels que se ven en todos lados) si hay IA de imágenes; si no, real (banco del
+  // estudio). Ilustrado y con animar (por defecto, salvo IA_ANIMAR=no): cada dibujo se anima con IA antes de armar.
+  const estilo: 'ilustrado' | 'real' = body.estilo === 'real' || !iaImagenesDisponible() ? 'real' : 'ilustrado'
+  const animar = estilo === 'ilustrado' && body.animar !== false && Deno.env.get('IA_ANIMAR') !== 'no'
+  // Estilo de dibujo (estilos-visuales.ts). 'variar': uno distinto de los últimos videos (queda en las notas).
+  let estiloVisual: IdEstiloVisual = 'plano'
+  if (estilo === 'ilustrado') {
+    const { data: previos } = body.estilo_visual === 'variar'
+      ? await admin.from('contenidos').select('notas_internas').eq('categoria', 'instagram')
+        .like('notas_internas', '%Estilo de dibujo:%').order('created_at', { ascending: false }).limit(6)
+      : { data: [] }
+    const ultimos = ((previos ?? []) as { notas_internas: string | null }[])
+      .map((p) => /Estilo de dibujo: [^(]*\((\w+)\)/.exec(p.notas_internas ?? '')?.[1] ?? '').filter(Boolean)
+    estiloVisual = elegirEstilo(body.estilo_visual, ultimos)
+  }
+  const notaEstilo = estilo === 'ilustrado' ? `Estilo de dibujo: ${ESTILOS_VISUALES[estiloVisual].nombre} (${estiloVisual}).` : ''
+  const material = String(body.texto ?? '').trim()
+  if (material.length < 40) return json(req, { error: 'Para un video largo hace falta más material: al menos un párrafo.' }, 400)
+  const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
+  const apiKey = Deno.env.get('OPENROUTER_API_KEY')
+  const contenidosUrl = (Deno.env.get('FABRICA_CONTENIDOS_URL') || CONTENIDOS_DEFAULT).replace(/\/$/, '')
+  const fabricaToken = Deno.env.get('FABRICA_REELS_TOKEN')
+  const secretoAviso = Deno.env.get('FABRICA_REELS_CALLBACK_SECRET')
+  if (!apiKey) return json(req, { error: 'OPENROUTER_API_KEY no configurada' }, 500)
+  if (!fabricaToken || !secretoAviso) return json(req, { error: 'La fábrica no está configurada' }, 500)
+
+  const mensaje = [`Material:\n\n${material.slice(0, 10000)}`, body.contexto ? `Indicación: ${String(body.contexto).slice(0, 500)}` : '']
+    .filter(Boolean).join('\n\n')
+  const inputBytes = estimateBytes(VIDEO_SYSTEM + mensaje)
+  const guard = await checkLlmGuard(admin, autorId, FUNCTION_NAME, inputBytes)
+  if (!guard.ok) return json(req, { error: guard.error }, guard.status)
+  const res = await fetchOpenRouter(`${FUNCTION_NAME}-video`, OPENROUTER_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`,
+      'HTTP-Referer': 'https://app.marcorossi.com.ar', 'X-Title': 'MR Abogado Contenidos',
+    },
+    body: JSON.stringify({
+      model: MODELO.equilibrado,
+      messages: [{ role: 'system', content: VIDEO_SYSTEM }, { role: 'user', content: mensaje }],
+      max_tokens: 4000, reasoning: RAZONAMIENTO_BAJO, response_format: { type: 'json_object' },
+    }),
+  })
+  logLlmCall(admin, autorId, FUNCTION_NAME, inputBytes)
+  if (!res.ok) return json(req, { error: 'La IA no respondió. Probá de nuevo en un rato.' }, 502)
+  const d = await res.json() as { choices?: { message?: { content?: string } }[] }
+  const v = validarGuionVideo(d.choices?.[0]?.message?.content ?? null)
+  if (!v.ok) return json(req, { error: v.motivo }, 422)
+  const g = v.g
+  const caption = g.caption.length >= 60 ? g.caption : `${g.titulo}\n\n${g.escenas.map((e) => e.locucion).join(' ')}`.slice(0, 1800)
+
+  const fecha = /^\d{4}-\d{2}-\d{2}$/.test(String(body.publicar_el ?? '')) ? String(body.publicar_el) : null
+  const hora = /^\d{2}:\d{2}/.test(String(body.publicar_hora ?? '')) ? String(body.publicar_hora).slice(0, 5) : null
+  const { data: fila, error: iErr } = await admin.from('contenidos').insert({
+    titulo: g.titulo, categoria: 'instagram', estado: 'borrador', cuerpo: caption, hashtags: g.hashtags || null,
+    notas_internas: [g.por_que, notaEstilo, `Guion (voz de Daniela):\n${guionTexto(g)}`].filter(Boolean).join('\n\n'),
+    created_by: autorId, reel_estado: 'procesando', instagram_formato: 'reel',
+    publicar_el: fecha, publicar_hora: fecha ? hora : null,
+  }).select('id').single()
+  if (iErr || !fila) return json(req, { error: `No se pudo crear el borrador: ${iErr?.message}` }, 500)
+  const id = (fila as { id: string }).id
+
+  try {
+    const { visuales, detalle, primerStock, rutasIA } = await fondosDeEscenas(admin, id, g, estilo, estiloVisual)
+    const rutas = rutasPieza(id)
+    const subida = async (ruta: string) => {
+      const { data, error } = await admin.storage.from(HISTORIAS_BUCKET).createSignedUploadUrl(ruta, { upsert: true })
+      if (error || !data?.signedUrl) throw new Error(`no se pudo preparar la subida (${error?.message ?? 'sin link'})`)
+      return data.signedUrl
+    }
+    const [subirVideo, subirPortada] = await Promise.all([subida(rutas.video), subida(rutas.portada)])
+    await admin.from('contenidos').update({
+      fondo_stock: primerStock ? claveFondo(primerStock) : null,
+      notas_internas: [g.por_que, notaEstilo, `Guion (voz de Daniela):\n${guionTexto(g)}`,
+        `Fondos:\n${detalle.map((x, i) => `${i + 1}. ${x}`).join('\n')}`].filter(Boolean).join('\n\n').slice(0, 5000),
+    }).eq('id', id)
+
+    const pieza: PiezaEscenas = {
+      id, tipo: 'escenas', titulo: g.titulo, subtitulos: 'grandes',
+      escenas: g.escenas.map((e, i) => ({ texto: e.locucion, visual: visuales[i] ?? undefined })),
+      subir_video_a: subirVideo, subir_portada_a: subirPortada,
+    }
+    const ia = visuales.filter((x) => x?.tipo === 'imagen' && x.url.includes('.supabase.co')).length
+
+    // Animar: una animación por dibujo; el video se arma cuando estén (cron video-animaciones).
+    if (animar) {
+      const pedidos = await Promise.all(g.escenas.map(async (e, i) => {
+        const ruta = rutasIA[i]
+        if (!ruta) return null
+        const { data } = await admin.storage.from(HISTORIAS_BUCKET).createSignedUrl(ruta, 3600)
+        if (!data?.signedUrl) return null
+        const duracion = duracionAnimacion(e.locucion)
+        const r = await iniciarAnimacion(data.signedUrl, e.prompt_imagen || e.locucion, { duracion, estiloVisual }).catch(() => null)
+        return r && 'id' in r ? { i, job: r.id, estado: 'pendiente', duracion } : null
+      }))
+      const escenasAnim = pedidos.filter((x): x is NonNullable<typeof x> => !!x)
+      if (escenasAnim.length) {
+        const { error } = await admin.from('video_animaciones').insert({ contenido_id: id, pieza, escenas: escenasAnim })
+        if (!error) {
+          console.log(`[${FUNCTION_NAME}] video ${id}: ${escenasAnim.length}/${g.escenas.length} escenas animándose`)
+          return json(req, {
+            contenido: id, trabajo: null, formato: 'reel', animando: escenasAnim.length,
+            textos: { titulo: g.titulo, escenas: g.escenas.length, caption },
+            fondos: { escenas: g.escenas.length, con_ia: ia, cloudflare: cloudflareConfigurado(), estilo, estilo_visual: estiloVisual },
+          })
+        }
+        console.warn(`[${FUNCTION_NAME}] video ${id}: no se guardaron las animaciones (${error.message}); va sin animar`)
+      }
+    }
+
+    const r = await mandarEscenas(pieza)
+    console.log(`[${FUNCTION_NAME}] video ${id}: ${g.escenas.length} escenas (${ia} con IA), trabajo ${r.trabajo}`)
+    return json(req, {
+      contenido: id, trabajo: r.trabajo, formato: 'reel',
+      textos: { titulo: g.titulo, escenas: g.escenas.length, caption },
+      fondos: { escenas: g.escenas.length, con_ia: ia, cloudflare: cloudflareConfigurado(), estilo, estilo_visual: estiloVisual },
+    })
+  } catch (e) {
+    const motivo = e instanceof Error ? e.message : String(e)
+    await admin.from('contenidos').update({ reel_estado: 'error', notas_internas: `No se pudo armar el video: ${motivo}` }).eq('id', id)
+    return json(req, { error: `No se pudo pedir el video a la fábrica: ${motivo}. El guion quedó como borrador.`, contenido: id }, 502)
+  }
+}
+
+/** Pedido de un video por escenas para la fábrica de contenidos (pieza tipo 'escenas'). */
+interface PiezaEscenas {
+  id: string; tipo: 'escenas'; titulo: string; subtitulos: 'grandes'
+  escenas: { texto: string; visual?: VisualVps & { sostener?: boolean } }[]
+  subir_video_a: string; subir_portada_a: string
+}
+
+/** Manda el video por escenas a la VPS. Devuelve el trabajo o tira error. */
+async function mandarEscenas(pieza: PiezaEscenas): Promise<{ trabajo: string }> {
+  const contenidosUrl = (Deno.env.get('FABRICA_CONTENIDOS_URL') || CONTENIDOS_DEFAULT).replace(/\/$/, '')
+  const respuesta = await fetch(`${contenidosUrl}/piezas`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${Deno.env.get('FABRICA_REELS_TOKEN') ?? ''}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      piezas: [pieza],
+      avisar_a: `${(Deno.env.get('SUPABASE_URL') ?? '').replace(/\/$/, '')}/functions/v1/${FUNCTION_NAME}`,
+      avisar_secreto: Deno.env.get('FABRICA_REELS_CALLBACK_SECRET') ?? '',
+    }),
+    signal: AbortSignal.timeout(20_000),
+  })
+  const r = await respuesta.json().catch(() => ({})) as { trabajo?: string; error?: string }
+  if (respuesta.status !== 202 || !r.trabajo) throw new Error(`la fábrica rechazó el pedido (${respuesta.status}${r.error ? `: ${r.error}` : ''})`)
+  return { trabajo: r.trabajo }
+}
+
+/** Duración del clip animado según lo que dura la voz (~2,4 palabras por segundo): 4, 6 u 8 s. */
+function duracionAnimacion(locucion: string): number {
+  const segundos = locucion.split(/\s+/).filter(Boolean).length / 2.4 + 0.4
+  return segundos <= 4 ? 4 : segundos <= 6 ? 6 : 8
+}
+
+/** Después de este lapso se arma el video con lo que haya (las que no terminaron, con el dibujo quieto). */
+const ANIMACION_ESPERA_MAX_MIN = 15
+
+/**
+ * 'animaciones' (cron video-animaciones, cada minuto): junta las animaciones que terminaron, las guarda en Storage y,
+ * cuando están todas (o pasó ANIMACION_ESPERA_MAX_MIN), manda el video a la VPS con los clips animados.
+ */
+async function animaciones(req: Request, admin: Admin) {
+  const { data } = await admin.from('video_animaciones').select('contenido_id, pieza, escenas, created_at')
+    .eq('estado', 'animando').order('created_at', { ascending: true }).limit(4)
+  const filas = (data ?? []) as {
+    contenido_id: string; pieza: PiezaEscenas; created_at: string
+    escenas: { i: number; job: string; estado: string; ruta?: string; duracion: number }[]
+  }[]
+  const resultado: Record<string, string> = {}
+  for (const f of filas) {
+    for (const e of f.escenas) {
+      if (e.estado !== 'pendiente') continue
+      const st = await estadoAnimacion(e.job, 'animar-escena').catch(() => ({ estado: 'pending' }))
+      if (st.estado === 'completed') {
+        const bytes = await bajarAnimacion(e.job)
+        const ruta = `piezas/${f.contenido_id}/escena-${e.i + 1}-anim.mp4`
+        const subida = bytes ? await admin.storage.from(HISTORIAS_BUCKET).upload(ruta, bytes, { contentType: 'video/mp4', upsert: true }) : null
+        if (bytes && !subida?.error) { e.estado = 'listo'; e.ruta = ruta } else e.estado = 'fallo'
+      } else if (['failed', 'cancelled', 'expired'].includes(st.estado)) e.estado = 'fallo'
+    }
+    const pendientes = f.escenas.filter((e) => e.estado === 'pendiente').length
+    const vencido = Date.now() - new Date(f.created_at).getTime() > ANIMACION_ESPERA_MAX_MIN * 60_000
+    if (pendientes && !vencido) {
+      await admin.from('video_animaciones').update({ escenas: f.escenas, updated_at: new Date().toISOString() }).eq('contenido_id', f.contenido_id)
+      resultado[f.contenido_id] = `esperando ${pendientes}`
+      continue
+    }
+    // Todas listas (o se venció la espera): los clips animados reemplazan a los dibujos quietos.
+    const pieza = f.pieza
+    for (const e of f.escenas) {
+      if (e.estado !== 'listo' || !e.ruta || !pieza.escenas[e.i]) continue
+      const { data: firma } = await admin.storage.from(HISTORIAS_BUCKET).createSignedUrl(e.ruta, 6 * 3600)
+      if (firma?.signedUrl) pieza.escenas[e.i].visual = { tipo: 'video', url: firma.signedUrl, sostener: true }
+    }
+    // Los dibujos quietos que quedan: link fresco (los de la pieza guardada pueden haber vencido).
+    for (const [i, esc] of pieza.escenas.entries()) {
+      if (esc.visual?.tipo !== 'imagen') continue
+      const { data: lista } = await admin.storage.from(HISTORIAS_BUCKET).list(`piezas/${f.contenido_id}`, { search: `escena-${i + 1}.` })
+      const nombre = ((lista ?? []) as { name: string }[]).find((o) => new RegExp(`^escena-${i + 1}\\.(jpg|png|webp)$`).test(o.name))?.name
+      if (!nombre) continue
+      const { data: firma } = await admin.storage.from(HISTORIAS_BUCKET).createSignedUrl(`piezas/${f.contenido_id}/${nombre}`, 6 * 3600)
+      if (firma?.signedUrl) esc.visual = { tipo: 'imagen', url: firma.signedUrl }
+    }
+    const listos = f.escenas.filter((e) => e.estado === 'listo').length
+    try {
+      const r = await mandarEscenas(pieza)
+      await admin.from('video_animaciones').update({ estado: 'enviado', escenas: f.escenas, updated_at: new Date().toISOString() }).eq('contenido_id', f.contenido_id)
+      const { data: c } = await admin.from('contenidos').select('notas_internas').eq('id', f.contenido_id).maybeSingle()
+      await admin.from('contenidos').update({
+        notas_internas: `${(c as { notas_internas?: string } | null)?.notas_internas ?? ''}\n\nEscenas animadas con IA: ${listos} de ${pieza.escenas.length}.`.trim().slice(0, 5000),
+      }).eq('id', f.contenido_id)
+      resultado[f.contenido_id] = `enviado (${listos} animadas, trabajo ${r.trabajo})`
+    } catch (e) {
+      const motivo = e instanceof Error ? e.message : String(e)
+      await admin.from('video_animaciones').update({ estado: 'error', error: motivo.slice(0, 300), updated_at: new Date().toISOString() }).eq('contenido_id', f.contenido_id)
+      await admin.from('contenidos').update({ reel_estado: 'error' }).eq('id', f.contenido_id)
+      resultado[f.contenido_id] = `error: ${motivo}`
+    }
+  }
+  if (filas.length) console.log(`[${FUNCTION_NAME}] animaciones: ${JSON.stringify(resultado)}`)
+  return json(req, { ok: true, resultado })
+}
+
+// ── Propuestas (como Editorial: nada se fabrica hasta confirmarlas) ─────────
+
+function extracto(s: string | null | undefined, max: number): string {
+  return String(s ?? '').replace(/<[^>]+>/g, ' ').replace(/[#*_>`|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max)
+}
+
+const TEMA_CONSULTA: Record<string, string> = {
+  laboral_trabajador: 'laboral (trabajadores)', laboral_empleador: 'laboral (empleadores)', previsional: 'previsional',
+  civil: 'civil', familia: 'familia', penal: 'penal', sucesiones: 'sucesiones', consumidor: 'consumidor',
+}
+
+/** Material para las propuestas. De las consultas se toman solo las áreas (cuántas de cada una), nunca datos de nadie. */
+async function juntarFuentes(admin: Admin, hoy: string): Promise<FuentesPropuestas> {
+  const hace = (dias: number) => new Date(Date.now() - dias * 86_400_000).toISOString()
+  const [art, notas, ideas, cons, recientes, props] = await Promise.all([
+    admin.from('editorial_articulos').select('titulo, bajada, cuerpo').in('estado', ['aprobado', 'publicado'])
+      .order('updated_at', { ascending: false }).limit(5),
+    admin.from('web_notas').select('titulo, bajada, cuerpo').eq('estado', 'publicada')
+      .order('publicada_at', { ascending: false }).limit(5),
+    admin.from('contenidos').select('titulo, cuerpo').eq('categoria', 'instagram').eq('estado', 'borrador')
+      .is('deleted_at', null).is('imagen_url', null).is('video_url', null).is('reel_estado', null)
+      .not('cuerpo', 'is', null).order('updated_at', { ascending: false }).limit(6),
+    admin.from('consultas').select('areas_derecho, tipo_asunto').gte('created_at', hace(30)).limit(500),
+    admin.from('contenidos').select('titulo').eq('categoria', 'instagram').is('deleted_at', null)
+      .gte('created_at', hace(45)).order('created_at', { ascending: false }).limit(40),
+    admin.from('contenido_propuestas').select('titulo').gte('created_at', hace(30)).neq('estado', 'error').limit(40),
+  ])
+  const material = (filas: unknown, max: number) => ((filas ?? []) as { titulo: string; bajada?: string | null; cuerpo?: string | null }[])
+    .filter((f) => f.titulo)
+    .map((f) => ({ titulo: f.titulo.slice(0, 160), texto: extracto([f.bajada, f.cuerpo].filter(Boolean).join(' — '), max) }))
+  const cuenta = new Map<string, number>()
+  for (const c of (cons.data ?? []) as { areas_derecho: string[] | null; tipo_asunto: string | null }[]) {
+    const areas = c.areas_derecho?.length ? c.areas_derecho : c.tipo_asunto ? [c.tipo_asunto] : []
+    for (const a of areas) {
+      if (!a || a === 'otro') continue
+      const tema = TEMA_CONSULTA[a] ?? a.replace(/_/g, ' ')
+      cuenta.set(tema, (cuenta.get(tema) ?? 0) + 1)
+    }
+  }
+  const titulos = [...((recientes.data ?? []) as { titulo: string }[]), ...((props.data ?? []) as { titulo: string }[])]
+    .map((r) => r.titulo?.trim()).filter((t): t is string => !!t)
+  return {
+    hoy,
+    articulos: material(art.data, 1400),
+    notas: material(notas.data, 1400),
+    ideas: material(ideas.data, 500),
+    temasConsultas: [...cuenta.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([tema, n]) => ({ tema, n })),
+    recientes: [...new Set(titulos)].slice(0, 50),
+  }
+}
+
+interface PropuestaFila {
+  id: string; formato: FormatoPieza; titulo: string; material: string; por_que: string | null; fuente: string | null
+  con_voz: boolean; publicar_el: string | null; publicar_hora: string | null; fondos: FondoStock[]; fondo: FondoStock | null
+  estado: string
+}
+
+/** Cada propuesta a Marco por Telegram, con la imagen del primer fondo y los botones Hacer / Descartar. */
+async function avisarPropuestas(filas: PropuestaFila[]) {
+  const bot = botContenidos()
+  if (!bot || !filas.length) return
+  await tgSendKb(bot.token, bot.chat,
+    `Propuestas de Instagram (${filas.length}). Nada se arma hasta que toques «Hacer»; en Contenidos podés cambiar el texto, la fecha o el fondo antes.`,
+    [[BOTON_CONTENIDOS]])
+  for (const [i, f] of filas.entries()) {
+    const texto = textoTelegramPropuesta({ ...f, por_que: f.por_que ?? '', fuente: f.fuente ?? '', publicar_el: f.publicar_el ?? '', publicar_hora: f.publicar_hora ?? '' }, i + 1, filas.length)
+    const teclado: TgButton[][] = bot.botones
+      ? [[{ text: 'Hacer', callback_data: `cp_si:${f.id}` }, { text: 'Descartar', callback_data: `cp_no:${f.id}` }]]
+      : [[BOTON_CONTENIDOS]]
+    const foto = f.fondos[0]?.vista || f.fondos[0]?.miniatura
+    const ok = foto && await fetch(`https://api.telegram.org/bot${bot.token}/sendPhoto`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: bot.chat, photo: foto, caption: texto, reply_markup: { inline_keyboard: teclado } }),
+    }).then((r) => r.ok).catch(() => false)
+    if (!ok) await tgSendKb(bot.token, bot.chat, texto, teclado)
+  }
+}
+
+/**
+ * 'proponer': un lote de propuestas (el cron de lunes y jueves, o "Pedir propuestas" en Contenidos). Descarta las
+ * que vencieron sin respuesta; el cron no propone si todavía hay un lote entero sin responder.
+ */
+async function proponer(req: Request, admin: Admin, autorId: string, origen: 'auto' | 'manual') {
+  const apiKey = Deno.env.get('OPENROUTER_API_KEY')
+  if (!apiKey) return json(req, { error: 'OPENROUTER_API_KEY no configurada' }, 500)
+  const ahora = new Date()
+  const { fecha: hoy } = ahoraEnArgentina(ahora)
+
+  await admin.from('contenido_propuestas').update({ estado: 'descartada', error: 'Venció sin respuesta', updated_at: ahora.toISOString() })
+    .eq('estado', 'propuesta').lt('created_at', new Date(ahora.getTime() - DIAS_VENCE_PROPUESTA * 86_400_000).toISOString())
+  if (origen === 'auto') {
+    const { count } = await admin.from('contenido_propuestas').select('id', { count: 'exact', head: true }).eq('estado', 'propuesta')
+    if ((count ?? 0) >= MEZCLA_LOTE.length) {
+      console.log(`[${FUNCTION_NAME}] propuestas: hay ${count} sin responder, no se propone`)
+      return json(req, { ok: true, lote: null, motivo: 'Hay propuestas sin responder' })
+    }
+  }
+
+  const fuentes = await juntarFuentes(admin, hoy)
+  const system = propuestasSystem()
+  const mensaje = propuestasMensaje(fuentes)
+  const inputBytes = estimateBytes(system + mensaje)
+  const guard = await checkLlmGuard(admin, autorId, FUNCTION_NAME, inputBytes)
+  if (!guard.ok) return json(req, { error: guard.error }, guard.status)
+  const res = await fetchOpenRouter(`${FUNCTION_NAME}-propuestas`, OPENROUTER_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`,
+      'HTTP-Referer': 'https://app.marcorossi.com.ar', 'X-Title': 'MR Abogado Contenidos',
+    },
+    body: JSON.stringify({
+      model: MODELO.equilibrado,
+      messages: [{ role: 'system', content: system }, { role: 'user', content: mensaje }],
+      max_tokens: 4000,
+      reasoning: RAZONAMIENTO_BAJO,
+      response_format: { type: 'json_object' },
+    }),
+  })
+  logLlmCall(admin, autorId, FUNCTION_NAME, inputBytes)
+  if (!res.ok) {
+    console.error(`[${FUNCTION_NAME}] IA propuestas ${res.status}:`, (await res.text().catch(() => '')).slice(0, 300))
+    return json(req, { error: 'La IA no respondió. Probá de nuevo en un rato.' }, 502)
+  }
+  const d = await res.json() as { choices?: { message?: { content?: string } }[] }
+  const v = validarPropuestas(d.choices?.[0]?.message?.content ?? null, hoy)
+  if (!v.ok) return json(req, { error: v.motivo }, 422)
+
+  // Fondos para elegir: 4 por propuesta, sin repetir entre ellas ni con lo usado en 45 días.
+  const usados = await fondosUsados(admin).catch(() => new Set<string>())
+  const lote = ahora.toISOString()
+  const filas: Record<string, unknown>[] = []
+  for (const p of v.propuestas) {
+    const fondos = await candidatosFondo(admin, {
+      tipo: esVideo(p.formato) ? 'video' : 'foto', busqueda: p.busqueda, busquedaEn: p.busqueda_en, cantidad: 4,
+      minDuracion: esVideo(p.formato) ? 6 : 3, usados,
+    })
+    for (const f of fondos.slice(0, 1)) usados.add(claveFondo(f))
+    filas.push({
+      lote, origen, formato: p.formato, titulo: p.titulo, material: p.material, por_que: p.por_que || null,
+      fuente: p.fuente, con_voz: p.con_voz, publicar_el: p.publicar_el, publicar_hora: p.publicar_hora,
+      busqueda: `${p.busqueda} / ${p.busqueda_en}`, fondos,
+    })
+  }
+  const { data: guardadas, error } = await admin.from('contenido_propuestas').insert(filas)
+    .select('id, formato, titulo, material, por_que, fuente, con_voz, publicar_el, publicar_hora, fondos, fondo, estado')
+  if (error) return json(req, { error: `No se pudieron guardar las propuestas: ${error.message}` }, 500)
+  const lista = (guardadas ?? []) as PropuestaFila[]
+  await avisarPropuestas(lista)
+  console.log(`[${FUNCTION_NAME}] propuestas ${origen}: ${lista.length} (lote ${lote})`)
+  return json(req, { ok: true, lote, propuestas: lista.length })
+}
+
+/**
+ * 'hacer_propuesta': confirma una propuesta y la manda a la fábrica (la misma 'pieza'), con la fecha sugerida y el
+ * fondo elegido. Se puede corregir en el mismo pedido el material, la fecha, la hora, la voz o el fondo.
+ */
+async function hacerPropuesta(
+  req: Request, admin: Admin, autorId: string,
+  body: { propuesta_id?: string; material?: string; publicar_el?: string; publicar_hora?: string; con_voz?: boolean; fondo_id?: string },
+) {
+  const id = String(body.propuesta_id ?? '')
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return json(req, { error: 'Falta la propuesta' }, 400)
+  const ahora = new Date().toISOString()
+  const cambios: Record<string, unknown> = { estado: 'en_fabrica', decidido_por: autorId, decidido_at: ahora, updated_at: ahora, error: null }
+  const material = typeof body.material === 'string' ? body.material.trim().slice(0, 2000) : ''
+  if (material.length >= 15) cambios.material = material
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(body.publicar_el ?? ''))) cambios.publicar_el = body.publicar_el
+  if (/^\d{2}:\d{2}/.test(String(body.publicar_hora ?? ''))) cambios.publicar_hora = String(body.publicar_hora).slice(0, 5)
+  if (typeof body.con_voz === 'boolean') cambios.con_voz = body.con_voz
+  // Solo la toma quien llega primero (botón de Telegram y de la app a la vez).
+  const { data, error } = await admin.from('contenido_propuestas').update(cambios)
+    .eq('id', id).in('estado', ['propuesta', 'error'])
+    .select('id, formato, titulo, material, por_que, fuente, con_voz, publicar_el, publicar_hora, fondos, fondo, estado').maybeSingle()
+  if (error) return json(req, { error: error.message }, 500)
+  const p = data as PropuestaFila | null
+  if (!p) return json(req, { error: 'La propuesta ya se confirmó o se descartó.' }, 409)
+
+  const fondos = Array.isArray(p.fondos) ? p.fondos : []
+  const fondo = (body.fondo_id ? fondos.find((f) => f.id === String(body.fondo_id)) : null) ?? p.fondo ?? fondos[0] ?? null
+  const r = await pieza(req, admin, autorId, {
+    texto: p.material, formato: p.formato, con_voz: p.con_voz,
+    fondo: fondo ? { tipo: fondo.tipo, id: fondo.id, proveedor: fondo.proveedor } : null, publicar_el: p.publicar_el, publicar_hora: p.publicar_hora,
+  })
+  const out = await r.clone().json().catch(() => ({})) as { contenido?: string; error?: string }
+  await admin.from('contenido_propuestas').update(r.ok && out.contenido
+    ? { contenido_id: out.contenido, fondo, updated_at: new Date().toISOString() }
+    : { estado: 'error', error: (out.error ?? `HTTP ${r.status}`).slice(0, 500), contenido_id: out.contenido ?? null, updated_at: new Date().toISOString() },
+  ).eq('id', p.id)
+  return r
+}
+
+// ── Banco del estudio (videos y fotos propios) ───────────────────────────────
+
+const EXT_BANCO: Record<string, 'video' | 'foto'> = {
+  mp4: 'video', mov: 'video', m4v: 'video', webm: 'video', jpg: 'foto', jpeg: 'foto', png: 'foto', webp: 'foto',
+}
+
+/** 'banco_subida': crea la fila y el link para subir el archivo a contenidos-media/banco/<id>.<ext>. */
+async function bancoSubida(req: Request, admin: Admin, autorId: string, body: { nombre?: string; ext?: string }) {
+  const ext = String(body.ext ?? '').toLowerCase().replace(/^\./, '')
+  const tipo = EXT_BANCO[ext]
+  if (!tipo) return json(req, { error: 'Formato no admitido: videos MP4, MOV o WEBM, y fotos JPG, PNG o WEBP.' }, 400)
+  const id = crypto.randomUUID()
+  const ruta = `${BANCO_CARPETA}/${id}.${ext}`
+  const { error } = await admin.from('banco_medios').insert({
+    id, tipo, ruta, nombre: String(body.nombre ?? '').slice(0, 120) || null, subido_por: autorId, estado: 'subiendo',
+  })
+  if (error) return json(req, { error: `No se pudo registrar el archivo: ${error.message}` }, 500)
+  const { data, error: uErr } = await admin.storage.from(BANCO_BUCKET).createSignedUploadUrl(ruta, { upsert: true })
+  if (uErr || !data?.token) return json(req, { error: `No se pudo preparar la subida: ${uErr?.message ?? 'sin link'}` }, 500)
+  return json(req, { id, tipo, path: ruta, token: data.token })
+}
+
+/**
+ * 'banco_etiquetar': la VPS saca la miniatura (y la duración) y una IA que mira la imagen escribe la descripción, las
+ * etiquetas en castellano e inglés y si se ve alguien reconocible o un texto legible (no apto hasta que lo revisen).
+ */
+async function bancoEtiquetar(req: Request, admin: Admin, autorId: string, body: { id?: string }) {
+  const id = String(body.id ?? '')
+  const { data: fila } = await admin.from('banco_medios').select('id, tipo, ruta, nombre').eq('id', id).maybeSingle()
+  const m = fila as { id: string; tipo: 'video' | 'foto'; ruta: string; nombre: string | null } | null
+  if (!m) return json(req, { error: 'No encontré ese archivo del banco' }, 404)
+  const apiKey = Deno.env.get('OPENROUTER_API_KEY')
+  const contenidosUrl = (Deno.env.get('FABRICA_CONTENIDOS_URL') || CONTENIDOS_DEFAULT).replace(/\/$/, '')
+  const fabricaToken = Deno.env.get('FABRICA_REELS_TOKEN')
+  if (!apiKey || !fabricaToken) return json(req, { error: 'Falta configurar la IA o la fábrica' }, 500)
+  const marcarError = async (motivo: string) => {
+    await admin.from('banco_medios').update({ estado: 'error', error: motivo.slice(0, 300), updated_at: new Date().toISOString() }).eq('id', m.id)
+    return json(req, { error: motivo }, 502)
+  }
+  await admin.from('banco_medios').update({ estado: 'etiquetando', error: null, updated_at: new Date().toISOString() }).eq('id', m.id)
+
+  // 1) Miniatura (640 px) y medidas, en la VPS.
+  const rutaMini = `${BANCO_CARPETA}/${m.id}-mini.jpg`
+  const [bajada, subida] = await Promise.all([
+    admin.storage.from(BANCO_BUCKET).createSignedUrl(m.ruta, 3600),
+    admin.storage.from(BANCO_BUCKET).createSignedUploadUrl(rutaMini, { upsert: true }),
+  ])
+  if (!bajada.data?.signedUrl || !subida.data?.signedUrl) return await marcarError('No se pudo preparar el archivo (¿terminó de subir?)')
+  const r = await fetch(`${contenidosUrl}/miniatura`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${fabricaToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: bajada.data.signedUrl, tipo: m.tipo, subir_a: subida.data.signedUrl }),
+    signal: AbortSignal.timeout(110_000),
+  }).catch((e) => e as Error)
+  if (r instanceof Error || !r.ok) {
+    const det = r instanceof Error ? r.message : ((await r.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${r.status}`
+    return await marcarError(`La fábrica no pudo leer el archivo: ${det}`)
+  }
+  const info = await r.json() as { ancho?: number | null; alto?: number | null; duracion?: number | null }
+
+  // 2) La IA mira la miniatura.
+  const { data: firmaMini } = await admin.storage.from(BANCO_BUCKET).createSignedUrl(rutaMini, 900)
+  if (!firmaMini?.signedUrl) return await marcarError('No se pudo leer la miniatura')
+  const inputBytes = estimateBytes(BANCO_ETIQUETAR_SYSTEM) + 60_000
+  const guard = await checkLlmGuard(admin, autorId, FUNCTION_NAME, inputBytes)
+  if (!guard.ok) return json(req, { error: guard.error }, guard.status)
+  const res = await fetchOpenRouter(`${FUNCTION_NAME}-banco`, OPENROUTER_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`,
+      'HTTP-Referer': 'https://app.marcorossi.com.ar', 'X-Title': 'MR Abogado Contenidos',
+    },
+    body: JSON.stringify({
+      model: MODELO.liviano,
+      messages: [
+        { role: 'system', content: BANCO_ETIQUETAR_SYSTEM },
+        {
+          role: 'user', content: [
+            { type: 'text', text: `${m.tipo === 'video' ? 'Cuadro de un video' : 'Foto'}${m.nombre ? ` («${m.nombre}»)` : ''}.` },
+            { type: 'image_url', image_url: { url: firmaMini.signedUrl } },
+          ],
+        },
+      ],
+      max_tokens: 900, reasoning: RAZONAMIENTO_BAJO, response_format: { type: 'json_object' },
+    }),
+  })
+  logLlmCall(admin, autorId, FUNCTION_NAME, inputBytes)
+  if (!res.ok) return await marcarError('La IA no pudo mirar el archivo. Probá de nuevo en un rato.')
+  const d = await res.json() as { choices?: { message?: { content?: string } }[] }
+  const e = leerEtiquetasBanco(d.choices?.[0]?.message?.content ?? null)
+  if (!e || !e.etiquetas.length) return await marcarError('La IA no devolvió etiquetas')
+
+  const { error } = await admin.from('banco_medios').update({
+    miniatura: rutaMini, descripcion: e.descripcion, etiquetas: e.etiquetas, apto: e.apto, motivo_no_apto: e.motivo,
+    duracion: info.duracion ?? null, ancho: info.ancho ?? null, alto: info.alto ?? null,
+    estado: 'listo', error: null, updated_at: new Date().toISOString(),
+  }).eq('id', m.id)
+  if (error) return json(req, { error: error.message }, 500)
+  return json(req, { ok: true, id: m.id, descripcion: e.descripcion, etiquetas: e.etiquetas, apto: e.apto, motivo: e.motivo })
 }
 
 // ── Videos de stock (Pixabay) ───────────────────────────────────────────────
@@ -713,17 +1423,70 @@ Deno.serve(async (req) => {
       | {
         action?: string; path?: string; contexto?: string; nombre?: string; q?: string; idioma?: string; cantidad?: number
         min_duracion?: number; texto?: string; autor_id?: string; con_voz?: boolean; formato?: string; caption?: string
+        propuesta_id?: string; material?: string; publicar_el?: string; publicar_hora?: string; fondo_id?: string
+        estilo?: string; id?: string; tipo?: string; ext?: string; estilo_visual?: string; animar?: boolean
       }
       | null
     if (body?.action === 'stock') return await stock(req, admin, body)
-    if (body?.action === 'historia' || body?.action === 'pieza') {
-      // El sistema (bot, cron) indica a nombre de quién queda el borrador; tiene que ser un perfil activo.
+    // Prueba de animación de un dibujo (imagen → video con IA). Solo el sistema: cuesta unos centavos por clip.
+    if (body?.action === 'animar_prueba' && esSistema) {
+      const ruta = String((body as { ruta?: string }).ruta ?? '')
+      if (!/^piezas\/[0-9a-f-]{36}\/escena-\d+\.(jpg|png|webp)$/.test(ruta)) return json(req, { error: 'ruta inválida' }, 400)
+      const { data } = await admin.storage.from(HISTORIAS_BUCKET).createSignedUrl(ruta, 3600)
+      if (!data?.signedUrl) return json(req, { error: 'no encontré la imagen' }, 404)
+      const r = await iniciarAnimacion(data.signedUrl, String(body.texto ?? ''), { modelo: (body as { modelo?: string }).modelo })
+      return json(req, r, 'error' in r ? 502 : 200)
+    }
+    if (body?.action === 'animar_estado' && esSistema) {
+      const id = String(body.id ?? '')
+      const e = await estadoAnimacion(id, 'animar-prueba')
+      if (e.estado !== 'completed') return json(req, e)
+      const bytes = await bajarAnimacion(id)
+      if (!bytes) return json(req, { ...e, error: 'no se pudo bajar el video' }, 502)
+      const ruta = `piezas/pruebas/animacion-${id.replace(/[^\w-]/g, '').slice(0, 40)}.mp4`
+      await admin.storage.from(HISTORIAS_BUCKET).upload(ruta, bytes, { contentType: 'video/mp4', upsert: true })
+      return json(req, { ...e, ruta, bytes: bytes.length })
+    }
+    if (body?.action === 'animaciones' && esSistema) return await animaciones(req, admin)
+    // Una imagen de muestra por estilo de dibujo (para elegir en la app). Solo el sistema.
+    if (body?.action === 'muestra_estilos' && esSistema) {
+      const escena = String(body.texto ?? '') || 'a retired man reviewing his pension papers at a kitchen table by a sunny window, a cup of coffee'
+      const hechos: Record<string, string> = {}
+      await Promise.all(IDS_ESTILOS.map(async (id) => {
+        const img = await generarImagenIA(escena, 'ilustrado', id).catch(() => null)
+        if (!img) { hechos[id] = 'error'; return }
+        const { mime, ext } = tipoImagen(img.bytes)
+        const ruta = `piezas/estilos/${id}.${ext}`
+        const { error } = await admin.storage.from(HISTORIAS_BUCKET).upload(ruta, img.bytes, { contentType: mime, upsert: true })
+        hechos[id] = error ? `error: ${error.message}` : ruta
+      }))
+      return json(req, { ok: true, muestras: hechos })
+    }
+    if (body?.action === 'verificar_cloudflare') {
+      // Diagnóstico: ¿el token ve la cuenta y genera un dibujo? (el Account ID no es secreto)
+      const r = await probarCloudflare('a lawyer reviewing documents at a desk, warm lamp light')
+      return json(req, { ...r, account_id: await cuentaCloudflare() })
+    }
+    const acciones = ['historia', 'pieza', 'proponer', 'hacer_propuesta', 'video', 'banco_subida', 'banco_etiquetar']
+    if (body?.action && acciones.includes(body.action)) {
+      // El sistema (bot, cron) indica a nombre de quién queda el borrador; tiene que ser un perfil activo. Para
+      // 'proponer' sin autor_id (el cron) se usa el director.
       let autor = userId
       if (!autor && esSistema && /^[0-9a-f-]{36}$/i.test(String(body.autor_id ?? ''))) {
         const { data: pa } = await admin.from('profiles').select('id, activo').eq('id', body.autor_id!).maybeSingle()
         if ((pa as { activo?: boolean } | null)?.activo) autor = body.autor_id!
       }
+      if (!autor && esSistema && body.action === 'proponer') {
+        const { data: dir } = await admin.from('profiles').select('id').eq('rol', 'DIRECTOR').eq('activo', true)
+          .order('created_at', { ascending: true }).limit(1).maybeSingle()
+        autor = (dir as { id?: string } | null)?.id ?? null
+      }
       if (!autor) return json(req, { error: `${body.action} necesita un usuario (o autor_id de un perfil activo)` }, 400)
+      if (body.action === 'proponer') return await proponer(req, admin, autor, userId ? 'manual' : 'auto')
+      if (body.action === 'hacer_propuesta') return await hacerPropuesta(req, admin, autor, body)
+      if (body.action === 'video') return await video(req, admin, autor, body)
+      if (body.action === 'banco_subida') return await bancoSubida(req, admin, autor, body)
+      if (body.action === 'banco_etiquetar') return await bancoEtiquetar(req, admin, autor, body)
       return await pieza(req, admin, autor, { ...body, formato: body.action === 'historia' ? 'historia' : body.formato })
     }
     if (body?.action === 'iniciar') {

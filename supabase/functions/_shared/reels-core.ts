@@ -24,12 +24,20 @@ const AJUSTE_MAX = 2
 const EPS = 0.05
 
 export const SITIO = 'www.marcorossi.com.ar'
-export const CTA_CONSULTA = `Si te pasa algo parecido, pedí tu consulta gratuita de 20 minutos en ${SITIO}`
+export const CTA_CONSULTA = `Si te pasa algo parecido, consultanos: atendemos de forma presencial y virtual. Más info en ${SITIO}`
 
 export interface Segmento {
   inicio: number
   fin: number
   texto: string
+}
+
+/** Toma de apoyo: unos segundos de video de stock encima del video de Marco (su voz sigue). Tiempos del video fuente. */
+export interface InsercionClip {
+  inicio: number
+  fin: number
+  busqueda: string
+  busqueda_en: string
 }
 
 export interface ClipElegido {
@@ -39,7 +47,13 @@ export interface ClipElegido {
   caption: string
   hashtags: string
   por_que: string
+  inserciones: InsercionClip[]
 }
+
+/** Tomas de apoyo por clip: hasta 3, de 2 a 4,5 s, lejos del título (4 s) y del cierre (3 s). */
+export const INSERCIONES_MAX = 3
+export const INSERCION_MIN = 2
+export const INSERCION_MAX = 4.5
 
 export interface Descartado {
   indice: number
@@ -118,8 +132,14 @@ CAPTION (el texto del post en Instagram)
 - Contá lo que se dice en el clip y por qué le importa a quien lo mira. No inventes datos, cifras ni casos que la transcripción no diga.
 - Sin nombres de clientes ni datos de casos, sin prometer resultados, sin hablar de honorarios.
 - Hasta ${REELS_CAPTION_MAX} caracteres contando el cierre.
-- Termina SIEMPRE invitando a la consulta gratuita de 20 minutos en ${SITIO}. Por ejemplo: "${CTA_CONSULTA}".
+- Termina SIEMPRE invitando a consultar al estudio (consultas presenciales y virtuales) en ${SITIO}. Por ejemplo: "${CTA_CONSULTA}". Nunca digas que la consulta es gratis o sin costo.
 - Los hashtags NO van en el caption.
+
+TOMAS DE APOYO (inserciones)
+- Para cada momento, de 0 a ${INSERCIONES_MAX} tomas de apoyo: unos segundos de video de stock que tapan la imagen de Marco mientras su voz sigue. Van donde menciona algo concreto y visual (documentos, un contrato, un recibo, la oficina, un calendario, un celular, la ciudad), nunca mientras hace el punto principal mirando a cámara.
+- Cada una dura entre ${INSERCION_MIN} y ${INSERCION_MAX} segundos, empieza al menos 4 segundos después del inicio del momento y termina al menos 3 segundos antes del fin. No se superponen.
+- "busqueda": 1 a 3 palabras en español, concretas, que existan como etiquetas de videos de stock; "busqueda_en": lo mismo en inglés. Nada abstracto, sin personas reconocibles ni marcas.
+- Si no hay nada concreto que mostrar, devolvé [].
 
 HASHTAGS
 - Entre 5 y ${REELS_HASHTAGS_MAX}, mezcla de temáticos (#DerechoLaboral, #PruebaElectronica…) y de alcance local (#Tucuman, #AbogadoTucuman).
@@ -128,7 +148,7 @@ POR QUÉ
 - Una o dos frases para Marco: por qué elegiste ese momento y qué lo hace funcionar.
 
 Devolvé SOLO un JSON válido, sin markdown, con esta forma exacta:
-{"clips":[{"inicio":12.4,"fin":51.8,"titulo":"…","caption":"…","hashtags":"#… #…","por_que":"…"}]}`
+{"clips":[{"inicio":12.4,"fin":51.8,"titulo":"…","caption":"…","hashtags":"#… #…","por_que":"…","inserciones":[{"inicio":20.5,"fin":24.0,"busqueda":"recibo de sueldo","busqueda_en":"payslip"}]}]}`
 
 /**
  * Transcripción con tiempos para el pedido, una línea por segmento: "[12.4-18.9] texto".
@@ -231,7 +251,8 @@ export function ajustarCaption(texto: string): string {
   t = t.replace(RE_SITIO, SITIO)
   const parrafos = t ? t.split(/\n{2,}/) : []
   const ultimo = parrafos[parrafos.length - 1] ?? ''
-  const cierraBien = ultimo.includes(SITIO) && /consulta/i.test(ultimo)
+  // Un cierre que promete consulta gratis se reemplaza: el estudio no la ofrece.
+  const cierraBien = ultimo.includes(SITIO) && /consult/i.test(ultimo) && !/gratis|gratuit|sin costo/i.test(ultimo)
   if (cierraBien && largo(t) <= REELS_CAPTION_MAX) return t
 
   // Se saca el cierre que haya (párrafos finales con el sitio) y se pone el del estudio.
@@ -301,10 +322,36 @@ export function validarClips(
     const hashtags = leerHashtags(`${tagsIa} ${sep.hashtags}`)
     const titulo = ajustarTitulo(texto(r.titulo)) || ajustarTitulo(caption.split('\n')[0])
 
-    clips.push({ inicio, fin, titulo, caption, hashtags, por_que: recortar(texto(r.por_que).trim(), 500) })
+    clips.push({
+      inicio, fin, titulo, caption, hashtags, por_que: recortar(texto(r.por_que).trim(), 500),
+      inserciones: leerInserciones(r.inserciones, inicio, fin),
+    })
   })
 
   return { clips, descartados }
+}
+
+/** Tomas de apoyo válidas dentro del clip: lejos del título y del cierre, de 2 a 4,5 s, sin superponerse. */
+export function leerInserciones(crudas: unknown, inicio: number, fin: number): InsercionClip[] {
+  const salida: InsercionClip[] = []
+  const desde = inicio + 4
+  const hasta = fin - 3
+  for (const c of Array.isArray(crudas) ? crudas : []) {
+    if (!c || typeof c !== 'object') continue
+    const o = c as Record<string, unknown>
+    const ini = leerSegundos(o.inicio)
+    let f = leerSegundos(o.fin)
+    if (ini == null || f == null || ini < desde || ini >= hasta) continue
+    f = Math.min(f, ini + INSERCION_MAX, hasta)
+    if (f - ini < INSERCION_MIN) continue
+    if (salida.some((x) => Math.min(x.fin, f!) - Math.max(x.inicio, ini) > 0)) continue
+    const busqueda = texto(o.busqueda).trim().slice(0, 60)
+    const busquedaEn = texto(o.busqueda_en).trim().slice(0, 60)
+    if (!busqueda && !busquedaEn) continue
+    salida.push({ inicio: redondear(ini), fin: redondear(f), busqueda, busqueda_en: busquedaEn })
+    if (salida.length === INSERCIONES_MAX) break
+  }
+  return salida.sort((a, b) => a.inicio - b.inicio)
 }
 
 // ── Subtítulos ──────────────────────────────────────────────────────────────

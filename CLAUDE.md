@@ -119,6 +119,36 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   CAROUSEL con las placas de `contenidos.imagenes`. En las plantillas, nada de `filter: blur()` grandes (la VPS no tiene
   placa de video) y la línea de tiempo se registra en el momento (HyperFrames no espera una que llegue después).
   Voz argentina gratis en la VPS: Piper (`/opt/piper`, voz `es_AR-daniela-high`).
+- **Propuestas de Instagram (30/11/2026):** como Editorial, nada se fabrica sin confirmar. Cron `contenido-propuestas`
+  (lunes y jueves 9:00 AR) → `reels-fabrica` action `proponer` (`_shared/propuestas-core.ts`): un carrusel, un reel,
+  una publicación y dos historias con material real (artículos aprobados, notas publicadas, áreas de las consultas sin
+  datos de nadie, ideas del equipo) y 4 fondos para elegir. Tabla `contenido_propuestas`; se confirman en Contenidos
+  («Propuestas para Instagram») o por Telegram (bot de contenidos, callbacks `cp_*`); `hacer_propuesta` las manda a la
+  fábrica y la pieza vuelve por Telegram con Programar / Descartar (`pz_*`). Fondos: `_shared/stock-videos.ts`
+  (fotos verticales para las placas, búsqueda en inglés y castellano, sin repetir 45 días: `contenidos.fondo_stock`).
+- **Video largo, banco del estudio y estilo ilustrado (01/12/2026):** `reels-fabrica` action `video` (reel de 45 a 90 s
+  por escenas, `_shared/escenas-core.ts`) → pieza `tipo: 'escenas'` en `vps/fabrica-contenidos` (solo ffmpeg: voz de
+  Daniela por escena, subtítulos ASS grandes de 1 a 3 palabras). Fondos de las escenas: estilo `ilustrado` (dibujos con
+  Cloudflare Workers AI, `_shared/ia-imagenes.ts`, secretos `CLOUDFLARE_ACCOUNT_ID` y `CLOUDFLARE_AI_TOKEN`; sin ellos o
+  si fallan, Recraft por OpenRouter `POST /api/v1/images`, unos US$ 0,007 por dibujo; `IA_DIBUJOS=recraft` lo pone
+  primero) o `real`
+  (banco del estudio y, si no hay, IA): **Pixabay no se usa en escenas ni en tomas de apoyo**, no acompañaba lo que se
+  dice. Banco del estudio: tabla `banco_medios`, archivos en `contenidos-media/banco/`, actions `banco_subida` y
+  `banco_etiquetar` (la VPS saca la miniatura con `POST /miniatura`, Haiku etiqueta y marca no apto si ve una cara o un
+  texto legible). «Hacer reels» suma tomas de apoyo (`inserciones`) del banco encima del video grabado.
+  Cierre con el logo animado: plantilla `vps/plantillas-video/cierre-logo` (adaptada del bloque `logo-outro` del catálogo
+  de HyperFrames, `hyperframes catalog`: 448 bloques), renderizada una vez en la VPS (`cierre.mp4`, comando en el HTML);
+  las dos fábricas la pegan al final del video largo y de cada reel (`CIERRE_LOGO`). HyperFrames en la VPS pide Node 22:
+  `PATH=/opt/node22/bin:$PATH`. Las skills oficiales de HyperFrames están instaladas en Claude (`hyperframes`,
+  `hyperframes-registry`, `media-use`, `style-sampling`…): leelas antes de tocar `vps/plantillas-video`.
+  Escenas animadas (01/12/2026): en el estilo ilustrado cada dibujo se anima con Veo 3.1 Lite por OpenRouter
+  (`_shared/ia-video.ts`, `POST /api/v1/videos`, 720p sin audio, US$ 0,03/s: unos US$ 1,80 por video de 8 escenas).
+  `video` guarda el pedido en `video_animaciones` y el cron `video-animaciones` (cada minuto, action `animaciones`)
+  junta los clips y manda el video a la VPS (espera máxima 15 min; lo que falta va con el dibujo quieto).
+  `IA_ANIMAR=no` lo apaga. El cierre dice «Consulta presencial y virtual»: el estudio no ofrece consulta gratis.
+  Estilos de dibujo: `_shared/estilos-visuales.ts` (plano, acuarela, 3D, plastilina, cómic, retro, collage, pizarra,
+  isométrico; `estilo_visual` o `variar`), con muestras en `frontend/public/estilos/` (action `muestra_estilos`).
+  Sin nombrar estudios ni artistas en los prompts.
 - **Conexión con Instagram (30/11/2026):** inicio de sesión unificado (Unified Login, Facebook Login for Business), no
   "Instagram Login": Meta ya no lo habilita en apps nuevas. App de Meta "MR Abogado Contenidos" del portfolio comercial
   "Marco Rossi Abogado", en modo desarrollo (alcanza para la cuenta propia). Secretos `META_APP_ID`, `META_APP_SECRET`,

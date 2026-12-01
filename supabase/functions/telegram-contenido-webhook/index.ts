@@ -10,12 +10,17 @@
 //
 // Reusa el motor de _shared/guion-reel-core.ts (mismo prompt que la app).
 //
+// También atiende los botones de las propuestas y piezas de Instagram que manda reels-fabrica por este bot:
+// Hacer / Descartar una propuesta y Programar / Descartar una pieza terminada (callbackInstagram).
+//
 // Secrets necesarios (supabase secrets set ...):
 //   TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, TELEGRAM_ALLOWED_USER_IDS,
 //   TELEGRAM_TARGET_PROFILE_ID, OPENROUTER_API_KEY, GROQ_API_KEY|OPENAI_API_KEY
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { transcribeAudio, extraerDeUrl, generarGuion, guionAContenidoRow, guionACuerpo, materialDeCuerpo } from '../_shared/guion-reel-core.ts'
+import { ahoraEnArgentina } from '../_shared/instagram.ts'
+import { diaCorto, proximosHabiles } from '../_shared/propuestas-core.ts'
 
 const TG_API = 'https://api.telegram.org'
 
@@ -101,10 +106,113 @@ function primerUrl(text: string): string | null {
   return m ? m[0] : null
 }
 
+/** Saca los botones de un mensaje (también de los que son una foto o un video, donde no se puede editar el texto). */
+async function tgSinBotones(token: string, chatId: number, messageId: number) {
+  await fetch(`${TG_API}/bot${token}/editMessageReplyMarkup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: [] } }),
+  }).catch(() => {})
+}
+
+async function directorId(admin: ReturnType<typeof createClient>): Promise<string | null> {
+  const fijo = Deno.env.get('TELEGRAM_TARGET_PROFILE_ID')
+  if (fijo) return fijo
+  const { data } = await admin.from('profiles').select('id').eq('rol', 'DIRECTOR').eq('activo', true)
+    .order('created_at', { ascending: true }).limit(1).maybeSingle()
+  return (data as { id?: string } | null)?.id ?? null
+}
+
+/**
+ * Propuestas y piezas de Instagram (reels-fabrica):
+ *   cp_si:<propuesta>  Hacer: la confirma y la manda a la fábrica (action hacer_propuesta)
+ *   cp_no:<propuesta>  Descartar la propuesta
+ *   pz_prog:<contenido> Programar: la pieza pasa a Aprobado con su fecha (sin fecha o vencida: el próximo día hábil);
+ *                       instagram-programados la publica a su hora
+ *   pz_no:<contenido>  Descartar la pieza (queda archivada)
+ * Devuelve true si el botón era de estos.
+ */
+async function callbackInstagram(token: string, callbackId: string, chatId: number, messageId: number, accion: string, id: string): Promise<boolean> {
+  if (!['cp_si', 'cp_no', 'pz_prog', 'pz_no'].includes(accion)) return false
+  if (!/^[0-9a-f-]{36}$/i.test(id)) { await tgAnswerCallback(token, callbackId); return true }
+  const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
+  const ahoraIso = new Date().toISOString()
+
+  if (accion === 'cp_no') {
+    const { data } = await admin.from('contenido_propuestas').update({ estado: 'descartada', updated_at: ahoraIso })
+      .eq('id', id).eq('estado', 'propuesta').select('titulo').maybeSingle()
+    await tgAnswerCallback(token, callbackId, data ? 'Descartada' : 'Ya estaba confirmada o descartada')
+    await tgSinBotones(token, chatId, messageId)
+    if (data) await tgSend(token, chatId, `Descartada: «${(data as { titulo: string }).titulo}».`)
+    return true
+  }
+
+  if (accion === 'cp_si') {
+    await tgAnswerCallback(token, callbackId, 'Mandando a la fábrica…')
+    await tgSinBotones(token, chatId, messageId)
+    // @ts-ignore EdgeRuntime existe en Supabase Edge Functions
+    EdgeRuntime.waitUntil((async () => {
+      const autor = await directorId(admin)
+      const res = await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/reels-fabrica`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-cron-secret': Deno.env.get('CRON_SECRET') ?? '' },
+        body: JSON.stringify({ action: 'hacer_propuesta', propuesta_id: id, autor_id: autor }),
+      }).catch(() => null)
+      const out = await res?.json().catch(() => ({})) as { textos?: { titulo?: string }; error?: string } | undefined
+      await tgSend(token, chatId, res?.ok
+        ? `En la fábrica: «${out?.textos?.titulo ?? 'la pieza'}». Te llega acá para revisarla en unos minutos.`
+        : `No se pudo hacer la propuesta: ${out?.error ?? 'la fábrica no respondió'}. Podés reintentarla desde Contenidos.`)
+    })().catch((e) => console.error('[telegram-webhook] cp_si', e)))
+    return true
+  }
+
+  const { data: c } = await admin.from('contenidos')
+    .select('id, titulo, estado, publicar_el, publicar_hora, instagram_media_id, reel_estado')
+    .eq('id', id).is('deleted_at', null).maybeSingle()
+  const cont = c as {
+    id: string; titulo: string; estado: string; publicar_el: string | null; publicar_hora: string | null
+    instagram_media_id: string | null; reel_estado: string | null
+  } | null
+  if (!cont) { await tgAnswerCallback(token, callbackId, 'Esa pieza ya no está'); return true }
+  if (cont.instagram_media_id || cont.estado === 'publicado') {
+    await tgAnswerCallback(token, callbackId, 'Ya está publicada')
+    await tgSinBotones(token, chatId, messageId)
+    return true
+  }
+
+  if (accion === 'pz_no') {
+    await admin.from('contenidos').update({ estado: 'archivado' }).eq('id', id)
+    await tgAnswerCallback(token, callbackId, 'Descartada')
+    await tgSinBotones(token, chatId, messageId)
+    await tgSend(token, chatId, `Descartada: «${cont.titulo}». Queda archivada en Contenidos.`)
+    return true
+  }
+
+  // pz_prog: el cron publica lo aprobado cuya fecha llegó, hasta 2 días para atrás. Sin fecha o más vieja que eso,
+  // va al próximo día hábil a las 10:00.
+  const { fecha: hoy } = ahoraEnArgentina(new Date())
+  const dosDiasAtras = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10)
+  let fecha = cont.publicar_el
+  let hora = cont.publicar_hora?.slice(0, 5) ?? null
+  if (!fecha || fecha < dosDiasAtras) { fecha = proximosHabiles(hoy, 1)[0]; hora = '10:00' }
+  const { error } = await admin.from('contenidos').update({
+    estado: 'aprobado', publicar_el: fecha, publicar_hora: hora, instagram_error: null,
+  }).eq('id', id)
+  if (error) { await tgAnswerCallback(token, callbackId, 'No se pudo programar'); return true }
+  await tgAnswerCallback(token, callbackId, 'Programada')
+  await tgSinBotones(token, chatId, messageId)
+  const yaToca = `${fecha} ${hora ?? '10:00'}` <= `${hoy} ${ahoraEnArgentina(new Date()).hora}`
+  await tgSend(token, chatId, yaToca
+    ? `Programada: «${cont.titulo}». La fecha ya llegó, así que se publica en los próximos 15 minutos.`
+    : `Programada: «${cont.titulo}». Se publica sola el ${diaCorto(fecha, hora ?? '10:00')}.`)
+  return true
+}
+
 // Maneja los botones inline: regenerar más corto / otra versión / descartar.
 async function handleCallback(token: string, apiKey: string, callbackId: string, chatId: number, messageId: number, data: string) {
   const [accion, id] = data.split(':')
   if (!id) { await tgAnswerCallback(token, callbackId); return }
+  if (await callbackInstagram(token, callbackId, chatId, messageId, accion, id)) return
   const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
 
   const { data: cont } = await admin.from('contenidos')

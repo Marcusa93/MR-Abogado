@@ -9,7 +9,8 @@
 
 export const HISTORIAS_BUCKET = 'contenidos-media'
 /** Cierres permitidos: el primero es el de siempre; el segundo, para piezas de honorarios o precios. */
-export const CIERRES = ['Consulta gratis · 20 min', 'Pedí tu turno'] as const
+/** Llamada del cierre (01/12/2026: el estudio no ofrece consulta gratis; atiende presencial y virtual). */
+export const CIERRES = ['Consulta presencial y virtual', 'Pedí tu turno'] as const
 export const PLANTILLA_HISTORIA = 'historia-dato'
 export const PLANTILLA_PLACA = 'placa'
 
@@ -62,11 +63,12 @@ const CAMPOS = {
   titulo: '"titulo": "pregunta o frase gancho, hasta 6 palabras (ej. ¿Te despidieron?)"',
   cuerpo: '"cuerpo": "el dato o el aviso en una frase de hasta 16 palabras; la cifra, plazo o palabra clave va entre [corchetes], una sola vez"',
   fuente: '"fuente": "norma y artículo, SOLO si están en el material (ej. Art. 256, Ley de Contrato de Trabajo); si no, cadena vacía"',
-  cierre: '"cierre": "Consulta gratis · 20 min, salvo que la pieza hable de honorarios, precios o costos de consultas: entonces Pedí tu turno"',
+  cierre: '"cierre": "Consulta presencial y virtual, salvo que la pieza hable de honorarios, precios o costos de consultas: entonces Pedí tu turno"',
   locucion: '"locucion": "lo que dice la voz: 20 a 40 palabras, natural, como lo diría una persona del estudio; los números y montos en palabras (cuatrocientos mil pesos, diez días); termina invitando a consultar en marcorossi punto com punto ar"',
   caption: '"caption": "el texto de la publicación: 350 a 1000 caracteres. La primera línea engancha (una pregunta o una frase corta); después explicás el dato o el aviso en 2 o 3 párrafos cortos separados por una línea en blanco; termina invitando a consultar (por mensaje o en marcorossi.com.ar). Sin hashtags adentro"',
   hashtags: '"hashtags": "5 a 8 hashtags en español separados por espacios, del tema y de Tucumán (ej. #DerechoLaboral #Tucumán #Abogados)"',
-  busqueda: '"busqueda": "2 a 4 palabras en español para buscar el video de fondo en un banco de stock: algo visual y neutro que acompañe el tema (oficina, documentos, ciudad, manos firmando, personas mayores, calculadora); sin personas reconocibles ni marcas"',
+  busqueda: '"busqueda": "2 a 4 palabras en español para buscar el fondo en un banco de stock: algo visual y neutro que acompañe el tema (oficina, documentos, ciudad, manos firmando, personas mayores, calculadora); sin personas reconocibles ni marcas"',
+  busqueda_en: '"busqueda_en": "la misma búsqueda en inglés, 2 a 4 palabras (ej. office documents, hands signing contract, elderly couple)"',
   por_que: '"por_que": "una línea para Marco: por qué sirve esta pieza"',
 }
 
@@ -88,13 +90,13 @@ function forma(f: FormatoPieza): string {
       c.fuente,
       '"pregunta_cierre": "pregunta o frase de la placa de cierre, hasta 6 palabras (ej. ¿Te pasó algo así?)"',
       '"texto_cierre": "hasta 14 palabras invitando a consultar, sin inventar condiciones"',
-      c.cierre, c.caption, c.hashtags, c.busqueda, c.por_que,
+      c.cierre, c.caption, c.hashtags, c.busqueda, c.busqueda_en, c.por_que,
     ].join(',\n  ')
   }
   const campos = [c.eyebrow, c.titulo, c.cuerpo, c.fuente, c.cierre]
   if (esVideo(f)) campos.push(c.locucion)
   if (llevaCaption(f)) campos.push(c.caption, c.hashtags)
-  campos.push(c.busqueda, c.por_que)
+  campos.push(c.busqueda, c.busqueda_en, c.por_que)
   return campos.join(',\n  ')
 }
 
@@ -121,7 +123,7 @@ export interface PiezaTextos {
   /** Dato de la placa (en el carrusel, la bajada de la portada). */
   cuerpo: string
   fuente: string
-  /** Llamada a la acción del cierre: la consulta gratis, o el turno cuando se habla de honorarios. */
+  /** Llamada a la acción del cierre: la consulta presencial y virtual, o el turno cuando se habla de honorarios. */
   cierre: typeof CIERRES[number]
   /** Texto para la voz (Piper, Daniela); vacío si no va o si la IA no lo escribió bien. */
   locucion: string
@@ -133,6 +135,8 @@ export interface PiezaTextos {
   pregunta_cierre: string
   texto_cierre: string
   busqueda: string
+  /** La búsqueda del fondo en inglés (Pixabay tiene más material en inglés). */
+  busqueda_en: string
   por_que: string
 }
 
@@ -199,6 +203,7 @@ export function validarPieza(formato: FormatoPieza, crudo: string | null): { ok:
     pregunta_cierre: carrusel ? txt('pregunta_cierre', 60) : '',
     texto_cierre: carrusel ? txt('texto_cierre', 120) : '',
     busqueda: txt('busqueda', 60),
+    busqueda_en: txt('busqueda_en', 60),
     por_que: txt('por_que', 300),
   }
 

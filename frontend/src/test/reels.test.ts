@@ -133,13 +133,18 @@ describe('validarClips', () => {
 
 describe('ajustarCaption', () => {
   it('deja como está un caption que ya cierra con la consulta en el sitio', () => {
-    const t = 'Gancho.\n\nDesarrollo.\n\nPedí tu consulta gratuita de 20 minutos en www.marcorossi.com.ar'
+    const t = 'Gancho.\n\nDesarrollo.\n\nConsultanos de forma presencial o virtual en www.marcorossi.com.ar'
     expect(ajustarCaption(t)).toBe(t)
   })
 
   it('normaliza el link del sitio', () => {
-    expect(ajustarCaption('Gancho.\n\nAgendá tu consulta gratis de 20 min en https://marcorossi.com.ar/'))
-      .toBe('Gancho.\n\nAgendá tu consulta gratis de 20 min en www.marcorossi.com.ar')
+    expect(ajustarCaption('Gancho.\n\nAgendá tu consulta en https://marcorossi.com.ar/'))
+      .toBe('Gancho.\n\nAgendá tu consulta en www.marcorossi.com.ar')
+  })
+
+  it('reemplaza un cierre que promete consulta gratis', () => {
+    expect(ajustarCaption('Gancho.\n\nPedí tu consulta gratuita de 20 minutos en www.marcorossi.com.ar'))
+      .toBe(`Gancho.\n\n${CTA_CONSULTA}`)
   })
 
   it('agrega el cierre si falta', () => {
@@ -293,3 +298,22 @@ describe('archivos del reel', () => {
     expect(portadaDelReel({ video_url: 'https://x/v.mp4', imagen_url: 'http://x/p.jpg' })).toBeNull()
   })
 })
+
+describe('leerInserciones (tomas de apoyo)', () => {
+  it('deja las que caen lejos del título y del cierre, recorta las largas y no superpone', async () => {
+    const { leerInserciones } = await import('../../../supabase/functions/_shared/reels-core.ts')
+    const r = leerInserciones([
+      { inicio: 11, fin: 13, busqueda: 'título' },                 // antes de inicio+4 (14): afuera
+      { inicio: 15, fin: 25, busqueda: 'recibo', busqueda_en: 'payslip' }, // se recorta a 4,5 s
+      { inicio: 17, fin: 20, busqueda: 'choca' },                  // se superpone: afuera
+      { inicio: 30, fin: 31, busqueda: 'corta' },                  // menos de 2 s: afuera
+      { inicio: 40, fin: 44, busqueda: 'cierre' },                 // termina después de fin-3 (42): se recorta a 2 s
+      { inicio: 33, fin: 36, busqueda: '', busqueda_en: '' },      // sin búsqueda: afuera
+    ], 10, 45)
+    expect(r).toEqual([
+      { inicio: 15, fin: 19.5, busqueda: 'recibo', busqueda_en: 'payslip' },
+      { inicio: 40, fin: 42, busqueda: 'cierre', busqueda_en: '' },
+    ])
+  })
+})
+
