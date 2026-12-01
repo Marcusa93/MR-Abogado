@@ -18,10 +18,12 @@
 //       titulo: "¿Te despidieron?",            // opcional, arriba los primeros 4 s
 //       recorte_x: 0.5,                        // 0 a 1: dónde centrar el recorte vertical
 //       subtitulos: [{ inicio, fin, texto }],  // tiempos del video fuente
+//       inserciones: [{ inicio, fin, video_url }],  // opcional: tomas de apoyo de stock encima (la voz sigue);
+//                                              //   tiempos del video fuente, hasta 4, de bancos permitidos
 //       subir_video_a: "https://…",            // URL firmada de subida (PUT)
 //       subir_portada_a: "https://…"           // opcional, JPG
 //     }],
-//     cierre: "Consulta gratis · 20 min\nmarcorossi.com.ar",  // opcional
+//     cierre: "Consulta presencial y virtual\nmarcorossi.com.ar",  // opcional
 //     avisar_a: "https://…/functions/v1/reels-fabrica",       // opcional
 //     avisar_secreto: "…"                                     // header x-fabrica-secreto
 //   }
@@ -49,7 +51,22 @@ const DIR = process.env.DIR_TRABAJO || process.env.STATE_DIRECTORY || '/var/lib/
 const FUENTES = process.env.DIR_FUENTES || '/opt/fabrica-reels/fuentes';
 const MAX_FUENTE = Number(process.env.MAX_FUENTE_MB || 1500) * 1024 * 1024;
 const MAX_CLIPS = Number(process.env.MAX_CLIPS || 8);
-const CIERRE_DEF = 'Consulta gratis · 20 min\\Nmarcorossi.com.ar';
+const CIERRE_DEF = 'Consulta presencial y virtual\\Nmarcorossi.com.ar';
+// Tomas de apoyo: solo de los bancos de stock y del Storage de MR System.
+const HOSTS_APOYO = [/^cdn\.pixabay\.com$/, /^videos\.pexels\.com$/, /^[a-z0-9]+\.supabase\.co$/];
+const MAX_INSERCIONES = 4;
+// Cierre con el logo animado (lo renderiza la fábrica de contenidos: vps/plantillas-video/cierre-logo). Si está, va al
+// final de cada clip en lugar del cierre de texto.
+const CIERRE_LOGO = process.env.CIERRE_LOGO || '/opt/fabrica-contenidos/plantillas/cierre-logo/cierre.mp4';
+
+function apoyoPermitido(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && HOSTS_APOYO.some((re) => re.test(u.hostname));
+  } catch {
+    return false;
+  }
+}
 
 if (!TOKEN) {
   console.error('Falta FABRICA_TOKEN');
@@ -101,13 +118,17 @@ function correr(cmd, args) {
 
 function probar(ruta) {
   return new Promise((resolve, reject) => {
-    const p = spawn('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-show_entries', 'format=duration', '-of', 'json', ruta]);
+    const p = spawn('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,width,height', '-show_entries', 'format=duration', '-of', 'json', ruta]);
     let out = '';
     p.stdout.on('data', (d) => (out += d));
     p.on('close', (code) => {
       if (code !== 0) return reject(new Error('ffprobe no pudo leer el video'));
       const j = JSON.parse(out);
-      resolve({ ancho: j.streams?.[0]?.width, alto: j.streams?.[0]?.height, duracion: Number(j.format?.duration) });
+      const v = (j.streams || []).find((s) => s.codec_type === 'video') || {};
+      resolve({
+        ancho: v.width, alto: v.height, duracion: Number(j.format?.duration),
+        audio: (j.streams || []).some((s) => s.codec_type === 'audio'),
+      });
     });
   });
 }
@@ -156,7 +177,7 @@ function armarAss({ titulo, subtitulos, duracion, cierre }) {
   if (titulo) eventos.push(`Dialogue: 1,${tiempoAss(0)},${tiempoAss(Math.min(4, duracion))},Titulo,,0,0,0,,${escaparAss(titulo)}`);
   for (const s of subtitulos) eventos.push(`Dialogue: 0,${tiempoAss(s.inicio)},${tiempoAss(s.fin)},Sub,,0,0,0,,${s.texto}`);
   const iniCierre = Math.max(0, duracion - 2.5);
-  eventos.push(`Dialogue: 2,${tiempoAss(iniCierre)},${tiempoAss(duracion)},Cierre,,0,0,0,,${cierre}`);
+  if (cierre) eventos.push(`Dialogue: 2,${tiempoAss(iniCierre)},${tiempoAss(duracion)},Cierre,,0,0,0,,${cierre}`);
   return [
     '[Script Info]',
     'ScriptType: v4.00+',
@@ -201,7 +222,8 @@ async function hacerClip(fuente, info, clip, dirTrabajo, cierre) {
   const fin = limitar(numero(clip.fin, inicio + 30), inicio + 3, Math.min(info.duracion, inicio + 90));
   const duracion = fin - inicio;
   const ass = join(dirTrabajo, `${clip.id}.ass`);
-  writeFileSync(ass, armarAss({ titulo: clip.titulo, subtitulos: trocear(clip.subtitulos || [], inicio, fin), duracion, cierre }));
+  const conLogo = existsSync(CIERRE_LOGO);
+  writeFileSync(ass, armarAss({ titulo: clip.titulo, subtitulos: trocear(clip.subtitulos || [], inicio, fin), duracion, cierre: conLogo ? null : cierre }));
 
   // Recorte vertical 9:16. Si la fuente ya es vertical, solo se escala.
   const vertical = info.alto / info.ancho >= 16 / 9 - 0.01;
@@ -209,12 +231,48 @@ async function hacerClip(fuente, info, clip, dirTrabajo, cierre) {
   const encuadre = vertical
     ? 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920'
     : `crop=w=ih*9/16:h=ih:x=(iw-ih*9/16)*${x}:y=0,scale=1080:1920`;
-  const filtro = `${encuadre},setsar=1,fps=30,ass=${ass}:fontsdir=${FUENTES}`;
+  // Tomas de apoyo: se bajan y se ponen encima del video en sus tiempos (relativos al clip); la voz sigue.
+  // Si una no baja, esa toma no va.
+  const apoyos = [];
+  for (const [k, ins] of (Array.isArray(clip.inserciones) ? clip.inserciones : []).slice(0, MAX_INSERCIONES).entries()) {
+    const ini = limitar(numero(ins.inicio, 0), inicio, fin) - inicio;
+    const dur = limitar(numero(ins.fin, 0), inicio, fin) - inicio - ini;
+    if (dur < 1 || !apoyoPermitido(ins.video_url)) continue;
+    const ruta = join(dirTrabajo, `${clip.id}-apoyo-${k}`);
+    try {
+      await descargar(ins.video_url, ruta);
+      apoyos.push({ ruta, ini, dur });
+    } catch (e) {
+      console.warn(`[reels] toma de apoyo ${k} de ${clip.id}: ${String(e.message || e).slice(0, 120)}`);
+    }
+  }
+  const entradasApoyo = apoyos.flatMap((a) => ['-stream_loop', '-1', '-t', a.dur.toFixed(2), '-i', a.ruta]);
+  const cadena = [`[0:v]${encuadre},setsar=1,fps=30[v0]`];
+  apoyos.forEach((a, k) => {
+    cadena.push(`[${k + 1}:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30,setpts=PTS-STARTPTS+${a.ini.toFixed(2)}/TB[b${k}]`);
+    cadena.push(`[v${k}][b${k}]overlay=enable='between(t,${a.ini.toFixed(2)},${(a.ini + a.dur).toFixed(2)})':eof_action=pass[v${k + 1}]`);
+  });
+  // Con el cierre del logo: se pega al final (video) y la voz sigue en silencio mientras dura.
+  const iLogo = apoyos.length + 1;
+  const tieneAudio = info.audio !== false;
+  const durLogo = conLogo ? (await probar(CIERRE_LOGO).catch(() => ({ duracion: 4.5 }))).duracion || 4.5 : 0;
+  if (conLogo) {
+    cadena.push(`[v${apoyos.length}]ass=${ass}:fontsdir=${FUENTES}[vsub]`);
+    cadena.push(`[${iLogo}:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30[vlogo]`);
+    cadena.push('[vsub][vlogo]concat=n=2:v=1:a=0[vout]');
+    cadena.push(tieneAudio
+      ? `[0:a]aformat=sample_rates=44100:channel_layouts=stereo,apad=whole_dur=${(duracion + durLogo).toFixed(2)}[aout]`
+      : `anullsrc=r=44100:cl=stereo,atrim=duration=${(duracion + durLogo).toFixed(2)}[aout]`);
+  } else {
+    cadena.push(`[v${apoyos.length}]ass=${ass}:fontsdir=${FUENTES}[vout]`);
+  }
   const salida = join(dirTrabajo, `${clip.id}.mp4`);
   await correr('ffmpeg', [
     '-y', '-hide_banner', '-loglevel', 'error',
     '-ss', inicio.toFixed(2), '-to', fin.toFixed(2), '-i', fuente,
-    '-vf', filtro,
+    ...entradasApoyo,
+    ...(conLogo ? ['-i', CIERRE_LOGO] : []),
+    '-filter_complex', cadena.join(';'), '-map', '[vout]', ...(conLogo ? ['-map', '[aout]'] : ['-map', '0:a?']),
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-profile:v', 'high',
     '-c:a', 'aac', '-b:a', '128k', '-ar', '44100',
     '-movflags', '+faststart', '-threads', '2',

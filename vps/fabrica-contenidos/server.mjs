@@ -27,12 +27,24 @@
 //       id, tipo: 'imagenes', plantilla: "placa",
 //       comunes: { eyebrow, web },                // valen para todas las placas
 //       placas: [{ tipo, titulo, cuerpo, fuente, cierre, subir_a }],   // 1 a 10, en orden; subir_a: URL firmada (JPG)
-//       fondo_url: "https://cdn.pixabay.com/…"    // opcional: de este video sale la foto de la primera placa
+//       fondo_url: "https://cdn.pixabay.com/…",   // opcional: foto de la primera placa (o un video, y se saca un cuadro)
+//       fondo_tipo: "foto" | "video"              // opcional: "foto" si fondo_url es una imagen
 //     }
 //     Todas las placas salen de un solo Chrome (`hyperframes snapshot`, una placa por segundo de la línea de
 //     tiempo). Si falla una, falla la pieza entera: un carrusel incompleto no sirve.
 //   → 202 { trabajo }
+//   Video por escenas (reel de 45 a 90 s), con tipo: 'escenas':
+//     {
+//       id, tipo: 'escenas', titulo, cierre?,              // título arriba los primeros 4 s; cierre de 3 s
+//       escenas: [{ texto, visual?: { tipo: 'video' | 'imagen', url, sostener? } }],   // 2 a 10; texto = lo que dice Daniela
+//                                                         // sostener: clip animado, una vez y queda el último cuadro
+//       subtitulos?: 'grandes',                            // de 1 a 3 palabras, grandes y con un saltito
+//       subir_video_a, subir_portada_a?
+//     }
+//     Voz de Daniela por escena, un fondo por escena (video en bucle o imagen con acercamiento lento sobre su propio
+//     desenfoque), subtítulos ASS (Montserrat, como los reels). Solo ffmpeg.
 //   Aviso: { tipo: 'piezas', trabajo, estado, error?, piezas: [{ id, estado, error?, duracion, segundos, placas }] }
+// POST /miniatura  { url, tipo: 'video'|'foto', subir_a } → { ancho, alto, duracion }  (banco del estudio; sin cola)
 // GET /trabajos/<id>  → estado del trabajo
 // GET /health         → 200 ok
 //
@@ -62,8 +74,18 @@ const DURACION = 10; // las plantillas de historia duran 10 s (con voz, lo que d
 const PIPER_BIN = process.env.PIPER_BIN || '/opt/piper/piper';
 const PIPER_VOZ = process.env.PIPER_VOZ || '/opt/piper/voces/es_AR-daniela-high.onnx';
 const VOZ_RITMO = Number(process.env.VOZ_RITMO || 1.06); // >1 = más lenta
+// Video por escenas: subtítulos con la fuente de la fábrica de reels (Montserrat ExtraBold).
+const FUENTES = process.env.DIR_FUENTES || '/opt/fabrica-reels/fuentes';
+const MAX_ESCENAS = 10;
+const NAVY = '0x0a1929';
+const CIERRE_ESCENAS = 'Consulta presencial y virtual\\Nmarcorossi.com.ar';
+// Cierre con el logo animado (plantilla vps/plantillas-video/cierre-logo, renderizada una vez). Si no está, cierre de
+// texto sobre el fondo de la marca.
+const CIERRE_LOGO = process.env.CIERRE_LOGO || join(PLANTILLAS, 'cierre-logo', 'cierre.mp4');
 // Videos de fondo: solo de los bancos de stock y del Storage de MR System.
-const HOSTS_FONDO = [/^cdn\.pixabay\.com$/, /^videos\.pexels\.com$/, /^[a-z0-9]+\.supabase\.co$/];
+const HOSTS_FONDO = [
+  /^cdn\.pixabay\.com$/, /^pixabay\.com$/, /^videos\.pexels\.com$/, /^images\.pexels\.com$/, /^[a-z0-9]+\.supabase\.co$/,
+];
 
 if (!TOKEN) {
   console.error('Falta FABRICA_TOKEN');
@@ -126,13 +148,12 @@ function duracionDe(ruta) {
  * Locución con Piper (voz argentina es_AR-daniela-high, local y gratis). Un poco más lenta y con más variación
  * que la configuración de fábrica, para que suene menos robótica; después, cuerpo y volumen parejo.
  */
-async function locucion(texto, dir) {
-  const cruda = join(dir, 'voz-cruda.wav');
+async function locucion(texto, dir, salida = join(dir, 'assets', 'voz.wav')) {
+  const cruda = join(dir, `voz-cruda-${randomUUID().slice(0, 8)}.wav`);
   await correr(PIPER_BIN, [
     '--model', PIPER_VOZ, '--output_file', cruda,
     '--length_scale', String(VOZ_RITMO), '--noise_scale', '0.72', '--noise_w', '0.85', '--sentence_silence', '0.3',
   ], { env: { ...process.env, LD_LIBRARY_PATH: dirname(PIPER_BIN) } }, String(texto).slice(0, 600));
-  const salida = join(dir, 'assets', 'voz.wav');
   await correr('ffmpeg', [
     '-y', '-hide_banner', '-loglevel', 'error', '-i', cruda,
     '-af', 'highpass=f=70,acompressor=threshold=-20dB:ratio=3:attack=5:release=80,loudnorm=I=-16:TP=-1.5:LRA=11',
@@ -240,14 +261,16 @@ async function hacerImagenes(pieza, dirTrabajo) {
   });
   const n = pieza.placas.length;
 
-  // Foto de fondo de la primera placa: un cuadro del video de stock, recortado a 4:5 y apenas suavizado.
-  // Si no se puede, la placa sale con el fondo de la marca (no vale la pena perder la pieza por la foto).
+  // Foto de fondo de la primera placa: una foto de stock (fondo_tipo 'foto') o un cuadro del video de stock,
+  // recortada a 4:5 y apenas suavizada. Si no se puede, la placa sale con el fondo de la marca (no vale la pena
+  // perder la pieza por la foto).
   let conFoto = false;
   if (pieza.fondo_url) {
+    const esFoto = pieza.fondo_tipo === 'foto';
     try {
       await correr('ffmpeg', [
         '-y', '-hide_banner', '-loglevel', 'error', '-rw_timeout', '30000000',
-        '-ss', '1.5', '-i', pieza.fondo_url, '-frames:v', '1',
+        ...(esFoto ? [] : ['-ss', '1.5']), '-i', pieza.fondo_url, '-frames:v', '1',
         '-vf', 'scale=1080:1350:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1350,setsar=1,gblur=sigma=3',
         '-q:v', '2', join(dir, 'assets', 'fondo.jpg'),
       ]);
@@ -290,6 +313,220 @@ async function hacerImagenes(pieza, dirTrabajo) {
   return { placas: n, segundos: Math.round((Date.now() - inicio) / 1000) };
 }
 
+// ---------------------------------------------------------------------------
+// Video por escenas (tipo 'escenas'): voz de Daniela por escena, un fondo por escena (video o imagen),
+// subtítulos ASS con la estética de los reels, título los primeros 4 s y cierre de 3 s. Solo ffmpeg: un video de
+// 60 a 90 s en HyperFrames tardaría demasiado en esta VPS.
+// ---------------------------------------------------------------------------
+
+function tiempoAss(s) {
+  const t = Math.max(0, s);
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  const seg = (t % 60).toFixed(2).padStart(5, '0');
+  return `${h}:${String(m).padStart(2, '0')}:${seg}`;
+}
+
+const escaparAss = (t) => String(t).replace(/[{}\\]/g, '').replace(/\s+/g, ' ').trim();
+
+/** Parte el texto en pedazos de hasta 5 palabras repartidos en [inicio, fin], según el largo de cada palabra. */
+function trozosTexto(texto, inicio, fin) {
+  const palabras = escaparAss(texto).split(' ').filter(Boolean);
+  if (!palabras.length || fin <= inicio) return [];
+  const pesos = palabras.map((p) => p.length + 2);
+  const total = pesos.reduce((a, b) => a + b, 0);
+  const salida = [];
+  let t = inicio;
+  for (let i = 0; i < palabras.length; i += 5) {
+    const grupo = palabras.slice(i, i + 5);
+    const peso = pesos.slice(i, i + 5).reduce((a, b) => a + b, 0);
+    const dur = ((fin - inicio) * peso) / total;
+    salida.push({ inicio: t, fin: t + dur, texto: grupo.join(' ') });
+    t += dur;
+  }
+  return salida;
+}
+
+/**
+ * Subtítulos grandes, como los reels que se ven en todos lados: de 1 a 3 palabras (hasta 16 letras), cortando en la
+ * puntuación, con el tiempo repartido por largo de palabra más una pausa después de cada signo.
+ */
+function trozosGrandes(texto, inicio, fin) {
+  const palabras = escaparAss(texto).split(' ').filter(Boolean);
+  if (!palabras.length || fin <= inicio) return [];
+  const peso = (p) => p.length + 1 + (/[.?!]$/.test(p) ? 6 : /[,;:]$/.test(p) ? 3 : 0);
+  const total = palabras.reduce((a, p) => a + peso(p), 0);
+  const grupos = [];
+  let actual = [];
+  for (const p of palabras) {
+    const largo = actual.join(' ').length;
+    if (actual.length && (actual.length >= 3 || largo + 1 + p.length > 16)) { grupos.push(actual); actual = []; }
+    actual.push(p);
+    if (/[.?!,;:]$/.test(p)) { grupos.push(actual); actual = []; }
+  }
+  if (actual.length) grupos.push(actual);
+  const salida = [];
+  let t = inicio;
+  for (const g of grupos) {
+    const dur = ((fin - inicio) * g.reduce((a, p) => a + peso(p), 0)) / total;
+    // Sin el punto final (se ve más limpio); las cifras, en el color de la marca.
+    const texto = g.join(' ').replace(/[.]$/, '').replace(/(\d[\d.,]*\s*%?)/g, '{\\c&H00CCAC66&}$1{\\c&H00FFFFFF&}');
+    salida.push({ inicio: t, fin: t + dur, texto });
+    t += dur;
+  }
+  return salida;
+}
+
+function assEscenas({ titulo, subtitulos, duracion, cierre, grandes = false }) {
+  const eventos = [];
+  if (titulo) eventos.push(`Dialogue: 1,${tiempoAss(0)},${tiempoAss(Math.min(4, duracion))},Titulo,,0,0,0,,${escaparAss(titulo)}`);
+  // Grandes: aparecen con un saltito (escala de 70 a 105 y vuelve a 100).
+  const efecto = grandes ? '{\\fscx70\\fscy70\\t(0,90,\\fscx105\\fscy105)\\t(90,160,\\fscx100\\fscy100)}' : '';
+  for (const s of subtitulos) eventos.push(`Dialogue: 0,${tiempoAss(s.inicio)},${tiempoAss(s.fin)},${grandes ? 'Grande' : 'Sub'},,0,0,0,,${efecto}${s.texto}`);
+  if (cierre) eventos.push(`Dialogue: 2,${tiempoAss(Math.max(0, duracion - 3))},${tiempoAss(duracion)},Cierre,,0,0,0,,${cierre}`);
+  return [
+    '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 1080', 'PlayResY: 1920', 'WrapStyle: 0', '',
+    '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    // Igual que los reels: blanco con borde navy (#0a1929 → &H0029190A); el título y el cierre, en caja navy.
+    'Style: Sub,Montserrat ExtraBold,80,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H64000000,-1,0,0,0,100,100,0,0,1,8,0,2,80,80,520,1',
+    'Style: Grande,Montserrat ExtraBold,118,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H96000000,-1,0,0,0,100,100,0,0,1,11,4,2,70,70,600,1',
+    'Style: Titulo,Montserrat ExtraBold,66,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H0029190A,-1,0,0,0,100,100,0,0,3,22,0,8,80,80,230,1',
+    'Style: Cierre,Montserrat ExtraBold,76,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H0029190A,-1,0,0,0,100,100,0,0,3,34,0,5,80,80,0,1',
+    '', '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text', ...eventos, '',
+  ].join('\n');
+}
+
+const X264 = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-r', '30', '-threads', '2'];
+
+/** El fondo de una escena, como video mudo de `dur` segundos en 1080×1920. Si falla, fondo navy. */
+async function fondoEscena(visual, dir, i, dur, salida) {
+  const navy = () => correr('ffmpeg', [
+    '-y', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', `color=c=${NAVY}:s=1080x1920:r=30`, '-t', dur.toFixed(2), ...X264, salida,
+  ]);
+  if (!visual?.url) return navy();
+  const original = join(dir, `fondo-${i}-original`);
+  try {
+    await descargar(visual.url, original);
+    if (visual.tipo === 'video' && visual.sostener) {
+      // Clip animado con IA: se ve una vez y, si la voz de la escena dura más, queda el último cuadro.
+      await correr('ffmpeg', [
+        '-y', '-hide_banner', '-loglevel', 'error', '-i', original, '-t', dur.toFixed(2),
+        '-vf', `scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,setsar=1,fps=30,tpad=stop_mode=clone:stop_duration=${dur.toFixed(2)}`,
+        '-an', ...X264, salida,
+      ]);
+    } else if (visual.tipo === 'video') {
+      // En bucle si es más corto; un poco más oscuro para que se lean los subtítulos.
+      await correr('ffmpeg', [
+        '-y', '-hide_banner', '-loglevel', 'error', '-stream_loop', '-1', '-i', original, '-t', dur.toFixed(2),
+        '-vf', 'scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,setsar=1,fps=30,eq=brightness=-0.06',
+        '-an', ...X264, salida,
+      ]);
+    } else {
+      // Imagen: centrada sobre la misma imagen desenfocada (sirve para cuadradas y verticales) y un acercamiento
+      // lento, alternando el sentido entre escenas.
+      const comp = join(dir, `fondo-${i}.png`);
+      await correr('ffmpeg', [
+        '-y', '-hide_banner', '-loglevel', 'error', '-i', original, '-filter_complex',
+        '[0]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=40,eq=brightness=-0.12[bg];' +
+        '[0]scale=1080:1920:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2',
+        '-frames:v', '1', comp,
+      ]);
+      const cuadros = Math.max(1, Math.round(dur * 30));
+      const z = i % 2 === 0 ? `min(1+0.10*on/${cuadros},1.10)` : `max(1.10-0.10*on/${cuadros},1)`;
+      await correr('ffmpeg', [
+        '-y', '-hide_banner', '-loglevel', 'error', '-loop', '1', '-framerate', '30', '-i', comp, '-t', dur.toFixed(2),
+        '-vf', `scale=1620:2880,zoompan=z='${z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1080x1920:fps=30,setsar=1`,
+        ...X264, salida,
+      ]);
+    }
+  } catch (e) {
+    console.warn(`[contenidos] escena ${i}: sin fondo (${String(e.message || e).slice(0, 160)})`);
+    await navy();
+  } finally {
+    rmSync(original, { force: true });
+  }
+}
+
+/** El cierre del logo con los mismos parámetros que las escenas (para concatenar sin recodificar todo). */
+async function cierreLogoListo() {
+  if (!existsSync(CIERRE_LOGO)) return null;
+  const listo = join(DIR, 'cierre-logo-x264.mp4');
+  if (!existsSync(listo) || statSync(listo).mtimeMs < statSync(CIERRE_LOGO).mtimeMs) {
+    await correr('ffmpeg', [
+      '-y', '-hide_banner', '-loglevel', 'error', '-i', CIERRE_LOGO,
+      '-vf', 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30', '-an', ...X264, listo,
+    ]);
+  }
+  return { ruta: listo, duracion: await duracionDe(listo) };
+}
+
+async function hacerEscenas(pieza, dirTrabajo) {
+  const inicio = Date.now();
+  const dir = join(dirTrabajo, pieza.id);
+  mkdirSync(dir, { recursive: true });
+  const segmentos = [];
+  const voces = [];
+  const subtitulos = [];
+  let t = 0;
+  for (const [i, e] of pieza.escenas.entries()) {
+    const voz = join(dir, `voz-${i}.wav`);
+    const segVoz = await locucion(e.texto, dir, voz);
+    const dur = Math.max(2.5, segVoz + 0.35); // un respiro entre escenas
+    const conPausa = join(dir, `voz-${i}-p.wav`);
+    await correr('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', voz, '-af', 'apad', '-t', dur.toFixed(2), '-ar', '44100', '-ac', '1', conPausa]);
+    voces.push(conPausa);
+    const seg = join(dir, `seg-${i}.mp4`);
+    await fondoEscena(e.visual, dir, i, dur, seg);
+    segmentos.push(seg);
+    subtitulos.push(...(pieza.subtitulos === 'grandes' ? trozosGrandes(e.texto, t, t + segVoz) : trozosTexto(e.texto, t, t + segVoz)));
+    t += dur;
+  }
+  // Cierre: el logo animado; si no está, texto sobre el fondo de la marca.
+  const logo = await cierreLogoListo().catch((e) => { console.warn(`[contenidos] cierre con logo: ${e.message}`); return null; });
+  let durCierre = 3;
+  if (logo) {
+    segmentos.push(logo.ruta);
+    durCierre = logo.duracion;
+  } else {
+    const cierre = join(dir, 'seg-cierre.mp4');
+    await fondoEscena(null, dir, 'cierre', durCierre, cierre);
+    segmentos.push(cierre);
+  }
+  const total = t + durCierre;
+
+  const listaV = join(dir, 'video.txt');
+  writeFileSync(listaV, segmentos.map((x) => `file '${x}'`).join('\n'));
+  const listaA = join(dir, 'voz.txt');
+  writeFileSync(listaA, voces.map((x) => `file '${x}'`).join('\n'));
+  const mudo = join(dir, 'mudo.mp4');
+  const vozTotal = join(dir, 'voz-total.wav');
+  await correr('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', listaV, '-c', 'copy', mudo]);
+  await correr('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', listaA, '-c', 'copy', vozTotal]);
+
+  const ass = join(dir, 'subtitulos.ass');
+  writeFileSync(ass, assEscenas({
+    titulo: pieza.titulo, subtitulos, duracion: total, grandes: pieza.subtitulos === 'grandes',
+    cierre: logo ? null : (pieza.cierre ? escaparAss(pieza.cierre) : CIERRE_ESCENAS),
+  }));
+  const salida = join(dir, 'salida.mp4');
+  await correr('ffmpeg', [
+    '-y', '-hide_banner', '-loglevel', 'error', '-i', mudo, '-i', vozTotal,
+    '-filter_complex', `[0:v]ass=${ass}:fontsdir=${FUENTES}[v];[1:a]apad[a]`,
+    '-map', '[v]', '-map', '[a]', '-t', total.toFixed(2),
+    ...X264, '-profile:v', 'high', '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-movflags', '+faststart',
+    salida,
+  ]);
+
+  await subir(pieza.subir_video_a, salida, 'video/mp4');
+  if (pieza.subir_portada_a) {
+    const portada = join(dir, 'portada.jpg');
+    await correr('ffmpeg', ['-y', '-loglevel', 'error', '-ss', '1.2', '-i', salida, '-frames:v', '1', '-q:v', '3', portada]);
+    await subir(pieza.subir_portada_a, portada, 'image/jpeg');
+  }
+  return { duracion: Number(total.toFixed(1)), segundos: Math.round((Date.now() - inicio) / 1000), escenas: pieza.escenas.length };
+}
+
 async function procesar(id, pedido) {
   const trabajo = trabajos.get(id);
   const dirTrabajo = join(DIR, id);
@@ -300,7 +537,9 @@ async function procesar(id, pedido) {
       const pieza = pedido.piezas.find((p) => String(p.id) === estado.id);
       estado.estado = 'procesando';
       try {
-        const hecho = pieza.tipo === 'imagenes' ? await hacerImagenes(pieza, dirTrabajo) : await hacerPieza(pieza, dirTrabajo);
+        const hecho = pieza.tipo === 'imagenes' ? await hacerImagenes(pieza, dirTrabajo)
+          : pieza.tipo === 'escenas' ? await hacerEscenas(pieza, dirTrabajo)
+            : await hacerPieza(pieza, dirTrabajo);
         Object.assign(estado, hecho, { estado: 'listo' });
       } catch (e) {
         Object.assign(estado, { estado: 'error', error: String(e.message || e).slice(0, 300) });
@@ -346,6 +585,15 @@ function validar(p) {
   if (p.piezas.length > MAX_PIEZAS) return `máximo ${MAX_PIEZAS} piezas por trabajo`;
   for (const x of p.piezas) {
     if (!x?.id || !/^[\w-]{1,64}$/.test(String(x.id))) return 'cada pieza necesita un id simple';
+    if (x.tipo === 'escenas') {
+      if (!Array.isArray(x.escenas) || x.escenas.length < 2 || x.escenas.length > MAX_ESCENAS) return `la pieza ${x.id} necesita de 2 a ${MAX_ESCENAS} escenas`;
+      for (const e of x.escenas) {
+        if (!e || typeof e.texto !== 'string' || !e.texto.trim() || e.texto.length > 400) return `una escena de ${x.id} necesita un texto de hasta 400 caracteres`;
+        if (e.visual && (!['video', 'imagen'].includes(e.visual.tipo) || !hostPermitido(e.visual.url || ''))) return `el fondo de una escena de ${x.id} no viene de un banco permitido`;
+      }
+      if (!/^https:\/\//.test(x.subir_video_a || '')) return `a la pieza ${x.id} le falta subir_video_a`;
+      continue;
+    }
     if (!/^[a-z0-9-]{1,40}$/.test(String(x.plantilla || '')) || !existsSync(join(PLANTILLAS, x.plantilla, 'index.html'))) {
       return `la pieza ${x.id} pide una plantilla que no existe`;
     }
@@ -390,6 +638,49 @@ http
       cola.push({ id, pedido });
       setImmediate(siguiente);
       return json(res, 202, { trabajo: id, en_cola: cola.length });
+    }
+
+    // Miniatura de un video o foto del banco del estudio (rápido, sin cola): baja el archivo, saca un cuadro a
+    // 640 px de ancho, lo sube y devuelve duración y tamaño.
+    if (req.method === 'POST' && url.pathname === '/miniatura') {
+      let pedido;
+      try {
+        pedido = await leerJson(req);
+      } catch (e) {
+        return json(res, 400, { error: e.message });
+      }
+      if (!hostPermitido(pedido.url || '') || !/^https:\/\//.test(pedido.subir_a || '')) return json(res, 400, { error: 'faltan url o subir_a' });
+      const dir = join(DIR, `mini-${randomUUID()}`);
+      mkdirSync(dir, { recursive: true });
+      try {
+        const original = join(dir, 'original');
+        await descargar(pedido.url, original);
+        const info = await new Promise((resolve) => {
+          const p = spawn('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:format=duration', '-of', 'json', original]);
+          let out = '';
+          p.stdout.on('data', (d) => (out += d));
+          p.on('close', () => {
+            try {
+              const j = JSON.parse(out);
+              resolve({ ancho: j.streams?.[0]?.width ?? null, alto: j.streams?.[0]?.height ?? null, duracion: Number(j.format?.duration) || null });
+            } catch {
+              resolve({ ancho: null, alto: null, duracion: null });
+            }
+          });
+        });
+        const esVideo = pedido.tipo === 'video' && (info.duracion ?? 0) > 0.5;
+        const mini = join(dir, 'mini.jpg');
+        await correr('ffmpeg', [
+          '-y', '-hide_banner', '-loglevel', 'error', ...(esVideo ? ['-ss', String(Math.min(1, (info.duracion || 2) / 2))] : []),
+          '-i', original, '-frames:v', '1', '-vf', 'scale=640:-2', '-q:v', '3', mini,
+        ]);
+        await subir(pedido.subir_a, mini, 'image/jpeg');
+        return json(res, 200, { ok: true, ...info, duracion: esVideo ? info.duracion : null });
+      } catch (e) {
+        return json(res, 500, { error: String(e.message || e).slice(0, 300) });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     }
 
     const m = url.pathname.match(/^\/trabajos\/([\w-]+)$/);

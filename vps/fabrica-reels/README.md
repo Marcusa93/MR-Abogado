@@ -1,6 +1,6 @@
 # Fábrica de reels
 
-Corta clips verticales (1080×1920) de un video largo, con los subtítulos quemados (Montserrat, blanco con borde navy), un título arriba los primeros 4 segundos y un cierre con «Consulta gratis · 20 min / marcorossi.com.ar». Sin dependencias npm: Node 22 y ffmpeg.
+Corta clips verticales (1080×1920) de un video largo, con los subtítulos quemados (Montserrat, blanco con borde navy), un título arriba los primeros 4 segundos y un cierre con «Consulta presencial y virtual / marcorossi.com.ar». Sin dependencias npm: Node 22 y ffmpeg.
 
 MR System elige los momentos (edge function `reels-fabrica`, con la transcripción con tiempos) y le pide los cortes por HTTP. Los clips se suben a Supabase Storage con URLs firmadas y al terminar se avisa a MR System. El contrato está en el encabezado de [server.mjs](server.mjs).
 
