@@ -44,7 +44,7 @@ export function GuiasPanel() {
 
   return (
     <div className="space-y-6">
-      <section className="card p-5">
+      <section className="app-card p-5">
         <div className="mb-3 flex items-center gap-2">
           <BookOpenText className="h-5 w-5 text-[var(--brand-accent)]" />
           <h2 className="text-sm font-bold">Nueva guía para descargar</h2>
@@ -56,7 +56,7 @@ export function GuiasPanel() {
         </p>
         <div className="grid gap-3 md:grid-cols-[1fr_auto_auto]">
           <textarea
-            value={tema} onChange={(e) => setTema(e.target.value)} rows={2} className="input"
+            value={tema} onChange={(e) => setTema(e.target.value)} rows={2} className="field"
             placeholder="De qué es: «cómo incorporar documentos digitales a un juicio», «cómo impugnar una pericia»…"
           />
           <div className="segmented inline-flex h-fit">
@@ -68,7 +68,7 @@ export function GuiasPanel() {
           </div>
           <input
             value={clave} onChange={(e) => setClave(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 15))}
-            className="input h-fit w-40" placeholder="Palabra (opcional)" aria-label="Palabra clave"
+            className="field h-fit w-40" placeholder="Palabra (opcional)" aria-label="Palabra clave"
           />
         </div>
         <div className="mt-3 flex justify-end">
@@ -88,7 +88,7 @@ export function GuiasPanel() {
             const est = ESTADO[g.estado]
             const portada = g.imagenes[0] ? urlGuia(g.imagenes[0]) : null
             return (
-              <article key={g.id} className="card overflow-hidden">
+              <article key={g.id} className="app-card overflow-hidden">
                 <div className="aspect-[4/5] max-h-64 w-full overflow-hidden bg-[var(--brand-navy)]">
                   {portada
                     ? <img src={portada} alt={`Portada de ${g.titulo}`} className="h-full w-full object-cover object-top" loading="lazy" />

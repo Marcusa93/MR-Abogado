@@ -8,7 +8,7 @@ import { formatDate } from '@/lib/utils/date-helpers'
 import { cn } from '@/lib/utils'
 import {
   type PalabraClave, type TipoPalabra, useActivarPalabra, useBorrarPalabra, useGuardarPalabra, useOpcionesPalabra,
-  usePalabrasClave, useUltimosPedidos,
+  useMetricasPalabras, usePalabrasClave, useUltimosPedidos,
 } from '@/hooks/use-palabras-clave'
 
 const TIPOS: { id: TipoPalabra; label: string }[] = [
@@ -41,7 +41,7 @@ export function PalabrasClavePanel() {
 
   return (
     <div className="space-y-6">
-      <section className="card p-5">
+      <section className="app-card p-5">
         <div className="mb-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <MessageSquareText className="h-5 w-5 text-[var(--brand-accent)]" />
@@ -49,9 +49,14 @@ export function PalabrasClavePanel() {
           </div>
           <button onClick={() => setEditando('nueva')} className="btn btn-primary btn-sm"><Plus className="h-3.5 w-3.5" /> Nueva palabra</button>
         </div>
-        <p className="mb-4 text-xs text-zinc-500">
-          Quien comenta una palabra activa recibe por privado lo que elegiste. Las guías publicadas suman su palabra solas.
-          Un comentario sin palabra activa no recibe nada.
+        <ol className="mb-4 grid gap-2 text-xs text-zinc-600 dark:text-zinc-300 sm:grid-cols-3">
+          <li className="rounded-lg bg-zinc-500/[0.06] p-2.5"><b>1. Comentan</b> una palabra en cualquier publicación o reel de Instagram.</li>
+          <li className="rounded-lg bg-zinc-500/[0.06] p-2.5"><b>2. ManyChat</b> le pregunta al sistema qué contestar (una automatización por palabra del banco).</li>
+          <li className="rounded-lg bg-zinc-500/[0.06] p-2.5"><b>3. Les llega por privado</b> lo que elegiste acá, solo si la palabra está activa. En el comentario no se contesta nada.</li>
+        </ol>
+        <p className="mb-4 text-[11px] text-zinc-500">
+          Banco de palabras armado en ManyChat: GUIA, IA, DERECHO, PRUEBA, DIGITAL, PERICIA, DESPIDO, CONSULTA, TURNO, INFO.
+          Una palabra fuera del banco necesita su automatización en ManyChat. Las guías publicadas suman su palabra solas.
         </p>
         {isLoading ? <Loader2 className="h-4 w-4 animate-spin text-zinc-500" /> : data.length === 0 ? (
           <p className="text-sm text-zinc-500">Todavía no hay palabras. Sumá una o publicá una guía.</p>
@@ -84,7 +89,9 @@ export function PalabrasClavePanel() {
         )}
       </section>
 
-      <section className="card p-5">
+      <MetricasPanel />
+
+      <section className="app-card p-5">
         <h2 className="mb-1 text-sm font-bold">Últimos comentarios que llegaron</h2>
         <p className="mb-3 text-xs text-zinc-500">Lo que ManyChat le pasó al sistema. Sirve para ver qué escribe la gente.</p>
         {pedidos.length === 0 ? <p className="text-xs text-zinc-500">Todavía no llegó ninguno.</p> : (
@@ -93,7 +100,7 @@ export function PalabrasClavePanel() {
               <li key={x.id} className="flex flex-wrap gap-2">
                 <span className="tabular-nums text-zinc-500">{new Date(x.created_at).toLocaleString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
                 {x.usuario && <span className="font-semibold">@{x.usuario}</span>}
-                <span className="text-zinc-600 dark:text-zinc-300">{x.texto ? `«${x.texto}»` : '(sin texto)'}</span>
+                <span className="text-zinc-600 dark:text-zinc-300">palabra {x.clave === '?' ? 'sin identificar' : x.clave}</span>
                 <span className={cn('rounded px-1.5 text-[10px] font-bold', x.palabra_id ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-zinc-500/10 text-zinc-500')}>
                   {x.palabra_id ? `respondió ${x.clave}` : 'sin respuesta'}
                 </span>
@@ -137,14 +144,14 @@ function PalabraDialog({ palabra, onClose }: { palabra: PalabraClave | null; onC
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4" onClick={onClose}>
-      <div className="card w-full max-w-md p-5" onClick={(e) => e.stopPropagation()}>
+      <div className="app-card w-full max-w-md p-5 shadow-2xl max-h-[90vh] !overflow-y-auto" onClick={(e) => e.stopPropagation()}>
         <div className="mb-4 flex items-center justify-between">
           <h3 className="text-sm font-bold">{palabra ? `Editar ${palabra.clave}` : 'Nueva palabra clave'}</h3>
           <button onClick={onClose} className="rounded p-1 text-zinc-500" aria-label="Cerrar"><X className="h-4 w-4" /></button>
         </div>
         <div className="space-y-3">
           <label className="block text-xs font-semibold">Palabra que comentan
-            <input value={clave} onChange={(e) => setClave(normalizar(e.target.value))} className="input mt-1 font-bold tracking-wide" placeholder="GUIA, IA, DERECHO, PRUEBA…" />
+            <input value={clave} onChange={(e) => setClave(normalizar(e.target.value))} className="field mt-1 font-bold tracking-wide" placeholder="GUIA, IA, DERECHO, PRUEBA…" />
           </label>
           <div>
             <p className="mb-1 text-xs font-semibold">Qué se manda</p>
@@ -155,28 +162,28 @@ function PalabraDialog({ palabra, onClose }: { palabra: PalabraClave | null; onC
             </div>
           </div>
           {tipo === 'guia' && (
-            <select value={guiaId} onChange={(e) => setGuiaId(e.target.value)} className="input">
+            <select value={guiaId} onChange={(e) => setGuiaId(e.target.value)} className="field">
               <option value="">{opciones?.guias.length ? 'Elegí la guía' : 'No hay guías publicadas'}</option>
               {opciones?.guias.map((g) => <option key={g.id} value={g.id}>{g.titulo}</option>)}
             </select>
           )}
           {tipo === 'nota' && (
-            <select value={notaId} onChange={(e) => setNotaId(e.target.value)} className="input">
+            <select value={notaId} onChange={(e) => setNotaId(e.target.value)} className="field">
               <option value="">{opciones?.notas.length ? 'Elegí la nota' : 'No hay notas publicadas'}</option>
               {opciones?.notas.map((n) => <option key={n.id} value={n.id}>{n.titulo}</option>)}
             </select>
           )}
           {tipo === 'link' && (
             <>
-              <input value={url} onChange={(e) => setUrl(e.target.value)} className="input" placeholder="https://www.marcorossi.com.ar/…" />
-              <input value={titulo} onChange={(e) => setTitulo(e.target.value)} className="input" placeholder="Cómo se llama (opcional): «el calculador de indemnización»" />
+              <input value={url} onChange={(e) => setUrl(e.target.value)} className="field" placeholder="https://www.marcorossi.com.ar/…" />
+              <input value={titulo} onChange={(e) => setTitulo(e.target.value)} className="field" placeholder="Cómo se llama (opcional): «el calculador de indemnización»" />
             </>
           )}
           <label className="block text-xs font-semibold">{tipo === 'texto' ? 'El texto que se manda' : 'Texto propio (opcional; si no, va el de siempre con el link)'}
-            <textarea value={mensaje} onChange={(e) => setMensaje(e.target.value)} rows={3} className="input mt-1" />
+            <textarea value={mensaje} onChange={(e) => setMensaje(e.target.value)} rows={3} className="field mt-1" />
           </label>
           <label className="block text-xs font-semibold">Se apaga sola después del (opcional)
-            <input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} className="input mt-1" />
+            <input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} className="field mt-1" />
           </label>
         </div>
         <div className="mt-5 flex justify-end gap-2">
@@ -187,5 +194,46 @@ function PalabraDialog({ palabra, onClose }: { palabra: PalabraClave | null; onC
         </div>
       </div>
     </div>
+  )
+}
+
+function MetricasPanel() {
+  const { data: m, isLoading } = useMetricasPalabras(30)
+  if (isLoading || !m) return null
+  const max = Math.max(1, ...m.porDia.map((d) => d.n))
+  const cifras = [
+    { label: 'Comentarios que llegaron', valor: m.total },
+    { label: 'Respondidos por privado', valor: m.respondidos },
+    { label: 'Sin respuesta (palabra apagada)', valor: m.sinRespuesta },
+    { label: 'Personas distintas', valor: m.personas },
+  ]
+  return (
+    <section className="app-card p-5">
+      <h2 className="mb-3 text-sm font-bold">Últimos 30 días</h2>
+      <div className="mb-4 grid grid-cols-2 gap-2 lg:grid-cols-4">
+        {cifras.map((c) => (
+          <div key={c.label} className="rounded-lg border border-zinc-200 px-3 py-2 dark:border-white/10">
+            <p className="text-[11px] text-zinc-500">{c.label}</p>
+            <p className="text-lg font-bold tabular-nums">{c.valor}</p>
+          </div>
+        ))}
+      </div>
+      <div className="mb-4 flex h-16 items-end gap-[3px]" aria-label="Comentarios por día">
+        {m.porDia.map((d) => (
+          <div key={d.dia} title={`${d.dia}: ${d.n}`} className="flex-1 rounded-t bg-[var(--brand-accent)]" style={{ height: `${Math.max(d.n ? 6 : 2, (d.n / max) * 100)}%`, opacity: d.n ? 1 : 0.25 }} />
+        ))}
+      </div>
+      {m.porClave.length > 0 && (
+        <ul className="space-y-1 text-xs">
+          {m.porClave.map((c) => (
+            <li key={c.clave} className="flex items-center gap-2">
+              <span className="w-24 font-bold">{c.clave === '?' ? 'Sin palabra' : c.clave}</span>
+              <span className="tabular-nums">{c.n} {c.n === 1 ? 'comentario' : 'comentarios'}</span>
+              <span className="text-zinc-500">· {c.respondidos} respondidos</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }

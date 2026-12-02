@@ -43,7 +43,7 @@ export function PendientesExpediente({ expedienteId }: { expedienteId: string })
   const resueltos = data.filter((p) => p.estado !== 'pendiente').slice(0, 8)
 
   return (
-    <div className="card p-4">
+    <div className="app-card p-4">
       <div className="mb-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <BellRing className="h-4 w-4 text-amber-500" />
@@ -112,7 +112,7 @@ function CargarPendienteDialog({ expedienteId, onClose }: { expedienteId: string
   const opciones = tipo === 'gasto' ? CATEGORIAS_GASTO_EXP : INGRESO_TIPOS
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4" onClick={onClose}>
-      <div className="card w-full max-w-md p-5" onClick={(e) => e.stopPropagation()}>
+      <div className="app-card w-full max-w-md p-5 shadow-2xl max-h-[90vh] !overflow-y-auto" onClick={(e) => e.stopPropagation()}>
         <div className="mb-4 flex items-center justify-between">
           <h3 className="text-sm font-bold">Cargar para validar</h3>
           <button onClick={onClose} className="rounded p-1 text-zinc-500" aria-label="Cerrar"><X className="h-4 w-4" /></button>
@@ -123,25 +123,25 @@ function CargarPendienteDialog({ expedienteId, onClose }: { expedienteId: string
             <button onClick={() => { setTipo('ingreso'); setCategoria('') }} aria-pressed={tipo === 'ingreso'} className="px-3 text-xs font-semibold">Cobro o pago del cliente</button>
           </div>
           <label className="block text-xs font-semibold">Qué es
-            <input value={descripcion} onChange={(e) => setDescripcion(e.target.value)} className="input mt-1"
+            <input value={descripcion} onChange={(e) => setDescripcion(e.target.value)} className="field mt-1"
               placeholder={tipo === 'gasto' ? 'Tasa de justicia, pericia, cédulas…' : 'Anticipo de honorarios, cuota 2 de 3…'} />
           </label>
           <div className="grid grid-cols-[1fr_auto] gap-2">
             <label className="block text-xs font-semibold">Monto
-              <input value={monto} onChange={(e) => setMonto(e.target.value)} inputMode="decimal" className="input mt-1" placeholder="Opcional en un recordatorio" />
+              <input value={monto} onChange={(e) => setMonto(e.target.value)} inputMode="decimal" className="field mt-1" placeholder="Opcional en un recordatorio" />
             </label>
             <label className="block text-xs font-semibold">Moneda
-              <select value={moneda} onChange={(e) => setMoneda(e.target.value as MonedaCaja)} className="input mt-1">
+              <select value={moneda} onChange={(e) => setMoneda(e.target.value as MonedaCaja)} className="field mt-1">
                 <option value="ARS">$</option><option value="USD">US$</option>
               </select>
             </label>
           </div>
           <div className="grid grid-cols-2 gap-2">
             <label className="block text-xs font-semibold">Fecha o vencimiento
-              <input type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} className="input mt-1" />
+              <input type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} className="field mt-1" />
             </label>
             <label className="block text-xs font-semibold">{tipo === 'gasto' ? 'Categoría' : 'Tipo'}
-              <select value={categoria} onChange={(e) => setCategoria(e.target.value)} className="input mt-1">
+              <select value={categoria} onChange={(e) => setCategoria(e.target.value)} className="field mt-1">
                 <option value="">Sin elegir</option>
                 {opciones.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
@@ -232,7 +232,7 @@ function FilaValidar({ p, admin }: { p: CajaPendiente; admin: boolean }) {
   }
 
   return (
-    <div className="card p-3">
+    <div className="app-card p-3">
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <span className={cn('rounded-full px-1.5 text-[10px] font-semibold', p.tipo === 'ingreso' ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'bg-rose-500/10 text-rose-700 dark:text-rose-300')}>
           {p.tipo === 'ingreso' ? 'Cobro' : 'Gasto'}
@@ -248,13 +248,13 @@ function FilaValidar({ p, admin }: { p: CajaPendiente; admin: boolean }) {
       {admin ? (
         <div className="mt-2 flex flex-wrap items-end gap-2">
           <label className="text-[11px] font-semibold">Monto ({p.moneda === 'USD' ? 'US$' : '$'})
-            <input value={monto} onChange={(e) => setMonto(e.target.value)} inputMode="decimal" className="input mt-0.5 h-8 w-32" />
+            <input value={monto} onChange={(e) => setMonto(e.target.value)} inputMode="decimal" className="field mt-0.5 h-8 w-32" />
           </label>
           <label className="text-[11px] font-semibold">Fecha
-            <input type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} className="input mt-0.5 h-8" />
+            <input type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} className="field mt-0.5 h-8" />
           </label>
           <label className="text-[11px] font-semibold">{p.tipo === 'gasto' ? 'Categoría' : 'Tipo'}
-            <select value={categoria} onChange={(e) => setCategoria(e.target.value)} className="input mt-0.5 h-8">
+            <select value={categoria} onChange={(e) => setCategoria(e.target.value)} className="field mt-0.5 h-8">
               <option value="">{p.tipo === 'gasto' ? 'Otro' : 'Honorario de expediente'}</option>
               {opciones.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>

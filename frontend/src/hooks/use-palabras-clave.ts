@@ -119,3 +119,43 @@ export function useBorrarPalabra() {
     onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
   })
 }
+
+export interface MetricasPalabras {
+  total: number
+  respondidos: number
+  sinRespuesta: number
+  personas: number
+  porDia: { dia: string; n: number }[]
+  porClave: { clave: string; n: number; respondidos: number }[]
+}
+
+/** Lo que llegó de ManyChat en los últimos `dias` días. */
+export function useMetricasPalabras(dias = 30) {
+  return useQuery({
+    queryKey: ['palabras-clave', 'metricas', dias],
+    queryFn: async (): Promise<MetricasPalabras> => {
+      const desde = new Date(Date.now() - dias * 86_400_000).toISOString()
+      const { data, error } = await db().from('guia_pedidos').select('clave, palabra_id, contacto_id, usuario, created_at')
+        .gte('created_at', desde).limit(20000)
+      if (error) throw error
+      const filas = (data ?? []) as { clave: string; palabra_id: string | null; contacto_id: string | null; usuario: string | null; created_at: string }[]
+      const dia = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' })
+      const porDia = new Map<string, number>()
+      for (let i = dias - 1; i >= 0; i--) porDia.set(dia(new Date(Date.now() - i * 86_400_000).toISOString()), 0)
+      const porClave = new Map<string, { n: number; respondidos: number }>()
+      for (const f of filas) {
+        porDia.set(dia(f.created_at), (porDia.get(dia(f.created_at)) ?? 0) + 1)
+        const c = porClave.get(f.clave) ?? { n: 0, respondidos: 0 }
+        c.n++; if (f.palabra_id) c.respondidos++
+        porClave.set(f.clave, c)
+      }
+      const respondidos = filas.filter((f) => f.palabra_id).length
+      return {
+        total: filas.length, respondidos, sinRespuesta: filas.length - respondidos,
+        personas: new Set(filas.map((f) => f.contacto_id || f.usuario).filter(Boolean)).size,
+        porDia: [...porDia].map(([d, n]) => ({ dia: d, n })),
+        porClave: [...porClave].map(([clave, v]) => ({ clave, ...v })).sort((a, b) => b.n - a.n),
+      }
+    },
+  })
+}
