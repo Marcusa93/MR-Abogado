@@ -8,7 +8,7 @@ import {
   type FondoPropuesta, type PropuestaContenido,
 } from '@/hooks/use-propuestas'
 import type { FormatoPieza } from '@/hooks/use-contenidos'
-import { ImagenFirmada } from '@/components/contenidos/reels'
+import { FondosPropuesta } from '@/components/contenidos/fondos-propuesta'
 import { toast } from '@/stores/toast-store'
 import { cn } from '@/lib/utils'
 
@@ -24,45 +24,6 @@ const FORMATO: Record<FormatoPieza, { nombre: string; icono: LucideIcon }> = {
   reel: { nombre: 'Reel', icono: Clapperboard },
   publicacion: { nombre: 'Publicación', icono: ImageIcon },
   carrusel: { nombre: 'Carrusel', icono: GalleryHorizontal },
-}
-
-function Fondos({ fondos, elegido, onElegir, disabled }: {
-  fondos: FondoPropuesta[]; elegido: string | null; onElegir: (f: FondoPropuesta) => void; disabled: boolean
-}) {
-  if (!fondos.length) return <p className="text-[11px] text-zinc-500">Sin fondos de stock: va el fondo de la marca.</p>
-  const actual = fondos.find((f) => f.id === elegido) ?? fondos[0]
-  return (
-    <div className="space-y-1">
-      <div className="flex gap-1.5">
-        {fondos.map((f) => (
-          <button
-            key={`${f.tipo}-${f.id}`}
-            type="button"
-            disabled={disabled}
-            onClick={() => onElegir(f)}
-            title={f.etiquetas}
-            aria-pressed={f.id === actual.id}
-            className={cn(
-              'relative h-16 w-12 shrink-0 overflow-hidden rounded-lg border-2 transition',
-              f.id === actual.id ? 'border-cyan-500' : 'border-transparent opacity-70 hover:opacity-100',
-            )}
-          >
-            {f.proveedor === 'estudio'
-              ? <ImagenFirmada src={f.miniatura} className="h-full w-full object-cover" />
-              : <img src={f.miniatura} alt="" loading="lazy" className="h-full w-full object-cover" />}
-            {f.tipo === 'video' && (
-              <span className="absolute bottom-0.5 left-0.5 rounded bg-black/60 px-1 text-[8px] font-bold uppercase text-white">video</span>
-            )}
-          </button>
-        ))}
-      </div>
-      <p className="text-[10px] text-zinc-500">
-        {actual.proveedor === 'estudio'
-          ? <>Fondo del banco del estudio{actual.pagina ? ` («${actual.pagina}»)` : ''}</>
-          : <>Fondo de <a href={actual.pagina} target="_blank" rel="noreferrer" className="underline">{actual.autor} en Pixabay</a></>}
-      </p>
-    </div>
-  )
 }
 
 function Tarjeta({ p }: { p: PropuestaContenido }) {
@@ -149,7 +110,11 @@ function Tarjeta({ p }: { p: PropuestaContenido }) {
         </div>
       )}
 
-      <Fondos fondos={p.fondos} elegido={fondoId} onElegir={(x) => { setFondoId(x.id); guardar({ id: p.id, fondo: x }) }} disabled={busy} />
+      <FondosPropuesta
+        fondos={p.fondos} elegido={fondoId} disabled={busy} aceptaVideo={esVideo || p.formato === 'publicacion' || p.formato === 'carrusel'}
+        onElegir={(x) => { setFondoId(x.id); guardar({ id: p.id, fondo: x }) }}
+        onAgregar={(x) => { setFondoId(x.id); guardar({ id: p.id, fondo: x, fondos: [x, ...p.fondos.filter((o) => o.id !== x.id)] }) }}
+      />
 
       {esVideo && (
         <label className="flex cursor-pointer items-center gap-2 text-[12px] text-zinc-700 dark:text-zinc-300">

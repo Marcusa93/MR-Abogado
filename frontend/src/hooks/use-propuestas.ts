@@ -80,7 +80,7 @@ export function useActualizarPropuesta() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async ({ id, ...cambios }: { id: string } & Partial<Pick<PropuestaContenido,
-      'material' | 'publicar_el' | 'publicar_hora' | 'con_voz' | 'fondo' | 'estado'>>) => {
+      'material' | 'publicar_el' | 'publicar_hora' | 'con_voz' | 'fondo' | 'fondos' | 'estado'>>) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { error } = await (supabase.from as any)('contenido_propuestas')
         .update({ ...cambios, updated_at: new Date().toISOString() }).eq('id', id)
