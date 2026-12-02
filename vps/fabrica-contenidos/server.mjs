@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // ---------------------------------------------------------------------------
 // Fábrica de contenidos (VPS): arma historias y reels (video 9:16, con voz en off si se pide) y publicaciones
-// y carruseles (imágenes 4:5) a partir de plantillas HTML de HyperFrames (vps/plantillas-video), con stock de fondo.
+// y carruseles (imágenes 4:5) a partir de plantillas HTML de HyperFrames (vps/plantillas-video), con stock de fondo,
+// y las páginas de las guías para descargar (plantilla 'guia').
 //
 // MR System (edge function `reels-fabrica`) escribe los textos, elige el video de stock y le pide acá
 // las piezas. Cada pieza terminada se sube a Supabase Storage con las URLs firmadas que manda MR
@@ -33,6 +34,10 @@
 //     }
 //     Todas las placas salen de un solo Chrome (`hyperframes snapshot`, una placa por segundo de la línea de
 //     tiempo). Si falla una, falla la pieza entera: un carrusel incompleto no sirve.
+//   Páginas de una guía para descargar (tipo 'imagenes', plantilla 'guia'): cada placa trae `datos` (una PaginaGuia
+//     de supabase/functions/_shared/guias-core.ts) en vez de titulo/cuerpo/fuente/cierre, y su subir_a:
+//       placas: [{ datos: { tipo: 'portada', titulo, bajada, para_quien, publico }, subir_a }, …]   // 1 a 10
+//     fondo_url (fondo_tipo 'foto') es el dibujo hecho con IA para la portada; va sin suavizar.
 //   → 202 { trabajo }
 //   Video por escenas (reel de 45 a 90 s), con tipo: 'escenas':
 //     {
@@ -71,6 +76,10 @@ const HF_BIN = process.env.HF_BIN || '/opt/fabrica-contenidos/node_modules/.bin/
 const MAX_FONDO = Number(process.env.MAX_FONDO_MB || 300) * 1024 * 1024;
 const MAX_PIEZAS = Number(process.env.MAX_PIEZAS || 6);
 const MAX_PLACAS = 10; // Instagram acepta carruseles de hasta 10
+// Guías para descargar: tipos de página que dibuja la plantilla 'guia' y topes para que un pedido raro no rompa nada.
+const TIPOS_GUIA = ['portada', 'problema', 'pasos', 'linea_tiempo', 'ejemplo', 'checklist', 'comparativa', 'modelo', 'normas', 'cierre', 'anuncio'];
+const MAX_TEXTO_GUIA = 700;
+const MAX_DATOS_GUIA = 64 * 1024;
 const DURACION = 10; // las plantillas de historia duran 10 s (con voz, lo que dure la locución)
 const PIPER_BIN = process.env.PIPER_BIN || '/opt/piper/piper';
 const PIPER_VOZ = process.env.PIPER_VOZ || '/opt/piper/voces/es_AR-daniela-high.onnx';
@@ -181,6 +190,23 @@ async function descargar(url, destino) {
   if (statSync(destino).size > MAX_FONDO) throw new Error('el video de fondo supera el tamaño máximo');
 }
 
+/**
+ * Los datos de una página de guía, tal cual llegan pero acotados: textos de hasta MAX_TEXTO_GUIA caracteres,
+ * listas de hasta 12 elementos, claves simples y pocos niveles de profundidad (la plantilla usa tres).
+ */
+function limpiarDatosGuia(v, nivel = 0) {
+  if (typeof v === 'string') return v.slice(0, MAX_TEXTO_GUIA);
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  if (!v || typeof v !== 'object' || nivel >= 4) return null;
+  if (Array.isArray(v)) return v.slice(0, 12).map((x) => limpiarDatosGuia(x, nivel + 1));
+  const salida = {};
+  for (const [clave, valor] of Object.entries(v).slice(0, 20)) {
+    if (/^[a-z][a-z_]{0,29}$/.test(clave)) salida[clave] = limpiarDatosGuia(valor, nivel + 1); // ni __proto__
+  }
+  return salida;
+}
+
 async function subir(url, ruta, tipo) {
   const r = await fetch(url, { method: 'PUT', headers: { 'Content-Type': tipo, 'x-upsert': 'true' }, body: readFileSync(ruta) });
   if (!r.ok) throw new Error(`no pude subir la pieza (${r.status}): ${(await r.text()).slice(0, 200)}`);
@@ -265,10 +291,11 @@ async function hacerImagenes(pieza, dirTrabajo) {
     filter: (origen) => !/[\\/](\.hyperframes|renders)([\\/]|$)/.test(origen),
   });
   const n = pieza.placas.length;
+  const esGuia = pieza.plantilla === 'guia';
 
   // Foto de fondo de la primera placa: una foto de stock (fondo_tipo 'foto') o un cuadro del video de stock,
   // recortada a 4:5 y apenas suavizada. Si no se puede, la placa sale con el fondo de la marca (no vale la pena
-  // perder la pieza por la foto).
+  // perder la pieza por la foto). En las guías es el dibujo de la portada: va sin suavizar.
   let conFoto = false;
   if (pieza.fondo_url) {
     const esFoto = pieza.fondo_tipo === 'foto';
@@ -276,7 +303,7 @@ async function hacerImagenes(pieza, dirTrabajo) {
       await correr('ffmpeg', [
         '-y', '-hide_banner', '-loglevel', 'error', '-rw_timeout', '30000000',
         ...(esFoto ? [] : ['-ss', '1.5']), '-i', pieza.fondo_url, '-frames:v', '1',
-        '-vf', 'scale=1080:1350:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1350,setsar=1,gblur=sigma=3',
+        '-vf', `scale=1080:1350:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1350,setsar=1${esGuia ? '' : ',gblur=sigma=3'}`,
         '-q:v', '2', join(dir, 'assets', 'fondo.jpg'),
       ]);
       conFoto = existsSync(join(dir, 'assets', 'fondo.jpg'));
@@ -286,15 +313,24 @@ async function hacerImagenes(pieza, dirTrabajo) {
   }
 
   const texto = (v, max) => String(v ?? '').slice(0, max);
-  const datos = {
-    eyebrow: texto(pieza.comunes?.eyebrow, 40),
-    web: texto(pieza.comunes?.web || 'marcorossi.com.ar', 60),
-    fondo_imagen: conFoto,
-    placas: pieza.placas.map((p) => ({
-      tipo: texto(p.tipo, 20), titulo: texto(p.titulo, 120), cuerpo: texto(p.cuerpo, 400),
-      fuente: texto(p.fuente, 90), cierre: texto(p.cierre, 60),
-    })),
-  };
+  const datos = esGuia
+    ? {
+      // Guía: cada página es una PaginaGuia; total = páginas sin contar la del anuncio (para «n / total»).
+      web: texto(pieza.comunes?.web || 'marcorossi.com.ar', 60),
+      fondo_imagen: conFoto,
+      total: pieza.placas.filter((p) => p.datos?.tipo !== 'anuncio').length,
+      paginas: pieza.placas.map((p, i) => ({ ...limpiarDatosGuia(p.datos), n: i + 1 })),
+    }
+    : {
+      eyebrow: texto(pieza.comunes?.eyebrow, 40),
+      web: texto(pieza.comunes?.web || 'marcorossi.com.ar', 60),
+      fondo_imagen: conFoto,
+      placas: pieza.placas.map((p) => ({
+        tipo: texto(p.tipo, 20), titulo: texto(p.titulo, 120), cuerpo: texto(p.cuerpo, 400),
+        fuente: texto(p.fuente, 90), cierre: texto(p.cierre, 60),
+      })),
+    };
+  if (esGuia && JSON.stringify(datos).length > MAX_DATOS_GUIA) throw new Error('la guía supera el tamaño máximo');
   const html = join(dir, 'index.html');
   let pagina = readFileSync(html, 'utf8')
     .replace('/*DATOS*/', `window.__DATOS = ${JSON.stringify(datos).replace(/</g, '\\u003c')};`)
@@ -604,10 +640,14 @@ function validar(p) {
       return `la pieza ${x.id} pide una plantilla que no existe`;
     }
     if (x.fondo_url && !hostPermitido(x.fondo_url)) return `el fondo de ${x.id} no viene de un banco permitido`;
+    if (x.plantilla === 'guia' && x.tipo !== 'imagenes') return `la plantilla guia es de imágenes (pieza ${x.id})`;
     if (x.tipo === 'imagenes') {
       if (!Array.isArray(x.placas) || !x.placas.length || x.placas.length > MAX_PLACAS) return `la pieza ${x.id} necesita de 1 a ${MAX_PLACAS} placas`;
       if (x.placas.some((pl) => !pl || typeof pl !== 'object' || !/^https:\/\//.test(pl.subir_a || ''))) return `a una placa de ${x.id} le falta subir_a`;
       if (x.comunes && (typeof x.comunes !== 'object' || Array.isArray(x.comunes))) return `comunes inválidos en ${x.id}`;
+      if (x.plantilla === 'guia' && x.placas.some((pl) => !pl.datos || typeof pl.datos !== 'object' || Array.isArray(pl.datos) || !TIPOS_GUIA.includes(pl.datos.tipo))) {
+        return `cada página de la guía ${x.id} necesita datos con un tipo conocido`;
+      }
       continue;
     }
     if (x.variables && (typeof x.variables !== 'object' || Array.isArray(x.variables))) return `variables inválidas en ${x.id}`;

@@ -16,6 +16,11 @@
 //   repetidos (instagram_eventos).
 // Textos y palabras clave: _shared/instagram-textos.ts.
 //
+// ManyChat (guías para descargar, _shared/guias-core.ts): POST con header x-manychat-secreto (MANYCHAT_SECRETO) y
+//   { clave?, texto?, contacto_id?, usuario?, nombre? }. Busca la guía publicada con esa palabra clave (o la que
+//   aparezca en `texto`), anota el pedido en guia_pedidos y devuelve { encontrada, titulo, link, mensaje } para que
+//   ManyChat mande `mensaje` por privado. Sin la guía: { encontrada: false, mensaje } con el link a todas.
+//
 // Interruptor: INSTAGRAM_AUTORESPUESTA_ACTIVA. Si no es exactamente 'true', registra y avisa al
 // equipo pero nunca responde.
 //
@@ -31,6 +36,7 @@ import {
   enviarMensaje, extracto, firmaWebhookValida, palabrasClaveEn, responderComentario, usernameDe,
 } from '../_shared/instagram.ts'
 import { type Admin, avisar, equipoInstagram } from '../_shared/instagram-contenidos.ts'
+import { claveEnTexto, linkGuia, mensajeGuia, normalizarClave, SITIO_GUIAS } from '../_shared/guias-core.ts'
 import {
   ALERTA_COMENTARIO_TITULO, ALERTA_DM_TITULO, ALERTA_NOTA_APAGADA, ALERTA_NOTA_FALLO, ALERTA_NOTA_PALABRAS,
   ALERTA_NOTA_RESPONDIDO, ALERTA_NOTA_YA_RESPONDIDO, AUTORESPUESTA_DM, completar, RESPUESTA_PUBLICA_COMENTARIO,
@@ -269,6 +275,41 @@ async function procesarComentario(cuentaId: string, v: ValorComentario, activa: 
 
 // ── Handler ────────────────────────────────────────────────────────────────
 
+function jsonManychat(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } })
+}
+
+/** ManyChat: la guía de una palabra clave, con el mensaje listo para mandar por privado. */
+async function pedidoManychat(req: Request): Promise<Response> {
+  if (!secretoIgual(req.headers.get('x-manychat-secreto'), Deno.env.get('MANYCHAT_SECRETO') ?? '')) {
+    return jsonManychat({ error: 'No autorizado' }, 401)
+  }
+  try {
+    const b = await req.json().catch(() => ({})) as Record<string, unknown>
+    const str = (v: unknown, max: number) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, max) : '')
+    const { data } = await admin.from('web_guias').select('id, titulo, slug, palabra_clave').eq('estado', 'publicada')
+    const guias = (data ?? []) as { id: string; titulo: string; slug: string; palabra_clave: string }[]
+    const pedida = normalizarClave(b.clave)
+    const clave = guias.some((g) => g.palabra_clave === pedida) ? pedida : claveEnTexto(str(b.texto, 500), guias.map((g) => g.palabra_clave))
+    const g = guias.find((x) => x.palabra_clave === clave) ?? null
+    const nombre = str(b.nombre, 60) || null
+    await admin.from('guia_pedidos').insert({
+      guia_id: g?.id ?? null, clave: clave || pedida || '?', canal: 'manychat',
+      contacto_id: str(b.contacto_id, 60) || null, usuario: str(b.usuario, 60) || null, nombre,
+    })
+    if (!g) {
+      return jsonManychat({
+        encontrada: false, titulo: null, link: SITIO_GUIAS,
+        mensaje: `¡Hola! Todas las guías del estudio están acá: ${SITIO_GUIAS}\n\nSi querés ver tu caso, la primera consulta es gratis y dura 20 minutos.`,
+      })
+    }
+    return jsonManychat({ encontrada: true, titulo: g.titulo, link: linkGuia(g.slug), mensaje: mensajeGuia(g, nombre) })
+  } catch (e) {
+    console.error(`[${FN}] manychat:`, e instanceof Error ? e.message : e)
+    return jsonManychat({ encontrada: false, titulo: null, link: SITIO_GUIAS, mensaje: `¡Hola! Las guías del estudio están acá: ${SITIO_GUIAS}` })
+  }
+}
+
 Deno.serve(async (req) => {
   const url = new URL(req.url)
 
@@ -281,6 +322,9 @@ Deno.serve(async (req) => {
     return texto('Forbidden', 403)
   }
   if (req.method !== 'POST') return texto('Método no permitido', 405)
+
+  // ManyChat pide el link de una guía (no es un aviso de Meta).
+  if (req.headers.has('x-manychat-secreto')) return await pedidoManychat(req)
 
   const crudo = new Uint8Array(await req.arrayBuffer())
   const firma = req.headers.get('x-hub-signature-256')

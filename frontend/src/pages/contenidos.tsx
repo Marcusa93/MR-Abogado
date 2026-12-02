@@ -9,7 +9,7 @@ import {
   Instagram, Linkedin, Facebook, Twitter, Mail, Send, MessageSquare,
   BookOpen, Video, Hash, LayoutGrid, List as ListIcon, ChevronLeft, ChevronRight,
   CalendarDays, CalendarRange, FolderOpen, Clapperboard, ImagePlus, Clock, Scissors,
-  Inbox, Library, Wand2, PenLine, Lightbulb, BarChart3,
+  Inbox, Library, Wand2, PenLine, Lightbulb, BarChart3, BookOpenText,
 } from 'lucide-react'
 import {
   useContenidos, useCreateContenido, useUpdateContenido, useDeleteContenido,
@@ -26,6 +26,7 @@ import { PropuestasPanel } from '@/components/contenidos/propuestas'
 import { BancoEstudioPanel } from '@/components/contenidos/banco-estudio'
 import { OtrasRedesDeContenido } from '@/components/contenidos/otras-redes'
 import { ParaRevisar } from '@/components/contenidos/para-revisar'
+import { GuiasPanel } from '@/components/contenidos/guias'
 import { usePropuestasContenido } from '@/hooks/use-propuestas'
 import { useGoogleDriveStatus, startGoogleDriveOAuth } from '@/hooks/use-google-drive'
 import {
@@ -220,12 +221,13 @@ function DriveVideoButton({ onPicked, disabled }: { onPicked: (fileId: string) =
 const ResultadosPanel = lazy(() => import('@/components/contenidos/resultados'))
 
 // Pestañas de Contenidos, una por momento del trabajo (01/12/2026: antes todo estaba en una sola pantalla).
-type Pestana = 'revisar' | 'crear' | 'calendario' | 'todo' | 'banco' | 'resultados'
+type Pestana = 'revisar' | 'crear' | 'calendario' | 'todo' | 'guias' | 'banco' | 'resultados'
 const PESTANAS: { id: Pestana; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'revisar', label: 'Para revisar', icon: Inbox },
   { id: 'crear', label: 'Crear', icon: Wand2 },
   { id: 'calendario', label: 'Calendario', icon: CalendarDays },
   { id: 'todo', label: 'Todo', icon: LayoutGrid },
+  { id: 'guias', label: 'Guías', icon: BookOpenText },
   { id: 'banco', label: 'Banco', icon: Library },
   { id: 'resultados', label: 'Resultados', icon: BarChart3 },
 ]
@@ -532,6 +534,8 @@ export default function ContenidosPage() {
           ) : lista}
         </div>
       )}
+
+      {pestana === 'guias' && <GuiasPanel />}
 
       {pestana === 'banco' && <BancoEstudioPanel abiertoInicial />}
 

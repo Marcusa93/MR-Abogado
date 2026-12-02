@@ -211,6 +211,18 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   `rankingResultados`). «Cómo nos conoció»: `consultas.origen` (no `canal`, que en la agenda es el tipo de reunión);
   `ingesta-web` lo completa desde `origen_web.fuente`; cuadro en Contenidos › Resultados. El WhatsApp de la respuesta
   automática de Instagram ya trae «Hola, los vi en Instagram.».
+- **Guías para descargar (02/12/2026):** «comentá DIGITAL y te la mando». Se piden en Contenidos › Guías o con
+  `/guia …` en el bot de contenidos (público clientes o colegas, palabra clave opcional). `web-notas` modos `guia_*`
+  (`_shared/guias-core.ts`: formato de páginas, `GUIA_SYSTEM`, validación; `guias.ts`: fábrica, PDF con pdf-lib y
+  Telegram; `guias-bot.ts`: botones `gu_*` y correcciones respondiendo con texto o audio). La IA escribe anclada en
+  `normativa_chunks` como las notas; la fábrica dibuja las páginas 4:5 con la plantilla `vps/plantillas-video/guia`
+  (portada con dibujo, pasos, línea de tiempo, ejemplo, checklist, comparativa, modelo, normas, cierre y la página del
+  anuncio) en el bucket público `web-guias/<id>/<versión>/`; al avisar, se arma el PDF y llega a Marco con Publicar /
+  Corregir / Descartar. Publicada: `web-notas-publicas` `?guias=1` / `?guia=slug` la sirve a la web
+  (marcorossi.com.ar/guias, SSR como las notas) y queda el carrusel que la anuncia para programar. ManyChat (Pro): una
+  automatización por guía (la API no deja crearlas ni lee el comentario), duplicada de «Guía (plantilla)», con un pedido
+  externo a `instagram-webhook` (header `x-manychat-secreto` = `MANYCHAT_SECRETO`) que anota el pedido en
+  `guia_pedidos` y devuelve el mensaje con el link (`docs/redes/prompt-manychat-guias.md`).
 - **LinkedIn diario (01/12/2026):** perfil personal de Marco, en primera persona, de lunes a viernes; nada sale sin su
   OK. **Revisión de fin de semana** (desde 01/12/2026; Marco en la semana trabaja a full): cron `linkedin-semana` (sábados
   11:00 a 11:50 AR, cada 10 min) → `linkedin-publish` action `semana` (`prepararSemana` en `_shared/linkedin-diario.ts`;

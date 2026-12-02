@@ -7,6 +7,15 @@
 //   corregir  (bot o app) rehace la nota con las instrucciones de Marco y la vuelve a mandar.
 //   enviar    (app) vuelve a mandar una nota a Telegram para aprobarla.
 //
+// Guías para descargar (marcorossi.com.ar/guias, _shared/guias-core.ts y guias.ts):
+//   guia_generar   (app, bot o sistema) { tema, publico?, palabra_clave?, area?, estilo_visual? }: la IA la redacta
+//                  con la normativa de la base y la fábrica de la VPS dibuja las páginas (estado 'armando').
+//   guia_corregir  { guia_id, instrucciones }: la rehace y la vuelve a dibujar.
+//   guia_enviar    { guia_id }: le vuelve a mandar la guía a Marco por el bot de contenidos.
+//   guia_publicar  { guia_id } (Marco o el bot): queda en la web y se arma el carrusel que la anuncia.
+//   guia_descartar { guia_id }.
+//   Aviso de la fábrica (header x-fabrica-secreto): arma el PDF y se la manda a Marco (estado 'en_aprobacion').
+//
 // Nunca publica: publicar lo hace Marco (botón del bot o la app; ver migración web_notas).
 // Auth: x-cron-secret (cron y bot) o JWT de un usuario con acceso editorial.
 // Deploy con --no-verify-jwt (valida adentro). Registrada en supabase/config.toml.
@@ -18,6 +27,11 @@ import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
 import { fetchOpenRouter } from '../_shared/openrouter.ts'
 import { MODELO } from '../_shared/modelos-ia.ts'
 import { tgSendKb, type TgButton } from '../_shared/tareas-telegram.ts'
+import { secretoIgual } from '../_shared/secreto.ts'
+import { claveValida, GUIA_SYSTEM, leerGuia, normalizarClave, PUBLICOS, type Guia, type Publico } from '../_shared/guias-core.ts'
+import {
+  armarPdf, avisarMarco, dibujarGuia, type FilaGuia, mandarGuiaAMarco, publicarGuia,
+} from '../_shared/guias.ts'
 
 // deno-lint-ignore no-explicit-any
 type Admin = SupabaseClient<any, any, any>
@@ -199,6 +213,82 @@ async function redactar(mensajeUsuario: string, apiKey: string): Promise<NotaIA>
   }
 }
 
+/** La guía con la IA (GUIA_SYSTEM), validada por leerGuia. */
+async function redactarGuia(mensajeUsuario: string, apiKey: string, pedido: { publico?: Publico; palabra_clave?: string; area?: string | null }): Promise<Guia> {
+  const res = await fetchOpenRouter(`${FUNCTION_NAME}-guia`, `${OPENROUTER}/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, 'HTTP-Referer': APP_URL, 'X-Title': 'MR Abogado guias' },
+    body: JSON.stringify({
+      model: MODELO_NOTA,
+      messages: [{ role: 'system', content: GUIA_SYSTEM }, { role: 'user', content: mensajeUsuario }],
+      max_tokens: 9000,
+      reasoning: { effort: 'medium', exclude: true },
+    }),
+  })
+  if (!res.ok) throw new Error(`IA ${res.status}: ${(await res.text().catch(() => '')).slice(0, 200)}`)
+  const d = await res.json() as { choices?: { message?: { content?: string } }[] }
+  const crudo = d.choices?.[0]?.message?.content ?? ''
+  const ini = crudo.indexOf('{'), fin = crudo.lastIndexOf('}')
+  if (ini < 0 || fin < ini) throw new Error('La IA no devolvió la guía')
+  const r = leerGuia(JSON.parse(jsonrepair(crudo.slice(ini, fin + 1))), pedido)
+  if (!r.ok) throw new Error(r.error)
+  return r.guia
+}
+
+/** Palabras clave de las guías activas (en armado, aprobación o publicadas). */
+async function clavesActivas(admin: Admin, excluirId?: string): Promise<Set<string>> {
+  let q = admin.from('web_guias').select('id, palabra_clave').in('estado', ['armando', 'en_aprobacion', 'publicada'])
+  if (excluirId) q = q.neq('id', excluirId)
+  const { data } = await q
+  return new Set(((data ?? []) as { palabra_clave: string }[]).map((g) => g.palabra_clave))
+}
+
+/** Dibuja en segundo plano; si la fábrica no la toma, la guía queda con el error y Marco se entera. */
+function dibujarEnSegundoPlano(admin: Admin, f: FilaGuia, estiloVisual?: string) {
+  const tarea = dibujarGuia(admin, f, estiloVisual).catch(async (e) => {
+    const motivo = e instanceof Error ? e.message : String(e)
+    console.error('[web-notas] dibujar guía:', motivo)
+    await admin.from('web_guias').update({ estado: 'error', error: motivo.slice(0, 500) }).eq('id', f.id)
+    await avisarMarco(`No se pudo dibujar la guía «${f.titulo}»: ${motivo}`)
+  })
+  // deno-lint-ignore no-explicit-any
+  const er = (globalThis as any).EdgeRuntime
+  if (er?.waitUntil) er.waitUntil(tarea)
+}
+
+/** La fábrica terminó (o falló) las páginas de una guía: PDF y a Marco. */
+async function avisoGuia(req: Request, admin: Admin): Promise<Response> {
+  if (!secretoIgual(req.headers.get('x-fabrica-secreto'), Deno.env.get('FABRICA_REELS_CALLBACK_SECRET') ?? '')) {
+    return json(req, { error: 'No autorizado' }, 401)
+  }
+  const b = await req.json().catch(() => ({})) as { trabajo?: string; piezas?: { id?: string; estado?: string; error?: string }[] }
+  for (const p of b.piezas ?? []) {
+    const { data } = await admin.from('web_guias').select('*').eq('id', String(p.id ?? '')).maybeSingle()
+    const f = data as FilaGuia | null
+    if (!f || f.trabajo !== b.trabajo) continue // un aviso viejo (la guía se volvió a dibujar)
+    if (p.estado !== 'listo') {
+      await admin.from('web_guias').update({ estado: 'error', error: (p.error ?? 'la fábrica no pudo').slice(0, 500) }).eq('id', f.id)
+      await avisarMarco(`La fábrica no pudo dibujar la guía «${f.titulo}»: ${p.error ?? 'sin detalle'}`)
+      continue
+    }
+    try {
+      const nueva = { ...f, imagenes: f.imagenes_nuevas?.length ? f.imagenes_nuevas : f.imagenes }
+      const pdf = await armarPdf(admin, nueva)
+      const publicada = f.estado === 'publicada'
+      const { data: upd } = await admin.from('web_guias').update({
+        imagenes: nueva.imagenes, imagenes_nuevas: [], pdf_path: pdf, estado: publicada ? 'publicada' : 'en_aprobacion', error: null,
+      }).eq('id', f.id).select('*').single()
+      await mandarGuiaAMarco(admin, upd as FilaGuia,
+        publicada ? 'Guía corregida (ya está en la web con los cambios)' : f.pdf_path ? 'Guía corregida' : 'Guía para revisar')
+    } catch (e) {
+      const motivo = e instanceof Error ? e.message : String(e)
+      await admin.from('web_guias').update({ estado: 'error', error: motivo.slice(0, 500) }).eq('id', f.id)
+      await avisarMarco(`La guía «${f.titulo}» se dibujó pero falló el PDF: ${motivo}`)
+    }
+  }
+  return json(req, { ok: true })
+}
+
 /** Datos que no pueden salir en la web: carátulas, DNI, números de expediente. */
 function alertasConfidencialidad(texto: string): string[] {
   const a: string[] = []
@@ -208,10 +298,10 @@ function alertasConfidencialidad(texto: string): string[] {
   return a
 }
 
-async function slugLibre(admin: Admin, base: string, excluirId?: string): Promise<string> {
+async function slugLibre(admin: Admin, base: string, excluirId?: string, tabla: 'web_notas' | 'web_guias' = 'web_notas'): Promise<string> {
   for (let i = 1; i < 50; i++) {
     const s = i === 1 ? base : `${base.slice(0, 56)}-${i}`
-    let q = admin.from('web_notas').select('id').eq('slug', s)
+    let q = admin.from(tabla).select('id').eq('slug', s)
     if (excluirId) q = q.neq('id', excluirId)
     const { data } = await q.maybeSingle()
     if (!data) return s
@@ -260,6 +350,7 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders(req) })
   try {
     const admin: Admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
+    if (req.headers.has('x-fabrica-secreto')) return await avisoGuia(req, admin)
     const body = await req.json().catch(() => ({})) as Record<string, unknown>
     const modo = String(body.modo ?? '')
     const apiKey = Deno.env.get('OPENROUTER_API_KEY')
@@ -363,9 +454,133 @@ Deno.serve(async (req) => {
       return json(req, { ok: true, nota_id: n.id, enviada })
     }
 
+    if (modo.startsWith('guia_')) return await modoGuia(req, admin, modo, body, { esSistema, userId, apiKey })
+
     return json(req, { error: 'Modo inválido' }, 400)
   } catch (err) {
     console.error('[web-notas]', err)
     return json(req, { error: err instanceof Error ? err.message : 'error interno' }, 500)
   }
 })
+
+// ── Guías ───────────────────────────────────────────────────────────────────
+
+async function modoGuia(
+  req: Request, admin: Admin, modo: string, body: Record<string, unknown>,
+  ctx: { esSistema: boolean; userId: string | null; apiKey: string },
+): Promise<Response> {
+  const { esSistema, userId, apiKey } = ctx
+  const estiloVisual = typeof body.estilo_visual === 'string' ? body.estilo_visual : undefined
+
+  if (modo === 'guia_generar') {
+    const tema = typeof body.tema === 'string' ? body.tema.trim().slice(0, 600) : ''
+    if (tema.length < 10) return json(req, { error: 'Contá de qué es la guía (al menos una frase)' }, 400)
+    const publico = PUBLICOS.includes(body.publico as Publico) ? body.publico as Publico : undefined
+    const claveFija = normalizarClave(body.palabra_clave)
+    const area = typeof body.area === 'string' && AREAS.includes(body.area as typeof AREAS[number]) ? body.area : null
+    const activas = await clavesActivas(admin)
+    if (claveFija && !claveValida(claveFija)) return json(req, { error: 'La palabra clave va de 3 a 15 letras o números, sin espacios' }, 400)
+    if (claveFija && activas.has(claveFija)) return json(req, { error: `Ya hay una guía con la palabra ${claveFija}` }, 409)
+    const inputBytes = new TextEncoder().encode(tema).length + 30_000
+    if (userId) {
+      const guard = await checkLlmGuard(admin, userId, `${FUNCTION_NAME}-guia`, inputBytes)
+      if (!guard.ok) return json(req, { error: guard.error }, guard.status)
+    }
+    const fuentes = await fuentesPara(admin, tema, apiKey)
+    const g = await redactarGuia(
+      `TEMA: ${tema}\nPÚBLICO: ${publico ?? 'elegilo según el tema (clientes o colegas)'}\n` +
+      `${claveFija ? `PALABRA CLAVE (fija): ${claveFija}\n` : ''}${area ? `ÁREA SUGERIDA: ${area}\n` : ''}` +
+      `\nFUENTES (normativa de la base del estudio; solo podés citar esto):\n${fuentes}`,
+      apiKey, { publico, palabra_clave: claveFija || undefined, area },
+    )
+    if (userId) logLlmCall(admin, userId, `${FUNCTION_NAME}-guia`, inputBytes)
+    // Si la IA eligió una palabra que ya está en uso, se le agrega un número.
+    let clave = g.palabra_clave
+    for (let i = 2; activas.has(clave) && i < 10; i++) clave = `${g.palabra_clave.slice(0, 14)}${i}`
+    if (activas.has(clave)) return json(req, { error: `La palabra ${g.palabra_clave} ya está en uso: pedí la guía con otra` }, 409)
+    const alertas = alertasConfidencialidad(JSON.stringify(g.paginas))
+    const { data: creada, error } = await admin.from('web_guias').insert({
+      slug: await slugLibre(admin, g.slug, undefined, 'web_guias'), titulo: g.titulo, bajada: g.bajada, publico: g.publico,
+      area: g.area, palabra_clave: clave, para_quien: g.para_quien, paginas: g.paginas,
+      caption_anuncio: g.caption_anuncio.replaceAll(g.palabra_clave, clave), prompt_imagen: g.prompt_imagen,
+      meta_title: g.meta_title, meta_description: g.meta_description, fuentes: g.fuentes,
+      alertas: [...alertas, ...g.dudas.map((d) => `Verificar: ${d}`)], tema, estado: 'armando', modelo: MODELO_NOTA,
+      created_by: userId,
+    }).select('*').single()
+    if (error) throw new Error(error.message)
+    dibujarEnSegundoPlano(admin, creada as FilaGuia, estiloVisual)
+    return json(req, { ok: true, guia_id: (creada as { id: string }).id, titulo: g.titulo, palabra_clave: clave, paginas: g.paginas.length })
+  }
+
+  const id = String(body.guia_id ?? '')
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return json(req, { error: 'guia_id inválido' }, 400)
+  const { data } = await admin.from('web_guias').select('*').eq('id', id).maybeSingle()
+  const f = data as (FilaGuia & { tema: string | null; correcciones: unknown[] }) | null
+  if (!f) return json(req, { error: 'No encontré la guía' }, 404)
+
+  // Publicar, descartar o tocar una publicada: Marco (desde la app) o el bot (que solo atiende a Marco).
+  const aprueba = async () => {
+    if (esSistema) return true
+    const { data: ap } = await admin.from('profiles').select('editorial_aprueba').eq('id', userId!).maybeSingle()
+    return !!(ap as { editorial_aprueba?: boolean } | null)?.editorial_aprueba
+  }
+
+  if (modo === 'guia_enviar') {
+    if (!f.imagenes.length || !f.pdf_path) return json(req, { error: 'La guía todavía no está dibujada' }, 409)
+    return json(req, { ok: true, enviada: await mandarGuiaAMarco(admin, f) })
+  }
+
+  if (modo === 'guia_publicar') {
+    if (!(await aprueba())) return json(req, { error: 'Solo Marco publica guías' }, 403)
+    if (f.estado !== 'en_aprobacion' && f.estado !== 'publicada') return json(req, { error: 'La guía no está lista para publicar' }, 409)
+    const contenidoId = await publicarGuia(admin, f)
+    return json(req, { ok: true, contenido_id: contenidoId, slug: f.slug, palabra_clave: f.palabra_clave })
+  }
+
+  if (modo === 'guia_descartar') {
+    if (f.estado === 'publicada' && !(await aprueba())) return json(req, { error: 'Solo Marco baja una guía publicada' }, 403)
+    await admin.from('web_guias').update({ estado: 'descartada' }).eq('id', f.id)
+    return json(req, { ok: true })
+  }
+
+  if (modo === 'guia_redibujar') {
+    dibujarEnSegundoPlano(admin, f, estiloVisual)
+    return json(req, { ok: true })
+  }
+
+  if (modo === 'guia_corregir') {
+    const instrucciones = typeof body.instrucciones === 'string' ? body.instrucciones.trim().slice(0, 4000) : ''
+    if (instrucciones.length < 3) return json(req, { error: 'Faltan las correcciones' }, 400)
+    if (f.estado === 'publicada' && !(await aprueba())) return json(req, { error: 'Solo Marco modifica una guía publicada' }, 403)
+    const inputBytes = new TextEncoder().encode(JSON.stringify(f.paginas) + instrucciones).length + 30_000
+    if (userId) {
+      const guard = await checkLlmGuard(admin, userId, `${FUNCTION_NAME}-guia`, inputBytes)
+      if (!guard.ok) return json(req, { error: guard.error }, guard.status)
+    }
+    const fuentes = await fuentesPara(admin, `${f.tema ?? f.titulo}\n${instrucciones}`, apiKey)
+    const actual = {
+      titulo: f.titulo, bajada: f.bajada, para_quien: f.para_quien, publico: f.publico, area: f.area,
+      palabra_clave: f.palabra_clave, paginas: f.paginas, caption_anuncio: f.caption_anuncio, prompt_imagen: f.prompt_imagen, fuentes: f.fuentes,
+    }
+    const g = await redactarGuia(
+      `Corregí esta guía según las indicaciones del Dr. Rossi. Mantené todo lo que no pide cambiar (mismo público y misma palabra clave).\n\n` +
+      `INDICACIONES:\n${instrucciones}\n\nGUÍA ACTUAL (JSON):\n${JSON.stringify(actual)}\n\n` +
+      `FUENTES (normativa de la base del estudio; solo podés citar esto):\n${fuentes}`,
+      apiKey, { publico: f.publico, palabra_clave: f.palabra_clave, area: f.area },
+    )
+    if (userId) logLlmCall(admin, userId, `${FUNCTION_NAME}-guia`, inputBytes)
+    const { data: upd, error } = await admin.from('web_guias').update({
+      titulo: g.titulo, bajada: g.bajada, para_quien: g.para_quien, paginas: g.paginas, caption_anuncio: g.caption_anuncio,
+      prompt_imagen: g.prompt_imagen, meta_title: g.meta_title, meta_description: g.meta_description, fuentes: g.fuentes,
+      alertas: [...alertasConfidencialidad(JSON.stringify(g.paginas)), ...g.dudas.map((d) => `Verificar: ${d}`)],
+      correcciones: [...(Array.isArray(f.correcciones) ? f.correcciones : []), { at: new Date().toISOString(), texto: instrucciones }],
+      // Una publicada sigue en la web con la versión anterior hasta que se dibuja la nueva.
+      estado: f.estado === 'publicada' ? 'publicada' : 'armando', modelo: MODELO_NOTA,
+    }).eq('id', f.id).select('*').single()
+    if (error) throw new Error(error.message)
+    dibujarEnSegundoPlano(admin, upd as FilaGuia, estiloVisual)
+    return json(req, { ok: true, guia_id: f.id })
+  }
+
+  return json(req, { error: 'Modo inválido' }, 400)
+}

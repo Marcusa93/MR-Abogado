@@ -1,0 +1,612 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1080, height=1350">
+<title>Guía · páginas para descargar</title>
+<!--
+  Páginas 4:5 (1080×1350) de las guías para descargar del Estudio Jurídico Marco Rossi («comentá CLAVE y te la
+  mando»). Las saca la fábrica de contenidos de la VPS (vps/fabrica-contenidos, pieza tipo 'imagenes' con
+  plantilla 'guia') con `hyperframes snapshot`: cada página ocupa un segundo de la línea de tiempo y se fotografía
+  en el medio de su segundo. Con las fotos, web-notas arma el PDF y el carrusel que la anuncia.
+
+  Datos: la fábrica reemplaza el comentario DATOS de abajo por
+    window.__DATOS = {
+      web: 'marcorossi.com.ar',
+      fondo_imagen: true | false,     // assets/fondo.jpg (dibujo hecho con IA), solo detrás de la portada
+      total: 8,                       // páginas de la guía sin contar la del anuncio (para «n / total»)
+      paginas: [{ ...PaginaGuia, n }] // en orden; n = 1..N
+    }
+  y cambia la duración del escenario (1 s) por la cantidad de páginas. PaginaGuia es el tipo de
+  supabase/functions/_shared/guias-core.ts (portada, problema, pasos, linea_tiempo, ejemplo, checklist,
+  comparativa, modelo, normas, cierre, anuncio); los largos máximos de cada texto están en TOPES.
+
+  Los textos nunca se cortan: cada página achica la letra hasta que todo entra (ajustar(), una búsqueda binaria
+  sobre la escala --k). Se ajusta en cuanto carga el script y otra vez cuando Montserrat terminó de cargar.
+
+  Sin filter: blur() ni sombras grandes: la VPS no tiene placa de video. Sin emojis: los íconos son SVG.
+-->
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+<script>/*DATOS*/</script>
+<style>
+  @font-face { font-family: 'Montserrat'; src: url('assets/montserrat-latin-wght-normal.woff2') format('woff2'); font-weight: 100 900; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+  @font-face { font-family: 'Montserrat'; src: url('assets/montserrat-latin-ext-wght-normal.woff2') format('woff2'); font-weight: 100 900; unicode-range: U+0100-02AF, U+0304, U+0308, U+0329, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+
+  :root {
+    --navy: #01101e;
+    --navy-sitio: #1c2633;
+    --medio: #313852;
+    --acento: #66accc;
+    --hielo: #c7d9e5;
+    --coral: #ec8f7c;
+    --papel: #f6f3ec;
+    --tinta: #15202c;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1080px; height: 1350px; overflow: hidden; background: var(--navy); }
+  body { font-family: 'Montserrat', sans-serif; color: #fff; -webkit-font-smoothing: antialiased; }
+  ol { list-style: none; }
+
+  #stage { position: relative; width: 1080px; height: 1350px; overflow: hidden; }
+  .pagina { position: absolute; inset: 0; overflow: hidden; visibility: hidden; --k: 1; --kt: 1; }
+
+  /* Fondos */
+  .degrade { position: absolute; inset: 0; background: linear-gradient(160deg, var(--navy-sitio) 0%, var(--navy) 58%, #000814 100%); }
+  .luz { position: absolute; border-radius: 50%; }
+  .luz.a { width: 1300px; height: 1300px; left: -560px; top: -560px; opacity: .5; background: radial-gradient(circle, var(--medio) 0%, transparent 70%); }
+  .luz.b { width: 1200px; height: 1200px; right: -640px; bottom: -600px; opacity: .28; background: radial-gradient(circle, #577c8e 0%, transparent 70%); }
+  .marca-agua { position: absolute; right: -170px; top: -40px; width: 900px; height: auto; opacity: .06; }
+  .marca-agua path { fill: #fff; }
+  .fondo-img { position: absolute; inset: 0; width: 1080px; height: 1350px; object-fit: cover; }
+  .capa-portada { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(1,16,30,.30) 0px, rgba(1,16,30,.42) calc(var(--tope, 560px) - 240px), rgba(1,16,30,.88) calc(var(--tope, 560px) + 40px), rgba(1,16,30,.96) calc(var(--tope, 560px) + 320px), #01101e 100%); }
+
+  /* Marco común */
+  .marco { position: absolute; inset: 60px 72px 50px; display: flex; flex-direction: column; }
+  .cabecera { flex: none; height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+  .marca { display: flex; align-items: center; gap: 22px; min-width: 0; }
+  .mono { height: 50px; width: auto; flex: none; }
+  .mono path, .logo path { fill: #fff; }
+  .logo .sub path { opacity: .57; }
+  .separador { width: 2px; height: 38px; flex: none; background: rgba(199,217,229,.35); }
+  .rotulo { font-weight: 600; font-size: 28px; letter-spacing: .16em; text-transform: uppercase; color: var(--hielo); white-space: nowrap; }
+  .rotulo b { font-weight: 800; color: var(--acento); }
+  .contador { flex: none; font-weight: 600; font-size: 30px; letter-spacing: .04em; color: rgba(199,217,229,.75); }
+  .contador b { font-weight: 800; color: #fff; }
+  .contenido { flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 44px 0 34px; }
+  .grupo { margin: auto 0; width: 100%; }
+  .titulo { font-weight: 800; font-size: calc(var(--kt) * 62px); line-height: 1.07; letter-spacing: -.02em; margin-bottom: calc(var(--k) * 46px); }
+  .pie { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 24px; padding-top: 20px; border-top: 2px solid rgba(199,217,229,.16); }
+  .pie .web { font-weight: 700; font-size: 30px; letter-spacing: .02em; color: var(--acento); }
+  .pie .firma { font-weight: 500; font-size: 28px; color: rgba(199,217,229,.7); }
+  .txt { text-wrap: pretty; }
+  .titulo.txt, .titulo-portada.txt, .te-mando.txt { text-wrap: balance; }
+  .partir .txt { overflow-wrap: anywhere; }
+  .ico { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+  .una-linea { display: block; white-space: nowrap; overflow: hidden; }
+
+  /* Problema */
+  .b-problema .ico-grande { display: block; width: calc(var(--k) * 92px); height: calc(var(--k) * 92px); color: var(--acento); stroke-width: 1.9; margin-bottom: calc(var(--k) * 34px); }
+  .b-problema .texto { font-weight: 500; font-size: calc(var(--k) * 40px); line-height: 1.34; color: rgba(255,255,255,.94); }
+  .b-problema .texto.grande { font-size: calc(var(--k) * 46px); }
+  .dato { margin-top: calc(var(--k) * 52px); padding: calc(var(--k) * 34px) calc(var(--k) * 40px); background: rgba(102,172,204,.11); border-left: 10px solid var(--acento); border-radius: 0 24px 24px 0; }
+  .cifra { font-weight: 800; line-height: 1.12; letter-spacing: -.03em; color: var(--acento); }
+  .dato-texto { margin-top: calc(var(--k) * 14px); font-weight: 600; font-size: calc(var(--k) * 34px); line-height: 1.3; color: var(--hielo); }
+
+  /* Pasos: círculos numerados unidos por una línea */
+  .paso { position: relative; display: grid; grid-template-columns: calc(var(--k) * 72px) minmax(0, 1fr); column-gap: calc(var(--k) * 30px); padding-bottom: calc(var(--k) * 34px); }
+  .paso:last-child { padding-bottom: 0; }
+  .paso:not(:last-child)::before { content: ''; position: absolute; left: calc(var(--k) * 36px - 2px); top: calc(var(--k) * 72px); bottom: 0; width: 4px; background: rgba(102,172,204,.45); }
+  .num { width: calc(var(--k) * 72px); height: calc(var(--k) * 72px); border-radius: 50%; background: var(--acento); color: var(--navy); display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: calc(var(--k) * 34px); }
+  .paso-cuerpo { padding-top: calc(var(--k) * 12px); min-width: 0; }
+  .paso-cab { display: flex; flex-wrap: wrap; align-items: center; gap: calc(var(--k) * 10px) calc(var(--k) * 18px); }
+  .paso-titulo { font-weight: 700; font-size: calc(var(--k) * 38px); line-height: 1.16; }
+  .chip { display: inline-flex; align-items: center; gap: calc(var(--k) * 10px); max-width: 100%; padding: calc(var(--k) * 6px) calc(var(--k) * 18px); border-radius: 999px; background: rgba(102,172,204,.16); border: 2px solid rgba(102,172,204,.55); color: #d8ecf6; font-weight: 600; font-size: calc(var(--k) * 28px); line-height: 1.2; }
+  .chip .ico { color: var(--acento); width: 1.1em; height: 1.1em; }
+  .paso-texto { margin-top: calc(var(--k) * 10px); font-weight: 500; font-size: calc(var(--k) * 32px); line-height: 1.32; color: rgba(255,255,255,.84); }
+
+  /* Línea de tiempo: cuándo | eje | qué */
+  .hito { display: grid; grid-template-columns: calc(min(var(--k), 1.15) * 270px) calc(var(--k) * 64px) minmax(0, 1fr); column-gap: calc(var(--k) * 8px); }
+  .cuando { text-align: right; font-weight: 800; font-size: calc(var(--k) * 36px); line-height: 1.14; color: var(--acento); padding-bottom: calc(var(--k) * 42px); }
+  .eje { position: relative; }
+  .eje::before { content: ''; position: absolute; left: 50%; width: 4px; margin-left: -2px; top: 0; bottom: 0; background: rgba(102,172,204,.42); }
+  .hito:first-child .eje::before { top: calc(var(--k) * 21px); }
+  .hito:last-child .eje::before { bottom: auto; height: calc(var(--k) * 21px); }
+  .hito:only-child .eje::before { display: none; }
+  .eje::after { content: ''; position: absolute; left: 50%; top: calc(var(--k) * 21px); width: calc(var(--k) * 28px); height: calc(var(--k) * 28px); transform: translate(-50%, -50%); border-radius: 50%; background: var(--navy); border: calc(var(--k) * 6px) solid var(--acento); }
+  .que { font-weight: 500; font-size: calc(var(--k) * 34px); line-height: 1.3; color: rgba(255,255,255,.92); padding-bottom: calc(var(--k) * 42px); }
+  .hito:last-child .cuando, .hito:last-child .que { padding-bottom: 0; }
+
+  /* Ejemplo: Situación → Qué se hizo → Resultado */
+  .etapa { padding: calc(var(--k) * 28px) calc(var(--k) * 34px); border-radius: 24px; background: rgba(255,255,255,.05); border: 2px solid rgba(199,217,229,.16); }
+  .etapa.final { background: rgba(102,172,204,.14); border-color: rgba(102,172,204,.6); }
+  .etapa-rotulo { display: flex; align-items: center; gap: calc(var(--k) * 14px); font-weight: 800; font-size: calc(var(--k) * 28px); letter-spacing: .14em; text-transform: uppercase; color: var(--acento); }
+  .etapa-rotulo .ico { width: calc(var(--k) * 40px); height: calc(var(--k) * 40px); }
+  .etapa-texto { margin-top: calc(var(--k) * 12px); font-weight: 500; font-size: calc(var(--k) * 33px); line-height: 1.32; color: rgba(255,255,255,.94); }
+  .flecha-ej { display: flex; justify-content: center; padding: calc(var(--k) * 10px) 0; color: var(--acento); }
+  .flecha-ej .circulo { width: calc(var(--k) * 56px); height: calc(var(--k) * 56px); border-radius: 50%; border: 2px solid rgba(102,172,204,.55); background: rgba(102,172,204,.10); display: flex; align-items: center; justify-content: center; }
+  .flecha-ej .ico { width: 58%; height: 58%; stroke-width: 2.8; }
+
+  /* Checklist: Hacé / Evitá */
+  .b-check { display: flex; flex-direction: column; gap: calc(var(--k) * 38px); }
+  .g-rotulo { display: flex; align-items: center; gap: calc(var(--k) * 20px); font-weight: 800; font-size: calc(var(--k) * 32px); letter-spacing: .14em; text-transform: uppercase; margin-bottom: calc(var(--k) * 8px); }
+  .bien .g-rotulo { color: var(--acento); }
+  .mal .g-rotulo { color: var(--coral); }
+  .g-linea { flex: 1; height: 2px; background: currentColor; opacity: .35; }
+  .item { display: grid; grid-template-columns: calc(var(--k) * 50px) minmax(0, 1fr); column-gap: calc(var(--k) * 24px); align-items: start; padding: calc(var(--k) * 13px) 0; }
+  .marca-item { width: calc(var(--k) * 50px); height: calc(var(--k) * 50px); border-radius: 50%; display: flex; align-items: center; justify-content: center; }
+  .bien .marca-item { background: var(--acento); color: var(--navy); }
+  .mal .marca-item { background: rgba(236,143,124,.16); color: var(--coral); border: 2px solid rgba(236,143,124,.75); }
+  .marca-item .ico { width: 60%; height: 60%; stroke-width: 3.4; }
+  .item-texto { font-weight: 500; font-size: calc(var(--k) * 34px); line-height: 1.3; padding-top: calc(var(--k) * 2px); }
+
+  /* Comparativa: aspecto | A | B */
+  .b-comp { display: grid; grid-template-columns: calc(min(var(--k), 1.15) * 210px) minmax(0, 1fr) minmax(0, 1fr); column-gap: calc(var(--k) * 14px); }
+  .c-cab { display: flex; align-items: center; justify-content: center; text-align: center; padding: calc(var(--k) * 20px) calc(var(--k) * 20px); border-radius: 22px 22px 0 0; font-weight: 800; font-size: calc(var(--k) * 32px); line-height: 1.15; color: var(--navy); }
+  .c-cab.a { background: var(--acento); }
+  .c-cab.b { background: var(--hielo); }
+  .c-aspecto { padding: calc(var(--k) * 22px) calc(var(--k) * 8px) calc(var(--k) * 22px) 0; border-top: 2px solid rgba(199,217,229,.16); font-weight: 700; font-size: calc(var(--k) * 28px); line-height: 1.22; color: var(--hielo); }
+  .c-celda { padding: calc(var(--k) * 22px); border-top: 2px solid rgba(1,16,30,.6); font-weight: 500; font-size: calc(var(--k) * 30px); line-height: 1.3; }
+  .c-celda.a { background: rgba(102,172,204,.15); }
+  .c-celda.b { background: rgba(199,217,229,.08); }
+  .c-celda.ultima { border-radius: 0 0 22px 22px; }
+
+  /* Modelo: una hoja para copiar */
+  .b-modelo .intro { font-weight: 500; font-size: calc(var(--k) * 34px); line-height: 1.3; color: var(--hielo); margin-bottom: calc(var(--k) * 34px); }
+  .hoja { position: relative; background: var(--papel); color: var(--tinta); border-radius: 14px; padding: calc(var(--k) * 48px) calc(var(--k) * 52px); clip-path: polygon(0 0, calc(100% - 72px) 0, 100% 72px, 100% 100%, 0 100%); }
+  .hoja::after { content: ''; position: absolute; top: 0; right: 0; width: 72px; height: 72px; background: linear-gradient(225deg, transparent 50%, #d6cebd 50%); border-bottom-left-radius: 12px; }
+  .hoja-texto { font-weight: 500; font-size: calc(var(--k) * 30px); line-height: 1.46; white-space: pre-line; }
+  .campo { background: #d3e6f1; color: #0b4767; font-weight: 700; border-radius: 6px; padding: 0 .16em; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+
+  /* Normas */
+  .norma { display: grid; grid-template-columns: calc(var(--k) * 64px) minmax(0, 1fr); column-gap: calc(var(--k) * 26px); padding: calc(var(--k) * 28px) 0; border-top: 2px solid rgba(199,217,229,.14); }
+  .norma:first-child { border-top: 0; padding-top: 0; }
+  .norma:last-child { padding-bottom: 0; }
+  .sec-ico { width: calc(var(--k) * 64px); height: calc(var(--k) * 64px); border-radius: 16px; background: rgba(102,172,204,.16); color: var(--acento); display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: calc(var(--k) * 36px); }
+  .norma-cab { line-height: 1.28; }
+  .norma-nombre { font-weight: 700; font-size: calc(var(--k) * 34px); }
+  .articulo { display: inline-block; margin-left: calc(var(--k) * 14px); padding: calc(var(--k) * 3px) calc(var(--k) * 14px); border-radius: 10px; background: var(--acento); color: var(--navy); font-weight: 800; font-size: calc(var(--k) * 28px); white-space: nowrap; transform: translateY(-.08em); }
+  .que-dice { margin-top: calc(var(--k) * 10px); font-weight: 500; font-size: calc(var(--k) * 31px); line-height: 1.32; color: rgba(255,255,255,.86); }
+
+  /* Portada */
+  .tipo-portada .marco { inset: 64px 72px 56px; }
+  .etiqueta { display: inline-flex; align-items: center; padding: 12px 28px; border-radius: 999px; background: var(--acento); color: var(--navy); font-weight: 800; font-size: 30px; letter-spacing: .24em; text-transform: uppercase; }
+  .tipo-portada .contenido { margin: 40px 0 44px; }
+  .tipo-portada .grupo { margin: auto 0 0; }
+  .titulo-portada { font-weight: 800; font-size: calc(var(--kt) * 100px); line-height: 1.02; letter-spacing: -.025em; }
+  .raya { width: 120px; height: 8px; border-radius: 4px; background: var(--acento); margin: calc(var(--k) * 40px) 0 calc(var(--k) * 36px); }
+  .bajada { font-weight: 500; font-size: calc(var(--k) * 40px); line-height: 1.3; color: rgba(255,255,255,.93); }
+  .para-quien { display: flex; align-items: flex-start; gap: calc(var(--k) * 16px); margin-top: calc(var(--k) * 34px); font-weight: 600; font-size: calc(var(--k) * 32px); line-height: 1.28; color: var(--hielo); }
+  .para-quien .ico { width: calc(var(--k) * 42px); height: calc(var(--k) * 42px); color: var(--acento); }
+  .pie-portada { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 24px; padding-top: 30px; border-top: 2px solid rgba(199,217,229,.22); }
+  .pie-portada .logo { width: 250px; height: auto; display: block; }
+  .pie-portada .web { font-weight: 700; font-size: 30px; color: var(--acento); }
+
+  /* Cierre */
+  .tipo-cierre .grupo { display: flex; flex-direction: column; align-items: center; text-align: center; }
+  .tipo-cierre .logo { width: calc(var(--k) * 740px); height: auto; display: block; }
+  .tipo-cierre .raya { margin: calc(var(--k) * 64px) auto calc(var(--k) * 52px); }
+  .cta { font-weight: 800; font-size: calc(var(--k) * 54px); line-height: 1.15; letter-spacing: -.01em; }
+  .web-pill { margin-top: calc(var(--k) * 36px); padding: calc(var(--k) * 18px) calc(var(--k) * 44px); border-radius: 999px; background: rgba(102,172,204,.14); border: 2px solid rgba(102,172,204,.5); color: #d4eaf5; font-weight: 700; font-size: calc(var(--k) * 38px); }
+  .pie-cierre { flex: none; text-align: center; padding-top: 28px; border-top: 2px solid rgba(199,217,229,.16); }
+  .guia-nombre { font-weight: 600; font-size: 30px; line-height: 1.3; color: var(--hielo); }
+  .aviso { margin-top: 10px; font-weight: 500; font-size: 28px; color: rgba(199,217,229,.6); }
+
+  /* Anuncio (Instagram): «Comentá CLAVE» */
+  .tipo-anuncio .grupo { display: flex; flex-direction: column; align-items: center; text-align: center; }
+  .comenta { font-weight: 800; font-size: calc(var(--k) * 96px); line-height: 1; letter-spacing: -.025em; }
+  .globo { position: relative; width: 100%; margin: calc(var(--k) * 34px) 0 calc(var(--k) * 30px); }
+  .globo svg { display: block; width: 100%; height: auto; }
+  .clave-caja { position: absolute; left: 56px; right: 56px; top: 0; height: 270px; display: flex; align-items: center; }
+  .clave { width: 100%; text-align: center; font-weight: 900; line-height: 1.1; letter-spacing: .02em; color: var(--navy); }
+  .te-mando { max-width: 900px; font-weight: 600; font-size: calc(var(--k) * 48px); line-height: 1.22; }
+  .guia-card { margin-top: calc(var(--k) * 56px); display: flex; align-items: center; gap: calc(var(--k) * 24px); max-width: 100%; text-align: left; padding: calc(var(--k) * 24px) calc(var(--k) * 32px); border-radius: 22px; background: rgba(255,255,255,.05); border: 2px solid rgba(199,217,229,.2); }
+  .guia-card .ico { width: calc(var(--k) * 56px); height: calc(var(--k) * 56px); color: var(--acento); stroke-width: 2; }
+  .guia-card .txt { font-weight: 600; font-size: calc(var(--k) * 32px); line-height: 1.28; color: var(--hielo); }
+</style>
+</head>
+<body>
+<div id="stage" data-composition-id="guia" data-start="0" data-duration="1" data-width="1080" data-height="1350">
+  <img id="fondo-img" class="fondo-img" src="assets/fondo.jpg" alt="">
+</div>
+
+<script>
+(function () {
+  const D = window.__DATOS || {
+    web: 'marcorossi.com.ar', fondo_imagen: false, total: 5,
+    paginas: [
+      { tipo: 'portada', titulo: 'Guía para reclamar si te despidieron sin causa', bajada: 'Qué te corresponde, qué plazos corren y qué hacer en los primeros días.', para_quien: 'Trabajadores registrados de Tucumán', publico: 'clientes' },
+      { tipo: 'pasos', titulo: 'Qué hacer en los primeros días', pasos: [
+        { titulo: 'Guardá todo por escrito', texto: 'Telegramas, recibos y mensajes del empleador.', plazo: null },
+        { titulo: 'Intimá por telegrama', texto: 'Pedí que aclaren tu situación laboral.', plazo: '48 horas para responder' },
+        { titulo: 'Consultá con un abogado', texto: 'Antes de firmar cualquier papel.', plazo: null },
+      ] },
+      { tipo: 'ejemplo', titulo: 'Un caso práctico', situacion: 'Una empleada de comercio recibe un telegrama de despido sin causa después de seis años.', que_se_hizo: 'Respondió por telegrama, juntó los recibos y pidió la liquidación final.', resultado: 'Cobró la indemnización completa sin llegar a juicio.' },
+      { tipo: 'normas', titulo: 'Qué dice la ley', items: [
+        { norma: 'Ley de Contrato de Trabajo', articulo: 'art. 245', que_dice: 'Un mes de sueldo por cada año trabajado o fracción mayor de tres meses.' },
+        { norma: 'Ley de Contrato de Trabajo', articulo: 'art. 232', que_dice: 'Si no hubo preaviso, se paga una indemnización sustitutiva.' },
+      ] },
+      { tipo: 'cierre', titulo_guia: 'Guía para reclamar si te despidieron sin causa' },
+      { tipo: 'anuncio', titulo_guia: 'Guía para reclamar si te despidieron sin causa', clave: 'DESPIDO' },
+    ],
+  };
+
+  const TIPOS = ['portada', 'problema', 'pasos', 'linea_tiempo', 'ejemplo', 'checklist', 'comparativa', 'modelo', 'normas', 'cierre', 'anuncio'];
+  const ROTULOS = {
+    problema: 'El problema', pasos: 'Paso a paso', linea_tiempo: 'Línea de tiempo', ejemplo: 'Ejemplo práctico',
+    checklist: 'Lista de control', comparativa: 'Comparación', modelo: 'Modelo para copiar', normas: 'Qué dice la ley',
+  };
+  const s = (v) => (v === null || v === undefined ? '' : String(v)).trim();
+  const lista = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
+
+  const paginas = lista(D.paginas).length ? lista(D.paginas) : [{ tipo: 'cierre', titulo_guia: '' }];
+  const total = Number(D.total) > 0 ? Math.round(Number(D.total)) : paginas.filter((p) => p.tipo !== 'anuncio').length;
+  const web = s(D.web) || 'marcorossi.com.ar';
+  const stage = document.getElementById('stage');
+  const foto = document.getElementById('fondo-img');
+  const conFoto = !!foto && (D.fondo_imagen === true || D.fondo_imagen === 'true');
+  if (foto && !conFoto) foto.remove();
+  let fotoUsada = false;
+
+  // ── Piezas de dibujo ──────────────────────────────────────────────────────
+  const NS = 'http://www.w3.org/2000/svg';
+  const M = 'M892.7,333.72l-348.54,585.49h-63.37L132.25,337.85v698.46H0V71.97h112.97l402.27,677.79L911.99,71.97h112.96';
+  const R = 'M716.21,839.25v197.05h137.76v-293.44h238.33c20.67,0,41.33-1.38,60.62-2.76l208.02,296.19h150.16l-228.69-323.74c135.01-48.22,212.15-155.67,212.15-304.46,0-194.64-130.95-317.84-350.76-334.24l-59.6,117.96h3.96c176.34,0,268.64,78.52,268.64,216.29s-92.3,217.67-268.64,217.67h-234.2';
+  // «Marco Rossi» y «Abogado» del logo (vps/plantillas-video/cierre-logo).
+  const NOMBRE = [
+    'M2282.41,425.02l-.34-158.03-78.33,130.78h-19.75l-78.33-128.74v155.98h-42.23v-238.4h36.44l94.68,158.03,92.98-158.03h36.44l.34,238.4h-41.89Z',
+    'M2552.82,318.42v106.6h-40.19v-22.14c-10.22,15.67-29.97,24.52-57.22,24.52-41.55,0-67.77-22.82-67.77-54.49s20.43-54.15,75.61-54.15h47v-2.72c0-24.86-14.99-39.51-45.3-39.51-20.43,0-41.55,6.81-55.17,18.05l-16.69-30.99c19.41-14.99,47.68-22.48,76.97-22.48,52.45,0,82.76,24.86,82.76,77.31ZM2510.25,368.14v-21.12h-43.93c-28.95,0-36.78,10.9-36.78,24.18,0,15.33,12.94,25.2,34.74,25.2s38.83-9.54,45.98-28.27Z',
+    'M2728.56,241.11v40.53c-3.75-.68-6.81-1.02-9.88-1.02-32.35,0-52.79,19.07-52.79,56.2v88.21h-42.57v-181.87h40.53v26.56c12.26-19.07,34.4-28.61,64.71-28.61Z',
+    'M2763.98,334.09c0-54.49,40.87-92.98,98.43-92.98,35.42,0,63.69,14.64,77.65,42.23l-32.7,19.07c-10.9-17.37-27.25-25.2-45.3-25.2-31.33,0-55.17,21.8-55.17,56.88s23.84,56.88,55.17,56.88c18.05,0,34.4-7.83,45.3-25.2l32.7,19.07c-13.96,27.25-42.23,42.57-77.65,42.57-57.56,0-98.43-38.83-98.43-93.32Z',
+    'M2975.13,334.09c0-54.49,40.87-92.98,96.72-92.98s97.06,38.49,97.06,92.98-40.53,93.32-97.06,93.32-96.72-38.83-96.72-93.32ZM3126.01,334.09c0-34.74-23.16-56.88-54.15-56.88s-53.81,22.14-53.81,56.88,23.16,56.88,53.81,56.88,54.15-22.14,54.15-56.88Z',
+    'M2219.41,759.07l-48.7-69.82c-3.07.34-6.13.34-9.2.34h-53.81v69.48h-44.27v-238.4h98.09c62.67,0,101.49,32.01,101.49,84.8,0,36.1-18.39,62.67-50.75,75.27l54.83,78.33h-47.68ZM2159.47,558.13h-51.77v95.02h51.77c38.83,0,58.92-17.71,58.92-47.68s-20.09-47.34-58.92-47.34Z',
+    'M2309.31,668.14c0-54.49,40.87-92.98,96.72-92.98s97.06,38.49,97.06,92.98-40.53,93.32-97.06,93.32-96.72-38.83-96.72-93.32ZM2460.19,668.14c0-34.74-23.16-56.88-54.15-56.88s-53.81,22.14-53.81,56.88,23.16,56.88,53.81,56.88,54.15-22.14,54.15-56.88Z',
+    'M2539.2,741.02l16.35-32.35c16.01,10.56,40.53,18.05,63.35,18.05,26.91,0,38.14-7.49,38.14-20.09,0-34.74-112.39-2.04-112.39-74.59,0-34.4,30.99-56.88,80.04-56.88,24.18,0,51.77,5.79,68.12,15.67l-16.35,32.35c-17.37-10.22-34.74-13.62-52.11-13.62-25.88,0-38.14,8.51-38.14,20.43,0,36.78,112.39,4.09,112.39,75.27,0,34.06-31.33,56.2-82.42,56.2-30.31,0-60.62-8.85-76.97-20.43Z',
+    'M2730.6,741.02l16.35-32.35c16.01,10.56,40.53,18.05,63.35,18.05,26.91,0,38.14-7.49,38.14-20.09,0-34.74-112.39-2.04-112.39-74.59,0-34.4,30.99-56.88,80.04-56.88,24.18,0,51.77,5.79,68.12,15.67l-16.35,32.35c-17.37-10.22-34.74-13.62-52.11-13.62-25.88,0-38.14,8.51-38.14,20.43,0,36.78,112.39,4.09,112.39,75.27,0,34.06-31.33,56.2-82.42,56.2-30.31,0-60.62-8.85-76.97-20.43Z',
+    'M2936.99,521.69c0-14.3,11.58-25.54,27.25-25.54s27.25,10.56,27.25,24.52c0,14.99-11.24,26.56-27.25,26.56s-27.25-11.24-27.25-25.54ZM2942.78,577.2h42.57v181.87h-42.57v-181.87Z',
+  ];
+  const ABOGADO = [
+    'M2111.19,876.62h9.82l47.41,118.53h-9.99l-15.24-38.27h-54.18l-15.24,38.27h-9.99l47.41-118.53ZM2116.1,887.96l-24.21,61.13h48.43l-24.21-61.13Z',
+    'M2259.68,876.62c17.78,0,34.37,8.81,34.37,29.46,0,11.34-5.08,21-16.26,26.42,13.72,4.4,22.01,14.9,22.01,29.46,0,23.2-18.79,33.19-39.28,33.19h-43.18v-118.53h42.33ZM2226.49,884.07v44.87h33.19c15.92,0,25.23-7.79,25.23-22.35,0-15.75-12.87-22.52-26.58-22.52h-31.83ZM2226.66,936.39v51.14h33.36c15.92,0,30.14-8.3,30.14-25.74,0-16.42-11.68-25.4-29.8-25.4h-33.7Z',
+    'M2462.53,935.88c0,32.85-20.83,61.8-56.72,61.8s-56.89-28.95-56.89-61.8,20.83-61.8,56.89-61.8,56.72,28.95,56.72,61.8ZM2358.56,935.88c0,27.6,16.76,53.51,47.24,53.51s47.07-25.91,47.07-53.51-16.76-53.68-47.07-53.68-47.24,25.91-47.24,53.68Z',
+    'M2569.03,937.41h55.37v57.74h-7.79l-.68-30.82c-6.77,19.13-22.35,33.36-46.56,33.36-35.73,0-56.72-28.79-56.72-61.8s21-61.8,56.72-61.8c27.94,0,49.1,16.93,53.85,41.99h-9.82c-4.06-20.66-21.33-33.87-44.19-33.87-29.97,0-47.07,26.25-47.07,53.68s17.1,53.68,47.41,53.68c26.58,0,41.32-19.47,44.19-44.02h-44.7v-8.13Z',
+    'M2721.42,876.62h9.82l47.41,118.53h-9.99l-15.24-38.27h-54.18l-15.24,38.27h-9.99l47.41-118.53ZM2726.33,887.96l-24.21,61.13h48.43l-24.21-61.13Z',
+    'M2922.06,935.88c0,34.54-24.89,59.26-58.93,59.26h-35.56v-118.53h35.56c34.03,0,58.93,24.72,58.93,59.26ZM2836.89,884.58v102.61h25.91c29.8,0,50.29-21.5,50.29-51.31s-20.49-51.31-50.29-51.31h-25.91Z',
+    'M3085.79,935.88c0,32.85-20.83,61.8-56.72,61.8s-56.89-28.95-56.89-61.8,20.83-61.8,56.89-61.8,56.72,28.95,56.72,61.8ZM2981.83,935.88c0,27.6,16.76,53.51,47.24,53.51s47.07-25.91,47.07-53.51-16.76-53.68-47.07-53.68-47.24,25.91-47.24,53.68Z',
+  ];
+  // Íconos de trazo (24×24).
+  const ICONOS = {
+    check: '<path d="M5 12.5l4.6 4.6L19 7.6"/>',
+    cruz: '<path d="M7 7l10 10M17 7L7 17"/>',
+    reloj: '<circle cx="12" cy="12" r="8.6"/><path d="M12 7.4V12l3.2 2.1"/>',
+    persona: '<circle cx="12" cy="8" r="3.7"/><path d="M4.8 20.2c.9-3.7 3.7-5.8 7.2-5.8s6.3 2.1 7.2 5.8"/>',
+    pluma: '<path d="M4.5 19.5l1.2-4.4L15.9 4.9a1.9 1.9 0 0 1 2.7 0l.5.5a1.9 1.9 0 0 1 0 2.7L8.9 18.3z"/><path d="M14 6.8l3.2 3.2"/>',
+    resultado: '<circle cx="12" cy="12" r="8.8"/><path d="M8.2 12.3l2.6 2.6 5-5.1"/>',
+    abajo: '<path d="M12 4.5v14.5M6.2 13.4L12 19.2l5.8-5.8"/>',
+    alerta: '<circle cx="12" cy="12" r="9"/><path d="M12 7.3v5.9M12 16.6v.2"/>',
+    documento: '<path d="M7 3.4h7.2l4.4 4.4v12.8H7z"/><path d="M14.1 3.6v4.3h4.3M9.6 12.4h6.4M9.6 16h6.4"/>',
+  };
+
+  const el = (tag, cls, texto) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (texto) e.textContent = texto;
+    return e;
+  };
+  const svgDe = (viewBox, cls, interior) => {
+    const e = document.createElementNS(NS, 'svg');
+    e.setAttribute('viewBox', viewBox);
+    e.setAttribute('class', cls);
+    e.setAttribute('aria-hidden', 'true');
+    e.innerHTML = interior; // solo constantes de esta página, nunca texto de los datos
+    return e;
+  };
+  const icono = (nombre, cls = '') => svgDe('0 0 24 24', `ico ${cls}`.trim(), ICONOS[nombre] || '');
+  const caminos = (lista, cls = '') => lista.map((d) => `<path${cls ? ` class="${cls}"` : ''} d="${d}"/>`).join('');
+  const monograma = (cls = 'mono') => svgDe('0 50 1530 1000', cls, caminos([M, R]));
+  const logo = () => svgDe('0 0 3168.92 1108.27', 'logo', `<g>${caminos([M, R])}</g><g>${caminos(NOMBRE)}</g><g class="sub">${caminos(ABOGADO)}</g>`);
+  // «Guía para …» ya dice guía: no hace falta repetirlo.
+  const conGuia = (t) => (/^gu[ií]a\b/i.test(t) ? t : `Guía: ${t}`);
+
+  function fondoMarca(sec, marcaAgua) {
+    sec.append(el('div', 'degrade'), el('div', 'luz a'), el('div', 'luz b'));
+    if (marcaAgua) sec.appendChild(monograma('marca-agua'));
+  }
+  function cabecera(rotulo, n) {
+    const cab = el('header', 'cabecera');
+    const marca = el('div', 'marca');
+    const r = el('div', 'rotulo');
+    r.appendChild(el('b', '', 'Guía'));
+    if (rotulo) r.appendChild(document.createTextNode(` · ${rotulo}`));
+    marca.append(monograma(), el('span', 'separador'), r);
+    cab.appendChild(marca);
+    if (n) {
+      const c = el('div', 'contador');
+      c.append(el('b', '', String(n)), document.createTextNode(` / ${Math.max(total, n)}`));
+      cab.appendChild(c);
+    }
+    return cab;
+  }
+  function pie() {
+    const p = el('footer', 'pie');
+    p.append(el('span', 'web', web), el('span', 'firma', 'Estudio Jurídico Marco Rossi'));
+    return p;
+  }
+
+  // ── Cuerpo de cada tipo de página ─────────────────────────────────────────
+  const CUERPOS = {
+    problema(p) {
+      const b = el('div', 'bloque b-problema');
+      const d = p.dato && typeof p.dato === 'object' && s(p.dato.cifra) ? p.dato : null;
+      if (!d) b.appendChild(icono('alerta', 'ico-grande'));
+      b.appendChild(el('p', d ? 'texto txt' : 'texto grande txt', s(p.texto)));
+      if (d) {
+        const caja = el('div', 'dato');
+        const cifra = el('div', 'cifra una-linea', s(d.cifra));
+        cifra.dataset.base = '150';
+        caja.appendChild(cifra);
+        if (s(d.texto)) caja.appendChild(el('div', 'dato-texto txt', s(d.texto)));
+        b.appendChild(caja);
+      }
+      return b;
+    },
+    pasos(p) {
+      const b = el('ol', 'bloque b-pasos');
+      lista(p.pasos).forEach((x, j) => {
+        const li = el('li', 'paso');
+        li.appendChild(el('div', 'num', String(j + 1)));
+        const cuerpo = el('div', 'paso-cuerpo');
+        const cab = el('div', 'paso-cab');
+        cab.appendChild(el('div', 'paso-titulo txt', s(x.titulo)));
+        if (s(x.plazo)) {
+          const chip = el('div', 'chip');
+          chip.append(icono('reloj'), el('span', 'txt', s(x.plazo)));
+          cab.appendChild(chip);
+        }
+        cuerpo.appendChild(cab);
+        if (s(x.texto)) cuerpo.appendChild(el('div', 'paso-texto txt', s(x.texto)));
+        li.appendChild(cuerpo);
+        b.appendChild(li);
+      });
+      return b;
+    },
+    linea_tiempo(p) {
+      const b = el('div', 'bloque b-linea');
+      lista(p.hitos).forEach((x) => {
+        const h = el('div', 'hito');
+        h.append(el('div', 'cuando txt', s(x.cuando)), el('div', 'eje'), el('div', 'que txt', s(x.que)));
+        b.appendChild(h);
+      });
+      return b;
+    },
+    ejemplo(p) {
+      const b = el('div', 'bloque b-ejemplo');
+      [['persona', 'Situación', p.situacion], ['pluma', 'Qué se hizo', p.que_se_hizo], ['resultado', 'Resultado', p.resultado]]
+        .forEach(([ico, rotulo, texto], j) => {
+          if (j) {
+            const f = el('div', 'flecha-ej');
+            const c = el('div', 'circulo');
+            c.appendChild(icono('abajo'));
+            f.appendChild(c);
+            b.appendChild(f);
+          }
+          const e = el('div', j === 2 ? 'etapa final' : 'etapa');
+          const r = el('div', 'etapa-rotulo');
+          r.append(icono(ico), el('span', '', rotulo));
+          e.append(r, el('p', 'etapa-texto txt', s(texto)));
+          b.appendChild(e);
+        });
+      return b;
+    },
+    checklist(p) {
+      const items = lista(p.items);
+      const b = el('div', 'bloque b-check');
+      [[true, 'Hacé', 'check'], [false, 'Evitá', 'cruz']].forEach(([bien, rotulo, ico]) => {
+        const grupo = items.filter((x) => (x.bien !== false) === bien);
+        if (!grupo.length) return;
+        const g = el('div', bien ? 'g-check bien' : 'g-check mal');
+        const cab = el('div', 'g-rotulo');
+        cab.append(el('span', '', rotulo), el('span', 'g-linea'));
+        g.appendChild(cab);
+        grupo.forEach((x) => {
+          const it = el('div', 'item');
+          const marca = el('div', 'marca-item');
+          marca.appendChild(icono(ico));
+          it.append(marca, el('div', 'item-texto txt', s(x.texto)));
+          g.appendChild(it);
+        });
+        b.appendChild(g);
+      });
+      return b;
+    },
+    comparativa(p) {
+      const cols = Array.isArray(p.columnas) ? p.columnas : [];
+      const filas = lista(p.filas);
+      const b = el('div', 'bloque b-comp');
+      b.append(el('div', 'c-vacia'), el('div', 'c-cab a txt', s(cols[0]) || 'Opción A'), el('div', 'c-cab b txt', s(cols[1]) || 'Opción B'));
+      filas.forEach((f, j) => {
+        const ultima = j === filas.length - 1 ? ' ultima' : '';
+        b.append(el('div', `c-aspecto txt${ultima}`, s(f.aspecto)), el('div', `c-celda a txt${ultima}`, s(f.a)), el('div', `c-celda b txt${ultima}`, s(f.b)));
+      });
+      return b;
+    },
+    modelo(p) {
+      const b = el('div', 'bloque b-modelo');
+      if (s(p.intro)) b.appendChild(el('p', 'intro txt', s(p.intro)));
+      const hoja = el('div', 'hoja');
+      const t = el('div', 'hoja-texto txt');
+      // Lo que va entre [corchetes] son los datos a completar: se resaltan.
+      String(p.texto ?? '').trim().split(/(\[[^\]\n]{1,120}\])/).forEach((parte) => {
+        if (/^\[[^\]\n]*\]$/.test(parte)) t.appendChild(el('span', 'campo', parte));
+        else if (parte) t.appendChild(document.createTextNode(parte));
+      });
+      hoja.appendChild(t);
+      b.appendChild(hoja);
+      return b;
+    },
+    normas(p) {
+      const b = el('div', 'bloque b-normas');
+      lista(p.items).forEach((x) => {
+        const n = el('div', 'norma');
+        n.appendChild(el('div', 'sec-ico', '§'));
+        const cuerpo = el('div', 'norma-cuerpo');
+        const cab = el('div', 'norma-cab txt');
+        cab.appendChild(el('span', 'norma-nombre', s(x.norma)));
+        if (s(x.articulo)) cab.appendChild(el('span', 'articulo', s(x.articulo)));
+        cuerpo.appendChild(cab);
+        if (s(x.que_dice)) cuerpo.appendChild(el('p', 'que-dice txt', s(x.que_dice)));
+        n.appendChild(cuerpo);
+        b.appendChild(n);
+      });
+      return b;
+    },
+  };
+
+  // ── Páginas ───────────────────────────────────────────────────────────────
+  const secciones = paginas.map((p, i) => {
+    const tipo = TIPOS.includes(p.tipo) ? p.tipo : 'problema';
+    const sec = el('section', `pagina tipo-${tipo}`);
+    const marco = el('div', 'marco');
+    const contenido = el('div', 'contenido');
+    const grupo = el('div', 'grupo');
+    contenido.appendChild(grupo);
+    const n = Number(p.n) > 0 ? Math.round(Number(p.n)) : i + 1;
+    // Escala máxima: las páginas con poco texto crecen para leerse mejor en el celular; los títulos, menos.
+    sec.dataset.kmax = '1.45';
+    sec.dataset.ktmax = '1.1';
+
+    if (tipo === 'portada') {
+      if (conFoto && !fotoUsada) {
+        sec.append(foto, el('div', 'capa-portada'));
+        fotoUsada = true;
+      } else fondoMarca(sec, true);
+      sec.dataset.kmax = '1.2';
+      sec.dataset.ktmax = '1.2';
+      const cab = el('header', 'cabecera');
+      cab.appendChild(el('div', 'etiqueta', 'Guía'));
+      grupo.appendChild(el('h1', 'titulo-portada txt', s(p.titulo)));
+      grupo.appendChild(el('div', 'raya'));
+      if (s(p.bajada)) grupo.appendChild(el('p', 'bajada txt', s(p.bajada)));
+      if (s(p.para_quien)) {
+        const pq = el('div', 'para-quien');
+        pq.append(icono('persona'), el('span', 'txt', s(p.para_quien)));
+        grupo.appendChild(pq);
+      }
+      const pieP = el('footer', 'pie-portada');
+      pieP.append(logo(), el('span', 'web', web));
+      marco.append(cab, contenido, pieP);
+    } else if (tipo === 'cierre') {
+      fondoMarca(sec, false);
+      sec.dataset.kmax = '1';
+      sec.dataset.ktmax = '1';
+      grupo.append(logo(), el('div', 'raya'), el('div', 'cta txt', 'Primera consulta gratis · 20 min'), el('div', 'web-pill', web));
+      const pieC = el('footer', 'pie-cierre');
+      if (s(p.titulo_guia)) pieC.appendChild(el('div', 'guia-nombre txt', conGuia(s(p.titulo_guia))));
+      pieC.appendChild(el('div', 'aviso', 'Contenido informativo: cada caso necesita su análisis.'));
+      marco.append(contenido, pieC);
+    } else if (tipo === 'anuncio') {
+      fondoMarca(sec, false);
+      sec.dataset.kmax = '1';
+      sec.dataset.ktmax = '1';
+      grupo.appendChild(el('div', 'comenta txt', 'Comentá'));
+      const globo = el('div', 'globo');
+      globo.appendChild(svgDe('0 0 936 340', 'burbuja',
+        '<path fill="#66accc" d="M60 0H876A60 60 0 0 1 936 60V210A60 60 0 0 1 876 270H252L118 336L150 270H60A60 60 0 0 1 0 210V60A60 60 0 0 1 60 0Z"/>'));
+      const caja = el('div', 'clave-caja');
+      const clave = el('div', 'clave una-linea', s(p.clave).toUpperCase());
+      clave.dataset.base = '190';
+      clave.dataset.fijo = '1';
+      caja.appendChild(clave);
+      globo.appendChild(caja);
+      grupo.append(globo, el('div', 'te-mando txt', 'y te mando la guía completa por privado'));
+      if (s(p.titulo_guia)) {
+        const card = el('div', 'guia-card');
+        card.append(icono('documento'), el('div', 'txt', conGuia(s(p.titulo_guia))));
+        grupo.appendChild(card);
+      }
+      marco.append(cabecera('Gratis', null), contenido, pie());
+    } else {
+      fondoMarca(sec, false);
+      grupo.append(el('h2', 'titulo txt', s(p.titulo)), CUERPOS[tipo](p));
+      marco.append(cabecera(ROTULOS[tipo], n), contenido, pie());
+    }
+
+    sec.appendChild(marco);
+    stage.appendChild(sec);
+    return sec;
+  });
+
+  // ── Ajuste automático: la letra se achica hasta que todo entra ─────────────
+  // Lo de una sola línea (la cifra, la palabra clave) se achica aparte, al ancho que tiene.
+  function ajustarLineas(sec, k) {
+    sec.querySelectorAll('.una-linea').forEach((e) => {
+      const base = Number(e.dataset.base || 100) * (e.dataset.fijo ? 1 : k);
+      e.style.fontSize = `${base}px`;
+      const ancho = e.clientWidth;
+      const largo = e.scrollWidth;
+      if (largo > ancho + 1) e.style.fontSize = `${Math.floor(base * (ancho / largo) * 0.98)}px`;
+    });
+  }
+  function entra(sec, k) {
+    sec.style.setProperty('--k', k.toFixed(3));
+    sec.style.setProperty('--kt', Math.min(k, Number(sec.dataset.ktmax || 1)).toFixed(3));
+    ajustarLineas(sec, k);
+    const area = sec.querySelector('.contenido');
+    const grupo = sec.querySelector('.grupo');
+    if (!area || !grupo) return true;
+    if (grupo.offsetHeight > area.clientHeight + 0.5) return false;
+    for (const t of sec.querySelectorAll('.txt')) if (t.scrollWidth > t.clientWidth + 1) return false;
+    return true;
+  }
+  function ajustar(sec) {
+    sec.classList.remove('partir');
+    const kmax = Number(sec.dataset.kmax || 1);
+    const kmin = 0.4;
+    if (entra(sec, kmax)) return kmax;
+    let bien = kmin;
+    let mal = kmax;
+    if (!entra(sec, kmin)) {
+      // Ni con la letra mínima: se permite partir las palabras largas.
+      sec.classList.add('partir');
+      if (!entra(sec, kmin)) return kmin;
+    }
+    for (let i = 0; i < 9; i++) {
+      const medio = (bien + mal) / 2;
+      if (entra(sec, medio)) bien = medio;
+      else mal = medio;
+    }
+    entra(sec, bien);
+    return bien;
+  }
+  function ajustarTodo() {
+    secciones.forEach((sec) => {
+      sec.dataset.k = ajustar(sec).toFixed(3);
+      // Portada con dibujo: la capa oscura arranca un poco antes del texto, así el dibujo se ve arriba.
+      const grupo = sec.querySelector('.grupo');
+      if (sec.querySelector('.capa-portada') && grupo) {
+        sec.style.setProperty('--tope', `${Math.round(grupo.getBoundingClientRect().top - sec.getBoundingClientRect().top)}px`);
+      }
+    });
+    stage.dataset.ajustes = String(Number(stage.dataset.ajustes || 0) + 1); // para verificar en las pruebas
+  }
+
+  // Primero con lo que haya (así ya arranca la carga de Montserrat) y otra vez con la fuente cargada.
+  ajustarTodo();
+  if (document.fonts && document.fonts.load) {
+    Promise.all(['500', '600', '700', '800', '900'].map((w) => document.fonts.load(`${w} 40px Montserrat`, 'Guía ÁÉÍÓÚÑ 0123')))
+      .then(ajustarTodo, ajustarTodo);
+  }
+
+  // Línea de tiempo pausada: la página i se ve entre i e i+1 segundos (la fábrica fotografía en i + 0,5).
+  // Se registra en el momento: HyperFrames no espera una línea de tiempo que llegue después.
+  const tl = gsap.timeline({ paused: true });
+  secciones.forEach((sec, i) => {
+    tl.set(sec, { visibility: 'visible' }, i);
+    if (i < secciones.length - 1) tl.set(sec, { visibility: 'hidden' }, i + 1);
+  });
+  tl.to({}, { duration: secciones.length }, 0);
+  window.__timelines = window.__timelines || {};
+  window.__timelines['guia'] = tl;
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,153 @@
+// Guías para descargar: «comentá DIGITAL y te la mando». Se piden acá o por el bot (/guia …); la IA las redacta con
+// la normativa de la base, la fábrica dibuja las páginas con el diseño del estudio y llegan a Marco por Telegram.
+// Publicadas, quedan en marcorossi.com.ar/guias y ManyChat manda el link a quien comenta la palabra clave.
+import { useState } from 'react'
+import { BookOpenText, ExternalLink, FileDown, Loader2, MessageCircle, Send, Trash2 } from 'lucide-react'
+import { toast } from '@/stores/toast-store'
+import { useAuth } from '@/hooks/use-auth'
+import { type EstadoGuia, useGuiaIA, useGuias, urlGuia, webGuia, type WebGuia } from '@/hooks/use-guias'
+import { cn } from '@/lib/utils'
+
+const ESTADO: Record<EstadoGuia, { label: string; clase: string }> = {
+  armando: { label: 'Armándose', clase: 'bg-amber-500/15 text-amber-800 dark:text-amber-300' },
+  en_aprobacion: { label: 'Para revisar', clase: 'bg-cyan-500/15 text-cyan-800 dark:text-cyan-300' },
+  publicada: { label: 'Publicada', clase: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300' },
+  descartada: { label: 'Descartada', clase: 'bg-zinc-500/15 text-zinc-600' },
+  error: { label: 'Con problemas', clase: 'bg-red-500/15 text-red-700 dark:text-red-300' },
+}
+
+export function GuiasPanel() {
+  const { data: guias = [], isLoading } = useGuias()
+  const ia = useGuiaIA()
+  const { profile } = useAuth()
+  const esMarco = !!(profile as { editorial_aprueba?: boolean } | null)?.editorial_aprueba
+  const [tema, setTema] = useState('')
+  const [publico, setPublico] = useState<'clientes' | 'colegas'>('clientes')
+  const [clave, setClave] = useState('')
+
+  const pedir = () => {
+    if (tema.trim().length < 10) { toast.error('Contá de qué es la guía (al menos una frase)'); return }
+    ia.mutate({ modo: 'guia_generar', tema: tema.trim(), publico, palabra_clave: clave.trim() || undefined }, {
+      onSuccess: (r) => {
+        toast.success(`Armando «${r.titulo ?? 'la guía'}» (palabra ${r.palabra_clave ?? ''}). Llega a Telegram en unos minutos.`)
+        setTema(''); setClave('')
+      },
+      onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudo'),
+    })
+  }
+
+  const accion = (g: WebGuia, modo: 'guia_enviar' | 'guia_publicar' | 'guia_descartar' | 'guia_redibujar', ok: string) =>
+    ia.mutate({ modo, guia_id: g.id }, {
+      onSuccess: () => toast.success(ok),
+      onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudo'),
+    })
+
+  return (
+    <div className="space-y-6">
+      <section className="card p-5">
+        <div className="mb-3 flex items-center gap-2">
+          <BookOpenText className="h-5 w-5 text-[var(--brand-accent)]" />
+          <h2 className="text-sm font-bold">Nueva guía para descargar</h2>
+        </div>
+        <p className="mb-4 text-xs text-zinc-500">
+          Corta, precisa y con ejemplos prácticos. La IA la escribe con la normativa cargada, se dibuja con el diseño del
+          estudio y te llega por Telegram para aprobar. Publicada, queda en la web y quien comenta la palabra clave la recibe
+          por ManyChat.
+        </p>
+        <div className="grid gap-3 md:grid-cols-[1fr_auto_auto]">
+          <textarea
+            value={tema} onChange={(e) => setTema(e.target.value)} rows={2} className="input"
+            placeholder="De qué es: «cómo incorporar documentos digitales a un juicio», «cómo impugnar una pericia»…"
+          />
+          <div className="segmented inline-flex h-fit">
+            {(['clientes', 'colegas'] as const).map((p) => (
+              <button key={p} onClick={() => setPublico(p)} aria-pressed={publico === p} className="px-3 text-xs font-semibold">
+                Para {p}
+              </button>
+            ))}
+          </div>
+          <input
+            value={clave} onChange={(e) => setClave(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 15))}
+            className="input h-fit w-40" placeholder="Palabra (opcional)" aria-label="Palabra clave"
+          />
+        </div>
+        <div className="mt-3 flex justify-end">
+          <button onClick={pedir} disabled={ia.isPending} className="btn btn-primary">
+            {ia.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <BookOpenText className="h-4 w-4" />} Armar la guía
+          </button>
+        </div>
+      </section>
+
+      {isLoading ? (
+        <p className="text-sm text-zinc-500">Cargando…</p>
+      ) : guias.length === 0 ? (
+        <p className="text-sm text-zinc-500">Todavía no hay guías. También podés pedirlas por el bot: /guia para colegas cómo impugnar una pericia, clave PERICIA</p>
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {guias.map((g) => {
+            const est = ESTADO[g.estado]
+            const portada = g.imagenes[0] ? urlGuia(g.imagenes[0]) : null
+            return (
+              <article key={g.id} className="card overflow-hidden">
+                <div className="aspect-[4/5] max-h-64 w-full overflow-hidden bg-[var(--brand-navy)]">
+                  {portada
+                    ? <img src={portada} alt={`Portada de ${g.titulo}`} className="h-full w-full object-cover object-top" loading="lazy" />
+                    : <div className="flex h-full items-center justify-center text-xs text-white/70">{g.estado === 'armando' ? 'Dibujando las páginas…' : 'Sin páginas'}</div>}
+                </div>
+                <div className="space-y-2 p-4">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-bold', est.clase)}>{est.label}</span>
+                    <span className="rounded-full bg-zinc-500/10 px-2 py-0.5 text-[10px] font-bold tracking-wide">{g.palabra_clave}</span>
+                    <span className="text-[11px] text-zinc-500">Para {g.publico}</span>
+                    {g.pedidos > 0 && (
+                      <span className="ml-auto inline-flex items-center gap-1 text-[11px] font-semibold tabular-nums text-zinc-600">
+                        <MessageCircle className="h-3.5 w-3.5" /> {g.pedidos} {g.pedidos === 1 ? 'pedido' : 'pedidos'}
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="text-sm font-bold leading-snug">{g.titulo}</h3>
+                  {g.estado === 'error' && g.error && <p className="text-xs text-red-600">{g.error}</p>}
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {g.estado === 'publicada' && (
+                      <a href={webGuia(g.slug)} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">
+                        <ExternalLink className="h-3.5 w-3.5" /> En la web
+                      </a>
+                    )}
+                    {g.pdf_path && (
+                      <a href={urlGuia(g.pdf_path)} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">
+                        <FileDown className="h-3.5 w-3.5" /> PDF
+                      </a>
+                    )}
+                    {g.estado === 'en_aprobacion' && (
+                      <button onClick={() => accion(g, 'guia_enviar', 'Te la mandé por Telegram')} disabled={ia.isPending} className="btn btn-ghost btn-sm">
+                        <Send className="h-3.5 w-3.5" /> A Telegram
+                      </button>
+                    )}
+                    {g.estado === 'en_aprobacion' && esMarco && (
+                      <button onClick={() => accion(g, 'guia_publicar', 'Publicada. El carrusel que la anuncia quedó en Para revisar.')} disabled={ia.isPending} className="btn btn-primary btn-sm">
+                        Publicar
+                      </button>
+                    )}
+                    {g.estado === 'error' && (
+                      <button onClick={() => accion(g, 'guia_redibujar', 'Se vuelve a dibujar')} disabled={ia.isPending} className="btn btn-ghost btn-sm">
+                        Reintentar
+                      </button>
+                    )}
+                    {(g.estado !== 'publicada' || esMarco) && (
+                      <button
+                        onClick={() => { if (window.confirm(`¿Descartar «${g.titulo}»?${g.estado === 'publicada' ? ' Sale de la web.' : ''}`)) accion(g, 'guia_descartar', 'Descartada') }}
+                        disabled={ia.isPending} className="btn btn-ghost btn-sm text-red-600"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Descartar
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </article>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}

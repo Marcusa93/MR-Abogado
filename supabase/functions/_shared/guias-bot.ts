@@ -1,0 +1,161 @@
+// Guías para descargar en el bot de contenidos (telegram-contenido-webhook):
+//   botones gu_pub (Publicar), gu_cor (Corregir), gu_des (Descartar) del mensaje que manda guias.ts;
+//   '/guia <tema>' (con «para colegas» o «para clientes» y «clave PALABRA» opcionales) pide una guía nueva;
+//   una respuesta (texto o audio) a un mensaje de una guía son correcciones.
+// Todo el trabajo lo hace web-notas (modos guia_*), llamada con x-cron-secret.
+
+import { transcribeAudio } from './guion-reel-core.ts'
+import { normalizarClave } from './guias-core.ts'
+import { type Admin, chatMarco, tg } from './guias.ts'
+
+const SUPABASE_URL = (Deno.env.get('SUPABASE_URL') ?? '').replace(/\/$/, '')
+
+async function llamar(fn: string, cuerpo: Record<string, unknown>): Promise<{ ok: boolean; datos: Record<string, unknown> }> {
+  const r = await fetch(`${SUPABASE_URL}/functions/v1/${fn}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-cron-secret': Deno.env.get('CRON_SECRET') ?? '' },
+    body: JSON.stringify(cuerpo),
+  }).catch(() => null)
+  const datos = (await r?.json().catch(() => ({}))) as Record<string, unknown> ?? {}
+  return { ok: !!r?.ok, datos }
+}
+
+function enSegundoPlano(p: Promise<unknown>) {
+  // deno-lint-ignore no-explicit-any
+  const er = (globalThis as any).EdgeRuntime
+  if (er?.waitUntil) er.waitUntil(p)
+}
+
+const mandar = (chat: number, text: string, extra: Record<string, unknown> = {}) =>
+  tg('sendMessage', { chat_id: chat, text: text.slice(0, 4096), disable_web_page_preview: true, ...extra })
+
+async function anotar(admin: Admin, chat: number, r: { result?: unknown }, guiaId: string) {
+  const id = (r.result as { message_id?: number } | undefined)?.message_id
+  if (id) await admin.from('guia_telegram').upsert({ chat_id: chat, message_id: id, guia_id: guiaId })
+}
+
+/** Pasos para que ManyChat mande la guía (una automatización por palabra clave). */
+export function pasosManychat(clave: string): string {
+  return [
+    `Para que ManyChat la mande cuando comenten ${clave}:`,
+    `1. En ManyChat › Automatizaciones, duplicá «Guía (plantilla)».`,
+    `2. En el disparador, poné la palabra ${clave}.`,
+    `3. En el pedido externo, cambiá la palabra del cuerpo por ${clave}.`,
+    '4. Activala.',
+  ].join('\n')
+}
+
+export async function callbackGuia(admin: Admin, callbackId: string, chatId: number, messageId: number, accion: string, id: string): Promise<boolean> {
+  if (!['gu_pub', 'gu_cor', 'gu_des'].includes(accion)) return false
+  const responder = (text?: string) => tg('answerCallbackQuery', { callback_query_id: callbackId, ...(text ? { text } : {}) })
+  const sinBotones = () => tg('editMessageReplyMarkup', { chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: [] } })
+  const { data } = await admin.from('web_guias').select('id, titulo, slug, palabra_clave, estado').eq('id', id).maybeSingle()
+  const g = data as { id: string; titulo: string; slug: string; palabra_clave: string; estado: string } | null
+  if (!g || g.estado === 'descartada') { await responder('Esa guía ya no está'); await sinBotones(); return true }
+
+  if (accion === 'gu_cor') {
+    await responder()
+    const r = await mandar(chatId, `Decime qué cambiar en «${g.titulo}» (texto o audio), respondiendo a este mensaje.`, {
+      reply_markup: { force_reply: true, input_field_placeholder: 'Qué cambiar' },
+    })
+    await anotar(admin, chatId, r, g.id)
+    return true
+  }
+
+  if (accion === 'gu_des') {
+    const r = await llamar('web-notas', { modo: 'guia_descartar', guia_id: g.id })
+    await responder(r.ok ? 'Descartada' : 'No se pudo')
+    if (r.ok) { await sinBotones(); await mandar(chatId, `Descartada: «${g.titulo}».`) }
+    return true
+  }
+
+  // gu_pub
+  await responder('Publicando…')
+  const r = await llamar('web-notas', { modo: 'guia_publicar', guia_id: g.id })
+  if (!r.ok) {
+    await mandar(chatId, `No pude publicar «${g.titulo}»: ${String(r.datos.error ?? 'sin respuesta')}.`)
+    return true
+  }
+  await sinBotones()
+  await mandar(chatId, [
+    `Publicada: marcorossi.com.ar/guias/${g.slug}`,
+    'Ahora te mando el carrusel que la anuncia para programarlo.',
+    pasosManychat(g.palabra_clave),
+  ].join('\n\n'))
+  const contenidoId = r.datos.contenido_id
+  if (typeof contenidoId === 'string') await llamar('reels-fabrica', { action: 'avisar_pieza', contenido_id: contenidoId })
+  return true
+}
+
+async function bajarAudio(fileId: string): Promise<{ data: ArrayBuffer; mime: string }> {
+  const token = Deno.env.get('TELEGRAM_BOT_TOKEN') ?? ''
+  const f = await tg('getFile', { file_id: fileId })
+  const ruta = (f.result as { file_path?: string } | undefined)?.file_path
+  if (!ruta) throw new Error('No pude bajar el audio')
+  const r = await fetch(`https://api.telegram.org/file/bot${token}/${ruta}`)
+  if (!r.ok) throw new Error('No pude bajar el audio')
+  return { data: await r.arrayBuffer(), mime: r.headers.get('content-type') ?? 'audio/ogg' }
+}
+
+interface MsgTg {
+  chat: { id: number }
+  text?: string
+  caption?: string
+  voice?: { file_id: string }
+  audio?: { file_id: string }
+  reply_to_message?: { message_id: number }
+}
+
+/** '/guia …' o una respuesta a un mensaje de una guía. Devuelve true si lo atendió. */
+export async function mensajeGuia(admin: Admin, msg: MsgTg): Promise<boolean> {
+  const texto = (msg.text ?? msg.caption ?? '').trim()
+  const chat = msg.chat.id
+  let guiaId: string | null = null
+  if (msg.reply_to_message) {
+    const { data } = await admin.from('guia_telegram').select('guia_id')
+      .eq('chat_id', chat).eq('message_id', msg.reply_to_message.message_id).maybeSingle()
+    guiaId = (data as { guia_id?: string } | null)?.guia_id ?? null
+  }
+  const pedido = /^\/guia(@\w+)?\b/i.test(texto) ? texto.replace(/^\/guia(@\w+)?/i, '').trim() : null
+  if (!guiaId && pedido === null) return false
+
+  const marco = chatMarco()
+  if (marco && chat !== marco) { await mandar(chat, 'Las guías son solo para Marco.'); return true }
+
+  if (pedido !== null) {
+    if (pedido.length < 10) {
+      await mandar(chat, 'Contame de qué es la guía. Por ejemplo:\n/guia para colegas cómo incorporar documentos digitales a un juicio, clave DIGITAL')
+      return true
+    }
+    const publico = /\bcolegas?\b|abogad/i.test(pedido) ? 'colegas' : /\bclientes?\b/i.test(pedido) ? 'clientes' : undefined
+    const clave = normalizarClave(pedido.match(/\bclave\s+([A-Za-zÁÉÍÓÚÑáéíóúñ0-9]{3,15})\b/i)?.[1])
+    const tema = pedido.replace(/,?\s*\bclave\s+\S+/i, '').trim()
+    await mandar(chat, 'Armo la guía. Te llega acá para revisar en unos minutos (la IA la escribe y después se dibujan las páginas).')
+    enSegundoPlano((async () => {
+      const r = await llamar('web-notas', { modo: 'guia_generar', tema, publico, palabra_clave: clave || undefined })
+      if (!r.ok) await mandar(chat, `No pude armar la guía: ${String(r.datos.error ?? 'sin respuesta')}.`)
+    })())
+    return true
+  }
+
+  // Correcciones (texto o audio) a una guía.
+  const audio = msg.voice ?? msg.audio
+  if (!texto && !audio) { await mandar(chat, 'Mandame las correcciones por escrito o en un audio.'); return true }
+  await mandar(chat, 'Recibido. La corrijo y te la mando de nuevo.')
+  enSegundoPlano((async () => {
+    try {
+      let instrucciones = texto
+      if (audio) {
+        const { data, mime } = await bajarAudio(audio.file_id)
+        const dicho = (await transcribeAudio(data, mime, Deno.env.get('GROQ_API_KEY'), Deno.env.get('OPENAI_API_KEY'))).trim()
+        if (!dicho) throw new Error('No entendí el audio. Probá de nuevo o mandámelo por escrito.')
+        instrucciones = [instrucciones, dicho].filter(Boolean).join('\n\n')
+      }
+      const r = await llamar('web-notas', { modo: 'guia_corregir', guia_id: guiaId, instrucciones })
+      if (!r.ok) throw new Error(String(r.datos.error ?? 'sin respuesta'))
+    } catch (e) {
+      await mandar(chat, `No pude corregir la guía: ${e instanceof Error ? e.message : e}`)
+    }
+  })())
+  return true
+}

@@ -19,6 +19,7 @@
 //
 // Y el LinkedIn diario de Marco (_shared/linkedin-diario.ts): los botones li_* de los borradores, '/linkedin …' o
 // 'linkedin: …' (texto o audio con ese texto) y las respuestas a un mensaje de LinkedIn del bot.
+// Y las guías para descargar (_shared/guias-bot.ts): botones gu_*, '/guia …' y las respuestas a una guía.
 //
 // Secrets necesarios (supabase secrets set ...):
 //   TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, TELEGRAM_ALLOWED_USER_IDS,
@@ -32,6 +33,7 @@ import { diaSinChoque, diasConPieza, primerDiaLibre } from '../_shared/ritmo-con
 import { esFormato } from '../_shared/historias-core.ts'
 import { contextoDeGuion, esVideoTelegram, MAX_MB_TELEGRAM, textoVideoGrande } from '../_shared/grabaciones.ts'
 import { callbackLinkedin, mensajeLinkedin } from '../_shared/linkedin-diario.ts'
+import { callbackGuia, mensajeGuia } from '../_shared/guias-bot.ts'
 
 const TG_API = 'https://api.telegram.org'
 
@@ -361,6 +363,7 @@ async function handleCallback(token: string, apiKey: string, callbackId: string,
   if (await callbackInstagram(token, callbackId, chatId, messageId, accion, id)) return
   const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
   if (await callbackLinkedin(admin, callbackId, chatId, messageId, accion, id)) return
+  if (await callbackGuia(admin, callbackId, chatId, messageId, accion, id)) return
 
   const { data: cont } = await admin.from('contenidos')
     .select('id, titulo, cuerpo').eq('id', id).is('deleted_at', null).maybeSingle()
@@ -447,6 +450,9 @@ Deno.serve(async (req) => {
 
     // Un video grabado (suelto o respondiendo a un guion para grabar) se corta en reels.
     if (esVideoTelegram(msg)) { await recibirGrabacion(token, admin, msg); return new Response('ok') }
+
+    // Guías para descargar: '/guia …' o una respuesta a un mensaje de una guía.
+    if (await mensajeGuia(admin, msg)) return new Response('ok')
 
     // LinkedIn diario: '/linkedin …' o una respuesta a un mensaje de LinkedIn del bot.
     if (await mensajeLinkedin(admin, msg)) return new Response('ok')
