@@ -51,8 +51,8 @@ export function GuiasPanel() {
         </div>
         <p className="mb-4 text-xs text-zinc-500">
           Corta, precisa y con ejemplos prácticos. La IA la escribe con la normativa cargada, se dibuja con el diseño del
-          estudio y te llega por Telegram para aprobar. Publicada, queda en la web y quien comenta la palabra clave la recibe
-          por ManyChat.
+          estudio y te llega por Telegram para aprobar. Publicada, queda en la web y su palabra se activa en «Palabras clave»:
+          quien la comenta la recibe por privado.
         </p>
         <div className="grid gap-3 md:grid-cols-[1fr_auto_auto]">
           <textarea

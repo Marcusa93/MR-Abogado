@@ -223,10 +223,14 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   (portada con dibujo, pasos, línea de tiempo, ejemplo, checklist, comparativa, modelo, normas, cierre y la página del
   anuncio) en el bucket público `web-guias/<id>/<versión>/`; al avisar, se arma el PDF y llega a Marco con Publicar /
   Corregir / Descartar. Publicada: `web-notas-publicas` `?guias=1` / `?guia=slug` la sirve a la web
-  (marcorossi.com.ar/guias, SSR como las notas) y queda el carrusel que la anuncia para programar. ManyChat (Pro): una
-  automatización por guía (la API no deja crearlas ni lee el comentario), duplicada de «Guía (plantilla)», con un pedido
-  externo a `instagram-webhook` (header `x-manychat-secreto` = `MANYCHAT_SECRETO`) que anota el pedido en
-  `guia_pedidos` y devuelve el mensaje con el link (`docs/redes/prompt-manychat-guias.md`).
+  (marcorossi.com.ar/guias, SSR como las notas) y queda el carrusel que la anuncia para programar.
+- **Palabras clave de Instagram (02/12/2026):** «comentá X y te lo mando», manejado desde Contenidos › Palabras clave
+  (tabla `palabras_clave`: cada palabra manda una guía, una nota, un link o un texto; activa o apagada, con `hasta`
+  opcional; una activa por palabra). Una guía publicada activa su palabra sola (`activarPalabraGuia`). ManyChat (Pro)
+  tiene UNA sola automatización que manda el comentario a `instagram-webhook` (header `x-manychat-secreto` =
+  `MANYCHAT_SECRETO`, cuerpo `{ texto, contacto_id, usuario, nombre }`); `_shared/palabras-core.ts` elige la palabra y
+  arma el mensaje; sin palabra activa devuelve mensaje y link vacíos y ManyChat no manda nada. Cada pedido queda en
+  `guia_pedidos` (con `texto` y `palabra_id`). Prompts en `docs/redes/prompt-manychat-guias.md`.
 - **LinkedIn diario (01/12/2026):** perfil personal de Marco, en primera persona, de lunes a viernes; nada sale sin su
   OK. **Revisión de fin de semana** (desde 01/12/2026; Marco en la semana trabaja a full): cron `linkedin-semana` (sábados
   11:00 a 11:50 AR, cada 10 min) → `linkedin-publish` action `semana` (`prepararSemana` en `_shared/linkedin-diario.ts`;

@@ -239,8 +239,10 @@ async function redactarGuia(mensajeUsuario: string, apiKey: string, pedido: { pu
 async function clavesActivas(admin: Admin, excluirId?: string): Promise<Set<string>> {
   let q = admin.from('web_guias').select('id, palabra_clave').in('estado', ['armando', 'en_aprobacion', 'publicada'])
   if (excluirId) q = q.neq('id', excluirId)
-  const { data } = await q
-  return new Set(((data ?? []) as { palabra_clave: string }[]).map((g) => g.palabra_clave))
+  const [{ data }, { data: palabras }] = await Promise.all([q, admin.from('palabras_clave').select('clave, guia_id').eq('activa', true)])
+  const claves = ((data ?? []) as { palabra_clave: string }[]).map((g) => g.palabra_clave)
+  for (const p of (palabras ?? []) as { clave: string; guia_id: string | null }[]) if (!excluirId || p.guia_id !== excluirId) claves.push(p.clave)
+  return new Set(claves)
 }
 
 /** Dibuja en segundo plano; si la fábrica no la toma, la guía queda con el error y Marco se entera. */

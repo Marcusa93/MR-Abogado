@@ -7,8 +7,8 @@
 //      contenidos con Publicar / Corregir / Descartar (callbacks gu_*). Estado 'en_aprobacion'.
 //   3. Publicada: aparece en marcorossi.com.ar/guias/<slug> (web-notas-publicas ?guias / ?guia=slug) y queda el
 //      carrusel que la anuncia (portada, dos páginas y la de «Comentá CLAVE») para programar en Contenidos.
-//   4. ManyChat: una automatización por guía (la palabra clave en el disparador) llama a instagram-webhook con
-//      { clave }; el sistema anota el pedido (guia_pedidos) y devuelve el mensaje con el link (mensajeGuia).
+//   4. Al publicar, su palabra queda activa en palabras_clave (Contenidos › Palabras clave). ManyChat tiene una sola
+//      automatización que le pasa a instagram-webhook lo que se comentó; responde palabras-core.ts.
 //
 // Sin APIs de Deno: lo testea vitest desde frontend/src/test/guias-core.test.ts y lo lee la plantilla.
 

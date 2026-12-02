@@ -167,6 +167,21 @@ export async function mandarGuiaAMarco(admin: Admin, f: FilaGuia, encabezado = '
   return !!id
 }
 
+/**
+ * La palabra de la guía queda activa en palabras_clave (Contenidos › Palabras clave). Si esa palabra ya manda otra
+ * cosa, no se pisa: queda cargada apagada y se avisa.
+ */
+export async function activarPalabraGuia(admin: Admin, f: Pick<FilaGuia, 'id' | 'palabra_clave' | 'created_by'>): Promise<'activa' | 'ocupada'> {
+  const { data: ya } = await admin.from('palabras_clave').select('id, guia_id').eq('clave', f.palabra_clave).eq('activa', true).maybeSingle()
+  const actual = ya as { id: string; guia_id: string | null } | null
+  if (actual?.guia_id === f.id) return 'activa'
+  const { error } = await admin.from('palabras_clave').insert({
+    clave: f.palabra_clave, tipo: 'guia', guia_id: f.id, activa: !actual, created_by: f.created_by,
+  })
+  if (error) console.error('[guias] palabra clave:', error.message)
+  return actual ? 'ocupada' : 'activa'
+}
+
 /** Aviso corto a Marco (errores, confirmaciones). */
 export async function avisarMarco(texto: string): Promise<void> {
   const chat = chatMarco()
@@ -180,6 +195,7 @@ export async function avisarMarco(texto: string): Promise<void> {
 export async function publicarGuia(admin: Admin, f: FilaGuia): Promise<string | null> {
   const { error } = await admin.from('web_guias').update({ estado: 'publicada', publicada_at: new Date().toISOString() }).eq('id', f.id)
   if (error) throw new Error(error.message)
+  await activarPalabraGuia(admin, f)
   if (f.contenido_id) return f.contenido_id
   const urls = indicesAnuncio(f.imagenes.length).map((i) => urlPublica(f.imagenes[i]))
   if (!urls.length) return null

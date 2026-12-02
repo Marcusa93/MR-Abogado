@@ -34,15 +34,12 @@ async function anotar(admin: Admin, chat: number, r: { result?: unknown }, guiaI
   if (id) await admin.from('guia_telegram').upsert({ chat_id: chat, message_id: id, guia_id: guiaId })
 }
 
-/** Pasos para que ManyChat mande la guía (una automatización por palabra clave). */
-export function pasosManychat(clave: string): string {
-  return [
-    `Para que ManyChat la mande cuando comenten ${clave}:`,
-    `1. En ManyChat › Automatizaciones, duplicá «Guía (plantilla)».`,
-    `2. En el disparador, poné la palabra ${clave}.`,
-    `3. En el pedido externo, cambiá la palabra del cuerpo por ${clave}.`,
-    '4. Activala.',
-  ].join('\n')
+/** Qué pasó con la palabra de la guía al publicarla (Contenidos › Palabras clave). */
+async function textoPalabra(admin: Admin, guiaId: string, clave: string): Promise<string> {
+  const { data } = await admin.from('palabras_clave').select('activa').eq('guia_id', guiaId).order('created_at', { ascending: false }).limit(1).maybeSingle()
+  return (data as { activa?: boolean } | null)?.activa
+    ? `Quien comente ${clave} la recibe por privado. La palabra se prende y se apaga en Contenidos › Palabras clave.`
+    : `La palabra ${clave} ya manda otra cosa, así que la dejé apagada para esta guía. Cambiala en Contenidos › Palabras clave.`
 }
 
 export async function callbackGuia(admin: Admin, callbackId: string, chatId: number, messageId: number, accion: string, id: string): Promise<boolean> {
@@ -80,7 +77,7 @@ export async function callbackGuia(admin: Admin, callbackId: string, chatId: num
   await mandar(chatId, [
     `Publicada: marcorossi.com.ar/guias/${g.slug}`,
     'Ahora te mando el carrusel que la anuncia para programarlo.',
-    pasosManychat(g.palabra_clave),
+    await textoPalabra(admin, g.id, g.palabra_clave),
   ].join('\n\n'))
   const contenidoId = r.datos.contenido_id
   if (typeof contenidoId === 'string') await llamar('reels-fabrica', { action: 'avisar_pieza', contenido_id: contenidoId })

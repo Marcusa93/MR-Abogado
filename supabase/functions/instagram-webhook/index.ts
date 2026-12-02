@@ -16,10 +16,10 @@
 //   repetidos (instagram_eventos).
 // Textos y palabras clave: _shared/instagram-textos.ts.
 //
-// ManyChat (guías para descargar, _shared/guias-core.ts): POST con header x-manychat-secreto (MANYCHAT_SECRETO) y
-//   { clave?, texto?, contacto_id?, usuario?, nombre? }. Busca la guía publicada con esa palabra clave (o la que
-//   aparezca en `texto`), anota el pedido en guia_pedidos y devuelve { encontrada, titulo, link, mensaje } para que
-//   ManyChat mande `mensaje` por privado. Sin la guía: { encontrada: false, mensaje } con el link a todas.
+// ManyChat (palabras clave, _shared/palabras-core.ts): POST con header x-manychat-secreto (MANYCHAT_SECRETO) y
+//   { texto?, clave?, contacto_id?, usuario?, nombre? }. Una sola automatización en ManyChat manda lo que comentó la
+//   persona; el sistema busca la palabra activa en palabras_clave (Contenidos › Palabras clave), anota el pedido en
+//   guia_pedidos y devuelve { encontrada, clave, titulo, link, mensaje }. Sin palabra activa, mensaje y link vacíos.
 //
 // Interruptor: INSTAGRAM_AUTORESPUESTA_ACTIVA. Si no es exactamente 'true', registra y avisa al
 // equipo pero nunca responde.
@@ -36,7 +36,8 @@ import {
   enviarMensaje, extracto, firmaWebhookValida, palabrasClaveEn, responderComentario, usernameDe,
 } from '../_shared/instagram.ts'
 import { type Admin, avisar, equipoInstagram } from '../_shared/instagram-contenidos.ts'
-import { claveEnTexto, linkGuia, mensajeGuia, normalizarClave, SITIO_GUIAS } from '../_shared/guias-core.ts'
+import { normalizarClave } from '../_shared/guias-core.ts'
+import { elegirPalabra, type PalabraActiva, respuestaPalabra, SIN_RESPUESTA } from '../_shared/palabras-core.ts'
 import {
   ALERTA_COMENTARIO_TITULO, ALERTA_DM_TITULO, ALERTA_NOTA_APAGADA, ALERTA_NOTA_FALLO, ALERTA_NOTA_PALABRAS,
   ALERTA_NOTA_RESPONDIDO, ALERTA_NOTA_YA_RESPONDIDO, AUTORESPUESTA_DM, completar, RESPUESTA_PUBLICA_COMENTARIO,
@@ -279,7 +280,11 @@ function jsonManychat(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } })
 }
 
-/** ManyChat: la guía de una palabra clave, con el mensaje listo para mandar por privado. */
+/**
+ * ManyChat: una sola automatización manda lo que comentó la persona (`texto`, o `clave` si la automatización la fija).
+ * El sistema busca la palabra activa en palabras_clave (Contenidos › Palabras clave) y devuelve el mensaje; sin palabra
+ * activa, mensaje y link vacíos (ManyChat no manda nada). Cada pedido queda en guia_pedidos.
+ */
 async function pedidoManychat(req: Request): Promise<Response> {
   if (!secretoIgual(req.headers.get('x-manychat-secreto'), Deno.env.get('MANYCHAT_SECRETO') ?? '')) {
     return jsonManychat({ error: 'No autorizado' }, 401)
@@ -287,26 +292,34 @@ async function pedidoManychat(req: Request): Promise<Response> {
   try {
     const b = await req.json().catch(() => ({})) as Record<string, unknown>
     const str = (v: unknown, max: number) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, max) : '')
-    const { data } = await admin.from('web_guias').select('id, titulo, slug, palabra_clave').eq('estado', 'publicada')
-    const guias = (data ?? []) as { id: string; titulo: string; slug: string; palabra_clave: string }[]
-    const pedida = normalizarClave(b.clave)
-    const clave = guias.some((g) => g.palabra_clave === pedida) ? pedida : claveEnTexto(str(b.texto, 500), guias.map((g) => g.palabra_clave))
-    const g = guias.find((x) => x.palabra_clave === clave) ?? null
+    const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' })
+    const { data } = await admin.from('palabras_clave')
+      .select('id, clave, tipo, titulo, mensaje, url, hasta, guia:web_guias(slug, titulo, estado), nota:web_notas(slug, titulo, estado)')
+      .eq('activa', true)
+    // deno-lint-ignore no-explicit-any
+    const activas: PalabraActiva[] = ((data ?? []) as any[])
+      .filter((p) => !p.hasta || p.hasta >= hoy)
+      .map((p) => ({
+        id: p.id, clave: p.clave, tipo: p.tipo, titulo: p.titulo, mensaje: p.mensaje, url: p.url,
+        guia: p.guia?.estado === 'publicada' ? { slug: p.guia.slug, titulo: p.guia.titulo } : null,
+        nota: p.nota?.estado === 'publicada' ? { slug: p.nota.slug, titulo: p.nota.titulo } : null,
+      }))
+    const texto = str(b.texto, 300)
+    const palabra = elegirPalabra(activas, b.clave, texto)
     const nombre = str(b.nombre, 60) || null
+    const r = respuestaPalabra(palabra, nombre)
+    const { data: g } = palabra?.guia
+      ? await admin.from('web_guias').select('id').eq('slug', palabra.guia.slug).maybeSingle()
+      : { data: null }
     await admin.from('guia_pedidos').insert({
-      guia_id: g?.id ?? null, clave: clave || pedida || '?', canal: 'manychat',
+      guia_id: (g as { id?: string } | null)?.id ?? null, palabra_id: palabra?.id ?? null,
+      clave: palabra?.clave ?? (normalizarClave(b.clave) || '?'), canal: 'manychat', texto: texto || null,
       contacto_id: str(b.contacto_id, 60) || null, usuario: str(b.usuario, 60) || null, nombre,
     })
-    if (!g) {
-      return jsonManychat({
-        encontrada: false, titulo: null, link: SITIO_GUIAS,
-        mensaje: `¡Hola! Todas las guías del estudio están acá: ${SITIO_GUIAS}\n\nSi querés ver tu caso, la primera consulta es gratis y dura 20 minutos.`,
-      })
-    }
-    return jsonManychat({ encontrada: true, titulo: g.titulo, link: linkGuia(g.slug), mensaje: mensajeGuia(g, nombre) })
+    return jsonManychat(r)
   } catch (e) {
     console.error(`[${FN}] manychat:`, e instanceof Error ? e.message : e)
-    return jsonManychat({ encontrada: false, titulo: null, link: SITIO_GUIAS, mensaje: `¡Hola! Las guías del estudio están acá: ${SITIO_GUIAS}` })
+    return jsonManychat(SIN_RESPUESTA)
   }
 }
 
