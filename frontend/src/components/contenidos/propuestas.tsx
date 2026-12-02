@@ -9,6 +9,7 @@ import {
 } from '@/hooks/use-propuestas'
 import type { FormatoPieza } from '@/hooks/use-contenidos'
 import { FondosPropuesta } from '@/components/contenidos/fondos-propuesta'
+import { EditarConIA } from '@/components/contenidos/editar-con-ia'
 import { toast } from '@/stores/toast-store'
 import { cn } from '@/lib/utils'
 
@@ -102,6 +103,9 @@ function Tarjeta({ p }: { p: PropuestaContenido }) {
         aria-label="Qué va a decir la pieza"
         className="field text-[13px]"
       />
+      {!busy && (
+        <EditarConIA red="instagram" cuerpo={material} onCambio={(nuevo) => { setMaterial(nuevo); guardar({ id: p.id, material: nuevo.slice(0, 2000) }) }} />
+      )}
 
       {(p.por_que || p.fuente) && (
         <div className="space-y-0.5 text-[11.5px] leading-relaxed text-zinc-600 dark:text-zinc-400">
@@ -114,6 +118,12 @@ function Tarjeta({ p }: { p: PropuestaContenido }) {
         fondos={p.fondos} elegido={fondoId} disabled={busy} aceptaVideo={esVideo || p.formato === 'publicacion' || p.formato === 'carrusel'}
         onElegir={(x) => { setFondoId(x.id); guardar({ id: p.id, fondo: x }) }}
         onAgregar={(x) => { setFondoId(x.id); guardar({ id: p.id, fondo: x, fondos: [x, ...p.fondos.filter((o) => o.id !== x.id)] }) }}
+        onQuitar={(x) => {
+          const quedan = p.fondos.filter((o) => o.id !== x.id)
+          const sigue = fondoId === x.id ? (quedan[0] ?? null) : (quedan.find((o) => o.id === fondoId) ?? quedan[0] ?? null)
+          setFondoId(sigue?.id ?? null)
+          guardar({ id: p.id, fondos: quedan, fondo: sigue })
+        }}
       />
 
       {esVideo && (

@@ -7,6 +7,8 @@
 //   POST { action: 'preparar' }     (x-cron-secret) el post de hoy (el cron diario se apagó el 01/12/2026): arma el post del día y se lo
 //        manda a Marco por Telegram para aprobar (_shared/linkedin-diario.ts).
 //   POST { action: 'programados' }  (x-cron-secret) cron cada 5 min de 9:00 a 13:55 AR: publica lo aprobado.
+//   POST { app: 'reescribir', red, cuerpo, instrucciones, hashtags?, contenido_id? } (JWT) Editar con IA desde la app:
+//        devuelve { cuerpo, hashtags } sin guardar (LinkedIn con la voz de Marco; el resto, con las reglas del copy).
 //   POST { action: 'probar' }       (x-cron-secret) prueba qué versiones de la API acepta LinkedIn, sin publicar.
 //
 // Deploy con --no-verify-jwt (lo llama el cron sin JWT; el JWT del botón se valida a mano).
@@ -16,7 +18,8 @@ import { corsHeaders } from '../_shared/cors.ts'
 import { secretoIgual } from '../_shared/secreto.ts'
 import { aLittleText, hashtagsDeTexto } from '../_shared/linkedin-core.ts'
 import { LI_VERSION, LinkedinError, probarVersion, publicarPost, subirImagen } from '../_shared/linkedin-api.ts'
-import { aprobarDesdeApp, conexionLinkedin, imagenesDePost, urlParaBajar, prepararDelDia, prepararSemana, publicarProgramados } from '../_shared/linkedin-diario.ts'
+import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
+import { aprobarDesdeApp, conexionLinkedin, reescribirConIA, imagenesDePost, urlParaBajar, prepararDelDia, prepararSemana, publicarProgramados } from '../_shared/linkedin-diario.ts'
 
 function json(req: Request, body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -61,6 +64,26 @@ Deno.serve(async (req) => {
     })
     const { data: { user }, error: authErr } = await anon.auth.getUser()
     if (authErr || !user) return json(req, { error: 'No autorizado' }, 401)
+
+    // Editar con IA (Contenidos, cualquier red): devuelve el texto nuevo para revisarlo; no guarda nada.
+    if ((body as { app?: string }).app === 'reescribir') {
+      const b = body as { cuerpo?: string; instrucciones?: string; red?: string; hashtags?: string; contenido_id?: string }
+      const actual = (b.cuerpo ?? '').trim()
+      const instrucciones = (b.instrucciones ?? '').trim()
+      if (actual.length < 10) return json(req, { error: 'Escribí o generá primero el texto' }, 400)
+      if (instrucciones.length < 3) return json(req, { error: 'Contale a la IA qué cambiar' }, 400)
+      const inputBytes = new TextEncoder().encode(actual + instrucciones).length
+      const guard = await checkLlmGuard(service, user.id, 'linkedin-publish', inputBytes)
+      if (!guard.ok) return json(req, { error: guard.error }, guard.status)
+      let material: string | null = null
+      if (b.red === 'linkedin' && b.contenido_id) {
+        const { data: lp } = await service.from('linkedin_posts').select('material').eq('contenido_id', b.contenido_id).maybeSingle()
+        material = (lp as { material?: string } | null)?.material ?? null
+      }
+      const r = await reescribirConIA(String(b.red ?? 'instagram'), actual, instrucciones, b.hashtags ?? null, material)
+      logLlmCall(service, user.id, 'linkedin-publish', inputBytes)
+      return json(req, { ok: true, ...r })
+    }
 
     // Aprobar un borrador desde Contenidos › Para revisar (solo quien tiene LinkedIn conectado: Marco).
     if ((body as { app?: string }).app === 'aprobar') {

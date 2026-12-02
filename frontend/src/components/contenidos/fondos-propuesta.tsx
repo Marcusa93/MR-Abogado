@@ -2,7 +2,7 @@
 // sumar una propia del banco del estudio o subida desde el celular (la galería). Lo que se suma entra al banco
 // (banco_medios) y queda como fondo elegido de la propuesta; la fábrica lo usa igual que un fondo del banco.
 import { useMemo, useRef, useState } from 'react'
-import { Check, ImagePlus, Loader2, Maximize2, Upload, X } from 'lucide-react'
+import { Check, ImagePlus, Loader2, Maximize2, Trash2, Upload, X } from 'lucide-react'
 import { useBancoMedios, useSubirBanco, urlBanco, type MedioBanco } from '@/hooks/use-banco'
 import { rutaReelEnStorage, useReelFirmado } from '@/hooks/use-contenidos'
 import type { FondoPropuesta } from '@/hooks/use-propuestas'
@@ -34,7 +34,7 @@ function MedioGrande({ f }: { f: FondoPropuesta }) {
     : <img src={f.vista ?? f.url} alt="" className="max-h-[75vh] w-auto rounded-xl object-contain" />
 }
 
-function VerFondo({ f, elegido, onElegir, onClose }: { f: FondoPropuesta; elegido: boolean; onElegir: () => void; onClose: () => void }) {
+function VerFondo({ f, elegido, onElegir, onQuitar, onClose }: { f: FondoPropuesta; elegido: boolean; onElegir: () => void; onQuitar: () => void; onClose: () => void }) {
   return (
     <div className="fixed inset-0 z-[60] flex flex-col items-center justify-center gap-3 bg-black/85 p-4" onClick={onClose}>
       <div onClick={(e) => e.stopPropagation()} className="flex max-w-full flex-col items-center gap-3">
@@ -45,6 +45,9 @@ function VerFondo({ f, elegido, onElegir, onClose }: { f: FondoPropuesta; elegid
               <Check className="h-3.5 w-3.5" /> Usar este fondo
             </button>
           )}
+          <button type="button" onClick={() => { onQuitar(); onClose() }} className="btn btn-sm bg-white/10 text-white hover:bg-rose-600">
+            <Trash2 className="h-3.5 w-3.5" /> Quitar
+          </button>
           <button type="button" onClick={onClose} className="btn btn-sm bg-white/10 text-white hover:bg-white/20">Cerrar</button>
         </div>
         <p className="max-w-md text-center text-[11px] text-white/70">
@@ -123,9 +126,11 @@ function ElegirFondo({ aceptaVideo, onElegido, onClose }: { aceptaVideo: boolean
 }
 
 /** Las opciones de fondo de una propuesta, con ver en grande y sumar una propia. */
-export function FondosPropuesta({ fondos, elegido, onElegir, onAgregar, disabled, aceptaVideo }: {
+export function FondosPropuesta({ fondos, elegido, onElegir, onAgregar, onQuitar, disabled, aceptaVideo }: {
   fondos: FondoPropuesta[]; elegido: string | null; disabled: boolean; aceptaVideo: boolean
   onElegir: (f: FondoPropuesta) => void
+  /** Saca una opción (si era la elegida, queda la siguiente o el fondo de la marca). */
+  onQuitar: (f: FondoPropuesta) => void
   /** Un fondo propio (del banco o subido): se suma a las opciones y queda elegido. */
   onAgregar: (f: FondoPropuesta) => void
 }) {
@@ -153,6 +158,10 @@ export function FondosPropuesta({ fondos, elegido, onElegir, onAgregar, disabled
               className="absolute right-0.5 top-0.5 rounded bg-black/60 p-0.5 text-white hover:bg-black/80">
               <Maximize2 className="h-3 w-3" />
             </button>
+            <button type="button" disabled={disabled} onClick={() => onQuitar(f)} aria-label="Quitar este fondo" title="Quitar"
+              className="absolute bottom-0.5 right-0.5 rounded bg-black/60 p-0.5 text-white hover:bg-rose-600">
+              <X className="h-3 w-3" />
+            </button>
           </div>
         ))}
         <button type="button" disabled={disabled} onClick={() => setEligiendo(true)}
@@ -166,7 +175,7 @@ export function FondosPropuesta({ fondos, elegido, onElegir, onAgregar, disabled
             ? <>Fondo del banco del estudio{actual.pagina ? ` («${actual.pagina}»)` : ''} · tocalo para verlo en grande</>
             : <>Fondo de <a href={actual.pagina} target="_blank" rel="noreferrer" className="underline">{actual.autor} en Pixabay</a> · tocalo para verlo en grande</>}
       </p>
-      {viendo && <VerFondo f={viendo} elegido={viendo.id === actual?.id} onElegir={() => onElegir(viendo)} onClose={() => setViendo(null)} />}
+      {viendo && <VerFondo f={viendo} elegido={viendo.id === actual?.id} onElegir={() => onElegir(viendo)} onQuitar={() => onQuitar(viendo)} onClose={() => setViendo(null)} />}
       {eligiendo && <ElegirFondo aceptaVideo={aceptaVideo} onElegido={onAgregar} onClose={() => setEligiendo(false)} />}
     </div>
   )

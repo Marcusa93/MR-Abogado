@@ -298,6 +298,54 @@ function turnoDe(f: Pick<FilaPost, 'publicar_el'>, hoy: string, hora: string, oc
   return turnoParaAprobar(hoy, hora, ocupados)
 }
 
+/** Reglas para reescribir el copy de una publicación que no es de LinkedIn (Instagram, Facebook, TikTok, YouTube). */
+const COPY_SYSTEM = `Reescribís el texto de una publicación del Estudio Jurídico Marco Rossi (Tucumán, Argentina) siguiendo la indicación de Marco.
+- Castellano argentino (vos), claro, cercano y profesional. Prosa natural, sin fórmulas de posteo automático ni frases hechas.
+- Si la indicación es un cambio puntual, cambiá solo eso y dejá el resto igual. Si pide un enfoque (más humano, más corto, más directo), reescribí todo con ese enfoque sin perder lo que dice.
+- No inventes datos, plazos, montos ni casos que no estén en el texto o en la indicación. Nada de garantías de resultado.
+- Si el texto invita a consultar, mantené que la primera consulta es gratis y dura 20 minutos, y la web marcorossi.com.ar.
+- Respetá los saltos de línea y párrafos cortos. Sin emojis salvo que el texto ya los tenga.
+Devolvé SOLO un JSON: {"cuerpo": "el texto nuevo", "hashtags": ["sin el numeral", "hasta 8"]}. Si el texto no trae hashtags y la indicación no los pide, devolvé hashtags vacío.`
+
+/**
+ * Editar con IA desde la app: el texto actual y la indicación de Marco («más humano: aunque lo procese la IA, lo que
+ * tengo en cuenta es…»). LinkedIn usa su voz y sus reglas (VOZ_MARCO, vicios); el resto, COPY_SYSTEM. No guarda nada:
+ * devuelve el texto para revisarlo en la pantalla.
+ */
+export async function reescribirConIA(
+  red: string, cuerpo: string, indicaciones: string, hashtags?: string | null, material?: string | null,
+): Promise<{ cuerpo: string; hashtags: string[] }> {
+  if (red === 'linkedin') {
+    const post = await pedirPost(mensajeCorregir(cuerpo, indicaciones, material ?? null))
+    return { cuerpo: post.cuerpo, hashtags: post.hashtags }
+  }
+  const apiKey = Deno.env.get('OPENROUTER_API_KEY')
+  if (!apiKey) throw new Error('Falta OPENROUTER_API_KEY.')
+  const res = await fetchOpenRouter('copy-reescribir', OPENROUTER_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, 'HTTP-Referer': APP, 'X-Title': 'MR Abogado copy' },
+    body: JSON.stringify({
+      model: MODELO.equilibrado,
+      messages: [
+        { role: 'system', content: COPY_SYSTEM },
+        { role: 'user', content: [`Red: ${red}`, 'Texto actual:', '<<<', cuerpo.slice(0, 6000), '>>>', hashtags ? `Hashtags actuales: ${hashtags}` : '', '', 'Indicación de Marco:', '<<<', indicaciones.slice(0, 3000), '>>>'].filter(Boolean).join('\n') },
+      ],
+      max_tokens: 3000,
+      reasoning: RAZONAMIENTO_BAJO,
+      response_format: { type: 'json_object' },
+    }),
+    signal: AbortSignal.timeout(90_000),
+  })
+  if (!res.ok) throw new Error(`La IA no respondió (${res.status}). Probá de nuevo.`)
+  const d = await res.json() as { choices?: { message?: { content?: string } }[] }
+  let j: { cuerpo?: unknown; hashtags?: unknown } = {}
+  try { j = JSON.parse(d.choices?.[0]?.message?.content ?? '{}') } catch { /* va el error de abajo */ }
+  const nuevo = typeof j.cuerpo === 'string' ? j.cuerpo.trim() : ''
+  if (nuevo.length < 10) throw new Error('La IA no devolvió el texto. Probá con otra indicación.')
+  const tags = Array.isArray(j.hashtags) ? j.hashtags.map((h) => String(h).replace(/^#/, '').trim()).filter(Boolean).slice(0, 8) : []
+  return { cuerpo: nuevo, hashtags: tags }
+}
+
 /** Las imágenes del post, en orden (las varias o la única), solo links https. */
 export function imagenesDePost(f: { imagen_url?: string | null; imagenes?: string[] | null }): string[] {
   const lista = f.imagenes?.length ? f.imagenes : f.imagen_url ? [f.imagen_url] : []

@@ -27,6 +27,7 @@ import { BancoEstudioPanel } from '@/components/contenidos/banco-estudio'
 import { OtrasRedesDeContenido } from '@/components/contenidos/otras-redes'
 import { ParaRevisar } from '@/components/contenidos/para-revisar'
 import { GuiasPanel } from '@/components/contenidos/guias'
+import { EditarConIA } from '@/components/contenidos/editar-con-ia'
 import { PalabrasClavePanel } from '@/components/contenidos/palabras-clave'
 import { usePropuestasContenido } from '@/hooks/use-propuestas'
 import { useGoogleDriveStatus, startGoogleDriveOAuth } from '@/hooks/use-google-drive'
@@ -1410,6 +1411,12 @@ function ContenidoDialog({ editing, defaultPublicarEl, onClose }: { editing: Con
               className={inputCls}
               placeholder="Escribí el texto del post, email o newsletter…"
             />
+            {cuerpo.trim().length >= 10 && (
+              <EditarConIA
+                red={categoria} cuerpo={cuerpo} hashtags={hashtags} contenidoId={editing?.id}
+                onCambio={(nuevo, tags) => { setCuerpo(nuevo); if (tags) setHashtags(tags.map((t) => `#${t.replace(/^#/, '')}`).join(' ')) }}
+              />
+            )}
           </div>
 
           <div className="space-y-1.5">
