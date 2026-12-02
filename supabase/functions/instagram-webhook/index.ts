@@ -291,7 +291,11 @@ async function pedidoManychat(req: Request): Promise<Response> {
   }
   try {
     const b = await req.json().catch(() => ({})) as Record<string, unknown>
-    const str = (v: unknown, max: number) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, max) : '')
+    // ManyChat manda el marcador sin reemplazar ({{first_name}}) cuando el contacto no tiene ese dato: va como vacío.
+    const str = (v: unknown, max: number) => {
+      const t = typeof v === 'string' || typeof v === 'number' ? String(v).trim() : ''
+      return /\{\{.*\}\}/.test(t) ? '' : t.slice(0, max)
+    }
     const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' })
     const { data } = await admin.from('palabras_clave')
       .select('id, clave, tipo, titulo, mensaje, url, hasta, guia:web_guias(slug, titulo, estado), nota:web_notas(slug, titulo, estado)')
