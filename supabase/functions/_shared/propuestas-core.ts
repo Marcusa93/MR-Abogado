@@ -162,7 +162,8 @@ export function diasDelLote(hoy: string, semanaQueViene: boolean): string[] {
 
 /** Qué va en el lote: una pieza del feed por día (con el formato que le toca en ORDEN_FEED) o dos historias por día. */
 export interface PlanLote {
-  feed: { fecha: string; formato: FormatoPieza }[]
+  /** `hora`: cuando Marco la pidió (propuestas a pedido); si no, la que proponga la IA o la del formato. */
+  feed: { fecha: string; formato: FormatoPieza; hora?: string }[]
   historias: { fecha: string; hora: string }[]
 }
 
@@ -316,7 +317,7 @@ export function validarPropuestas(
     if (!libres.length) break
     const k = libres.findIndex((p) => p.formato === slot.formato)
     const [p] = libres.splice(k >= 0 ? k : 0, 1)
-    out.push({ ...p, publicar_el: slot.fecha })
+    out.push({ ...p, publicar_el: slot.fecha, ...(slot.hora ? { publicar_hora: slot.hora } : {}) })
   }
   for (const [i, p] of historias.entries()) {
     if (i >= plan.historias.length) break
@@ -337,4 +338,67 @@ export function textoTelegramPropuesta(
   const cuerpo = [cab, `«${p.titulo}»`, p.material, p.por_que ? `Por qué: ${p.por_que}` : '', `Fuente: ${p.fuente}`]
     .filter(Boolean).join('\n\n')
   return cuerpo.length <= 1000 ? cuerpo : `${cuerpo.slice(0, 997)}…`
+}
+
+// ── Propuestas a pedido (02/12/2026): «hacé propuestas para el 5, 6 y 7 a las 10 y a las 18, que hablen de…» ─────
+
+/** Lo que se entendió del pedido libre de Marco (por Telegram con /propuestas o en Contenidos). */
+export interface PedidoPropuestas {
+  piezas: { fecha: string; hora: string | null; formato: FormatoPieza | null }[]
+  temas: string
+}
+
+export const PEDIDO_MAX_PIEZAS = 21
+
+/** Instrucciones para leer el pedido (fechas, horas, formatos y temas) con un modelo liviano. */
+export function pedidoSystem(hoy: string): string {
+  return `Leés un pedido de Marco para armar propuestas de publicaciones de Instagram y devolvés qué piezas pide.
+Hoy es ${diaCorto(hoy)} (${hoy}, zona horaria de Argentina). Una fecha sin mes ("el 5") es la próxima con ese día desde hoy (si ya pasó este mes, la del mes que viene). "Mañana", "el lunes", "la semana que viene" se cuentan desde hoy. Nunca una fecha anterior a hoy.
+- Si da días y horas, va una pieza por cada día y cada hora ("el 5 y el 6 a las 10 y a las 18" = 4 piezas).
+- Si da días sin hora, una pieza por día con hora null. Si pide una cantidad ("tres reels para el viernes"), esa cantidad.
+- formato: "reel", "carrusel", "publicacion" o "historia" si lo dice; si no, null.
+- temas: lo que quiere que traten, con sus palabras (una línea por tema si son varios). Si no dice, cadena vacía.
+- Como máximo ${PEDIDO_MAX_PIEZAS} piezas.
+Devolvé SOLO un JSON: {"piezas": [{"fecha": "YYYY-MM-DD", "hora": "HH:MM" o null, "formato": ... o null}], "temas": "..."}`
+}
+
+/** Valida lo que devolvió la IA al leer el pedido. */
+export function leerPedido(crudo: string | null, hoy: string): PedidoPropuestas | null {
+  if (!crudo) return null
+  let j: { piezas?: unknown; temas?: unknown }
+  try { j = JSON.parse(crudo.replace(/^```(?:json)?\s*|\s*```$/g, '')) } catch { return null }
+  const piezas = (Array.isArray(j.piezas) ? j.piezas : []).flatMap((x) => {
+    const o = (x ?? {}) as { fecha?: unknown; hora?: unknown; formato?: unknown }
+    const fecha = String(o.fecha ?? '')
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || fecha < hoy) return []
+    const h = String(o.hora ?? '')
+    const hora = /^([01]\d|2[0-3]):[0-5]\d$/.test(h) ? h : null
+    const f = String(o.formato ?? '').toLowerCase().replace('publicación', 'publicacion')
+    return [{ fecha, hora, formato: esFormato(f) ? f as FormatoPieza : null }]
+  }).slice(0, PEDIDO_MAX_PIEZAS)
+  if (!piezas.length) return null
+  return { piezas, temas: String(j.temas ?? '').trim().slice(0, 2000) }
+}
+
+/** El plan del pedido: lo que dice historia va como historia (sin hora, al turno de la mañana); el resto, al feed. */
+export function planDePedido(p: PedidoPropuestas): PlanLote {
+  const feed: PlanLote['feed'] = []
+  const historias: PlanLote['historias'] = []
+  for (const [i, x] of p.piezas.entries()) {
+    if (x.formato === 'historia') historias.push({ fecha: x.fecha, hora: x.hora ?? TURNOS_HISTORIA[0] })
+    else feed.push({ fecha: x.fecha, formato: x.formato ?? ORDEN_FEED[i % ORDEN_FEED.length], ...(x.hora ? { hora: x.hora } : {}) })
+  }
+  return { feed, historias }
+}
+
+/** Lo que se agrega al mensaje de la IA para que priorice lo que pidió Marco. */
+export function bloquePedido(pedido: string, temas: string): string {
+  return ['', 'PEDIDO DE MARCO (manda sobre todo lo demás: respetá los temas y el enfoque que pide):', '<<<', pedido.slice(0, 3000), '>>>',
+    temas ? `Temas pedidos:\n${temas}` : ''].filter(Boolean).join('\n')
+}
+
+/** Resumen para confirmar lo que se entendió: «4 piezas: vie 5/12 10:00, vie 5/12 18:00…». */
+export function resumenPedido(p: PedidoPropuestas): string {
+  const lista = p.piezas.map((x) => `${diaCorto(x.fecha, x.hora)}${x.formato ? ` (${NOMBRE_FORMATO[x.formato].nombre})` : ''}`)
+  return `${p.piezas.length} ${p.piezas.length === 1 ? 'pieza' : 'piezas'}: ${lista.join(', ')}${p.temas ? `. Temas: ${p.temas.replace(/\n/g, '; ')}` : ''}`
 }

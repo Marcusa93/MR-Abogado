@@ -133,11 +133,13 @@ export function usePedirPropuestas() {
   const supabase = createClient()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async (tipo: 'feed' | 'historias' = 'feed') => {
-      const { data, error } = await supabase.functions.invoke('reels-fabrica', { body: { action: 'proponer', tipo } })
+    // tipo: el lote del feed o el de historias; indicaciones: a pedido («para el 5 y el 6 a las 10, que hablen de…»).
+    mutationFn: async (arg: 'feed' | 'historias' | { indicaciones: string } = 'feed') => {
+      const body = typeof arg === 'string' ? { action: 'proponer', tipo: arg } : { action: 'proponer', indicaciones: arg.indicaciones }
+      const { data, error } = await supabase.functions.invoke('reels-fabrica', { body })
       if (error) throw await fnErr(error)
       if ((data as { error?: string })?.error) throw new Error((data as { error: string }).error)
-      return data as { propuestas: number }
+      return data as { propuestas: number; entendido?: string | null; motivo?: string }
     },
     onSettled: () => qc.invalidateQueries({ queryKey: KEY }),
   })

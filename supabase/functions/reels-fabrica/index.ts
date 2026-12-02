@@ -102,7 +102,7 @@ import {
 import { guionTexto, validarGuionVideo, VIDEO_SYSTEM, type GuionVideo } from '../_shared/escenas-core.ts'
 import {
   DIAS_VENCE_PROPUESTA, diasDelLote, describirMezcla, diaCorto, type FuentesPropuestas, horaDefecto, MEZCLA_HISTORIAS, MEZCLA_LOTE, mezclaDePlan, type TipoLote, turnoHistoria,
-  planLote, propuestasMensaje, propuestasSystem, rankingResultados, textoTelegramPropuesta, validarPropuestas,
+  planLote, propuestasMensaje, bloquePedido, leerPedido, pedidoSystem, planDePedido, type PedidoPropuestas, resumenPedido, propuestasSystem, rankingResultados, textoTelegramPropuesta, validarPropuestas,
 } from '../_shared/propuestas-core.ts'
 import { generarGuion, type Guion, guionAContenidoRow } from '../_shared/guion-reel-core.ts'
 import { DIAS_SIN_REPETIR_FUENTE, GUIONES_POR_SEMANA, textoGuionParaGrabar } from '../_shared/grabaciones.ts'
@@ -1293,9 +1293,12 @@ interface PropuestaFila {
  * Cada propuesta a Marco por Telegram, con la imagen del primer fondo y los botones Hacer / Descartar, y al final
  * «Aprobar todas» (callback cp_todas:<lote en ms>): las que no descartó van a la cola de la fábrica.
  */
-async function avisarPropuestas(filas: PropuestaFila[], lote: string) {
+async function avisarPropuestas(filas: PropuestaFila[], lote: string, aPedido?: string) {
   const bot = botContenidos()
   if (!bot || !filas.length) return
+  if (aPedido) {
+    await tgSendKb(bot.token, bot.chat, `Las propuestas que pediste (${aPedido}). Nada se arma hasta que lo confirmes.`.slice(0, 4000), [[BOTON_CONTENIDOS]])
+  }
   // Historias: un solo mensaje con la lista (son muchas y cortas) y «Aprobar las N»; se revisan en Contenidos.
   if (filas.every((f) => f.formato === 'historia')) {
     const lista = filas.map((f) => `• ${diaCorto(f.publicar_el, f.publicar_hora)} · ${f.titulo}`).join('\n')
@@ -1419,7 +1422,25 @@ async function vencerPropuestas(admin: Admin, ahora = new Date()) {
  * 'proponer': un lote de propuestas (el cron de lunes y jueves, o "Pedir propuestas" en Contenidos). Descarta las
  * que vencieron sin respuesta; el cron no propone si todavía hay un lote entero sin responder.
  */
-async function proponer(req: Request, admin: Admin, autorId: string, origen: 'auto' | 'manual', tipo: TipoLote = 'feed') {
+/** Lee el pedido libre de Marco (fechas, horas, formatos y temas) con un modelo liviano. */
+async function leerPedidoIA(apiKey: string, hoy: string, indicaciones: string): Promise<PedidoPropuestas | null> {
+  const res = await fetchOpenRouter(`${FUNCTION_NAME}-pedido`, OPENROUTER_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, 'HTTP-Referer': 'https://app.marcorossi.com.ar', 'X-Title': 'MR Abogado Contenidos' },
+    body: JSON.stringify({
+      model: MODELO.liviano,
+      messages: [{ role: 'system', content: pedidoSystem(hoy) }, { role: 'user', content: indicaciones }],
+      max_tokens: 1500,
+      reasoning: RAZONAMIENTO_BAJO,
+      response_format: { type: 'json_object' },
+    }),
+  })
+  if (!res.ok) return null
+  const d = await res.json() as { choices?: { message?: { content?: string } }[] }
+  return leerPedido(d.choices?.[0]?.message?.content ?? null, hoy)
+}
+
+async function proponer(req: Request, admin: Admin, autorId: string, origen: 'auto' | 'manual', tipo: TipoLote = 'feed', indicaciones?: string) {
   const apiKey = Deno.env.get('OPENROUTER_API_KEY')
   if (!apiKey) return json(req, { error: 'OPENROUTER_API_KEY no configurada' }, 500)
   const ahora = new Date()
@@ -1438,16 +1459,22 @@ async function proponer(req: Request, admin: Admin, autorId: string, origen: 'au
     }
   }
 
-  // El lote del sábado (o pedido el fin de semana) cubre la semana que viene, de lunes a domingo; pedido en la semana,
-  // de mañana al domingo. Sin los días que ya tienen pieza o propuesta pendiente.
-  const dias = diasDelLote(hoy, origen === 'auto')
-  const ocupados = await diasOcupadosLote(admin, dias)
-  const plan = planLote(dias, ocupados.feed, ocupados.historias, tipo)
+  // A pedido («para el 5, 6 y 7 a las 10 y a las 18, que hablen de…»): los días, horas y temas que pidió Marco, aunque
+  // ya haya algo esos días. Si no: el lote del sábado (o pedido el fin de semana) cubre la semana que viene, de lunes a
+  // domingo; pedido en la semana, de mañana al domingo. Sin los días que ya tienen pieza o propuesta pendiente.
+  let pedido: PedidoPropuestas | null = null
+  if (indicaciones) {
+    pedido = await leerPedidoIA(apiKey, hoy, indicaciones)
+    if (!pedido) return json(req, { error: 'No entendí para qué días son. Probá así: «para el 5 y el 6 a las 10 y a las 18, que hablen de despidos».' }, 422)
+  }
+  const dias = pedido ? [...new Set(pedido.piezas.map((x) => x.fecha))].sort() : diasDelLote(hoy, origen === 'auto')
+  const ocupados = pedido ? { feed: new Set<string>(), historias: new Set<string>() } : await diasOcupadosLote(admin, dias)
+  const plan = pedido ? planDePedido(pedido) : planLote(dias, ocupados.feed, ocupados.historias, tipo)
   const mezcla = mezclaDePlan(plan)
   if (!mezcla.length) return json(req, { ok: true, lote: null, propuestas: 0, motivo: 'Esos días ya tienen piezas o propuestas' })
   const fuentes = await juntarFuentes(admin, hoy)
   const system = propuestasSystem(mezcla)
-  const mensaje = propuestasMensaje(fuentes, dias)
+  const mensaje = propuestasMensaje(fuentes, dias) + (pedido && indicaciones ? `\n${bloquePedido(indicaciones, pedido.temas)}` : '')
   const inputBytes = estimateBytes(system + mensaje)
   const guard = await checkLlmGuard(admin, autorId, FUNCTION_NAME, inputBytes)
   if (!guard.ok) return json(req, { error: guard.error }, guard.status)
@@ -1494,9 +1521,9 @@ async function proponer(req: Request, admin: Admin, autorId: string, origen: 'au
     .select('id, formato, titulo, material, por_que, fuente, con_voz, publicar_el, publicar_hora, fondos, fondo, estado')
   if (error) return json(req, { error: `No se pudieron guardar las propuestas: ${error.message}` }, 500)
   const lista = (guardadas ?? []) as PropuestaFila[]
-  await avisarPropuestas(lista, lote)
-  console.log(`[${FUNCTION_NAME}] propuestas ${origen}: ${lista.length} (lote ${lote})`)
-  return json(req, { ok: true, lote, propuestas: lista.length })
+  await avisarPropuestas(lista, lote, pedido ? resumenPedido(pedido) : undefined)
+  console.log(`[${FUNCTION_NAME}] propuestas ${origen}${pedido ? ' a pedido' : ''}: ${lista.length} (lote ${lote})`)
+  return json(req, { ok: true, lote, propuestas: lista.length, entendido: pedido ? resumenPedido(pedido) : null })
 }
 
 /**
@@ -1931,7 +1958,8 @@ Deno.serve(async (req) => {
       // 'manual' (desde mañana) si lo pide alguien: en la app o con el botón de Telegram ({ manual: true }).
       if (body.action === 'proponer') {
         const tipo: TipoLote = (body as { tipo?: string }).tipo === 'historias' ? 'historias' : 'feed'
-        return await proponer(req, admin, autor, userId || (body as { manual?: boolean }).manual === true ? 'manual' : 'auto', tipo)
+        const indicaciones = String((body as { indicaciones?: string }).indicaciones ?? '').trim().slice(0, 3000)
+        return await proponer(req, admin, autor, userId || (body as { manual?: boolean }).manual === true || indicaciones ? 'manual' : 'auto', tipo, indicaciones || undefined)
       }
       if (body.action === 'guiones_semana') {
         if (!esSistema) return json(req, { error: 'Solo el sistema' }, 403)

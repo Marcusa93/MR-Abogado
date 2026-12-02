@@ -202,3 +202,30 @@ describe('ordenarFondos', () => {
     expect(ordenarFondos(lista, ['documents office']).map((x) => x.id)).toEqual(['4'])
   })
 })
+
+describe('propuestas a pedido', () => {
+  it('lee el pedido: días, horas, formatos y temas; descarta fechas pasadas', async () => {
+    const { leerPedido, planDePedido, resumenPedido, pedidoSystem } = await import('../../../supabase/functions/_shared/propuestas-core')
+    expect(pedidoSystem('2026-12-02')).toContain('Hoy es mié 2/12')
+    const p = leerPedido(JSON.stringify({
+      piezas: [
+        { fecha: '2026-12-05', hora: '10:00', formato: null },
+        { fecha: '2026-12-05', hora: '18:00', formato: 'historia' },
+        { fecha: '2026-12-06', hora: null, formato: 'carrusel' },
+        { fecha: '2026-11-30', hora: '10:00', formato: 'reel' },
+      ],
+      temas: 'despido\nprueba digital',
+    }), '2026-12-02')
+    expect(p?.piezas).toHaveLength(3)
+    const plan = planDePedido(p!)
+    expect(plan.feed).toEqual([{ fecha: '2026-12-05', formato: 'reel', hora: '10:00' }, { fecha: '2026-12-06', formato: 'carrusel' }])
+    expect(plan.historias).toEqual([{ fecha: '2026-12-05', hora: '18:00' }])
+    expect(resumenPedido(p!)).toContain('3 piezas: sáb 5/12 10:00')
+    expect(leerPedido('{"piezas": []}', '2026-12-02')).toBeNull()
+  })
+  it('la hora pedida manda sobre la que propone la IA', () => {
+    const plan = { feed: [{ fecha: '2026-12-05', formato: 'reel' as const, hora: '08:30' }], historias: [] }
+    const v = validarPropuestas(JSON.stringify({ propuestas: [{ ...base, formato: 'reel', titulo: 'Uno', publicar_hora: '19:00' }] }), '2026-12-02', plan)
+    expect(v.ok && v.propuestas[0].publicar_hora).toBe('08:30')
+  })
+})

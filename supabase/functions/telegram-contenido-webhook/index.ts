@@ -208,6 +208,27 @@ async function recibirGrabacion(token: string, admin: any, msg: NonNullable<TgUp
  *   tt_ok:<contenido>  Ya está en TikTok: lo subió a mano (contenido_redes, red tiktok)
  * Devuelve true si el botón era de estos.
  */
+/** Propuestas a pedido: reels-fabrica 'proponer' con las indicaciones de Marco (días, horas, formatos y temas). */
+// deno-lint-ignore no-explicit-any
+async function pedirPropuestas(token: string, admin: any, chatId: number, indicaciones: string) {
+  if (indicaciones.length < 8) {
+    await tgSend(token, chatId, 'Contame para qué días y horas, y de qué. Por ejemplo:\n/propuestas para el 5, 6 y 7 a las 10 y a las 18, que hablen de despidos, aguinaldo y prueba digital')
+    return
+  }
+  await tgSend(token, chatId, 'Armo las propuestas que pediste. Te llegan acá en un par de minutos.')
+  // @ts-ignore EdgeRuntime existe en Supabase Edge Functions
+  EdgeRuntime.waitUntil((async () => {
+    const res = await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/reels-fabrica`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cron-secret': Deno.env.get('CRON_SECRET') ?? '' },
+      body: JSON.stringify({ action: 'proponer', indicaciones, manual: true, autor_id: await directorId(admin) }),
+    }).catch(() => null)
+    const out = await res?.json().catch(() => ({})) as { propuestas?: number; error?: string; motivo?: string } | undefined
+    if (!res?.ok) await tgSend(token, chatId, `No pude armarlas: ${out?.error ?? 'la fábrica no respondió'}.`)
+    else if (!out?.propuestas) await tgSend(token, chatId, `No salió ninguna propuesta${out?.motivo ? `: ${out.motivo}` : ''}.`)
+  })())
+}
+
 async function callbackInstagram(token: string, callbackId: string, chatId: number, messageId: number, accion: string, id: string): Promise<boolean> {
   if (!['cp_si', 'cp_no', 'cp_todas', 'cp_pedir', 'pz_prog', 'pz_no', 'pz_borr', 'pz_vacio', 'tt_ok'].includes(accion)) return false
   const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
@@ -453,6 +474,13 @@ Deno.serve(async (req) => {
     // Un video grabado (suelto o respondiendo a un guion para grabar) se corta en reels.
     if (esVideoTelegram(msg)) { await recibirGrabacion(token, admin, msg); return new Response('ok') }
 
+    // Propuestas a pedido: '/propuestas para el 5 y el 6 a las 10 y a las 18, que hablen de …' (o «propuestas para …»).
+    const textoPedido = (msg.text ?? '').trim()
+    if (/^\/?propuestas?\b/i.test(textoPedido)) {
+      await pedirPropuestas(token, admin, chatId, textoPedido.replace(/^\/propuestas?(@\w+)?/i, '').trim())
+      return new Response('ok')
+    }
+
     // Guías para descargar: '/guia …' o una respuesta a un mensaje de una guía.
     if (await mensajeGuia(admin, msg)) return new Response('ok')
 
@@ -500,6 +528,11 @@ Deno.serve(async (req) => {
     }
 
     material = material.trim()
+    // Un audio que arranca con «propuestas…» es un pedido de propuestas, no un tema para un guion.
+    if (/^\s*propuestas?\b/i.test(material)) {
+      await pedirPropuestas(token, admin, chatId, material)
+      return new Response('ok')
+    }
     if (!material) {
       await tgSend(token, chatId, 'No pude sacar contenido (¿el audio tenía voz, o el link tenía texto?). Probá de nuevo.')
       return new Response('ok')

@@ -211,6 +211,38 @@ function GrupoPropuestas({ tipo, propuestas }: { tipo: 'feed' | 'historias'; pro
   )
 }
 
+/** Pedir propuestas con indicaciones propias: días, horas, formatos y temas, en palabras de Marco. */
+function PedirConIndicaciones() {
+  const pedir = usePedirPropuestas()
+  const [texto, setTexto] = useState('')
+  const enviar = () => {
+    if (texto.trim().length < 8) { toast.error('Contá para qué días y de qué'); return }
+    pedir.mutate({ indicaciones: texto.trim() }, {
+      onSuccess: (r) => {
+        if (!r.propuestas) { toast.info(r.motivo ?? 'No salió ninguna propuesta'); return }
+        toast.success(`${r.propuestas} propuestas nuevas${r.entendido ? ` (${r.entendido})` : ''}. Están abajo y en Telegram.`)
+        setTexto('')
+      },
+      onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudieron pedir'),
+    })
+  }
+  return (
+    <div className="space-y-2 rounded-xl border border-zinc-200 bg-white/60 p-3 dark:border-white/10 dark:bg-white/[0.02]">
+      <p className="text-[12px] font-bold text-zinc-900 dark:text-white">Pedir a medida</p>
+      <textarea
+        value={texto} onChange={(e) => setTexto(e.target.value)} rows={2} disabled={pedir.isPending} className="field text-[13px]"
+        placeholder="Para el 5, 6 y 7 de diciembre, a las 10 y a las 18, que hablen de despidos, aguinaldo y prueba digital. Que el del 7 sea un carrusel."
+      />
+      <div className="flex items-center gap-2">
+        <span className="text-[11px] text-zinc-500">También por Telegram: /propuestas … (o un audio que empiece con «propuestas»).</span>
+        <button type="button" onClick={enviar} disabled={pedir.isPending || texto.trim().length < 8} className="btn btn-primary btn-sm ml-auto">
+          {pedir.isPending ? <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Pensando…</> : <><Sparkles className="h-3.5 w-3.5" /> Armar propuestas</>}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 export function PropuestasPanel() {
   const { data: propuestas = [], isLoading } = usePropuestasContenido()
   const [open, setOpen] = useState(true)
@@ -241,6 +273,7 @@ export function PropuestasPanel() {
             <p className="flex items-center gap-2 text-xs text-zinc-500"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Cargando…</p>
           ) : (
             <>
+              <PedirConIndicaciones />
               <GrupoPropuestas tipo="feed" propuestas={feed} />
               <GrupoPropuestas tipo="historias" propuestas={historias} />
             </>

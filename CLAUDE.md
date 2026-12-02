@@ -133,7 +133,10 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   `ORDEN_FEED`; pedido a mano en la semana, desde mañana). **Historias aparte (02/12/2026):** dos por día, a las 10:00 y
   18:00 (`TURNOS_HISTORIA`, `turnoHistoria`), con su propio lote (`proponer` con `tipo: 'historias'`, cron
   `contenido-historias` sábados 10:20 AR), un solo mensaje de Telegram con «Aprobar las N historias», y el ritmo por turno
-  (`primerTurnoLibre`, `turnosConHistoria`); solo Instagram (y Facebook): a TikTok y YouTube van los videos del feed. Con material real
+  (`primerTurnoLibre`, `turnosConHistoria`); solo Instagram (y Facebook): a TikTok y YouTube van los videos del feed.
+  **A pedido:** `/propuestas para el 5 y el 6 a las 10 y a las 18, que hablen de…` en el bot de contenidos (o un audio que
+  empiece con «propuestas»), o «Pedir a medida» en Contenidos → `proponer` con `indicaciones`: un modelo liviano lee días,
+  horas, formatos y temas (`pedidoSystem`, `leerPedido`, `planDePedido`) y la IA propone eso, aunque ya haya piezas esos días. Con material real
   (artículos aprobados, notas publicadas, áreas de las consultas sin datos de nadie, ideas del equipo) y 4 fondos para
   elegir. Tabla `contenido_propuestas`; se confirman en Contenidos («Propuestas para Instagram», «Aprobar todas») o por
   Telegram (bot de contenidos, callbacks `cp_*`, `cp_todas` al final del lote). «Aprobar todas» (`aprobar_lote`) las deja
