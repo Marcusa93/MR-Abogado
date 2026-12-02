@@ -1,80 +1,51 @@
-# ManyChat: «comentá DIGITAL y te mando la guía»
+# ManyChat: palabras clave de Instagram («comentá X y te lo mando»)
 
-Las guías las arma MR System (Contenidos › Guías o `/guia …` en el bot de contenidos). ManyChat solo contesta: cuando
-alguien comenta la palabra clave, le pide a MR System el link y lo manda por privado. MR System anota quién la pidió
-(`guia_pedidos`) y el link lleva la marca de Instagram, así la consulta que llegue queda atribuida.
+Qué manda cada palabra y cuáles están activas se maneja en MR System, Contenidos › Palabras clave. ManyChat solo
+avisa qué palabra se comentó: le pide la respuesta a `instagram-webhook` y la manda por privado. Si la palabra no está
+activa en el sistema, no se manda nada.
 
-La API de ManyChat no deja crear automatizaciones ni leer el texto del comentario: hace falta **una automatización por
-guía**, con la palabra en el disparador. Se arma una plantilla una sola vez y, para cada guía nueva, se duplica y se
-cambia la palabra en dos lugares.
+ManyChat no le pasa al sistema el texto del comentario (probado el 02/12/2026: «Última entrada de texto» trae el último
+mensaje privado, no el comentario). Por eso hay **una automatización por palabra del banco**, armada una sola vez, que
+manda la palabra fija en `clave`. Sumar una palabra nueva al banco = duplicar una automatización.
 
-## 1. La clave compartida (Marco, una sola vez)
+Banco (02/12/2026): GUIA, IA, DERECHO, PRUEBA, DIGITAL, PERICIA, DESPIDO, CONSULTA, TURNO, INFO.
 
-En la terminal, desde la carpeta del proyecto. Genera la clave, la carga en Supabase y la deja copiada para pegarla en
-ManyChat; no se muestra en pantalla:
+## La clave compartida (Marco, una sola vez; ya hecho el 02/12/2026)
 
 ```bash
 S=$(openssl rand -hex 24); supabase secrets set MANYCHAT_SECRETO=$S --project-ref ftxpilbvjfxfkjkrbrnl >/dev/null && printf %s "$S" | pbcopy && unset S && echo "Cargada y copiada"
 ```
 
-## 2. La plantilla en ManyChat (agente, con Marco para la clave)
-
-Prompt para Claude en Chrome:
+## Prompt para armar el banco (Claude en Chrome)
 
 ```text
-Objetivo: dejar armada en ManyChat (app.manychat.com, cuenta de Instagram @marcorossi.estudio, plan Pro) una
-automatización plantilla llamada «Guía (plantilla)» que, cuando alguien comenta una palabra clave en cualquier
-publicación o reel, le pide a nuestro sistema el link de una guía y se lo manda por mensaje privado.
+En ManyChat (app.manychat.com, cuenta @marcorossi.estudio) ya existe la automatización «Palabras clave (sistema)»:
+comentario en todas las publicaciones → borrar guia_mensaje y guia_link → solicitud externa a instagram-webhook →
+condición: si guia_mensaje tiene valor, mensaje {guia_mensaje} con el botón «Abrir la guía» ({guia_link}); si no, nada.
 
-Datos fijos:
-- URL del pedido externo: https://ftxpilbvjfxfkjkrbrnl.supabase.co/functions/v1/instagram-webhook
-- Método: POST. Encabezados: Content-Type = application/json, y x-manychat-secreto = (lo pega Marco: frená ahí).
-- Cuerpo (JSON), con los campos del contacto de ManyChat:
-  {"clave": "DIGITAL", "contacto_id": "{{user_id}}", "usuario": "{{ig_username}}", "nombre": "{{first_name}}"}
-  (si los nombres de las variables son otros en esta cuenta, usá los equivalentes de «Contact Id», «Instagram
-  Username» y «First Name» con el selector de campos, no los escribas a mano).
-- Respuesta: guardar $.mensaje en el campo de usuario «guia_mensaje» (texto) y $.link en «guia_link» (texto).
+Objetivo: una automatización igual por cada palabra de esta lista: GUIA, IA, DERECHO, PRUEBA, DIGITAL, PERICIA,
+DESPIDO, CONSULTA, TURNO, INFO.
 
-Pasos:
-1. Configuración › Campos (Settings › Fields): creá los campos de usuario de tipo texto «guia_mensaje» y
-   «guia_link» si no existen.
-2. Automatizaciones (Automation) › Nueva automatización › desde cero. Nombre: «Guía (plantilla)».
-3. Disparador: Instagram › «El usuario comenta tu publicación o reel» (User comments on your Post or Reel), en
-   cualquier publicación o reel (Any Post or Reel), cuando el comentario contiene la palabra DIGITAL.
-   Activá la respuesta pública al comentario con el texto: «¡Listo! Te la mandé por privado.»
-4. Primer paso: Acción › Herramientas de desarrollo › Pedido externo (Dev Tools › External Request) con los datos
-   fijos de arriba. En el encabezado x-manychat-secreto, frená y pedile a Marco que pegue el valor (lo tiene copiado);
-   no lo escribas ni lo leas. Configurá el mapeo de la respuesta a los dos campos.
-5. Después del pedido: un mensaje con el texto {{guia_mensaje}} (el campo) y un botón «Abrir la guía» que abre la
-   URL {{guia_link}}.
-6. Si el pedido falla (rama de error, si ManyChat la ofrece): un mensaje «¡Hola! Las guías del estudio están en
-   https://www.marcorossi.com.ar/guias».
-7. Guardá la automatización y dejala DESACTIVADA (es la plantilla; se activan las copias de cada guía).
+1. En «Palabras clave (sistema)», antes de duplicarla:
+   - En el cuerpo de la solicitud externa, sacá "texto" y poné "clave": "GUIA" (texto fijo). El cuerpo queda:
+     {"clave": "GUIA", "contacto_id": «Id de contacto», "usuario": «Nombre de usuario», "nombre": «Nombre»}.
+     Elegí «Nombre» y los otros con el selector de campos: la última prueba llegó con {{first_name}} sin completar.
+   - Disparador: cambiá la palabra PRUEBAMR por GUIA. La respuesta pública sigue apagada.
+   - Renombrala «Palabra GUIA» y actualizala en vivo.
+2. Duplicala nueve veces, una por cada palabra restante. En cada copia cambiá SOLO dos cosas: la palabra del disparador
+   y el valor de "clave" en el cuerpo (los dos iguales, en mayúsculas). Nombre: «Palabra <PALABRA>». Publicala en vivo.
+   La clave secreta del encabezado se copia al duplicar: no la mires ni la vuelvas a escribir; si al duplicar se
+   pierde, frená y pedile a Marco que la pegue.
+3. Abrí «Auto-send links from comments» sin cambiar nada y decime qué disparador tiene, en qué publicaciones y con qué
+   palabras se dispara. Si usa alguna palabra de la lista, avisame: no la toques.
 
-Frená y avisale a Marco en: inicio de sesión, contraseñas, verificaciones, el valor del encabezado secreto, cualquier
-pago o cambio de plan, y si ManyChat pide conectar o reconectar Instagram.
-No toques: otras automatizaciones existentes, la conexión de Instagram, la configuración de la cuenta, plantillas de
-mensajes, ni nada de facturación. No muestres ni copies claves.
-
-Al terminar, pasame un resumen con: los nombres exactos de los menús que usaste, los nombres de las variables del
-contacto que quedaron en el cuerpo, cómo quedó el mapeo de la respuesta, si quedó la respuesta pública, y los errores
-textuales que haya mostrado ManyChat.
+Frená en inicios de sesión, pagos, verificaciones o si ManyChat pide reconectar Instagram. No toques otras
+automatizaciones ni la configuración de la cuenta. No muestres ni copies claves.
+Al terminar, pasame la lista de automatizaciones con su palabra y su estado (en vivo o no), qué dice «Auto-send links
+from comments» y los errores textuales que haya mostrado ManyChat.
 ```
-
-## 3. Para cada guía publicada (un minuto)
-
-Cuando Marco publica una guía, el bot le recuerda la palabra. En ManyChat:
-
-1. Automatizaciones › «Guía (plantilla)» › Duplicar. Nombre: «Guía PALABRA».
-2. En el disparador, cambiar DIGITAL por la palabra de la guía.
-3. En el pedido externo, cambiar `"clave": "DIGITAL"` por la palabra.
-4. Activarla.
-
-Para probarla: comentar la palabra desde otra cuenta en cualquier publicación. En MR System, la guía suma el pedido
-(Contenidos › Guías) y en la base queda en `guia_pedidos`.
 
 ## Más adelante
 
-Con el negocio verificado por Meta y la app en modo Live (revisión de los permisos de comentarios y mensajes),
-`instagram-webhook` ya responde comentarios con palabras clave por su cuenta: ahí las guías dejan de necesitar una
-automatización por palabra y se puede prescindir de ManyChat.
+Con el negocio verificado por Meta y la app en modo Live (permisos de comentarios y mensajes), `instagram-webhook` lee
+los comentarios por su cuenta: cualquier palabra sin automatizaciones y se puede prescindir de ManyChat.
