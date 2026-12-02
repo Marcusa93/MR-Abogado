@@ -108,6 +108,8 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   (dos notas para revisar el fin de semana, `max_pendientes` 2; antes lunes
   y jueves). Las búsquedas automáticas del editorial (sentencias, radar, actualización) quedaron pausadas el 30/11/2026.
 - **Tope de functions (30/11/2026):** el proyecto tiene 100 publicadas, el máximo del plan; crear una nueva da error 402.
+  Con el tope lleno, `supabase functions deploy a b c` en lote también da 402 aunque todas existan: publicalas de a una
+  (un `for`), que anda (02/12/2026).
   Lo nuevo va como `action` dentro de una function existente del mismo tema (ej. `reels-fabrica`: `stock`, `historia`;
   `ingesta-web`: informes) o como ruta en la VPS.
 - **Piezas de Instagram desde un texto (30/11/2026):** "Crear pieza" en Contenidos → `reels-fabrica` action `pieza`
