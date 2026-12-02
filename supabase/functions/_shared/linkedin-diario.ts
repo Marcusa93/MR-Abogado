@@ -298,6 +298,20 @@ function turnoDe(f: Pick<FilaPost, 'publicar_el'>, hoy: string, hora: string, oc
   return turnoParaAprobar(hoy, hora, ocupados)
 }
 
+/** Aprobar desde la app (Contenidos › Para revisar): mismo turno que el botón de Telegram. */
+export async function aprobarDesdeApp(admin: Admin, id: string): Promise<{ ok: boolean; fecha?: string; hora?: string; error?: string }> {
+  const f = await leerFila(admin, id)
+  if (!f || f.deleted_at) return { ok: false, error: 'No encontré el post' }
+  if (f.estado !== 'en_revision' && f.estado !== 'borrador') return { ok: false, error: 'El post ya no está para revisar' }
+  const { fecha: hoy, hora } = ahoraEnArgentina(new Date())
+  const turno = turnoDe(f, hoy, hora, await diasOcupados(admin, hoy, id))
+  await admin.from('contenidos').update({ estado: 'aprobado', publicar_el: turno.fecha, publicar_hora: turno.hora }).eq('id', id)
+  await admin.from('linkedin_posts').update({ intentos: 0, error: null }).eq('contenido_id', id)
+  const chat = chatMarco()
+  if (chat && f.lp?.telegram_message_id) await sinBotones(chat, f.lp.telegram_message_id)
+  return { ok: true, fecha: turno.fecha, hora: turno.hora }
+}
+
 /** Manda (o vuelve a mandar) el borrador a Telegram con sus botones. Saca los botones del mensaje anterior. */
 export async function mandarBorrador(admin: Admin, id: string): Promise<number | null> {
   const chat = chatMarco()

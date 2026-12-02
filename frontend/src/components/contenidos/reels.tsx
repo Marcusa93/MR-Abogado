@@ -149,9 +149,9 @@ function Etiqueta({ texto }: { texto: string }) {
  * placa o las placas del carrusel), o la imagen como hasta ahora. Lo de Storage se ve con link firmado (el bucket
  * es privado).
  */
-export function MediaContenido({ c, compacto = false }: { c: Contenido; compacto?: boolean }) {
+export function MediaContenido({ c, compacto = false, grande = false }: { c: Contenido; compacto?: boolean; grande?: boolean }) {
   const [ampliada, setAmpliada] = useState(false)
-  const vista = <MediaTarjeta c={c} compacto={compacto} />
+  const vista = <MediaTarjeta c={c} compacto={compacto} grande={grande} />
   // Con algo para ver (video, placa o carrusel listos): botón para verlo entero antes de publicar.
   const hayMedio = !!(c.video_url || c.imagen_url || (c.imagenes?.length ?? 0) > 0) && c.reel_estado !== 'procesando'
   if (!hayMedio) return vista
@@ -173,9 +173,9 @@ export function MediaContenido({ c, compacto = false }: { c: Contenido; compacto
 }
 
 /** Lo que se ve dentro de la tarjeta. */
-function MediaTarjeta({ c, compacto }: { c: Contenido; compacto: boolean }) {
-  // Mismas medidas que tenía la imagen en cada vista; el reel, un poco más alto.
-  const caja = compacto ? 'mb-2 h-36 rounded-lg' : 'mb-3 h-44 rounded-xl'
+function MediaTarjeta({ c, compacto, grande = false }: { c: Contenido; compacto: boolean; grande?: boolean }) {
+  // Mismas medidas que tenía la imagen en cada vista; el reel, un poco más alto. Grande: para revisar antes de programar.
+  const caja = grande ? 'mb-3 h-80 rounded-xl' : compacto ? 'mb-2 h-36 rounded-lg' : 'mb-3 h-44 rounded-xl'
   const pieza = c.instagram_formato ? PIEZA[c.instagram_formato] : undefined
   if (c.reel_estado === 'procesando' && !c.video_url) {
     const demorado = Date.now() - new Date(c.created_at).getTime() > ESPERA_MAX_MS
@@ -207,7 +207,7 @@ function MediaTarjeta({ c, compacto }: { c: Contenido; compacto: boolean }) {
     return (
       <div className="relative">
         <Etiqueta texto={`Carrusel · ${c.imagenes.length}`} />
-        <TiraCarrusel urls={c.imagenes} alto={compacto ? 'h-36' : 'h-44'} className={compacto ? 'mb-2' : 'mb-3'} />
+        <TiraCarrusel urls={c.imagenes} alto={grande ? 'h-80' : compacto ? 'h-36' : 'h-44'} className={compacto ? 'mb-2' : 'mb-3'} />
       </div>
     )
   }
@@ -221,7 +221,7 @@ function MediaTarjeta({ c, compacto }: { c: Contenido; compacto: boolean }) {
     )
   }
   if (c.imagen_url) {
-    const img = <ImagenFirmada src={c.imagen_url} className={compacto ? 'mb-2 h-24 w-full rounded-lg object-cover' : 'mb-3 h-32 w-full rounded-xl object-cover'} />
+    const img = <ImagenFirmada src={c.imagen_url} className={grande ? 'mb-3 h-80 w-full rounded-xl object-cover object-top' : compacto ? 'mb-2 h-24 w-full rounded-lg object-cover' : 'mb-3 h-32 w-full rounded-xl object-cover'} />
     if (!pieza) return img
     return <div className="relative"><Etiqueta texto={pieza.Nombre} />{img}</div>
   }

@@ -222,22 +222,25 @@ function DriveVideoButton({ onPicked, disabled }: { onPicked: (fileId: string) =
 const ResultadosPanel = lazy(() => import('@/components/contenidos/resultados'))
 
 // Pestañas de Contenidos, una por momento del trabajo (01/12/2026: antes todo estaba en una sola pantalla).
-type Pestana = 'revisar' | 'crear' | 'calendario' | 'todo' | 'guias' | 'palabras' | 'banco' | 'resultados'
+// 02/12/2026: cinco pestañas (antes ocho). Los links viejos siguen andando: todo → calendario en tablero, palabras →
+// guías, banco → crear.
+type Pestana = 'revisar' | 'crear' | 'calendario' | 'guias' | 'resultados'
 const PESTANAS: { id: Pestana; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'revisar', label: 'Para revisar', icon: Inbox },
   { id: 'crear', label: 'Crear', icon: Wand2 },
   { id: 'calendario', label: 'Calendario', icon: CalendarDays },
-  { id: 'todo', label: 'Todo', icon: LayoutGrid },
-  { id: 'guias', label: 'Guías', icon: BookOpenText },
-  { id: 'palabras', label: 'Palabras clave', icon: MessageSquareText },
-  { id: 'banco', label: 'Banco', icon: Library },
+  { id: 'guias', label: 'Guías y palabras', icon: BookOpenText },
   { id: 'resultados', label: 'Resultados', icon: BarChart3 },
 ]
+const ALIAS: Record<string, Pestana> = { todo: 'calendario', palabras: 'guias', banco: 'crear' }
 const esPestana = (v: string | null): v is Pestana => PESTANAS.some((p) => p.id === v)
+type VistaCalendario = 'calendario' | 'agenda' | 'tablero' | 'lista'
 
 export default function ContenidosPage() {
   const [searchParams, setSearchParams] = useSearchParams()
-  const pestana: Pestana = esPestana(searchParams.get('tab')) ? searchParams.get('tab') as Pestana : 'revisar'
+  const tabUrl = searchParams.get('tab')
+  const pestana: Pestana = esPestana(tabUrl) ? tabUrl : (tabUrl && ALIAS[tabUrl]) || 'revisar'
+  const [subGuias, setSubGuias] = useState<'guias' | 'palabras'>(tabUrl === 'palabras' ? 'palabras' : 'guias')
   const irA = (t: Pestana) => setSearchParams((prev) => {
     const p = new URLSearchParams(prev)
     p.set('tab', t)
@@ -254,8 +257,7 @@ export default function ContenidosPage() {
   const [viewingGuion, setViewingGuion] = useState<Contenido | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   // Dentro de Calendario: calendario o lista; dentro de Todo: tablero o lista.
-  const [vistaCalendario, setVistaCalendario] = useState<'calendario' | 'lista'>('calendario')
-  const [vistaTodo, setVistaTodo] = useState<'tablero' | 'lista'>('tablero')
+  const [vistaCalendario, setVistaCalendario] = useState<VistaCalendario>(tabUrl === 'todo' ? 'tablero' : 'calendario')
   const videoInputRef = useRef<HTMLInputElement>(null)
   const [genStage, setGenStage] = useState<string | null>(null)
   const [filtrosOpen, setFiltrosOpen] = useState(false)
@@ -487,22 +489,27 @@ export default function ContenidosPage() {
             </div>
           )}
           <div id="cola-de-ideas"><IdeasQueue ideas={ideas} /></div>
+          <div id="banco"><BancoEstudioPanel abiertoInicial={tabUrl === 'banco'} /></div>
         </div>
       )}
 
       {pestana === 'calendario' && (
         <div className="space-y-4">
           <div className="segmented inline-flex" role="group" aria-label="Vista del calendario">
-            <button onClick={() => setVistaCalendario('calendario')} aria-pressed={vistaCalendario === 'calendario'} className="px-2.5 text-xs font-semibold">
-              <CalendarDays className="h-4 w-4" /> Calendario
-            </button>
-            <button onClick={() => setVistaCalendario('lista')} aria-pressed={vistaCalendario === 'lista'} className="px-2.5 text-xs font-semibold">
-              <ListIcon className="h-4 w-4" /> Lista
-            </button>
+            {([
+              ['calendario', 'Calendario', CalendarDays], ['agenda', 'Agenda', ListIcon],
+              ['tablero', 'Tablero', LayoutGrid], ['lista', 'Todo', ListIcon],
+            ] as const).map(([id, label, Icono]) => (
+              <button key={id} onClick={() => setVistaCalendario(id)} aria-pressed={vistaCalendario === id} className="px-2.5 text-xs font-semibold">
+                <Icono className="h-4 w-4" /> {label}
+              </button>
+            ))}
           </div>
+          {/* Calendario y agenda muestran lo que va a salir (sin archivados); tablero y «Todo», todo, con filtros. */}
+          {(vistaCalendario === 'tablero' || vistaCalendario === 'lista') && filtros}
           {isLoading ? cargando : contenidos.length === 0 ? vacio : vistaCalendario === 'calendario' ? (
             <ContenidoCalendar
-              contenidos={contenidos}
+              contenidos={contenidos.filter((c) => c.estado !== 'archivado')}
               onEdit={abrirContenido}
               onCreateForDate={(fecha) => {
                 setInitialPublicarEl(fecha)
@@ -510,38 +517,31 @@ export default function ContenidosPage() {
                 setDialogOpen(true)
               }}
             />
-          ) : (
+          ) : vistaCalendario === 'agenda' ? (
             <ListaContenidos
-              contenidos={[...contenidos].filter((c) => c.publicar_el).sort((a, b) => (a.publicar_el ?? '').localeCompare(b.publicar_el ?? ''))}
+              contenidos={contenidos.filter((c) => c.publicar_el && c.estado !== 'archivado').sort((a, b) => (a.publicar_el ?? '').localeCompare(b.publicar_el ?? ''))}
               onAbrir={abrirContenido}
               onEliminar={(id) => setConfirmDelete(id)}
             />
-          )}
-        </div>
-      )}
-
-      {pestana === 'todo' && (
-        <div className="space-y-4">
-          <div className="segmented inline-flex" role="group" aria-label="Vista">
-            <button onClick={() => setVistaTodo('tablero')} aria-pressed={vistaTodo === 'tablero'} className="px-2.5 text-xs font-semibold">
-              <LayoutGrid className="h-4 w-4" /> Tablero
-            </button>
-            <button onClick={() => setVistaTodo('lista')} aria-pressed={vistaTodo === 'lista'} className="px-2.5 text-xs font-semibold">
-              <ListIcon className="h-4 w-4" /> Lista
-            </button>
-          </div>
-          {filtros}
-          {isLoading ? cargando : contenidos.length === 0 ? vacio : vistaTodo === 'tablero' ? (
+          ) : vistaCalendario === 'tablero' ? (
             <ContenidoBoard contenidos={contenidos} onEdit={abrirContenido} onDelete={(id) => setConfirmDelete(id)} />
           ) : lista}
         </div>
       )}
 
-      {pestana === 'guias' && <GuiasPanel />}
-
-      {pestana === 'palabras' && <PalabrasClavePanel />}
-
-      {pestana === 'banco' && <BancoEstudioPanel abiertoInicial />}
+      {pestana === 'guias' && (
+        <div className="space-y-4">
+          <div className="segmented inline-flex" role="group" aria-label="Guías o palabras clave">
+            <button onClick={() => setSubGuias('guias')} aria-pressed={subGuias === 'guias'} className="px-2.5 text-xs font-semibold">
+              <BookOpenText className="h-4 w-4" /> Guías
+            </button>
+            <button onClick={() => setSubGuias('palabras')} aria-pressed={subGuias === 'palabras'} className="px-2.5 text-xs font-semibold">
+              <MessageSquareText className="h-4 w-4" /> Palabras clave
+            </button>
+          </div>
+          {subGuias === 'guias' ? <GuiasPanel /> : <PalabrasClavePanel />}
+        </div>
+      )}
 
       {pestana === 'resultados' && (
         <Suspense fallback={cargando}>

@@ -16,7 +16,7 @@ import { corsHeaders } from '../_shared/cors.ts'
 import { secretoIgual } from '../_shared/secreto.ts'
 import { aLittleText, hashtagsDeTexto } from '../_shared/linkedin-core.ts'
 import { LI_VERSION, LinkedinError, probarVersion, publicarPost, subirImagen } from '../_shared/linkedin-api.ts'
-import { conexionLinkedin, prepararDelDia, prepararSemana, publicarProgramados } from '../_shared/linkedin-diario.ts'
+import { aprobarDesdeApp, conexionLinkedin, prepararDelDia, prepararSemana, publicarProgramados } from '../_shared/linkedin-diario.ts'
 
 function json(req: Request, body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -61,6 +61,14 @@ Deno.serve(async (req) => {
     })
     const { data: { user }, error: authErr } = await anon.auth.getUser()
     if (authErr || !user) return json(req, { error: 'No autorizado' }, 401)
+
+    // Aprobar un borrador desde Contenidos › Para revisar (solo quien tiene LinkedIn conectado: Marco).
+    if ((body as { app?: string }).app === 'aprobar') {
+      const { data: suya } = await service.from('social_connections').select('user_id').eq('provider', 'linkedin').eq('user_id', user.id).maybeSingle()
+      if (!suya) return json(req, { error: 'Solo Marco aprueba sus posts de LinkedIn' }, 403)
+      const r = await aprobarDesdeApp(service, String(body.contenido_id ?? ''))
+      return json(req, r, r.ok ? 200 : 400)
+    }
 
     const cuerpo = (body.cuerpo ?? '').trim()
     if (!cuerpo) return json(req, { error: 'No hay texto para publicar' }, 400)

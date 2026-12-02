@@ -178,10 +178,13 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   `pieza` con `estilo_visual` (salvo `'foto'`) dibuja un fondo con `prompt_imagen` (lo escribe la IA en
   `historias-core.ts`), lo guarda en `piezas/<id>/fondo.*` y lo manda a la VPS (`fondo_tipo: 'imagen'` en los videos,
   que `fondoEscena` mueve; `'foto'` en las placas). Sin estilo, el fondo de siempre (banco del estudio o stock).
-- **Pantalla de Contenidos (01/12/2026):** cinco pestañas en `pages/contenidos.tsx` (`?tab=`): Para revisar
-  (propuestas, piezas listas para programar con un clic, armándose y con problemas: `components/contenidos/para-revisar.tsx`),
-  Crear (tarjetas: desde un texto, desde algo grabado, guion, plan del mes, a mano, ideas), Calendario (calendario o
-  lista), Todo (tablero o lista con filtros) y Banco. El encabezado solo tiene el título y «Crear».
+- **Pantalla de Contenidos (02/12/2026, antes ocho pestañas):** cinco en `pages/contenidos.tsx` (`?tab=`; los links
+  viejos `todo`, `palabras` y `banco` siguen andando por `ALIAS`): Para revisar (la semana de un vistazo con feed,
+  historia y LinkedIn por día; propuestas; piezas listas en grande con «Programar todas», que las reparte en los días
+  libres, una del feed y una historia por día; LinkedIn para aprobar, `linkedin-publish` con `{ app: 'aprobar' }`, solo
+  quien tiene LinkedIn conectado; armándose y con problemas: `components/contenidos/para-revisar.tsx`), Crear (con el
+  Banco al final), Calendario (calendario y agenda sin archivados; tablero y «Todo» con filtros), Guías y palabras, y
+  Resultados. El encabezado solo tiene el título y «Crear».
 - **Otras redes y métricas (01/12/2026):** Facebook sale del mismo login de Meta: si la configuración trae permisos de
   páginas, `instagram-oauth-callback` guarda la página (`social_connections` provider `facebook`, token de página).
   Crear esa configuración pide acceso avanzado a `public_profile`, que exige el portfolio verificado: Marco eligió
