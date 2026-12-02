@@ -38,7 +38,7 @@ describe('respuestaPalabra', () => {
   it('el texto propio va tal cual', () => {
     const r = respuestaPalabra(activas[3], null)
     expect(r.mensaje).toBe('¡Hola! Gracias por escribir. Te respondemos hoy.')
-    expect(r.link).toBe('')
+    expect(r.link).toBe('https://www.marcorossi.com.ar/?utm_source=instagram&utm_medium=dm&utm_campaign=palabra-hola')
     expect(r.encontrada).toBe(true)
   })
 })

@@ -55,6 +55,8 @@ export function linkPalabra(p: PalabraActiva): string {
   if (p.tipo === 'guia' && p.guia) return linkGuia(p.guia.slug)
   if (p.tipo === 'nota' && p.nota) return conUtm(`${SITIO}/notas/${p.nota.slug}`, p.clave)
   if (p.tipo === 'link' && p.url) return conUtm(p.url, p.clave)
+  // Texto propio: el botón de ManyChat necesita un link siempre; va la web del estudio.
+  if (p.tipo === 'texto') return conUtm(`${SITIO}/`, p.clave)
   return ''
 }
 
@@ -67,10 +69,10 @@ export function respuestaPalabra(p: PalabraActiva | null, nombre?: string | null
   if (!p) return SIN_RESPUESTA
   const link = linkPalabra(p)
   const titulo = p.titulo || p.guia?.titulo || p.nota?.titulo || null
-  if (p.tipo !== 'texto' && !link) return SIN_RESPUESTA
+  if (!link) return SIN_RESPUESTA
   let cuerpo: string
   if (p.mensaje?.trim()) {
-    cuerpo = `${saludo(nombre)} ${p.mensaje.trim()}${link && !p.mensaje.includes(link) ? `\n${link}` : ''}`
+    cuerpo = `${saludo(nombre)} ${p.mensaje.trim()}${p.tipo !== 'texto' && !p.mensaje.includes(link) ? `\n${link}` : ''}`
   } else if (p.tipo === 'guia') {
     cuerpo = `${saludo(nombre)} Acá tenés la guía «${titulo}»:\n${link}\n\nAdentro está el PDF para descargar. ${CONSULTA}`
   } else if (p.tipo === 'nota') {
