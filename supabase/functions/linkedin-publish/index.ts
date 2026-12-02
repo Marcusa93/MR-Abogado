@@ -2,7 +2,9 @@
 //
 //   POST { cuerpo, hashtags?, imagen_url?, contenido_id? }   (JWT del usuario) publica ya como el usuario, con el
 //        token guardado en social_connections (provider=linkedin). Es el botón de la app.
-//   POST { action: 'preparar' }     (x-cron-secret) cron 7:30 AR de lunes a viernes: arma el post del día y se lo
+//   POST { action: 'semana', max? } (x-cron-secret) cron del sábado: arma los posts de la semana que viene, de a uno
+//                                   por corrida (max hasta 3), y al final manda «Aprobar los N».
+//   POST { action: 'preparar' }     (x-cron-secret) el post de hoy (el cron diario se apagó el 01/12/2026): arma el post del día y se lo
 //        manda a Marco por Telegram para aprobar (_shared/linkedin-diario.ts).
 //   POST { action: 'programados' }  (x-cron-secret) cron cada 5 min de 9:00 a 13:55 AR: publica lo aprobado.
 //   POST { action: 'probar' }       (x-cron-secret) prueba qué versiones de la API acepta LinkedIn, sin publicar.
@@ -14,7 +16,7 @@ import { corsHeaders } from '../_shared/cors.ts'
 import { secretoIgual } from '../_shared/secreto.ts'
 import { aLittleText, hashtagsDeTexto } from '../_shared/linkedin-core.ts'
 import { LI_VERSION, LinkedinError, probarVersion, publicarPost, subirImagen } from '../_shared/linkedin-api.ts'
-import { conexionLinkedin, prepararDelDia, publicarProgramados } from '../_shared/linkedin-diario.ts'
+import { conexionLinkedin, prepararDelDia, prepararSemana, publicarProgramados } from '../_shared/linkedin-diario.ts'
 
 function json(req: Request, body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -40,6 +42,7 @@ Deno.serve(async (req) => {
         return json(req, { error: 'No autorizado' }, 401)
       }
       if (body.action === 'preparar') return json(req, await prepararDelDia(service))
+      if (body.action === 'semana') return json(req, await prepararSemana(service, Math.min(3, Math.max(1, Number((body as { max?: number }).max ?? 1)))))
       if (body.action === 'programados') return json(req, await publicarProgramados(service))
       if (body.action === 'probar') {
         const conn = await conexionLinkedin(service)

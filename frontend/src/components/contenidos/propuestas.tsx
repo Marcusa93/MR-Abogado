@@ -4,7 +4,7 @@ import {
   Smartphone, Sparkles, X, type LucideIcon,
 } from 'lucide-react'
 import {
-  useActualizarPropuesta, useHacerPropuesta, usePedirPropuestas, usePropuestasContenido,
+  useActualizarPropuesta, useAprobarLote, useHacerPropuesta, usePedirPropuestas, usePropuestasContenido,
   type FondoPropuesta, type PropuestaContenido,
 } from '@/hooks/use-propuestas'
 import type { FormatoPieza } from '@/hooks/use-contenidos'
@@ -13,9 +13,10 @@ import { toast } from '@/stores/toast-store'
 import { cn } from '@/lib/utils'
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Propuestas de piezas de Instagram, como las de Editorial: llegan solas lunes y jueves (o con "Pedir
-// propuestas") y nada se arma hasta tocar "Hacer". Antes se puede corregir el texto, la fecha, la voz y el fondo.
-// La pieza terminada llega por Telegram con Programar / Descartar y queda en Contenidos con la fecha sugerida.
+// Propuestas de piezas de Instagram, como las de Editorial: el lote de la semana que viene llega solo los sábados (o
+// con "Pedir propuestas"): una del feed y una historia por día, de lunes a domingo. Nada se arma hasta tocar "Hacer" o "Aprobar todas"; antes se
+// puede corregir el texto, la fecha, la voz y el fondo. Lo confirmado se arma, se programa solo para su día y llega
+// por Telegram antes de salir, con «No publicar».
 // ─────────────────────────────────────────────────────────────────────────────
 
 const FORMATO: Record<FormatoPieza, { nombre: string; icono: LucideIcon }> = {
@@ -75,7 +76,8 @@ function Tarjeta({ p }: { p: PropuestaContenido }) {
   const f = FORMATO[p.formato]
   const Icono = f.icono
   const enFabrica = p.estado === 'en_fabrica'
-  const busy = hacer.isPending || actualizar.isPending || enFabrica
+  const enCola = p.estado === 'en_cola'
+  const busy = hacer.isPending || actualizar.isPending || enFabrica || enCola
   const esVideo = p.formato === 'historia' || p.formato === 'reel'
 
   const confirmar = () => {
@@ -84,9 +86,14 @@ function Tarjeta({ p }: { p: PropuestaContenido }) {
       propuesta_id: p.id, material: material.trim(), publicar_el: fecha || null, publicar_hora: hora || null,
       con_voz: esVideo && conVoz, fondo_id: fondoId,
     }, {
-      onSuccess: (r) => toast.success(`«${r.textos?.titulo ?? p.titulo}» en la fábrica. Te llega por Telegram para programarla.`),
+      onSuccess: (r) => toast.success(`«${r.textos?.titulo ?? p.titulo}» en la fábrica. Se programa sola para su día y te llega por Telegram antes de salir.`),
       onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudo hacer la propuesta'),
     })
+  }
+  // Lo que se corrige en la tarjeta se guarda al salir del campo: así «Aprobar todas» arma lo corregido.
+  const guardar = (cambios: Parameters<typeof actualizar.mutate>[0]) => {
+    if (p.estado !== 'propuesta') return
+    actualizar.mutate(cambios, { onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudo guardar el cambio') })
   }
   const descartar = () => actualizar.mutate({ id: p.id, estado: 'descartada' }, {
     onSuccess: () => toast.info('Propuesta descartada'),
@@ -107,10 +114,17 @@ function Tarjeta({ p }: { p: PropuestaContenido }) {
             <Loader2 className="h-3 w-3 animate-spin" /> En la fábrica
           </span>
         )}
+        {enCola && (
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">
+            <Check className="h-3 w-3" /> Aprobada, en cola
+          </span>
+        )}
         <div className="ml-auto flex gap-1.5">
           <input type="date" value={fecha} disabled={busy} onChange={(e) => setFecha(e.target.value)}
+            onBlur={() => { if (fecha && fecha !== p.publicar_el) guardar({ id: p.id, publicar_el: fecha }) }}
             aria-label="Fecha de publicación" className="field h-8 w-[8.5rem] py-0 text-[12px]" />
           <input type="time" value={hora} disabled={busy} onChange={(e) => setHora(e.target.value)}
+            onBlur={() => { if (hora && hora !== p.publicar_hora?.slice(0, 5)) guardar({ id: p.id, publicar_hora: hora }) }}
             aria-label="Hora de publicación (Argentina)" className="field h-8 w-[5.5rem] py-0 text-[12px]" />
         </div>
       </div>
@@ -120,6 +134,7 @@ function Tarjeta({ p }: { p: PropuestaContenido }) {
       <textarea
         value={material}
         onChange={(e) => setMaterial(e.target.value)}
+        onBlur={() => { if (material.trim().length >= 15 && material.trim() !== p.material) guardar({ id: p.id, material: material.trim() }) }}
         disabled={busy}
         rows={4}
         maxLength={2000}
@@ -134,11 +149,11 @@ function Tarjeta({ p }: { p: PropuestaContenido }) {
         </div>
       )}
 
-      <Fondos fondos={p.fondos} elegido={fondoId} onElegir={(x) => setFondoId(x.id)} disabled={busy} />
+      <Fondos fondos={p.fondos} elegido={fondoId} onElegir={(x) => { setFondoId(x.id); guardar({ id: p.id, fondo: x }) }} disabled={busy} />
 
       {esVideo && (
         <label className="flex cursor-pointer items-center gap-2 text-[12px] text-zinc-700 dark:text-zinc-300">
-          <input type="checkbox" checked={conVoz} disabled={busy} onChange={(e) => setConVoz(e.target.checked)} className="h-4 w-4 accent-cyan-600" />
+          <input type="checkbox" checked={conVoz} disabled={busy} onChange={(e) => { setConVoz(e.target.checked); guardar({ id: p.id, con_voz: e.target.checked }) }} className="h-4 w-4 accent-cyan-600" />
           <Mic className="h-3.5 w-3.5" /> Con voz (Daniela)
         </label>
       )}
@@ -149,7 +164,7 @@ function Tarjeta({ p }: { p: PropuestaContenido }) {
         </p>
       )}
 
-      <div className="mt-auto flex justify-end gap-2">
+      {!enCola && <div className="mt-auto flex justify-end gap-2">
         {p.estado !== 'error' && (
           <button type="button" onClick={descartar} disabled={busy} className="btn btn-ghost btn-sm border-transparent">
             <X className="h-3.5 w-3.5" /> Descartar
@@ -159,7 +174,7 @@ function Tarjeta({ p }: { p: PropuestaContenido }) {
           {hacer.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
           {p.estado === 'error' ? 'Reintentar' : 'Hacer'}
         </button>
-      </div>
+      </div>}
     </li>
   )
 }
@@ -167,8 +182,20 @@ function Tarjeta({ p }: { p: PropuestaContenido }) {
 export function PropuestasPanel() {
   const { data: propuestas = [], isLoading } = usePropuestasContenido()
   const pedir = usePedirPropuestas()
+  const aprobar = useAprobarLote()
   const [open, setOpen] = useState(true)
   const pendientes = propuestas.filter((p) => p.estado === 'propuesta').length
+  // El lote más nuevo con propuestas esperando: «Aprobar todas» confirma las que no se descartaron.
+  const lote = propuestas.filter((p) => p.estado === 'propuesta').map((p) => p.lote).sort().pop() ?? null
+  const delLote = lote ? propuestas.filter((p) => p.lote === lote && p.estado === 'propuesta').length : 0
+
+  const aprobarTodas = () => {
+    if (!lote) return
+    aprobar.mutate(lote, {
+      onSuccess: (r) => toast.success(`${r.en_cola} aprobadas. Se arman de a poco y cada una sale en su día; te llegan por Telegram antes de salir.`),
+      onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudieron aprobar'),
+    })
+  }
 
   const pedirAhora = () => pedir.mutate(undefined, {
     onSuccess: (r) => toast.success(`${r.propuestas} propuestas nuevas. También te llegan por Telegram.`),
@@ -186,20 +213,27 @@ export function PropuestasPanel() {
             <span className="rounded-full bg-cyan-500/20 px-1.5 text-[10px] font-bold text-cyan-800 dark:text-cyan-200">{pendientes}</span>
           )}
         </button>
-        <button type="button" onClick={pedirAhora} disabled={pedir.isPending} className="btn btn-secondary btn-sm ml-auto">
+        {delLote > 1 && (
+          <button type="button" onClick={aprobarTodas} disabled={aprobar.isPending} className="btn btn-primary btn-sm ml-auto">
+            {aprobar.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />} Aprobar todas ({delLote})
+          </button>
+        )}
+        <button type="button" onClick={pedirAhora} disabled={pedir.isPending} className={cn('btn btn-secondary btn-sm', delLote > 1 ? '' : 'ml-auto')}>
           {pedir.isPending ? <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Pensando propuestas…</> : <><Sparkles className="h-3.5 w-3.5" /> Pedir propuestas</>}
         </button>
       </div>
       {open && (
         <div className="space-y-3 px-4 pb-4">
           <p className="text-[11.5px] text-zinc-600 dark:text-zinc-400">
-            Llegan solas los lunes y jueves, también por Telegram. Nada se arma hasta que tocás «Hacer»; antes podés
-            cambiar el texto, la fecha, la voz o el fondo. La pieza terminada te llega para programarla con un toque.
+            El lote de la semana que viene llega solo los sábados, también por Telegram: una pieza del feed y una historia
+            por día, de lunes a domingo.
+            Nada se arma hasta que tocás «Hacer» o «Aprobar todas»; antes podés cambiar el texto, la fecha, la voz o el
+            fondo. Lo que confirmás se programa solo para su día y te llega por Telegram antes de salir, por si querés sacarlo.
           </p>
           {isLoading ? (
             <p className="flex items-center gap-2 text-xs text-zinc-500"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Cargando…</p>
           ) : propuestas.length === 0 ? (
-            <p className="text-xs italic text-zinc-500">No hay propuestas pendientes. Pedí un lote o esperá al próximo lunes o jueves.</p>
+            <p className="text-xs italic text-zinc-500">No hay propuestas pendientes. Pedí un lote o esperá al sábado.</p>
           ) : (
             <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
               {propuestas.map((p) => <Tarjeta key={p.id} p={p} />)}

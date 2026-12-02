@@ -1,6 +1,8 @@
-// Banco del estudio (tabla banco_medios, archivos en contenidos-media/banco/): videos y fotos propios que la fábrica
-// busca antes que el stock. Se usan solo los que están listos, aptos (sin personas reconocibles ni textos legibles,
-// según la IA o el equipo) y sin dar de baja. Se pueden repetir: entre varios iguales va primero el menos usado.
+// Banco del estudio (tabla banco_medios, archivos en contenidos-media/banco/): videos y fotos que la fábrica busca
+// antes que el stock. Dos orígenes: lo que sube el equipo (sin personas reconocibles ni textos legibles: pueden ser
+// clientes o casos) y fotos libres de Pixabay elegidas por tema (nombre 'pixabay:<id>'; desde 01/12/2026, con gente,
+// a pedido de Marco), que una IA revisa antes de guardar. Se usan solo los listos, aptos y sin dar de baja; entre
+// varios iguales va primero el menos usado.
 
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import type { FondoStock, TipoFondo } from './stock-orden.ts'
@@ -105,6 +107,37 @@ export function leerEtiquetasBanco(crudo: string | null): EtiquetasBanco | null 
       motivo: persona || texto
         ? (String(j.motivo ?? '').trim() || (persona ? 'Se ve una persona reconocible.' : 'Se lee un texto que puede ser de un caso.')).slice(0, 300)
         : null,
+    }
+  } catch {
+    return null
+  }
+}
+
+/** Revisión de una foto libre de Pixabay antes de sumarla al banco (banco_importar). */
+export const BANCO_STOCK_SYSTEM = `Mirás una foto de stock de uso libre que un estudio jurídico de Tucumán (Argentina) quiere sumar a su banco de fondos para reels, historias y placas de Instagram. Temas que sirven: oficinas y escritorios, gente trabajando, trámites y papeles, contratos y firmas, documentos, personas mayores, jubilados, tecnología (computadoras, notebooks, tablets, celulares), reuniones, personas con ropa formal, apretones de manos, justicia y tribunales, edificios y ciudad, trabajadores, familias.
+
+Devolvé SOLO un JSON:
+{
+  "descripcion": "una frase en castellano con lo que se ve",
+  "etiquetas_es": ["8 a 15 sustantivos o acciones concretas en castellano"],
+  "etiquetas_en": ["lo mismo en inglés"],
+  "sirve": true | false,
+  "motivo": "si no sirve, por qué, en pocas palabras"
+}
+
+sirve es false si: es naturaleza o un paisaje sin relación con el trabajo, comida, animales, fiestas, deportes o religión; algo violento, un accidente o una escena muy triste; una marca o un logo en primer plano; dinero de otro país; un texto grande y legible en otro idioma; una imagen claramente armada con IA o de mala calidad; fotos de moda o de estilo de vida (selfies, poses de modelo, anteojos de sol, ropa de playa o de fiesta, look informal llamativo); o una persona en una situación que la deja mal (enferma, humillada, llorando) o que parece estar recomendando algo. La gente tiene que verse como en un entorno de trabajo, trámite, consulta o vida familiar normal.`
+
+export function leerRevisionStock(crudo: string | null): EtiquetasBanco | null {
+  if (!crudo) return null
+  try {
+    const j = JSON.parse(crudo.replace(/^```(?:json)?\s*|\s*```$/g, '')) as Record<string, unknown>
+    const lista = (v: unknown) => (Array.isArray(v) ? v : []).map((x) => String(x).toLowerCase().trim()).filter((x) => x && x.length <= 40)
+    const sirve = j.sirve === true
+    return {
+      descripcion: String(j.descripcion ?? '').trim().slice(0, 300),
+      etiquetas: [...new Set([...lista(j.etiquetas_es), ...lista(j.etiquetas_en)])].slice(0, 30),
+      apto: sirve,
+      motivo: sirve ? null : (String(j.motivo ?? '').trim() || 'No va con los temas del estudio.').slice(0, 300),
     }
   } catch {
     return null

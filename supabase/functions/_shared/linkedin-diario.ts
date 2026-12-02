@@ -2,7 +2,9 @@
 // limpieza, turnos, textos) están en linkedin-core.ts.
 //
 // Quién lo usa:
-//   linkedin-publish { action: 'preparar' }     cron 7:30 AR de lunes a viernes: arma el post del día y se lo manda.
+//   linkedin-publish { action: 'semana' }       cron del sábado (11:00 a 11:50 AR): arma los posts de la semana que
+//                                               viene, uno por corrida, y al final manda «Aprobar los N».
+//   linkedin-publish { action: 'preparar' }     el post de hoy (a mano; el cron diario se apagó el 01/12/2026).
 //   linkedin-publish { action: 'programados' }  cron cada 5 min de 9:00 a 13:55 AR: publica lo aprobado cuya hora llegó.
 //   telegram-contenido-webhook                  botones li_* y mensajes '/linkedin …' o respuestas a un borrador.
 //   mcp (estudio_post_linkedin)                 un post que Marco escribió con Claude: queda para aprobar.
@@ -15,9 +17,10 @@ import { fetchOpenRouter } from './openrouter.ts'
 import { extraerDeUrl, transcribeAudio } from './guion-reel-core.ts'
 import { extracto, tocaPublicar } from './instagram.ts'
 import {
-  aLittleText, ahoraEnArgentina, botonesBorrador, botonesProgramado, cuandoSale, DIAS_VENCE_BORRADOR, diaSemana,
+  aLittleText, ahoraEnArgentina, botonAprobarSemana, botonesBorrador, botonesProgramado, correccionManual, cuandoSale,
+  DIAS_VENCE_BORRADOR, diasLoteLinkedin, diaSemana, HORA_LINKEDIN,
   esHabil, hashtagsDeTexto, HISTORIAS_SISTEMA, leerPost, mensajeCorregir, mensajeOtraVersion, mensajeRedactar,
-  pedidoLinkedin, PILAR, pilarDelDia, sumarDias, textoBorrador, turnoParaAprobar, vicios, VOZ_MARCO,
+  pedidoLinkedin, PILAR, pilarDelDia, sumarDias, textoBorrador, type Turno, turnoParaAprobar, vicios, VOZ_MARCO,
   type MaterialPost, type Origen, type Pilar, type PostLinkedin,
 } from './linkedin-core.ts'
 import { LinkedinError, publicarPost, subirImagen } from './linkedin-api.ts'
@@ -188,14 +191,16 @@ async function candidatos(admin: Admin, pilar: Pilar, hoy: string): Promise<Mate
     }))
   }
   if (pilar === 'derecho') {
-    const { data } = await admin.from('contenidos').select('id, titulo, cuerpo').eq('categoria', 'instagram')
+    // Lo que el estudio publicó en Instagram, lo más nuevo primero (las historias no: duran un día y dicen poco).
+    // No se repite: fuente contenido:<id>.
+    const { data } = await admin.from('contenidos').select('id, titulo, cuerpo, instagram_formato').eq('categoria', 'instagram')
       .eq('estado', 'publicado').is('deleted_at', null).gte('publicado_at', hace(150))
-      .order('publicado_at', { ascending: false }).limit(15)
-    return ((data ?? []) as { id: string; titulo: string; cuerpo: string | null }[])
-      .filter((c) => c.cuerpo && !c.cuerpo.trim().startsWith('{'))
+      .order('publicado_at', { ascending: false }).limit(20)
+    return ((data ?? []) as { id: string; titulo: string; cuerpo: string | null; instagram_formato: string | null }[])
+      .filter((c) => c.cuerpo && !c.cuerpo.trim().startsWith('{') && c.instagram_formato !== 'historia')
       .map((c) => ({
         ...base, fuente: `contenido:${c.id}`,
-        descripcion: 'una publicación de Instagram del estudio para el público general; contalo con tu mirada de abogado, para colegas y gente de LinkedIn',
+        descripcion: 'una pieza que el estudio publicó en Instagram para el público general. No la describas ni la resumas, ni digas que es un video o una publicación: escribí tu reflexión de abogado sobre ese tema, para colegas y gente de LinkedIn (qué ves en la práctica, qué no sabe la gente, qué cambiarías o qué le dirías a un colega)',
         texto: `«${c.titulo}»\n\n${extracto(c.cuerpo, 2500)}`,
       }))
   }
@@ -281,13 +286,25 @@ async function diasOcupados(admin: Admin, hoy: string, sinContar?: string): Prom
   return out
 }
 
+/**
+ * Cuándo sale un borrador si se aprueba: el día que le tocó en el lote semanal (publicar_el, guardado mientras espera)
+ * si sigue libre y no pasó; si no, el próximo turno libre.
+ */
+function turnoDe(f: Pick<FilaPost, 'publicar_el'>, hoy: string, hora: string, ocupados: Set<string>): Turno {
+  const propio = f.publicar_el?.slice(0, 10)
+  if (propio && !ocupados.has(propio) && (propio > hoy || (propio === hoy && hora < HORA_LINKEDIN))) {
+    return { fecha: propio, hora: HORA_LINKEDIN, ya: false }
+  }
+  return turnoParaAprobar(hoy, hora, ocupados)
+}
+
 /** Manda (o vuelve a mandar) el borrador a Telegram con sus botones. Saca los botones del mensaje anterior. */
 export async function mandarBorrador(admin: Admin, id: string): Promise<number | null> {
   const chat = chatMarco()
   const f = await leerFila(admin, id)
   if (!chat || !f) return null
   const { fecha: hoy, hora } = ahoraEnArgentina(new Date())
-  const turno = turnoParaAprobar(hoy, hora, await diasOcupados(admin, hoy, id))
+  const turno = turnoDe(f, hoy, hora, await diasOcupados(admin, hoy, id))
   const origen = f.lp?.origen ?? 'app'
   const msg = await mandar(chat, textoBorrador({
     cuerpo: f.cuerpo ?? '', hashtags: hashtagsDeTexto(f.hashtags), pilar: f.lp?.pilar ?? 'libre', origen,
@@ -303,7 +320,8 @@ export async function mandarBorrador(admin: Admin, id: string): Promise<number |
 
 /** Guarda un post nuevo (para revisar) y se lo manda a Marco por Telegram. */
 export async function guardarYMandar(
-  admin: Admin, post: PostLinkedin, m: Pick<MaterialPost, 'pilar' | 'origen' | 'fuente' | 'texto'>, extra: { enlace?: string | null } = {},
+  admin: Admin, post: PostLinkedin, m: Pick<MaterialPost, 'pilar' | 'origen' | 'fuente' | 'texto'>,
+  extra: { enlace?: string | null; fecha?: string } = {},
 ): Promise<string> {
   const autor = await duenioLinkedin(admin)
   const { data, error } = await admin.from('contenidos').insert({
@@ -311,6 +329,8 @@ export async function guardarYMandar(
     hashtags: post.hashtags.length ? post.hashtags.map((h) => `#${h}`).join(' ') : null,
     notas_internas: `LinkedIn diario · ${PILAR[m.pilar].nombre} · ${m.origen === 'sistema' ? 'armado por el sistema' : m.origen === 'claude' ? 'escrito con Claude' : 'material de Marco'}`,
     enlace_referencia: extra.enlace ?? null,
+    // Del lote semanal: el día que le toca (sigue en revisión hasta que Marco lo apruebe).
+    ...(extra.fecha ? { publicar_el: extra.fecha, publicar_hora: HORA_LINKEDIN } : {}),
     created_by: autor,
   }).select('id').single()
   if (error || !data) throw new Error(`No se pudo guardar el post: ${error?.message ?? 'sin detalle'}`)
@@ -363,6 +383,82 @@ export async function prepararDelDia(admin: Admin): Promise<Record<string, unkno
   const post = await pedirPost(mensajeRedactar(material, await recientes(admin)))
   const id = await guardarYMandar(admin, post, material)
   return { ok: true, contenido_id: id, pilar: material.pilar, fuente: material.fuente, aviso }
+}
+
+// ── Cron del sábado: los posts de la semana ───────────────────────────────────
+
+/**
+ * El lote de la semana (desde 01/12/2026: Marco revisa todo el fin de semana). Cron del sábado cada 10 minutos de 11:00
+ * a 11:50 AR: en cada corrida arma hasta `max` posts de los días hábiles que faltan (diasLoteLinkedin), cada uno con el
+ * tema de su día, y los manda como borradores con su fecha. Cuando están todos, manda «Aprobar los N».
+ * En la semana sirve igual para probar o completar: arma de mañana al viernes.
+ */
+export async function prepararSemana(admin: Admin, max = 1): Promise<Record<string, unknown>> {
+  const ahora = new Date()
+  const { fecha: hoy } = ahoraEnArgentina(ahora)
+  const chat = chatMarco()
+  if (!chat) return { error: 'Falta TELEGRAM_MARCO_CHAT_ID.' }
+
+  // Borradores del sistema que quedaron sin respuesta: los de un día que ya pasó, o sin día y viejos, se archivan.
+  const { data: viejos } = await admin.from('linkedin_posts')
+    .select('contenido_id, telegram_message_id, contenidos!inner(estado, publicar_el, created_at)')
+    .eq('origen', 'sistema').eq('contenidos.estado', 'en_revision').limit(50)
+  const limite = new Date(ahora.getTime() - DIAS_VENCE_BORRADOR * 86_400_000).toISOString()
+  for (const v of (viejos ?? []) as { contenido_id: string; telegram_message_id: number | null; contenidos: { publicar_el: string | null; created_at: string } }[]) {
+    const c = v.contenidos
+    if (c.publicar_el ? c.publicar_el.slice(0, 10) >= hoy : c.created_at >= limite) continue
+    await admin.from('contenidos').update({ estado: 'archivado' }).eq('id', v.contenido_id)
+    if (v.telegram_message_id) await sinBotones(chat, v.telegram_message_id)
+  }
+
+  const dias = diasLoteLinkedin(hoy)
+  const { data: hay } = await admin.from('contenidos').select('publicar_el').eq('categoria', 'linkedin').is('deleted_at', null)
+    .in('estado', ['en_revision', 'aprobado', 'publicado']).in('publicar_el', dias)
+  const cubiertos = new Set(((hay ?? []) as { publicar_el: string }[]).map((r) => r.publicar_el.slice(0, 10)))
+  const faltan = dias.filter((d) => !cubiertos.has(d))
+  const hechos: { fecha: string; contenido_id: string; pilar: Pilar }[] = []
+  const errores: string[] = []
+  for (const fecha of faltan.slice(0, max)) {
+    try {
+      const material = await elegirMaterial(admin, pilarDelDia(fecha) ?? 'actualidad', hoy)
+      const post = await pedirPost(mensajeRedactar(material, await recientes(admin)))
+      const id = await guardarYMandar(admin, post, material, { fecha })
+      hechos.push({ fecha, contenido_id: id, pilar: material.pilar })
+    } catch (e) {
+      errores.push(`${fecha}: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+  const quedan = faltan.length - hechos.length
+  // Completo: el botón para aprobar todos los de la semana que siguen esperando.
+  if (!quedan && hechos.length) {
+    const { data: esperando } = await admin.from('contenidos').select('id').eq('categoria', 'linkedin').eq('estado', 'en_revision')
+      .is('deleted_at', null).in('publicar_el', dias)
+    const n = (esperando ?? []).length
+    if (n > 1) {
+      await mandar(chat, `Esos son los ${n} posts de LinkedIn de la semana, uno por día hábil a las 9:00. Si te sirven así, aprobalos todos juntos; cada uno se puede corregir o descartar igual con sus botones.`, { botones: botonAprobarSemana(dias[0], n) })
+    }
+  }
+  return { ok: true, dias, hechos, quedan, errores }
+}
+
+/** «Aprobar los N»: los borradores de la semana que empieza en `primerDia` que siguen esperando quedan aprobados para su día. */
+async function aprobarSemana(admin: Admin, chatId: number, primerDia: string): Promise<number> {
+  const { fecha: hoy, hora } = ahoraEnArgentina(new Date())
+  const dias: string[] = []
+  for (let f = primerDia; esHabil(f) && dias.length < 5; f = sumarDias(f, 1)) dias.push(f)
+  const { data } = await admin.from('contenidos').select('id, publicar_el').eq('categoria', 'linkedin').eq('estado', 'en_revision')
+    .is('deleted_at', null).in('publicar_el', dias)
+  let n = 0
+  for (const c of (data ?? []) as { id: string; publicar_el: string }[]) {
+    const f = await leerFila(admin, c.id)
+    if (!f) continue
+    const turno = turnoDe(f, hoy, hora, await diasOcupados(admin, hoy, c.id))
+    await admin.from('contenidos').update({ estado: 'aprobado', publicar_el: turno.fecha, publicar_hora: turno.hora }).eq('id', c.id)
+    await admin.from('linkedin_posts').update({ intentos: 0, error: null }).eq('contenido_id', c.id)
+    if (f.lp?.telegram_message_id) await sinBotones(chatId, f.lp.telegram_message_id)
+    n++
+  }
+  return n
 }
 
 // ── Publicar ────────────────────────────────────────────────────────────────
@@ -433,8 +529,10 @@ export async function publicarProgramados(admin: Admin): Promise<Record<string, 
  *   li_ok      Publicar: lo programa para su turno (o lo publica ya si es la mañana y el día está libre)
  *   li_ya      Publicar ya          li_cancel  Cancelar lo programado (vuelve a borrador)
  *   li_corr    Corregir: pide qué cambiar (audio o texto, respondiendo)
+ *   li_edit    Editar yo: manda el texto solo, para copiarlo, corregirlo y devolverlo respondiendo (va tal cual)
  *   li_otro    Otro tema (borrador del sistema) u otra versión (material de Marco)
  *   li_no      Descartar (queda archivado en Contenidos)
+ *   li_semana:<AAAAMMDD>  Aprobar los de la semana (lote del sábado) que siguen esperando
  * Devuelve true si el botón era de LinkedIn.
  */
 export async function callbackLinkedin(
@@ -443,6 +541,17 @@ export async function callbackLinkedin(
   if (!accion.startsWith('li_')) return false
   const marco = chatMarco()
   if (marco && chatId !== marco) { await responderBoton(callbackId, 'LinkedIn es solo para Marco'); return true }
+  if (accion === 'li_semana') {
+    const m = id.match(/^(\d{4})(\d{2})(\d{2})$/)
+    if (!m) { await responderBoton(callbackId); return true }
+    const n = await aprobarSemana(admin, chatId, `${m[1]}-${m[2]}-${m[3]}`)
+    await responderBoton(callbackId, n ? 'Aprobados' : 'No quedaba ninguno')
+    await sinBotones(chatId, messageId)
+    await mandar(chatId, n
+      ? `Aprobados ${n}: sale uno por día hábil a las 9:00. Si querés cambiar alguno antes, respondé a su mensaje con la corrección.`
+      : 'No quedaba ninguno por aprobar: ya estaban aprobados, publicados o descartados.')
+    return true
+  }
   if (!/^[0-9a-f-]{36}$/i.test(id)) { await responderBoton(callbackId); return true }
   const f = await leerFila(admin, id)
   if (!f || f.deleted_at) { await responderBoton(callbackId, 'Ese post ya no está'); await sinBotones(chatId, messageId); return true }
@@ -467,7 +576,7 @@ export async function callbackLinkedin(
   }
 
   if (accion === 'li_ok') {
-    const turno = turnoParaAprobar(hoy, hora, await diasOcupados(admin, hoy, id))
+    const turno = turnoDe(f, hoy, hora, await diasOcupados(admin, hoy, id))
     await admin.from('contenidos').update({ estado: 'aprobado', publicar_el: turno.fecha, publicar_hora: turno.hora }).eq('id', id)
     await admin.from('linkedin_posts').update({ intentos: 0, error: null }).eq('contenido_id', id)
     await responderBoton(callbackId, turno.ya ? 'Publicando…' : 'Programado')
@@ -501,6 +610,15 @@ export async function callbackLinkedin(
     await responderBoton(callbackId)
     const msg = await mandar(chatId, `Qué le cambio a «${f.titulo}»? Mandame un audio o un texto respondiendo a este mensaje.`, { respuesta: 'Qué cambio' })
     await anotarMensaje(admin, msg, chatId, id)
+    return true
+  }
+
+  if (accion === 'li_edit') {
+    await responderBoton(callbackId)
+    const guia = await mandar(chatId, 'Mantené apretado el mensaje de abajo › Copiar. Cambiá lo que quieras y mandámelo respondiendo a ese mensaje: lo pongo tal cual, sin IA. Para un detalle también podés responder solo con «palabra vieja → palabra nueva».')
+    await anotarMensaje(admin, guia, chatId, id)
+    const texto = await mandar(chatId, f.cuerpo ?? '', { respuesta: 'Pegá el texto corregido' })
+    await anotarMensaje(admin, texto, chatId, id)
     return true
   }
 
@@ -590,6 +708,30 @@ export async function mensajeLinkedin(admin: Admin, msg: MensajeTg): Promise<boo
   }
 
   const corrige = destino?.contenido_id ?? null
+
+  // Corrección a mano (texto, sin audio): el post entero corregido o cambios literales. Va tal cual, sin IA.
+  if (corrige && !audio && textoMarco) {
+    const f = await leerFila(admin, corrige)
+    const manual = f && !f.deleted_at && f.estado !== 'publicado' ? correccionManual(f.cuerpo ?? '', textoMarco) : null
+    if (f && manual) {
+      await admin.from('contenidos').update({
+        cuerpo: manual.cuerpo,
+        ...(manual.hashtags ? { hashtags: manual.hashtags.length ? manual.hashtags.map((h) => `#${h}`).join(' ') : null } : {}),
+        ...(f.estado === 'archivado' ? { estado: 'en_revision', publicar_el: null, publicar_hora: null } : {}),
+      }).eq('id', corrige)
+      // Si ya estaba aprobado, sigue programado: el detalle no obliga a aprobarlo otra vez.
+      if (f.estado === 'aprobado' && f.publicar_el) {
+        const { fecha: hoy } = ahoraEnArgentina(new Date())
+        const msg = await mandar(chat, `${manual.resumen} Sigue programado: sale ${cuandoSale({ fecha: f.publicar_el, hora: (f.publicar_hora ?? '09:00').slice(0, 5) }, hoy)}.\n\n${manual.cuerpo}`, { botones: botonesProgramado(corrige) })
+        await anotarMensaje(admin, msg, chat, corrige)
+        return true
+      }
+      await mandar(chat, `${manual.resumen} Te lo mando de nuevo para que lo apruebes.`)
+      await mandarBorrador(admin, corrige)
+      return true
+    }
+  }
+
   await mandar(chat, corrige ? 'Recibido. Lo corrijo y te lo mando.' : 'Recibido. Armo el post y te lo mando.')
   enSegundoPlano((async () => {
     try {

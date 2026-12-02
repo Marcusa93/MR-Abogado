@@ -23,7 +23,7 @@
 //       subir_video_a: "https://…",            // URL firmada de subida (PUT)
 //       subir_portada_a: "https://…"           // opcional, JPG
 //     }],
-//     cierre: "Consulta presencial y virtual\nmarcorossi.com.ar",  // opcional
+//     cierre: "Primera consulta gratis · 20 min\nmarcorossi.com.ar",  // opcional
 //     avisar_a: "https://…/functions/v1/reels-fabrica",       // opcional
 //     avisar_secreto: "…"                                     // header x-fabrica-secreto
 //   }
@@ -51,7 +51,7 @@ const DIR = process.env.DIR_TRABAJO || process.env.STATE_DIRECTORY || '/var/lib/
 const FUENTES = process.env.DIR_FUENTES || '/opt/fabrica-reels/fuentes';
 const MAX_FUENTE = Number(process.env.MAX_FUENTE_MB || 1500) * 1024 * 1024;
 const MAX_CLIPS = Number(process.env.MAX_CLIPS || 8);
-const CIERRE_DEF = 'Consulta presencial y virtual\\Nmarcorossi.com.ar';
+const CIERRE_DEF = 'Primera consulta gratis · 20 min\\Nmarcorossi.com.ar';
 // Tomas de apoyo: solo de los bancos de stock y del Storage de MR System.
 const HOSTS_APOYO = [/^cdn\.pixabay\.com$/, /^videos\.pexels\.com$/, /^[a-z0-9]+\.supabase\.co$/];
 const MAX_INSERCIONES = 4;

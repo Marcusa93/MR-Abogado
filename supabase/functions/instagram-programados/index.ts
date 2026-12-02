@@ -15,6 +15,9 @@
 // Después publica en las otras redes conectadas (la página de Facebook) lo que ya salió en Instagram
 // (_shared/redes-contenidos.ts), con su propio interruptor: REDES_PUBLICAR_ACTIVO ('true' o la lista de redes).
 //
+// En la corrida de las 18:00 AR avisa por Telegram si mañana no hay nada del feed programado (ritmo de una pieza
+// por día, _shared/ritmo-contenidos.ts), con las piezas listas para programar con un clic.
+//
 // Interruptor: INSTAGRAM_PROGRAMADOS_ACTIVO. Si no es exactamente 'true', corre en seco: registra
 // qué publicaría, sin publicar ni marcar nada. Body opcional { "dry_run": true } fuerza la corrida en seco.
 //
@@ -29,6 +32,7 @@ import {
   type Resultado,
 } from '../_shared/instagram-contenidos.ts'
 import { publicarOtrasRedes, type ResultadoRed } from '../_shared/redes-contenidos.ts'
+import { avisoDiaVacio } from '../_shared/ritmo-contenidos.ts'
 import { AVISO_ERROR_PROGRAMADO_MENSAJE, AVISO_ERROR_PROGRAMADO_TITULO, completar } from '../_shared/instagram-textos.ts'
 
 const FN = 'instagram-programados'
@@ -139,9 +143,18 @@ Deno.serve(async (req) => {
       }
     }
 
+    // 4. Aviso de día vacío (solo en la corrida de las 18:00 AR): si mañana no hay nada del feed programado, le ofrece
+    // a Marco las piezas listas para programar con un clic (_shared/ritmo-contenidos.ts).
+    let diaVacio: unknown = null
+    try {
+      diaVacio = await avisoDiaVacio(admin, ahora)
+    } catch (e) {
+      console.error(`[${FN}] día vacío:`, e instanceof Error ? e.message : e)
+    }
+
     const cuenta = (e: string) => resultados.filter((r) => r.estado === e).length
     console.log(`[${FN}] ${cuenta('publicado')} publicados, ${cuenta('en_proceso')} en proceso, ${cuenta('error')} con error, ${cuenta('ocupado')} ocupados; otras redes: ${otrasRedes.length}`)
-    return json(req, { ok: true, resultados, otras_redes: otrasRedes })
+    return json(req, { ok: true, resultados, otras_redes: otrasRedes, dia_vacio: diaVacio })
   } catch (e) {
     console.error(`[${FN}] error:`, e instanceof Error ? e.message : e)
     return json(req, { error: 'Error interno' }, 500)

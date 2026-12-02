@@ -26,13 +26,16 @@ export const PILAR: Record<Pilar, { nombre: string; enfoque: string }> = {
   actualidad: { nombre: 'Actualidad', enfoque: 'su mirada sobre una novedad jurídica: qué cambia en la práctica y qué piensa él' },
   ia: { nombre: 'IA y derecho', enfoque: 'cómo usa la tecnología en su práctica, qué funciona, qué no y qué aprendió' },
   consultas: { nombre: 'Lo que veo en las consultas', enfoque: 'qué le pregunta la gente, qué no sabe y qué le diría' },
-  derecho: { nombre: 'Derecho práctico', enfoque: 'un tema de derecho explicado desde su experiencia de abogado' },
+  derecho: { nombre: 'Derecho práctico', enfoque: 'su reflexión de abogado sobre un tema que el estudio publicó en Instagram: qué ve en la práctica, qué no sabe la gente, qué le diría a un colega' },
   semana: { nombre: 'Detrás de escena', enfoque: 'su semana de trabajo y lo que le dejó' },
   libre: { nombre: 'Lo que contaste', enfoque: 'lo que Marco quiere contar, con sus palabras' },
 }
 
-/** Tema de cada día hábil (0 domingo … 6 sábado). */
-const PILAR_DEL_DIA: Record<number, Pilar> = { 1: 'actualidad', 2: 'ia', 3: 'consultas', 4: 'derecho', 5: 'semana' }
+/**
+ * Tema de cada día hábil (0 domingo … 6 sábado). Desde 01/12/2026, martes y viernes son reflexiones sobre lo que el
+ * estudio publicó en Instagram esa semana (derecho práctico); los otros días, actualidad, IA y consultas.
+ */
+const PILAR_DEL_DIA: Record<number, Pilar> = { 1: 'actualidad', 2: 'derecho', 3: 'ia', 4: 'consultas', 5: 'derecho' }
 
 export function diaSemana(fecha: string): number {
   return new Date(`${fecha.slice(0, 10)}T12:00:00Z`).getUTCDay()
@@ -41,6 +44,24 @@ export function diaSemana(fecha: string): number {
 export function esHabil(fecha: string): boolean {
   const d = diaSemana(fecha)
   return d !== 0 && d !== 6
+}
+
+/**
+ * Días hábiles del lote semanal (desde 01/12/2026 Marco revisa todo el fin de semana): desde el primer día hábil
+ * después de hoy hasta ese viernes. El sábado o el domingo, de lunes a viernes de la semana que viene; un martes, de
+ * miércoles a viernes.
+ */
+export function diasLoteLinkedin(hoy: string): string[] {
+  let f = sumarDias(hoy, 1)
+  while (!esHabil(f)) f = sumarDias(f, 1)
+  const out: string[] = []
+  while (esHabil(f)) { out.push(f); f = sumarDias(f, 1) }
+  return out
+}
+
+/** Botón del final del lote: aprueba los borradores de esa semana que siguen esperando (li_semana:<AAAAMMDD>). */
+export function botonAprobarSemana(primerDia: string, cantidad: number): BotonTg[][] {
+  return [[{ text: `Aprobar ${cantidad === 1 ? 'el post' : `los ${cantidad}`}`, callback_data: `li_semana:${primerDia.replace(/-/g, '')}` }]]
 }
 
 export function pilarDelDia(fecha: string): Pilar | null {
@@ -218,6 +239,91 @@ export function hashtagsDeTexto(h: string | null | undefined, max = 3): string[]
   return limpiarHashtags((h ?? '').match(/#?[\p{L}\p{N}_]+/gu) ?? [], max)
 }
 
+// ── Corrección a mano ─────────────────────────────────────────────────────────
+// Marco corrige detalles sin pasar por la IA: respondiendo al borrador con cambios literales («viejo → nuevo», uno
+// por línea) o pegando el texto entero ya corregido (botón «Editar yo»). Lo demás va a la IA como pedido.
+
+export interface CambioLiteral { de: string; a: string }
+
+const COMILLAS = /^[«"“”'‘’]+|[»"“”'‘’]+$/g
+const sinComillas = (t: string) => t.trim().replace(COMILLAS, '').trim()
+
+/**
+ * Lee cambios literales, uno por línea: «viejo» → «nuevo» (también -> o =>), cambiá/reemplazá viejo por nuevo,
+ * poné/usá nuevo en vez de viejo, «viejo» por «nuevo», sacá/borrá/quitá «algo». Si alguna línea no es un cambio, no
+ * es una lista de cambios (es un pedido para la IA) y devuelve null.
+ */
+export function leerCambios(texto: string): CambioLiteral[] | null {
+  const lineas = (texto ?? '').replace(/\r/g, '').split('\n').map((l) => l.trim()).filter(Boolean)
+  if (!lineas.length) return null
+  const out: CambioLiteral[] = []
+  for (const l of lineas) {
+    let m = l.match(/^(.+?)\s*(?:→|->|=>)\s*(.*)$/)
+    if (m) { out.push({ de: sinComillas(m[1]), a: sinComillas(m[2]) }); continue }
+    m = l.match(/^(?:cambi(?:á|a|ar)|reemplaz(?:á|a|ar))\s+(.+?)\s+por\s+(.+)$/i)
+    if (m) { out.push({ de: sinComillas(m[1]), a: sinComillas(m[2]) }); continue }
+    // «poné X en vez de Y»: lo nuevo va primero.
+    m = l.match(/^(?:pon(?:é|e|er)|us(?:á|a|ar)|escrib(?:í|i|ir))\s+(.+?)\s+en vez de\s+(.+)$/i)
+    if (m) { out.push({ de: sinComillas(m[2]), a: sinComillas(m[1]) }); continue }
+    m = l.match(/^[«"“'‘](.+?)[»"”'’]\s+por\s+[«"“'‘](.*?)[»"”'’]\.?$/)
+    if (m) { out.push({ de: m[1].trim(), a: m[2].trim() }); continue }
+    m = l.match(/^(?:sac(?:á|a|ar)|borr(?:á|a|ar)|quit(?:á|a|ar))\s+(.+)$/i)
+    if (m) { out.push({ de: sinComillas(m[1]), a: '' }); continue }
+    return null
+  }
+  return out.every((c) => c.de.length > 0) ? out : null
+}
+
+/** Aplica los cambios: primero tal cual; si no aparece, sin distinguir mayúsculas. Devuelve lo que no encontró. */
+export function aplicarCambios(cuerpo: string, cambios: CambioLiteral[]): { cuerpo: string; faltan: string[] } {
+  let t = cuerpo
+  const faltan: string[] = []
+  for (const c of cambios) {
+    if (t.includes(c.de)) { t = t.split(c.de).join(c.a); continue }
+    const i = t.toLowerCase().indexOf(c.de.toLowerCase())
+    if (i < 0) { faltan.push(c.de); continue }
+    const re = new RegExp(c.de.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi')
+    t = t.replace(re, c.a)
+  }
+  // Al borrar algo pueden quedar espacios dobles o un espacio antes de la puntuación.
+  t = t.replace(/[ \t]{2,}/g, ' ').replace(/ +([.,;:!?])/g, '$1').replace(/[ \t]+\n/g, '\n')
+  return { cuerpo: t.trim(), faltan }
+}
+
+/** ¿El texto que mandó es el post entero corregido? (largo parecido y casi las mismas palabras) */
+export function esVersionCompleta(actual: string, nuevo: string): boolean {
+  const n = (nuevo ?? '').trim()
+  if (n.length < 200 || n.length < actual.length * 0.6) return false
+  const palabras = (t: string) => new Set((t.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []))
+  const a = palabras(actual)
+  const b = palabras(n)
+  let comunes = 0
+  for (const w of b) if (a.has(w)) comunes++
+  return comunes / Math.max(1, Math.min(a.size, b.size)) >= 0.6
+}
+
+/**
+ * La corrección a mano, si lo es: el texto entero (queda tal cual lo escribió; los hashtags sueltos del final pasan
+ * a los hashtags) o cambios literales que aparecen todos en el post. Si no, null (va a la IA).
+ */
+export function correccionManual(actual: string, texto: string): { cuerpo: string; hashtags: string[] | null; resumen: string } | null {
+  const t = (texto ?? '').replace(/\r\n?/g, '\n').trim()
+  if (!t) return null
+  if (esVersionCompleta(actual, t)) {
+    const lineas = t.split('\n')
+    const tags: string[] = []
+    while (lineas.length && /^\s*(#[\p{L}\p{N}_]+\s*)+$/u.test(lineas[lineas.length - 1])) tags.unshift(...(lineas.pop() ?? '').trim().split(/\s+/))
+    const cuerpo = lineas.join('\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+    return { cuerpo, hashtags: tags.length ? limpiarHashtags(tags) : null, resumen: 'Puse tu versión tal cual.' }
+  }
+  const cambios = leerCambios(t)
+  if (!cambios) return null
+  const r = aplicarCambios(actual, cambios)
+  if (r.faltan.length) return null
+  const n = cambios.length
+  return { cuerpo: r.cuerpo, hashtags: null, resumen: `Hice ${n === 1 ? 'el cambio' : `los ${n} cambios`} tal cual.` }
+}
+
 // ── Turnos ──────────────────────────────────────────────────────────────────
 
 export interface Turno {
@@ -260,19 +366,18 @@ export type BotonTg = { text: string; callback_data: string }
 /** Texto del borrador para Telegram (sin formato: el post se ve tal cual va a salir). `sale`: cuandoSale(...). */
 export function textoBorrador(p: { cuerpo: string; hashtags: string[]; pilar: Pilar; origen: Origen; sale: string }): string {
   const tags = p.hashtags.length ? `\n\n${p.hashtags.map((h) => `#${h}`).join(' ')}` : ''
-  const pie = p.origen === 'sistema'
-    ? 'Si preferís contar otra cosa, respondé a este mensaje con un audio o un texto y lo armo con eso.'
-    : 'Para cambiar algo, respondé a este mensaje con un audio o un texto.'
+  const pie = 'Para un detalle, respondé a este mensaje con el cambio («palabra vieja → palabra nueva», uno por línea) o tocá «Editar yo» y mandame el texto corregido: va tal cual. Para algo más grande, contame qué cambio con un audio o un texto.'
   return `LinkedIn · ${PILAR[p.pilar].nombre}\n\n${p.cuerpo}${tags}\n\nSi lo aprobás, sale ${p.sale}. ${pie}`.slice(0, 4000)
 }
 
 export function botonesBorrador(id: string, origen: Origen): BotonTg[][] {
   return [
-    [{ text: 'Publicar', callback_data: `li_ok:${id}` }, { text: 'Corregir', callback_data: `li_corr:${id}` }],
+    [{ text: 'Publicar', callback_data: `li_ok:${id}` }, { text: 'Editar yo', callback_data: `li_edit:${id}` }],
     [
+      { text: 'Corregir', callback_data: `li_corr:${id}` },
       { text: origen === 'sistema' ? 'Otro tema' : 'Otra versión', callback_data: `li_otro:${id}` },
-      { text: 'Descartar', callback_data: `li_no:${id}` },
     ],
+    [{ text: 'Descartar', callback_data: `li_no:${id}` }],
   ]
 }
 

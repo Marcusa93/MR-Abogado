@@ -6,8 +6,8 @@ import {
   useConsulta, useUpdateConsulta, useDeleteConsulta,
   usePresupuestos,
   useConsultaActividad, useAddConsultaActividad, useOrdenarHechos, usePedirResena,
-  TIPO_ASUNTO_LABEL, CANAL_LABEL, ESTADO_LABEL,
-  type ConsultaEstado, type ConsultaTipoAsunto, type ConsultaCanal, type TipoHonorario, type OrigenWeb,
+  TIPO_ASUNTO_LABEL, CANAL_LABEL, ESTADO_LABEL, ORIGEN_LABEL,
+  type ConsultaEstado, type ConsultaTipoAsunto, type ConsultaCanal, type ConsultaOrigen, type TipoHonorario, type OrigenWeb,
   type DiagnosticoIA, type DiagnosticoModulo, type IntimacionDoc,
 } from '@/hooks/use-consultas'
 import { useCotizacionConsulta } from '@/hooks/use-cotizacion-consulta'
@@ -987,6 +987,7 @@ export default function ConsultaDetallePage() {
     email: '',
     canal: 'presencial' as ConsultaCanal,
     tipo_asunto: 'civil' as ConsultaTipoAsunto,
+    origen: '' as ConsultaOrigen | '',
   })
 
   const [notas, setNotas] = useState('')
@@ -1044,6 +1045,7 @@ export default function ConsultaDetallePage() {
         email: datosEdit.email.trim() || null,
         canal: datosEdit.canal,
         tipo_asunto: datosEdit.tipo_asunto,
+        origen: datosEdit.origen || null,
       } as any)
       setEditandoDatos(false)
       toast.success('Datos actualizados')
@@ -1359,6 +1361,17 @@ export default function ConsultaDetallePage() {
                 </select>
               </div>
             </div>
+            <div>
+              <label className={LABEL}>Cómo nos conoció</label>
+              <select
+                value={datosEdit.origen}
+                onChange={e => setDatosEdit(f => ({ ...f, origen: e.target.value as ConsultaOrigen | '' }))}
+                className="field"
+              >
+                <option value="">Sin dato</option>
+                {Object.entries(ORIGEN_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+            </div>
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
@@ -1386,6 +1399,7 @@ export default function ConsultaDetallePage() {
                 <span>{TIPO_ASUNTO_LABEL[consulta.tipo_asunto]}</span>
                 <span className="text-zinc-400 dark:text-zinc-600" aria-hidden>·</span>
                 <span>{CANAL_LABEL[consulta.canal]}</span>
+                {consulta.origen && <><span className="text-zinc-400 dark:text-zinc-600" aria-hidden>·</span><span>Nos conoció por {ORIGEN_LABEL[consulta.origen]}</span></>}
                 {consulta.telefono && <><span className="text-zinc-400 dark:text-zinc-600" aria-hidden>·</span><span className="flex items-center gap-1 tabular-nums"><Phone className="h-3.5 w-3.5" />{consulta.telefono}</span></>}
                 {consulta.email && <><span className="text-zinc-400 dark:text-zinc-600" aria-hidden>·</span><span className="flex min-w-0 items-center gap-1 break-all"><Mail className="h-3.5 w-3.5 shrink-0" />{consulta.email}</span></>}
               </div>
@@ -1415,6 +1429,7 @@ export default function ConsultaDetallePage() {
                     email: consulta.email ?? '',
                     canal: consulta.canal,
                     tipo_asunto: consulta.tipo_asunto,
+                    origen: consulta.origen ?? '',
                   })
                   setEditandoDatos(true)
                 }}

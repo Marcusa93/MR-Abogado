@@ -4,8 +4,8 @@
 // largos ni hashtags en el cuerpo), lectura de la respuesta de la IA, turnos de publicación y formato de la API.
 import { describe, expect, it } from 'vitest'
 import {
-  aLittleText, cuandoSale, hashtagsDeTexto, leerPost, limpiarHashtags, limpiarPost, pedidoLinkedin, pilarDelDia,
-  turnoParaAprobar, vicios,
+  aLittleText, aplicarCambios, botonAprobarSemana, botonesBorrador, diasLoteLinkedin, correccionManual, cuandoSale, esVersionCompleta, hashtagsDeTexto,
+  leerCambios, leerPost, limpiarHashtags, limpiarPost, pedidoLinkedin, pilarDelDia, turnoParaAprobar, vicios,
 } from '../../../supabase/functions/_shared/linkedin-core'
 
 describe('limpiarPost', () => {
@@ -69,7 +69,9 @@ describe('textos', () => {
   })
   it('tema de cada día hábil', () => {
     expect(pilarDelDia('2026-12-07')).toBe('actualidad')
-    expect(pilarDelDia('2026-12-01')).toBe('ia')
+    expect(pilarDelDia('2026-12-01')).toBe('derecho')
+    expect(pilarDelDia('2026-12-02')).toBe('ia')
+    expect(pilarDelDia('2026-12-04')).toBe('derecho')
     expect(pilarDelDia('2026-12-05')).toBeNull()
   })
   it('pedido por Telegram', () => {
@@ -94,5 +96,60 @@ describe('vicios', () => {
   })
   it('deja pasar un post normal', () => {
     expect(vicios('Ayer en una audiencia pensé en esto.\n\nNo es fácil, pero se aprende.')).toEqual([])
+  })
+})
+
+describe('corrección a mano', () => {
+  const post = 'Ayer en una audiencia pensé en lo poco que se habla del preaviso.\n\nLa mayoria de la gente no sabe que se paga aparte de la indemnización, y es plata que le corresponde.\n\nPor eso insisto en preguntar siempre la fecha exacta del despido.'
+
+  it('lee cambios literales en varias formas', () => {
+    expect(leerCambios('mayoria → mayoría')).toEqual([{ de: 'mayoria', a: 'mayoría' }])
+    expect(leerCambios('«Ayer» -> «El martes»\ncambiá plata por dinero')).toEqual([
+      { de: 'Ayer', a: 'El martes' }, { de: 'plata', a: 'dinero' },
+    ])
+    expect(leerCambios('poné siempre en vez de nunca')).toEqual([{ de: 'nunca', a: 'siempre' }])
+    expect(leerCambios('sacá «exacta»')).toEqual([{ de: 'exacta', a: '' }])
+    expect(leerCambios('hacelo más corto y menos formal')).toBeNull()
+    expect(leerCambios('mayoria → mayoría\nhacelo más corto')).toBeNull()
+  })
+
+  it('aplica los cambios y avisa lo que no encontró', () => {
+    expect(aplicarCambios('La mayoria sabe.', [{ de: 'mayoria', a: 'mayoría' }])).toEqual({ cuerpo: 'La mayoría sabe.', faltan: [] })
+    expect(aplicarCambios('Ayer fui.', [{ de: 'ayer', a: 'Hoy' }]).cuerpo).toBe('Hoy fui.')
+    expect(aplicarCambios('La fecha exacta del despido.', [{ de: 'exacta', a: '' }]).cuerpo).toBe('La fecha del despido.')
+    expect(aplicarCambios('Texto.', [{ de: 'nada', a: 'x' }]).faltan).toEqual(['nada'])
+  })
+
+  it('reconoce el texto entero corregido', () => {
+    const corregido = post.replace('mayoria', 'mayoría').replace('Ayer', 'El martes')
+    expect(esVersionCompleta(post, corregido)).toBe(true)
+    expect(esVersionCompleta(post, 'Hacelo más corto.')).toBe(false)
+    expect(esVersionCompleta(post, 'Otro texto que no tiene nada que ver con el anterior y habla de otra cosa distinta, de tecnología, de inteligencia artificial y de cómo cambió la forma de trabajar en los estudios jurídicos de todo el país en estos últimos años.')).toBe(false)
+  })
+
+  it('correccionManual: versión entera (con hashtags al final), cambios literales o null', () => {
+    const v = correccionManual(post, `${post.replace('mayoria', 'mayoría')}\n\n#Laboral #Derecho`)
+    expect(v?.cuerpo).toContain('La mayoría de la gente')
+    expect(v?.cuerpo.endsWith('despido.')).toBe(true)
+    expect(v?.hashtags).toEqual(['Laboral', 'Derecho'])
+    expect(correccionManual(post, 'mayoria → mayoría')).toMatchObject({ resumen: 'Hice el cambio tal cual.', hashtags: null })
+    expect(correccionManual(post, 'tono → registro')).toBeNull() // no está en el texto: va a la IA
+    expect(correccionManual(post, 'hacelo más corto')).toBeNull()
+  })
+
+  it('el borrador tiene «Editar yo»', () => {
+    expect(botonesBorrador('x', 'sistema').flat().map((b) => b.text)).toEqual(['Publicar', 'Editar yo', 'Corregir', 'Otro tema', 'Descartar'])
+  })
+})
+
+describe('lote semanal', () => {
+  it('el sábado y el domingo, de lunes a viernes de la semana que viene; en la semana, de mañana al viernes', () => {
+    expect(diasLoteLinkedin('2026-12-05')).toEqual(['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11'])
+    expect(diasLoteLinkedin('2026-12-06')[0]).toBe('2026-12-07')
+    expect(diasLoteLinkedin('2026-12-01')).toEqual(['2026-12-02', '2026-12-03', '2026-12-04'])
+    expect(diasLoteLinkedin('2026-12-04')[0]).toBe('2026-12-07') // viernes: la semana que viene
+  })
+  it('botón para aprobar la semana', () => {
+    expect(botonAprobarSemana('2026-12-07', 5)).toEqual([[{ text: 'Aprobar los 5', callback_data: 'li_semana:20261207' }]])
   })
 })

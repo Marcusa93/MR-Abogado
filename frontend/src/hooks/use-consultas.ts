@@ -8,6 +8,10 @@ import { useAuthStore } from '@/stores/auth-store'
 
 export type ConsultaEstado = 'pendiente' | 'en_proceso' | 'presupuestada' | 'con_claudio' | 'requiere_info' | 'redactando' | 'convertida' | 'resuelta' | 'descartada'
 export type ConsultaCanal = 'presencial' | 'telefono' | 'turno' | 'web' | 'referido'
+/** Cómo nos conoció (consultas.origen): sirve para saber qué consultas trae cada red. */
+export type ConsultaOrigen =
+  | 'instagram' | 'facebook' | 'tiktok' | 'youtube' | 'linkedin' | 'google' | 'ia' | 'sitio' | 'whatsapp'
+  | 'recomendacion' | 'cliente' | 'otro'
 export type ConsultaTipoAsunto =
   | 'laboral_trabajador' | 'laboral_empleador'
   | 'civil' | 'familia' | 'previsional' | 'penal' | 'otro'
@@ -91,6 +95,7 @@ export interface Consulta {
   recordatorio_enviado_at: string | null
   fecha_turno?: string | null
   origen_web?: OrigenWeb | null
+  origen?: ConsultaOrigen | null
   seguimiento_web_enviado_at?: string | null
   resena_pedida_at?: string | null
   created_by: string
@@ -165,6 +170,21 @@ export const TIPO_ASUNTO_LABEL: Record<ConsultaTipoAsunto, string> = {
   familia: 'Familia',
   previsional: 'Previsional',
   penal: 'Penal',
+  otro: 'Otro',
+}
+
+export const ORIGEN_LABEL: Record<ConsultaOrigen, string> = {
+  instagram: 'Instagram',
+  facebook: 'Facebook',
+  tiktok: 'TikTok',
+  youtube: 'YouTube',
+  linkedin: 'LinkedIn',
+  google: 'Google u otro buscador',
+  ia: 'ChatGPT u otra IA',
+  sitio: 'Entró directo a la web',
+  whatsapp: 'WhatsApp',
+  recomendacion: 'Recomendación',
+  cliente: 'Ya era cliente',
   otro: 'Otro',
 }
 

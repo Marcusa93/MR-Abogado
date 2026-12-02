@@ -2,7 +2,9 @@
 // Sin APIs de Deno.
 import { describe, expect, it } from 'vitest'
 import {
-  diaCorto, MEZCLA_LOTE, propuestasMensaje, propuestasSystem, proximosHabiles, textoTelegramPropuesta, validarPropuestas,
+  describirMezcla, diaCorto, diasDelLote, MEZCLA_LOTE, mezclaDePlan, planLote, propuestasMensaje, propuestasSystem,
+  proximosDias, proximosHabiles, puntajeResultado, rankingResultados, type ResultadoPublicacion,
+  textoTelegramPropuesta, validarPropuestas,
 } from '../../../supabase/functions/_shared/propuestas-core.ts'
 import { claveFondo, ordenarFondos, type FondoStock } from '../../../supabase/functions/_shared/stock-orden.ts'
 
@@ -20,6 +22,23 @@ describe('fechas', () => {
   it('próximos días hábiles desde mañana', () => {
     expect(proximosHabiles(HOY, 4)).toEqual(['2026-12-04', '2026-12-07', '2026-12-08', '2026-12-09'])
   })
+  it('próximos días corridos desde mañana', () => {
+    expect(proximosDias(HOY, 3)).toEqual(['2026-12-04', '2026-12-05', '2026-12-06'])
+  })
+  it('el lote del fin de semana cubre la semana que viene; el pedido en la semana, de mañana al domingo', () => {
+    const sab = diasDelLote('2026-12-05', true)
+    expect([sab[0], sab[6], sab.length]).toEqual(['2026-12-07', '2026-12-13', 7]) // sábado → lunes a domingo
+    expect(diasDelLote('2026-12-06', false)[0]).toBe('2026-12-07') // pedido un domingo: la semana que viene
+    expect(diasDelLote('2026-12-01', false)).toEqual(['2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06'])
+    expect(diasDelLote('2026-12-01', true)[0]).toBe('2026-12-07') // el cron fuera del sábado: el lunes que viene
+  })
+  it('el plan saltea los días que ya tienen pieza o propuesta', () => {
+    const dias = diasDelLote('2026-12-05', true)
+    const plan = planLote(dias, new Set(['2026-12-07']), new Set(['2026-12-08']))
+    expect(plan.feed[0]).toEqual({ fecha: '2026-12-08', formato: 'carrusel' }) // el lunes (reel) ya tenía
+    expect(plan.historias).toHaveLength(6)
+    expect(mezclaDePlan(planLote(dias))).toEqual(MEZCLA_LOTE)
+  })
   it('día corto', () => {
     expect(diaCorto('2026-12-04', '10:00:00')).toBe('vie 4/12 10:00')
     expect(diaCorto(null)).toBe('sin fecha')
@@ -29,7 +48,10 @@ describe('fechas', () => {
 describe('propuestasSystem y mensaje', () => {
   it('pide la mezcla del lote y prohíbe inventar datos', () => {
     const s = propuestasSystem()
+    expect(MEZCLA_LOTE.length).toBe(14)
+    expect(describirMezcla(MEZCLA_LOTE)).toBe('4 reels, 2 carruseles, 1 publicación y 7 historias')
     expect(s).toContain(`Proponés ${MEZCLA_LOTE.length} piezas`)
+    expect(s).toContain('4 reels, 2 carruseles, 1 publicación y 7 historias')
     expect(s).toContain('salen SOLO de los artículos aprobados')
     expect(s).toContain('"busqueda_en"')
   })
@@ -45,30 +67,75 @@ describe('propuestasSystem y mensaje', () => {
   })
 })
 
+describe('resultados de Instagram en las propuestas', () => {
+  const r = (tema: string, me_gusta: number, extra: Partial<ResultadoPublicacion> = {}): ResultadoPublicacion => ({
+    tema, tipo: 'reel', vistas: null, alcance: null, me_gusta, comentarios: 0, guardados: null, compartidos: null, ...extra,
+  })
+  const rs = [r('¿Te deben plata?', 192), r('Te despidieron', 85), r('Mediación', 47), r('Celular robado', 23),
+    r('Indemnización', 17), r('Historia del día', 500, { tipo: 'historia' })]
+
+  it('ordena por me gusta sin métricas y por alcance, guardados y compartidos con ellas', () => {
+    expect(puntajeResultado(r('a', 10, { comentarios: 2 }))).toBe(16)
+    expect(puntajeResultado(r('a', 10, { alcance: 300, guardados: 4, compartidos: 1 }))).toBe(350)
+  })
+  it('deja afuera las historias y separa mejores y peores', () => {
+    const { mejores, peores } = rankingResultados(rs)
+    expect(mejores.map((x) => x.tema)).toEqual(['¿Te deben plata?', 'Te despidieron', 'Mediación'])
+    expect(peores.map((x) => x.tema)).toEqual(['Celular robado', 'Indemnización'])
+    expect(rankingResultados(rs.slice(0, 3)).mejores).toEqual([])
+  })
+  it('el mensaje lleva el bloque y el system la regla', () => {
+    const m = propuestasMensaje({ hoy: HOY, articulos: [], notas: [], ideas: [], temasConsultas: [], recientes: [], resultados: rs })
+    expect(m).toContain('Las que mejor anduvieron:\n- reel: «¿Te deben plata?» (192 me gusta)')
+    expect(m).toContain('Las que peor anduvieron:')
+    expect(m).not.toContain('Historia del día')
+    expect(propuestasMensaje({ hoy: HOY, articulos: [], notas: [], ideas: [], temasConsultas: [], recientes: [] }))
+      .not.toContain('Cómo les fue')
+    expect(propuestasSystem()).toContain('inclinate por los temas y enfoques de las que mejor anduvieron')
+  })
+})
+
 describe('validarPropuestas', () => {
-  it('acepta una propuesta válida (la voz solo en video)', () => {
+  it('acepta una propuesta válida (la voz solo en video) y la pone mañana', () => {
     const v = validarPropuestas(j({ propuestas: [base] }), HOY)
     expect(v.ok).toBe(true)
     if (!v.ok) return
-    expect(v.propuestas[0]).toMatchObject({ formato: 'carrusel', publicar_el: '2026-12-07', publicar_hora: '12:00', con_voz: false })
+    expect(v.propuestas[0]).toMatchObject({ formato: 'carrusel', publicar_el: '2026-12-04', publicar_hora: '12:00', con_voz: false })
   })
 
-  it('corrige fechas y horas fuera de rango y no repite el día', () => {
-    const v = validarPropuestas(j({ propuestas: [
-      { ...base, formato: 'reel', titulo: 'Uno', publicar_el: '2026-12-05', publicar_hora: '23:30' }, // sábado, hora tarde
-      { ...base, formato: 'historia', titulo: 'Dos', publicar_el: '2026-12-04', publicar_hora: '10:00' },
-      { ...base, formato: 'publicacion', titulo: 'Tres', publicar_el: '2026-12-04', publicar_hora: '12:00' }, // día repetido
-      { ...base, formato: 'historia', titulo: 'Cuatro', publicar_el: '2027-01-30' }, // más de 7 días
-    ] }), HOY)
+  it('reparte la semana: una del feed y una historia por día, fines de semana incluidos', () => {
+    const feed = ['reel', 'reel', 'reel', 'reel', 'carrusel', 'carrusel', 'publicacion']
+      .map((formato, i) => ({ ...base, formato, titulo: `Feed ${i}`, publicar_hora: '23:30' }))
+    const historias = Array.from({ length: 7 }, (_, i) => ({ ...base, formato: 'historia', titulo: `Historia ${i}`, publicar_hora: '09:30' }))
+    const v = validarPropuestas(j({ propuestas: [...historias, ...feed, { ...base, formato: 'reel', titulo: 'De más' }] }), HOY)
     expect(v.ok).toBe(true)
     if (!v.ok) return
-    const [uno, dos, tres, cuatro] = v.propuestas
-    expect(uno.publicar_el).toBe('2026-12-04')
-    expect(uno.publicar_hora).toBe('19:00')
-    expect(uno.con_voz).toBe(true)
-    expect(dos.publicar_el).toBe('2026-12-07') // el 4 ya lo tomó la primera
-    expect(tres.publicar_el).toBe('2026-12-08')
-    expect(cuatro.publicar_el).toBe('2026-12-09')
+    expect(v.propuestas).toHaveLength(14)
+    const delFeed = v.propuestas.filter((p) => p.formato !== 'historia')
+    expect(delFeed.map((p) => p.publicar_el)).toEqual(['2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10'])
+    expect(delFeed.map((p) => p.formato)).toEqual(['reel', 'carrusel', 'reel', 'publicacion', 'reel', 'carrusel', 'reel'])
+    expect(delFeed[0].publicar_hora).toBe('19:00') // 23:30 está fuera de rango: la del reel
+    const hist = v.propuestas.filter((p) => p.formato === 'historia')
+    expect(new Set(hist.map((p) => p.publicar_el)).size).toBe(7)
+    expect(hist[0].publicar_hora).toBe('09:30')
+    // El mismo día, primero la historia (a la mañana)
+    expect(v.propuestas[0].formato).toBe('historia')
+    expect(v.propuestas.some((p) => p.titulo === 'De más')).toBe(false)
+  })
+
+  it('desde el lunes que viene si el lote es del sábado', () => {
+    const dias = diasDelLote('2026-12-05', true)
+    const v = validarPropuestas(j({ propuestas: [{ ...base, formato: 'reel', titulo: 'Uno' }] }), '2026-12-05', planLote(dias))
+    expect(v.ok && v.propuestas[0].publicar_el).toBe('2026-12-07')
+    const m = propuestasMensaje({ hoy: '2026-12-05', articulos: [], notas: [], ideas: [], temasConsultas: [], recientes: [] }, dias)
+    expect(m).toContain('El lote cubre del lun 7/12 al dom 13/12.')
+  })
+
+  it('con otra mezcla usa lo que haya', () => {
+    const v = validarPropuestas(j({ propuestas: [
+      { ...base, formato: 'publicacion', titulo: 'Uno' }, { ...base, formato: 'publicacion', titulo: 'Dos' },
+    ] }), HOY)
+    expect(v.ok && v.propuestas.map((p) => p.publicar_el)).toEqual(['2026-12-04', '2026-12-05'])
   })
 
   it('descarta formatos desconocidos, material corto y títulos repetidos', () => {
@@ -91,7 +158,7 @@ describe('validarPropuestas', () => {
     const v = validarPropuestas(j({ propuestas: [{ ...base, formato: 'reel' }] }), HOY)
     if (!v.ok) throw new Error('no valida')
     const t = textoTelegramPropuesta(v.propuestas[0], 1, 5)
-    expect(t.startsWith('Propuesta 1/5 · Reel con voz · lun 7/12 12:00')).toBe(true)
+    expect(t.startsWith('Propuesta 1/5 · Reel con voz · vie 4/12 12:00')).toBe(true)
     expect(t).toContain('Fuente: Artículo: Despido sin causa')
     expect(t.length).toBeLessThanOrEqual(1000)
   })
@@ -111,6 +178,10 @@ describe('ordenarFondos', () => {
     // Si casi nada coincide, no se descarta nada (salvo en modo estricto)
     expect(ordenarFondos([f('1', 'city'), f('2', 'office')], ['office']).map((x) => x.id)).toEqual(['2', '1'])
     expect(ordenarFondos([f('1', 'city'), f('2', 'office')], ['office'], new Set(), { estricto: true }).map((x) => x.id)).toEqual(['2'])
+  })
+  it('en el banco del estudio (curados) las personas sí van', () => {
+    const lista = [f('1', 'business, man, laptop, office'), f('2', 'senior, documents, office')]
+    expect(ordenarFondos(lista, ['office'], new Set(), { estricto: true, curados: true }).map((x) => x.id)).toEqual(['1', '2'])
   })
   it('deja afuera personas, marcas y monedas extranjeras', () => {
     const lista = [f('1', 'business, man, laptop'), f('2', 'apple, macbook'), f('3', 'dollars, money'), f('4', 'documents, desk'), f('5', 'mujer, oficina')]

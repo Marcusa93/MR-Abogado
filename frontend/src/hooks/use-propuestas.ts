@@ -2,10 +2,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
 import type { FormatoPieza } from '@/hooks/use-contenidos'
 
-// Propuestas de piezas de Instagram (tabla contenido_propuestas; reels-fabrica actions 'proponer' y
-// 'hacer_propuesta'). Como en Editorial: el sistema propone y nada se fabrica hasta confirmar.
+// Propuestas de piezas de Instagram (tabla contenido_propuestas; reels-fabrica actions 'proponer', 'hacer_propuesta'
+// y 'aprobar_lote'). Como en Editorial: el sistema propone y nada se fabrica hasta confirmar. Lo confirmado se arma
+// y se programa solo para su día.
 
-export type EstadoPropuesta = 'propuesta' | 'en_fabrica' | 'hecha' | 'descartada' | 'error'
+export type EstadoPropuesta = 'propuesta' | 'en_cola' | 'en_fabrica' | 'hecha' | 'descartada' | 'error'
 
 export interface FondoPropuesta {
   /** 'estudio': banco propio (miniatura y url son links de Storage que firma ImagenFirmada). */
@@ -60,15 +61,16 @@ export function usePropuestasContenido() {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { data, error } = await (supabase.from as any)('contenido_propuestas')
         .select('id, lote, origen, formato, titulo, material, por_que, fuente, con_voz, publicar_el, publicar_hora, fondos, fondo, estado, contenido_id, error, created_at')
-        .in('estado', ['propuesta', 'en_fabrica', 'error'])
+        .in('estado', ['propuesta', 'en_cola', 'en_fabrica', 'error'])
         .order('publicar_el', { ascending: true, nullsFirst: false })
+        .order('publicar_hora', { ascending: true, nullsFirst: false })
         .order('created_at', { ascending: false })
-        .limit(30)
+        .limit(40)
       if (error) throw error
       return (data ?? []) as PropuestaContenido[]
     },
-    // Mientras alguna está en la fábrica, se vuelve a mirar sola.
-    refetchInterval: (q) => ((q.state.data ?? []).some((p) => p.estado === 'en_fabrica') ? 20_000 : false),
+    // Mientras alguna está en la cola o en la fábrica, se vuelve a mirar sola.
+    refetchInterval: (q) => ((q.state.data ?? []).some((p) => p.estado === 'en_fabrica' || p.estado === 'en_cola') ? 20_000 : false),
   })
 }
 
@@ -111,7 +113,22 @@ export function useHacerPropuesta() {
   })
 }
 
-/** "Pedir propuestas": un lote nuevo ahora (además de los de lunes y jueves). */
+/** «Aprobar todas»: las propuestas del lote que siguen esperando van a la cola de la fábrica. */
+export function useAprobarLote() {
+  const supabase = createClient()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (lote: string) => {
+      const { data, error } = await supabase.functions.invoke('reels-fabrica', { body: { action: 'aprobar_lote', lote } })
+      if (error) throw await fnErr(error)
+      if ((data as { error?: string })?.error) throw new Error((data as { error: string }).error)
+      return data as { en_cola: number }
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: KEY }),
+  })
+}
+
+/** "Pedir propuestas": un lote nuevo ahora, desde mañana (además del de los sábados). */
 export function usePedirPropuestas() {
   const supabase = createClient()
   const qc = useQueryClient()

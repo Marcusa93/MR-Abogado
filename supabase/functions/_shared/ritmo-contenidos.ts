@@ -1,0 +1,133 @@
+// Ritmo de Instagram (desde 01/12/2026): una pieza del feed y una historia por día. Lo usan reels-fabrica (cada pieza
+// que sale de una propuesta se programa sola para su día), instagram-programados (aviso de día vacío a las 18:00 AR)
+// y telegram-contenido-webhook (botones «No publicar» y «Programar mañana»).
+//
+// Las funciones puras (primerDiaLibre, textoDiaVacio) no tocan Deno: las prueba vitest.
+
+import { ahoraEnArgentina, sumarDias } from './instagram.ts'
+import { esFormato, type FormatoPieza, NOMBRE_FORMATO } from './historias-core.ts'
+import { diaCorto, horaDefecto } from './propuestas-core.ts'
+
+// deno-lint-ignore no-explicit-any
+type Admin = any
+
+/** Variables de entorno sin nombrar Deno (el módulo también lo importa vitest desde el frontend). */
+const env = (k: string) => (globalThis as unknown as { Deno?: { env: { get(k: string): string | undefined } } }).Deno?.env.get(k)
+
+/** El feed (reel, carrusel, publicación) y las historias llevan cada uno su pieza por día. */
+export function esHistoria(formato: string | null | undefined): boolean {
+  return formato === 'historia'
+}
+
+/** El primer día desde `desde` (incluido si `incluirDesde`) que no está en `ocupados`, hasta 30 días adelante. */
+export function primerDiaLibre(ocupados: Set<string>, desde: string, incluirDesde = false): string {
+  for (let i = incluirDesde ? 0 : 1; i <= 30; i++) {
+    const f = sumarDias(desde, i)
+    if (!ocupados.has(f)) return f
+  }
+  return sumarDias(desde, 1)
+}
+
+/** Días (desde `desde`) que ya tienen una pieza de ese tipo aprobada o publicada en Instagram. */
+export async function diasConPieza(admin: Admin, historia: boolean, desde: string, sinContar?: string): Promise<Set<string>> {
+  let q = admin.from('contenidos').select('id, publicar_el, instagram_formato')
+    .eq('categoria', 'instagram').is('deleted_at', null).in('estado', ['aprobado', 'publicado'])
+    .gte('publicar_el', desde).limit(300)
+  if (sinContar) q = q.neq('id', sinContar)
+  const { data } = await q
+  const out = new Set<string>()
+  for (const r of (data ?? []) as { publicar_el: string | null; instagram_formato: string | null }[]) {
+    if (r.publicar_el && esHistoria(r.instagram_formato) === historia) out.add(r.publicar_el.slice(0, 10))
+  }
+  return out
+}
+
+/**
+ * Si ese día ya tiene otra pieza del mismo tipo (feed o historia) aprobada o publicada, el primer día libre desde ahí,
+ * a la hora de su formato; si no, el mismo día y hora. Así dos piezas del feed no salen el mismo día.
+ */
+export async function diaSinChoque(
+  admin: Admin, id: string, formato: string | null | undefined, fecha: string, hora: string,
+): Promise<{ fecha: string; hora: string; movida: boolean }> {
+  const ocupados = await diasConPieza(admin, esHistoria(formato), fecha.slice(0, 10), id)
+  if (!ocupados.has(fecha.slice(0, 10))) return { fecha: fecha.slice(0, 10), hora, movida: false }
+  return {
+    fecha: primerDiaLibre(ocupados, fecha.slice(0, 10)),
+    hora: esFormato(formato) ? horaDefecto(formato) : hora,
+    movida: true,
+  }
+}
+
+/**
+ * Programa una pieza terminada para su día y hora. Si su momento ya pasó (o no tenía), va al primer día libre de su
+ * tipo desde mañana, a la hora de su formato; si su día ya tiene otra pieza de su tipo, el primer día libre desde ahí.
+ * Solo toma borradores (no pisa lo que alguien ya programó o sacó).
+ */
+export async function programarPieza(
+  admin: Admin, id: string, formato: FormatoPieza, fecha: string | null, hora: string | null,
+): Promise<{ fecha: string; hora: string } | null> {
+  const ahora = ahoraEnArgentina(new Date())
+  let f = fecha?.slice(0, 10) ?? null
+  let h = (hora ?? horaDefecto(formato)).slice(0, 5)
+  if (!f || `${f} ${h}` <= `${ahora.fecha} ${ahora.hora}`) {
+    f = primerDiaLibre(await diasConPieza(admin, esHistoria(formato), ahora.fecha, id), ahora.fecha)
+    h = horaDefecto(formato)
+  } else {
+    ;({ fecha: f, hora: h } = await diaSinChoque(admin, id, formato, f, h))
+  }
+  const { data, error } = await admin.from('contenidos')
+    .update({ estado: 'aprobado', publicar_el: f, publicar_hora: h, instagram_error: null })
+    .eq('id', id).eq('estado', 'borrador').select('id')
+  if (error || !(data ?? []).length) return null
+  return { fecha: f, hora: h }
+}
+
+/** Mensaje de la pieza que quedó programada sola. */
+export function textoPiezaProgramada(formato: FormatoPieza, titulo: string, fecha: string, hora: string, extra = ''): string {
+  const n = NOMBRE_FORMATO[formato]
+  const Nombre = n.nombre[0].toUpperCase() + n.nombre.slice(1)
+  const programada = n.articulo === 'la' ? 'programada' : 'programado'
+  return `${Nombre} ${n.listo}${extra} y ${programada} para el ${diaCorto(fecha, hora)}: «${titulo}». Sale sola a esa hora. Si no querés que salga, tocá «No publicar».`
+}
+
+export interface BorradorListo { id: string; titulo: string; formato: FormatoPieza }
+
+export function textoDiaVacio(fecha: string, borradores: BorradorListo[]): string {
+  const dia = diaCorto(fecha)
+  if (!borradores.length) {
+    return `Para mañana (${dia}) no hay nada del feed programado en Instagram y no quedan piezas listas. Podés pedir propuestas o crear una pieza en Contenidos.`
+  }
+  const lista = borradores.map((b, i) => `${i + 1}. ${NOMBRE_FORMATO[b.formato].nombre}: «${b.titulo}»`).join('\n')
+  return `Para mañana (${dia}) no hay nada del feed programado en Instagram. Estas piezas ya están listas:\n\n${lista}\n\nTocá la que quieras y sale mañana a la hora de su formato.`
+}
+
+/**
+ * Aviso de día vacío (instagram-programados, en la corrida de las 18:00 AR): si mañana no hay nada del feed aprobado
+ * o publicado, le manda a Marco hasta 3 piezas listas (borradores con su video o sus placas) para programar con un
+ * clic, o el botón para pedir propuestas.
+ */
+export async function avisoDiaVacio(admin: Admin, ahora = new Date()): Promise<{ enviado: boolean; fecha: string; motivo?: string }> {
+  const { fecha: hoy, hora } = ahoraEnArgentina(ahora)
+  const manana = sumarDias(hoy, 1)
+  if (hora < '18:00' || hora >= '18:15') return { enviado: false, fecha: manana, motivo: 'fuera de horario' }
+  if ((await diasConPieza(admin, false, manana)).has(manana)) return { enviado: false, fecha: manana, motivo: 'mañana tiene pieza' }
+  const token = env('TELEGRAM_BOT_TOKEN')
+  const chat = Number(env('TELEGRAM_MARCO_CHAT_ID') ?? '')
+  if (!token || !chat) return { enviado: false, fecha: manana, motivo: 'sin Telegram' }
+
+  const { data } = await admin.from('contenidos').select('id, titulo, instagram_formato')
+    .eq('categoria', 'instagram').eq('estado', 'borrador').eq('reel_estado', 'listo').is('deleted_at', null)
+    .neq('instagram_formato', 'historia').or('imagen_url.not.is.null,video_url.not.is.null')
+    .order('updated_at', { ascending: false }).limit(3)
+  const borradores = ((data ?? []) as { id: string; titulo: string; instagram_formato: string | null }[])
+    .filter((b) => esFormato(b.instagram_formato))
+    .map((b) => ({ id: b.id, titulo: b.titulo, formato: b.instagram_formato as FormatoPieza }))
+  const teclado = borradores.length
+    ? borradores.map((b, i) => [{ text: `${i + 1}. Programar mañana`, callback_data: `pz_vacio:${b.id}` }])
+    : [[{ text: 'Pedir propuestas', callback_data: 'cp_pedir:lote' }]]
+  await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: chat, text: textoDiaVacio(manana, borradores), reply_markup: { inline_keyboard: teclado } }),
+  }).catch(() => null)
+  return { enviado: true, fecha: manana }
+}

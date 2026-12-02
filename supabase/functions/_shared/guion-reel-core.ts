@@ -76,7 +76,7 @@ Principios:
 - El HOOK es lo más importante: los primeros 3 segundos deciden si te ven o te saltean. Tiene que generar tensión, curiosidad o sorpresa. Nunca arrancar con "Hola, soy Marco" ni "Hoy les vengo a hablar de".
 - Reel de 30 a 60 segundos. Entre 3 y 6 escenas. Ritmo ágil, frases cortas, una idea por escena.
 - Para cada escena indicás: lo que Marco dice A CÁMARA (texto hablado, natural, como habla él), una SUGERENCIA VISUAL concreta (b-roll, imagen, plano, recurso) y el TEXTO EN PANTALLA (corto, impactante).
-- Cerrá con un remate y una llamada a la acción suave (comentar, seguir, consultar al estudio).
+- Cerrá con un remate y una llamada a la acción suave (comentar, seguir o la primera consulta en marcorossi.com.ar, que es gratis y dura 20 minutos).
 - No inventes datos, casos ni cifras que el material no diga. Si el material es una idea suelta, desarrollála con criterio jurídico real pero sin inventar hechos concretos.
 
 Devolvé SOLO un JSON válido con EXACTAMENTE esta forma:

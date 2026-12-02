@@ -293,10 +293,12 @@ Deno.serve(async (req) => {
       let tema = typeof body.tema === 'string' && body.tema.trim().length >= 10 ? body.tema.trim().slice(0, 500) : null
       let area = typeof body.area === 'string' && AREAS.includes(body.area as typeof AREAS[number]) ? body.area : null
       if (!tema) {
-        // Si ya hay una esperando aprobación, el cron no agrega otra (no se apilan)
+        // El cron no apila notas: si ya hay `max_pendientes` esperando aprobación (por defecto una), no agrega otra.
+        // El del sábado (Marco revisa todo el fin de semana) corre dos veces con max_pendientes 2.
         if (esSistema && body.origen === 'cron') {
+          const max = Math.min(3, Math.max(1, Number(body.max_pendientes ?? 1) || 1))
           const { count } = await admin.from('web_notas').select('id', { count: 'exact', head: true }).eq('estado', 'en_aprobacion')
-          if ((count ?? 0) > 0) return json(req, { ok: true, mensaje: 'Hay una nota esperando aprobación; no genero otra.' })
+          if ((count ?? 0) >= max) return json(req, { ok: true, mensaje: `Hay ${count} ${count === 1 ? 'nota esperando' : 'notas esperando'} aprobación; no genero otra.` })
         }
         const { data: usados } = await admin.from('web_notas').select('tema')
         const ya = new Set(((usados ?? []) as { tema: string | null }[]).map((u) => u.tema))

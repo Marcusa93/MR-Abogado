@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   useConsultas, useCreateConsulta, useConsultasConteo,
-  TIPO_ASUNTO_LABEL, CANAL_LABEL, ESTADO_LABEL,
-  type ConsultaEstado, type ConsultaCanal, type ConsultaTipoAsunto,
+  TIPO_ASUNTO_LABEL, CANAL_LABEL, ESTADO_LABEL, ORIGEN_LABEL,
+  type ConsultaEstado, type ConsultaCanal, type ConsultaOrigen, type ConsultaTipoAsunto,
 } from '@/hooks/use-consultas'
 import { cn } from '@/lib/utils'
 import { toast } from '@/stores/toast-store'
@@ -79,13 +79,14 @@ function NuevaConsultaDialog({ onClose, onCreated }: { onClose: () => void; onCr
     email: '',
     canal: 'presencial' as ConsultaCanal,
     tipo_asunto: 'civil' as ConsultaTipoAsunto,
+    origen: '' as ConsultaOrigen | '',
   })
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (!form.nombre.trim()) { toast.error('El nombre es obligatorio'); return }
     try {
-      const { id } = await create.mutateAsync(form)
+      const { id } = await create.mutateAsync({ ...form, origen: form.origen || null })
       toast.success('Consulta creada')
       onCreated(id)
     } catch {
@@ -176,6 +177,17 @@ function NuevaConsultaDialog({ onClose, onCreated }: { onClose: () => void; onCr
                 ))}
               </select>
             </div>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-400">Cómo nos conoció</label>
+            <select
+              value={form.origen}
+              onChange={e => setForm(f => ({ ...f, origen: e.target.value as ConsultaOrigen | '' }))}
+              className="field h-11"
+            >
+              <option value="">Sin dato</option>
+              {Object.entries(ORIGEN_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
           </div>
           <div className="flex justify-end gap-2 pt-2 pb-[env(safe-area-inset-bottom)] sm:pb-0">
             <button type="button" onClick={onClose} className="btn btn-ghost border-transparent">

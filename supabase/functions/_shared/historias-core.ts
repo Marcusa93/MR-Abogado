@@ -9,8 +9,8 @@
 
 export const HISTORIAS_BUCKET = 'contenidos-media'
 /** Cierres permitidos: el primero es el de siempre; el segundo, para piezas de honorarios o precios. */
-/** Llamada del cierre (01/12/2026: el estudio no ofrece consulta gratis; atiende presencial y virtual). */
-export const CIERRES = ['Consulta presencial y virtual', 'Pedí tu turno'] as const
+/** Llamada del cierre (02/12/2026: la primera consulta es gratis y dura 20 minutos, como dice la web). */
+export const CIERRES = ['Primera consulta gratis · 20 min', 'Pedí tu turno'] as const
 export const PLANTILLA_HISTORIA = 'historia-dato'
 export const PLANTILLA_PLACA = 'placa'
 
@@ -63,9 +63,9 @@ const CAMPOS = {
   titulo: '"titulo": "pregunta o frase gancho, hasta 6 palabras (ej. ¿Te despidieron?)"',
   cuerpo: '"cuerpo": "el dato o el aviso en una frase de hasta 16 palabras; la cifra, plazo o palabra clave va entre [corchetes], una sola vez"',
   fuente: '"fuente": "norma y artículo, SOLO si están en el material (ej. Art. 256, Ley de Contrato de Trabajo); si no, cadena vacía"',
-  cierre: '"cierre": "Consulta presencial y virtual, salvo que la pieza hable de honorarios, precios o costos de consultas: entonces Pedí tu turno"',
-  locucion: '"locucion": "lo que dice la voz: 20 a 40 palabras, natural, como lo diría una persona del estudio; los números y montos en palabras (cuatrocientos mil pesos, diez días); termina invitando a consultar en marcorossi punto com punto ar"',
-  caption: '"caption": "el texto de la publicación: 350 a 1000 caracteres. La primera línea engancha (una pregunta o una frase corta); después explicás el dato o el aviso en 2 o 3 párrafos cortos separados por una línea en blanco; termina invitando a consultar (por mensaje o en marcorossi.com.ar). Sin hashtags adentro"',
+  cierre: '"cierre": "Primera consulta gratis · 20 min, salvo que la pieza hable de honorarios, precios o costos de consultas: entonces Pedí tu turno"',
+  locucion: '"locucion": "lo que dice la voz: 20 a 40 palabras, natural, como lo diría una persona del estudio; los números y montos en palabras (cuatrocientos mil pesos, diez días); termina invitando a la primera consulta, gratis y de veinte minutos, en marcorossi punto com punto ar"',
+  caption: '"caption": "el texto de la publicación: 350 a 1000 caracteres. La primera línea engancha (una pregunta o una frase corta); después explicás el dato o el aviso en 2 o 3 párrafos cortos separados por una línea en blanco; termina invitando a la primera consulta, gratis y de 20 minutos (por mensaje o en marcorossi.com.ar). Sin hashtags adentro"',
   hashtags: '"hashtags": "5 a 8 hashtags en español separados por espacios, del tema y de Tucumán (ej. #DerechoLaboral #Tucumán #Abogados)"',
   busqueda: '"busqueda": "2 a 4 palabras en español para buscar el fondo en un banco de stock: algo visual y neutro que acompañe el tema (oficina, documentos, ciudad, manos firmando, personas mayores, calculadora); sin personas reconocibles ni marcas"',
   busqueda_en: '"busqueda_en": "la misma búsqueda en inglés, 2 a 4 palabras (ej. office documents, hands signing contract, elderly couple)"',
@@ -90,7 +90,7 @@ function forma(f: FormatoPieza): string {
       '"puntos": [{ "titulo": "hasta 5 palabras", "texto": "hasta 24 palabras; la cifra, plazo o palabra clave entre [corchetes], una sola vez" }]   (de 2 a 5)',
       c.fuente,
       '"pregunta_cierre": "pregunta o frase de la placa de cierre, hasta 6 palabras (ej. ¿Te pasó algo así?)"',
-      '"texto_cierre": "hasta 14 palabras invitando a consultar, sin inventar condiciones"',
+      '"texto_cierre": "hasta 14 palabras invitando a la primera consulta (gratis, 20 minutos), sin inventar otras condiciones"',
       c.cierre, c.caption, c.hashtags, c.busqueda, c.busqueda_en, c.prompt_imagen, c.por_que,
     ].join(',\n  ')
   }
@@ -124,7 +124,7 @@ export interface PiezaTextos {
   /** Dato de la placa (en el carrusel, la bajada de la portada). */
   cuerpo: string
   fuente: string
-  /** Llamada a la acción del cierre: la consulta presencial y virtual, o el turno cuando se habla de honorarios. */
+  /** Llamada a la acción del cierre: la primera consulta gratis de 20 minutos, o el turno cuando se habla de honorarios. */
   cierre: typeof CIERRES[number]
   /** Texto para la voz (Piper, Daniela); vacío si no va o si la IA no lo escribió bien. */
   locucion: string

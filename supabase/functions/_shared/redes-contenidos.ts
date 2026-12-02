@@ -149,7 +149,7 @@ async function publicarEn(admin: Admin, supabaseUrl: string, ctx: Contexto, c: C
   if ((count ?? 0) >= tope) {
     return { estado: 'omitido', motivo: `Ya se subieron ${tope} videos este mes, el máximo del plan gratis de Upload-Post.` }
   }
-  const descripcion = [armarCaption(c.cuerpo, c.hashtags), 'Consulta presencial y virtual: marcorossi.com.ar'].filter(Boolean).join('\n\n')
+  const descripcion = [armarCaption(c.cuerpo, c.hashtags), 'Primera consulta gratis, 20 minutos: marcorossi.com.ar'].filter(Boolean).join('\n\n')
   const requestId = await subirAYoutube(ctx.up, {
     videoUrl: video, titulo: c.titulo, descripcion, tags: hashtagsSueltos(c.hashtags),
   })

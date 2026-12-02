@@ -79,7 +79,7 @@ const VOZ_RITMO = Number(process.env.VOZ_RITMO || 1.06); // >1 = más lenta
 const FUENTES = process.env.DIR_FUENTES || '/opt/fabrica-reels/fuentes';
 const MAX_ESCENAS = 10;
 const NAVY = '0x0a1929';
-const CIERRE_ESCENAS = 'Consulta presencial y virtual\\Nmarcorossi.com.ar';
+const CIERRE_ESCENAS = 'Primera consulta gratis · 20 min\\Nmarcorossi.com.ar';
 // Cierre con el logo animado (plantilla vps/plantillas-video/cierre-logo, renderizada una vez). Si no está, cierre de
 // texto sobre el fondo de la marca.
 const CIERRE_LOGO = process.env.CIERRE_LOGO || join(PLANTILLAS, 'cierre-logo', 'cierre.mp4');

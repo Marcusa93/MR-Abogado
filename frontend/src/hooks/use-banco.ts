@@ -47,7 +47,7 @@ export function useBancoMedios() {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { data, error } = await (supabase.from as any)('banco_medios')
         .select('id, tipo, ruta, miniatura, nombre, descripcion, etiquetas, apto, motivo_no_apto, estado, error, duracion, usos, created_at')
-        .is('deleted_at', null).order('created_at', { ascending: false }).limit(200)
+        .is('deleted_at', null).order('created_at', { ascending: false }).limit(1000)
       if (error) throw error
       return (data ?? []) as MedioBanco[]
     },

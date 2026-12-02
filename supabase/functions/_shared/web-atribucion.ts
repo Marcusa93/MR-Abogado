@@ -86,3 +86,16 @@ export function describirOrigen(a: Atribucion | null | undefined): string {
   if (!extras.length) return s
   return s ? `${s} (${extras.join(', ')})` : `Origen web: ${extras.join(', ')}`
 }
+
+/** Fuentes del sitio (src/lib/atribucion.ts de la web) → consultas.origen («cómo nos conoció»). */
+const ORIGEN_POR_FUENTE: Record<string, string> = {
+  instagram: 'instagram', facebook: 'facebook', linkedin: 'linkedin', youtube: 'youtube', whatsapp: 'whatsapp',
+  tiktok: 'tiktok', google: 'google', bing: 'google', duckduckgo: 'google', chatgpt: 'ia', perplexity: 'ia',
+  directo: 'sitio',
+}
+
+/** El origen de la consulta según la atribución del sitio, o null si no se sabe (p. ej. «Mail del estudio»). */
+export function origenDeAtribucion(a: Atribucion | null | undefined): string | null {
+  const f = (a?.fuente ?? a?.utm_source ?? '').trim().toLowerCase()
+  return ORIGEN_POR_FUENTE[f] ?? null
+}

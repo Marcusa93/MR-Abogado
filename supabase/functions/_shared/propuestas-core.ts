@@ -9,11 +9,29 @@
 
 import { esFormato, esVideo, NOMBRE_FORMATO, type FormatoPieza } from './historias-core.ts'
 
-/** Mezcla de cada lote (lunes y jueves): un carrusel, un reel, una publicación y dos historias. */
-export const MEZCLA_LOTE: FormatoPieza[] = ['carrusel', 'reel', 'publicacion', 'historia', 'historia']
-/** Una propuesta sin respuesta en este lapso se descarta sola. */
+/**
+ * Orden del feed en la semana (desde 01/12/2026, para crecer: 7 del feed por semana, una por día, y una historia por
+ * día). El día 1 es mañana. Con menos piezas, los días que faltan quedan libres y avisa el control de día vacío.
+ */
+export const ORDEN_FEED: FormatoPieza[] = ['reel', 'carrusel', 'reel', 'publicacion', 'reel', 'carrusel', 'reel']
+/** Mezcla del lote semanal (cron de los lunes): el feed de la semana y siete historias. */
+export const MEZCLA_LOTE: FormatoPieza[] = [...ORDEN_FEED, ...Array<FormatoPieza>(7).fill('historia')]
+/** Días que cubre un lote: 7 seguidos, fines de semana incluidos (el del sábado, de lunes a domingo). */
+export const DIAS_LOTE = 7
+/** Una propuesta sin respuesta en este lapso se descarta sola (también cuando su día ya pasó). */
 export const DIAS_VENCE_PROPUESTA = 10
 const HORA_DEFECTO: Record<FormatoPieza, string> = { carrusel: '12:00', reel: '19:00', publicacion: '12:00', historia: '10:00' }
+/** Hora de cada formato cuando no hay otra: historias a la mañana, placas al mediodía, reels a la tarde. */
+export function horaDefecto(f: FormatoPieza): string { return HORA_DEFECTO[f] }
+const PLURAL: Record<FormatoPieza, string> = { carrusel: 'carruseles', reel: 'reels', publicacion: 'publicaciones', historia: 'historias' }
+
+/** '4 reels, 2 carruseles, 1 publicación y 7 historias' */
+export function describirMezcla(mezcla: FormatoPieza[]): string {
+  const cuenta = new Map<FormatoPieza, number>()
+  for (const f of mezcla) cuenta.set(f, (cuenta.get(f) ?? 0) + 1)
+  const partes = [...cuenta.entries()].map(([f, n]) => `${n} ${n === 1 ? NOMBRE_FORMATO[f].nombre : PLURAL[f]}`)
+  return partes.length > 1 ? `${partes.slice(0, -1).join(', ')} y ${partes[partes.length - 1]}` : (partes[0] ?? '')
+}
 
 export interface MaterialFuente {
   titulo: string
@@ -29,6 +47,48 @@ export interface FuentesPropuestas {
   ideas: MaterialFuente[]
   temasConsultas: { tema: string; n: number }[]
   recientes: string[]
+  /** Cómo les fue a las publicaciones de Instagram (vista redes_resultados), para inclinar los temas. */
+  resultados?: ResultadoPublicacion[]
+}
+
+/** Una publicación con sus números (los que haya: sin el permiso de métricas, solo me gusta y comentarios). */
+export interface ResultadoPublicacion {
+  tema: string
+  tipo: string | null
+  vistas: number | null
+  alcance: number | null
+  me_gusta: number | null
+  comentarios: number | null
+  guardados: number | null
+  compartidos: number | null
+}
+
+/**
+ * Puntaje para comparar publicaciones: con alcance, el alcance más los guardados y compartidos (lo que más hace crecer
+ * la cuenta); sin él, me gusta y comentarios.
+ */
+export function puntajeResultado(r: ResultadoPublicacion): number {
+  if (r.alcance != null || r.vistas != null) {
+    return (r.alcance ?? r.vistas ?? 0) + 10 * ((r.guardados ?? 0) + (r.compartidos ?? 0)) + 3 * (r.comentarios ?? 0)
+  }
+  return (r.me_gusta ?? 0) + 3 * (r.comentarios ?? 0)
+}
+
+/** Las mejores y las peores (sin historias, que no se comparan con el feed). Con menos de 4, no hay comparación. */
+export function rankingResultados(rs: ResultadoPublicacion[], mejores = 5, peores = 3): { mejores: ResultadoPublicacion[]; peores: ResultadoPublicacion[] } {
+  const feed = rs.filter((r) => r.tipo !== 'historia' && r.tema.trim() && (r.me_gusta != null || r.alcance != null || r.vistas != null))
+  if (feed.length < 4) return { mejores: [], peores: [] }
+  const orden = [...feed].sort((a, b) => puntajeResultado(b) - puntajeResultado(a))
+  const m = orden.slice(0, Math.min(mejores, Math.ceil(orden.length / 2)))
+  const p = orden.slice(m.length).slice(-peores)
+  return { mejores: m, peores: p }
+}
+
+function lineaResultado(r: ResultadoPublicacion): string {
+  const nums = r.alcance != null || r.vistas != null
+    ? [`alcance ${r.alcance ?? r.vistas}`, r.guardados != null ? `${r.guardados} guardados` : '', r.compartidos != null ? `${r.compartidos} compartidos` : '']
+    : [`${r.me_gusta ?? 0} me gusta`, r.comentarios ? `${r.comentarios} comentarios` : '']
+  return `${r.tipo ?? 'publicación'}: «${r.tema.slice(0, 110)}» (${nums.filter(Boolean).join(', ')})`
 }
 
 export interface PropuestaIA {
@@ -67,6 +127,44 @@ export function proximosHabiles(hoy: string, cantidad: number): string[] {
   return out
 }
 
+/** Los próximos `cantidad` días corridos desde mañana (fines de semana incluidos). */
+export function proximosDias(hoy: string, cantidad: number): string[] {
+  return diasDesde(sumarDias(hoy, 1), cantidad)
+}
+
+/** `cantidad` días corridos desde `inicio` (incluido). */
+export function diasDesde(inicio: string, cantidad: number): string[] {
+  return Array.from({ length: cantidad }, (_, i) => sumarDias(inicio, i))
+}
+
+/**
+ * Días del lote. El del fin de semana (cron del sábado, o pedido un sábado o domingo) cubre la semana que viene, de
+ * lunes a domingo, así Marco revisa todo junto el fin de semana. Pedido en la semana, de mañana al domingo.
+ */
+export function diasDelLote(hoy: string, semanaQueViene: boolean): string[] {
+  const d = diaSemana(hoy)
+  if (semanaQueViene || d === 6 || d === 0) return diasDesde(sumarDias(hoy, d === 0 ? 1 : 8 - d), DIAS_LOTE)
+  return diasDesde(sumarDias(hoy, 1), 7 - d)
+}
+
+/** Qué va cada día del lote: una pieza del feed (con el formato que le toca en ORDEN_FEED) y una historia. */
+export interface PlanLote {
+  feed: { fecha: string; formato: FormatoPieza }[]
+  historias: string[]
+}
+
+/** El plan sin los días que ya tienen pieza (aprobada o publicada) o propuesta pendiente de ese tipo. */
+export function planLote(dias: string[], ocupadosFeed: Set<string> = new Set(), ocupadosHistorias: Set<string> = new Set()): PlanLote {
+  return {
+    feed: dias.map((fecha, i) => ({ fecha, formato: ORDEN_FEED[i % ORDEN_FEED.length] })).filter((x) => !ocupadosFeed.has(x.fecha)),
+    historias: dias.filter((f) => !ocupadosHistorias.has(f)),
+  }
+}
+
+export function mezclaDePlan(plan: PlanLote): FormatoPieza[] {
+  return [...plan.feed.map((x) => x.formato), ...plan.historias.map((): FormatoPieza => 'historia')]
+}
+
 /** 'jue 4/12 10:00' */
 export function diaCorto(fecha: string | null | undefined, hora?: string | null): string {
   if (!fecha || !/^\d{4}-\d{2}-\d{2}/.test(fecha)) return 'sin fecha'
@@ -75,8 +173,8 @@ export function diaCorto(fecha: string | null | undefined, hora?: string | null)
 }
 
 export function propuestasSystem(mezcla: FormatoPieza[] = MEZCLA_LOTE): string {
-  const lista = mezcla.map((f) => NOMBRE_FORMATO[f].nombre).join(', ')
-  return `Sos el responsable de contenidos de Instagram del Estudio Jurídico Marco Rossi (Tucumán, Argentina: derecho laboral, previsional, civil, familia y penal). Proponés ${mezcla.length} piezas para los próximos 7 días. Ninguna se hace hasta que Marco la confirma, así que cada propuesta tiene que dejar claro qué se va a publicar.
+  const lista = describirMezcla(mezcla)
+  return `Sos el responsable de contenidos de Instagram del Estudio Jurídico Marco Rossi (Tucumán, Argentina: derecho laboral, previsional, civil, familia y penal). Proponés ${mezcla.length} piezas para los días que indica el mensaje: una del feed y una historia por día, para que la cuenta crezca. Ninguna se hace hasta que Marco la confirma, así que cada propuesta tiene que dejar claro qué se va a publicar.
 
 Formatos:
 - carrusel: un tema con 2 a 5 puntos distintos (portada, una placa por punto, cierre).
@@ -88,9 +186,11 @@ Este lote lleva: ${lista}.
 
 Reglas:
 - Los datos concretos (plazos, montos, porcentajes, artículos, requisitos) salen SOLO de los artículos aprobados y de las notas de la web que vienen en el mensaje: copialos tal cual en "material". Si una propuesta sale de los temas de las consultas, de una idea del equipo sin respaldo o de una fecha, no pongas cifras, plazos ni artículos: que sea de orientación (qué hacer, qué juntar, cuándo consultar) o de servicio del estudio.
-- No repitas temas de la lista de publicaciones recientes ni entre las propuestas del lote.
+- No repitas temas de la lista de publicaciones recientes ni entre las propuestas del lote. Variá las áreas a lo largo de la semana.
+- Los reels y los carruseles son los que llegan a gente nueva: que den ganas de mandárselos a alguien ("esto le sirve a quien lo despidieron"). Las historias acompañan: avisos cortos, recordatorios, servicio del estudio o una pregunta para la caja de preguntas.
 - Nada de casos de clientes ni datos de personas. Tono claro, cercano y profesional, en castellano argentino (vos).
 - Usá el calendario argentino cuando venga al caso (aguinaldo, vacaciones, feria judicial de enero, fin de año, aumentos de jubilaciones), sin inventar fechas exactas que no estén en el material.
+- Si el mensaje trae cómo les fue a las publicaciones, inclinate por los temas y enfoques de las que mejor anduvieron: al menos la mitad de los reels y carruseles van por ahí, con otro ángulo o un tema vecino (no el mismo). Evitá los enfoques de las que peor anduvieron.
 - con_voz: true solo en reels o historias donde una voz que lo lea suma.
 
 Devolvé SOLO un JSON: {"propuestas": [{
@@ -100,8 +200,7 @@ Devolvé SOLO un JSON: {"propuestas": [{
   "por_que": "una línea para Marco: por qué conviene publicarla ahora",
   "fuente": "Artículo: <título>" | "Nota web: <título>" | "Consultas: <tema>" | "Idea del equipo: <título>" | "Fecha: <cuál>" | "Servicio del estudio",
   "con_voz": true | false,
-  "publicar_el": "YYYY-MM-DD entre mañana y 7 días, de lunes a viernes, un día distinto para cada una si se puede",
-  "publicar_hora": "HH:MM entre 09:00 y 20:00",
+  "publicar_hora": "HH:MM entre 09:00 y 20:00 (el día lo reparte el sistema)",
   "busqueda": "2 a 4 palabras en español para el fondo de stock: algo visual y neutro, sin personas reconocibles ni marcas",
   "busqueda_en": "la misma búsqueda en inglés"
 }]}`
@@ -112,9 +211,10 @@ function bloque(titulo: string, items: MaterialFuente[]): string {
   return `${titulo}:\n${items.map((m, i) => `${i + 1}. ${m.titulo}\n${m.texto}`).join('\n\n')}`
 }
 
-export function propuestasMensaje(f: FuentesPropuestas): string {
+export function propuestasMensaje(f: FuentesPropuestas, dias?: string[]): string {
+  const lista = dias?.length ? dias : proximosDias(f.hoy, DIAS_LOTE)
   return [
-    `Hoy es ${diaCorto(f.hoy)} (${f.hoy}).`,
+    `Hoy es ${diaCorto(f.hoy)} (${f.hoy}). El lote cubre del ${diaCorto(lista[0])} al ${diaCorto(lista[lista.length - 1])}.`,
     bloque('Artículos aprobados de Editorial (fuente de datos)', f.articulos),
     bloque('Notas publicadas en la web (fuente de datos)', f.notas),
     bloque('Ideas del equipo cargadas en Contenidos (sin verificar)', f.ideas),
@@ -122,7 +222,18 @@ export function propuestasMensaje(f: FuentesPropuestas): string {
       ? `Temas de las consultas de los últimos 30 días: ${f.temasConsultas.map((t) => `${t.tema} (${t.n})`).join(', ')}.`
       : 'Temas de las consultas: (sin datos)',
     f.recientes.length ? `Publicado o propuesto hace poco (no repetir):\n- ${f.recientes.join('\n- ')}` : '',
+    bloqueResultados(f.resultados ?? []),
   ].filter(Boolean).join('\n\n')
+}
+
+function bloqueResultados(rs: ResultadoPublicacion[]): string {
+  const { mejores, peores } = rankingResultados(rs)
+  if (!mejores.length) return ''
+  return [
+    'Cómo les fue a las publicaciones de Instagram (para elegir temas y enfoques):',
+    `Las que mejor anduvieron:\n- ${mejores.map(lineaResultado).join('\n- ')}`,
+    peores.length ? `Las que peor anduvieron:\n- ${peores.map(lineaResultado).join('\n- ')}` : '',
+  ].filter(Boolean).join('\n')
 }
 
 function sinEmojis(s: string): string {
@@ -130,58 +241,70 @@ function sinEmojis(s: string): string {
 }
 
 /**
- * Valida lo que devolvió la IA: formatos conocidos, material que alcance, fechas entre mañana y 7 días en día
- * hábil (si no, la próxima libre) y hora entre 09:00 y 20:00 (si no, la de cada formato).
+ * Valida lo que devolvió la IA (formatos conocidos, material que alcance, sin títulos repetidos) y reparte los días
+ * según el plan (por defecto, 7 desde mañana): una del feed por día con el formato que le toca (si la IA trae otra
+ * mezcla, la que haya) y una historia por día. La hora es la que pidió la IA si cae entre 09:00 y 20:00; si no, la de cada formato.
  */
 export function validarPropuestas(
-  crudo: string | null, hoy: string, mezcla: FormatoPieza[] = MEZCLA_LOTE,
+  crudo: string | null, hoy: string, plan: PlanLote = planLote(proximosDias(hoy, DIAS_LOTE)),
 ): { ok: true; propuestas: PropuestaIA[] } | { ok: false; motivo: string } {
+  const mezcla = mezclaDePlan(plan)
   if (!crudo) return { ok: false, motivo: 'La IA no respondió' }
   let j: unknown
   try { j = JSON.parse(crudo.replace(/^```(?:json)?\s*|\s*```$/g, '')) } catch { return { ok: false, motivo: 'La IA no devolvió JSON' } }
   const lista = Array.isArray((j as { propuestas?: unknown })?.propuestas) ? (j as { propuestas: unknown[] }).propuestas : []
-  const habiles = proximosHabiles(hoy, 7)
-  const limite = sumarDias(hoy, 7)
-  const usados = new Set<string>()
+  const maxFeed = mezcla.filter((f) => f !== 'historia').length
+  const maxHistorias = mezcla.length - maxFeed
   const titulos = new Set<string>()
-  const out: PropuestaIA[] = []
+  const feed: Omit<PropuestaIA, 'publicar_el'>[] = []
+  const historias: Omit<PropuestaIA, 'publicar_el'>[] = []
 
   for (const crudoP of lista) {
     if (!crudoP || typeof crudoP !== 'object') continue
     const o = crudoP as Record<string, unknown>
     const formato = String(o.formato ?? '').toLowerCase().replace('publicación', 'publicacion')
     if (!esFormato(formato)) continue
+    const destino = formato === 'historia' ? historias : feed
+    if (destino.length >= (formato === 'historia' ? maxHistorias : maxFeed)) continue
     const titulo = sinEmojis(String(o.titulo ?? '')).slice(0, 80)
     const material = sinEmojis(String(o.material ?? '').replace(/\r/g, '')).slice(0, 900)
     if (!titulo || material.length < 40) continue
     const clave = titulo.toLowerCase()
     if (titulos.has(clave)) continue
     titulos.add(clave)
-
-    let fecha = String(o.publicar_el ?? '').slice(0, 10)
-    const fechaValida = /^\d{4}-\d{2}-\d{2}$/.test(fecha) && fecha > hoy && fecha <= limite && ![0, 6].includes(diaSemana(fecha))
-    if (!fechaValida || usados.has(fecha)) fecha = habiles.find((d) => !usados.has(d)) ?? habiles[0]
-    usados.add(fecha)
-    const horaCruda = String(o.publicar_hora ?? '')
-    const hora = /^([01]\d|2[0-3]):[0-5]\d$/.test(horaCruda.slice(0, 5)) && horaCruda.slice(0, 5) >= '09:00' && horaCruda.slice(0, 5) <= '20:00'
-      ? horaCruda.slice(0, 5)
+    const horaCruda = String(o.publicar_hora ?? '').slice(0, 5)
+    const hora = /^([01]\d|2[0-3]):[0-5]\d$/.test(horaCruda) && horaCruda >= '09:00' && horaCruda <= '20:00'
+      ? horaCruda
       : HORA_DEFECTO[formato]
-
-    out.push({
+    destino.push({
       formato,
       titulo,
       material,
       por_que: sinEmojis(String(o.por_que ?? '')).slice(0, 300),
       fuente: sinEmojis(String(o.fuente ?? '')).slice(0, 160) || 'Servicio del estudio',
       con_voz: esVideo(formato) && o.con_voz === true,
-      publicar_el: fecha,
       publicar_hora: hora,
       busqueda: sinEmojis(String(o.busqueda ?? '')).slice(0, 60) || 'oficina documentos',
       busqueda_en: sinEmojis(String(o.busqueda_en ?? '')).slice(0, 60) || 'office documents',
     })
-    if (out.length === mezcla.length + 2) break
   }
-  if (!out.length) return { ok: false, motivo: 'La IA no devolvió propuestas que sirvan' }
+  if (!feed.length && !historias.length) return { ok: false, motivo: 'La IA no devolvió propuestas que sirvan' }
+
+  // Feed: cada día lleva el formato que le toca en el plan si la IA trajo uno; si no, el que quede.
+  const out: PropuestaIA[] = []
+  const libres = [...feed]
+  for (const slot of plan.feed) {
+    if (!libres.length) break
+    const k = libres.findIndex((p) => p.formato === slot.formato)
+    const [p] = libres.splice(k >= 0 ? k : 0, 1)
+    out.push({ ...p, publicar_el: slot.fecha })
+  }
+  for (const [i, p] of historias.entries()) {
+    if (i >= plan.historias.length) break
+    out.push({ ...p, publicar_el: plan.historias[i] })
+  }
+  // Por día, primero la historia (sale a la mañana) y después el feed.
+  out.sort((x, y) => x.publicar_el.localeCompare(y.publicar_el) || x.publicar_hora.localeCompare(y.publicar_hora))
   return { ok: true, propuestas: out }
 }
 

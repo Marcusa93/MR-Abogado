@@ -104,8 +104,9 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
 - **Notas para la web (marcorossi.com.ar/notas):** `web_notas` + function `web-notas` (redacta y corrige anclada en
   `normativa_chunks`, búsqueda semántica + por número de ley) + `web-notas-publicas` (GET público que lee la web).
   Llegan a Marco por Telegram con Publicar / Corregir / Descartar (callbacks `nota_*` en `telegram-escrito-webhook`,
-  comando `/nota`). Publicar es solo de Marco (trigger `web_notas_control_publicacion`). Cron `web-notas-generar` lunes
-  y jueves. Las búsquedas automáticas del editorial (sentencias, radar, actualización) quedaron pausadas el 30/11/2026.
+  comando `/nota`). Publicar es solo de Marco (trigger `web_notas_control_publicacion`). Cron `web-notas-generar` sábados 12:00 y 12:30 AR
+  (dos notas para revisar el fin de semana, `max_pendientes` 2; antes lunes
+  y jueves). Las búsquedas automáticas del editorial (sentencias, radar, actualización) quedaron pausadas el 30/11/2026.
 - **Tope de functions (30/11/2026):** el proyecto tiene 100 publicadas, el máximo del plan; crear una nueva da error 402.
   Lo nuevo va como `action` dentro de una function existente del mismo tema (ej. `reels-fabrica`: `stock`, `historia`;
   `ingesta-web`: informes) o como ruta en la VPS.
@@ -119,13 +120,30 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   CAROUSEL con las placas de `contenidos.imagenes`. En las plantillas, nada de `filter: blur()` grandes (la VPS no tiene
   placa de video) y la línea de tiempo se registra en el momento (HyperFrames no espera una que llegue después).
   Voz argentina gratis en la VPS: Piper (`/opt/piper`, voz `es_AR-daniela-high`).
-- **Propuestas de Instagram (30/11/2026):** como Editorial, nada se fabrica sin confirmar. Cron `contenido-propuestas`
-  (lunes y jueves 9:00 AR) → `reels-fabrica` action `proponer` (`_shared/propuestas-core.ts`): un carrusel, un reel,
-  una publicación y dos historias con material real (artículos aprobados, notas publicadas, áreas de las consultas sin
-  datos de nadie, ideas del equipo) y 4 fondos para elegir. Tabla `contenido_propuestas`; se confirman en Contenidos
-  («Propuestas para Instagram») o por Telegram (bot de contenidos, callbacks `cp_*`); `hacer_propuesta` las manda a la
-  fábrica y la pieza vuelve por Telegram con Programar / Descartar (`pz_*`). Fondos: `_shared/stock-videos.ts`
-  (fotos verticales para las placas, búsqueda en inglés y castellano, sin repetir 45 días: `contenidos.fondo_stock`).
+- **Propuestas de Instagram (30/11/2026; ritmo semanal desde 01/12/2026):** como Editorial, nada se fabrica sin
+  confirmar. Para crecer, una pieza del feed y una historia por día: cron `contenido-propuestas` (sábados 10:00 AR:
+  Marco revisa todo junto el fin de semana) → `reels-fabrica` action `proponer` (`_shared/propuestas-core.ts`): el lote
+  de la semana que viene, 4 reels, 2 carruseles, 1 publicación y 7 historias, de lunes a domingo (`inicioLote`,
+  `ORDEN_FEED`; pedido a mano en la semana, desde mañana), con material real
+  (artículos aprobados, notas publicadas, áreas de las consultas sin datos de nadie, ideas del equipo) y 4 fondos para
+  elegir. Tabla `contenido_propuestas`; se confirman en Contenidos («Propuestas para Instagram», «Aprobar todas») o por
+  Telegram (bot de contenidos, callbacks `cp_*`, `cp_todas` al final del lote). «Aprobar todas» (`aprobar_lote`) las deja
+  `en_cola` y el cron `contenido-cola` (cada 2 min, action `cola`) las manda a la fábrica de a dos. **Lo confirmado se
+  programa solo**: al terminar, la pieza queda aprobada para su día (`_shared/ritmo-contenidos.ts`, `programarPieza`;
+  si su hora pasó, el primer día libre) y llega por Telegram con «No publicar» (`pz_borr`) / «Descartar». Las piezas
+  hechas a mano siguen con Programar / Descartar (`pz_prog`). A las 18:00 AR, `instagram-programados` avisa si mañana no
+  hay nada del feed, con las piezas listas para programar (`pz_vacio`) o «Pedir propuestas» (`cp_pedir`). Fondos:
+  `_shared/stock-videos.ts` (fotos verticales para las placas, búsqueda en inglés y castellano, sin repetir 45 días:
+  `contenidos.fondo_stock`). Con 4 reels por semana se pasan los 10 Shorts del plan gratis de Upload-Post.
+- **Fondos del banco, no de Pixabay en vivo (01/12/2026):** la búsqueda en el momento traía paisajes, ríos y hasta autos
+  en llamas (el filtro sacaba a las personas y quedaba eso). Ahora el banco se llena con fotos libres por tema:
+  `reels-fabrica` action `banco_importar` `{ consulta (inglés), categoria (de Pixabay: business, people, computer…),
+  tema, cantidad }` (solo el sistema) busca en Pixabay, una IA mira cada foto (`BANCO_STOCK_SYSTEM`: sirve o no para un
+  estudio jurídico) y guarda las que sirven, listas y aptas, con `nombre` `pixabay:<id>`. A pedido de Marco van con
+  gente (personas mayores, de traje, reunidas, trabajando); lo que sube el equipo sigue sin caras ni textos legibles.
+  `candidatosFondo`: primero el banco que coincide con la búsqueda; con `BANCO_LLENO` (40) o más medios, se completa con
+  lo menos usado del banco y Pixabay no se usa. Los videos aceptan fotos del banco (`conFotos`; la VPS las mueve con
+  `fondo_tipo: 'imagen'`). `refrescar_fondos` vuelve a elegir los fondos de las propuestas que siguen esperando.
 - **Video largo, banco del estudio y estilo ilustrado (01/12/2026):** `reels-fabrica` action `video` (reel de 45 a 90 s
   por escenas, `_shared/escenas-core.ts`) → pieza `tipo: 'escenas'` en `vps/fabrica-contenidos` (solo ffmpeg: voz de
   Daniela por escena, subtítulos ASS grandes de 1 a 3 palabras). Fondos de las escenas: estilo `ilustrado` (dibujos con
@@ -145,7 +163,9 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   (`_shared/ia-video.ts`, `POST /api/v1/videos`, 720p sin audio, US$ 0,03/s: unos US$ 1,80 por video de 8 escenas).
   `video` guarda el pedido en `video_animaciones` y el cron `video-animaciones` (cada minuto, action `animaciones`)
   junta los clips y manda el video a la VPS (espera máxima 15 min; lo que falta va con el dibujo quieto).
-  `IA_ANIMAR=no` lo apaga. El cierre dice «Consulta presencial y virtual»: el estudio no ofrece consulta gratis.
+  `IA_ANIMAR=no` lo apaga. El cierre dice «Primera consulta gratis · 20 min» (02/12/2026, Marco: la primera consulta es gratis y dura 20
+  minutos, como dice la web; antes decía «Consulta presencial y virtual»). Captions, placas, YouTube y prompts dicen lo
+  mismo (`CTA_CONSULTA` en `reels-core.ts`, `CIERRES` en `historias-core.ts`); nada más se ofrece sin costo.
   Estilos de dibujo: `_shared/estilos-visuales.ts` (plano, acuarela, 3D, plastilina, cómic, retro, collage, pizarra,
   isométrico; `estilo_visual` o `variar`), con muestras en `frontend/public/estilos/` (action `muestra_estilos`).
   Sin nombrar estudios ni artistas en los prompts. El estilo también sirve en historia, reel, publicación y carrusel:
@@ -177,12 +197,31 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   solo videos. `REDES_PUBLICAR_ACTIVO` es `true` o la lista de redes que salen solas (01/12/2026: `tiktok,youtube`). Al
   sumar una red, la fase 3 toma lo publicado en Instagram en las últimas 48 h: lo que no deba salir va a
   `contenidos.redes_omitidas` antes de prenderla.
+- **Guiones para grabar y origen de las consultas (02/12/2026):** los sábados 10:30 AR (cron `contenido-guiones`)
+  `reels-fabrica` action `guiones_semana` manda por el bot de contenidos dos guiones para que Marco grabe con el
+  celular (`_shared/grabaciones.ts`; fuentes sin guion en 60 días y el enfoque de lo que mejor anduvo). Respondiendo
+  con el video (hasta 20 MB, el tope de Telegram), `telegram-contenido-webhook` lo sube a `contenidos-media/<autor>/` y
+  llama a `iniciar` a su nombre (x-cron-secret + `autor_id`); el mensaje → guion queda en `contenido_telegram`. Cada
+  reel cortado llega con Programar / Descartar (`pz_prog` sin fecha: primer día libre del feed a la hora del formato).
+  Una pieza del feed y una historia por día también al programar a mano: `diaSinChoque` (functions) y la tarjeta de
+  «Para revisar»; las propuestas sin responder vencen en cada vuelta de la cola. `avisar_pieza` reenvía a Marco una
+  pieza terminada en borrador. Las propuestas miran cómo les fue a las publicaciones (`redes_resultados`,
+  `rankingResultados`). «Cómo nos conoció»: `consultas.origen` (no `canal`, que en la agenda es el tipo de reunión);
+  `ingesta-web` lo completa desde `origen_web.fuente`; cuadro en Contenidos › Resultados. El WhatsApp de la respuesta
+  automática de Instagram ya trae «Hola, los vi en Instagram.».
 - **LinkedIn diario (01/12/2026):** perfil personal de Marco, en primera persona, de lunes a viernes; nada sale sin su
-  OK. Cron `linkedin-diario` (7:30 AR) → `linkedin-publish` action `preparar` (`_shared/linkedin-diario.ts`; reglas, voz
-  y turnos en `_shared/linkedin-core.ts`): arma el post del día con material real (lunes actualidad: notas y Editorial;
-  martes IA: hechos del sistema, `HISTORIAS_SISTEMA`; miércoles consultas: solo áreas y cantidades; jueves derecho: lo
-  publicado en Instagram; viernes la semana en cantidades) y lo manda por el bot de contenidos con Publicar / Corregir /
-  Otro tema / Descartar (callbacks `li_*`). Responder con audio o texto a un mensaje de LinkedIn del bot lo corrige;
+  OK. **Revisión de fin de semana** (desde 01/12/2026; Marco en la semana trabaja a full): cron `linkedin-semana` (sábados
+  11:00 a 11:50 AR, cada 10 min) → `linkedin-publish` action `semana` (`prepararSemana` en `_shared/linkedin-diario.ts`;
+  reglas, voz y turnos en `_shared/linkedin-core.ts`): arma de a uno los posts de lunes a viernes de la semana que viene
+  (`diasLoteLinkedin`; el borrador guarda su día en `publicar_el` mientras espera) y al final manda «Aprobar los N»
+  (`li_semana`). El cron diario de las 7:30 se apagó; action `preparar` (el post de hoy) queda para usar a mano. Cada
+  post lleva material real (lunes actualidad: notas y Editorial;
+  martes y viernes derecho: una reflexión de Marco sobre lo publicado en Instagram, sin describir la pieza; miércoles
+  IA: hechos del sistema, `HISTORIAS_SISTEMA`; jueves consultas: solo áreas y cantidades) y lo manda por el bot de
+  contenidos con Publicar / Editar yo / Corregir / Otro tema / Descartar (callbacks `li_*`). **Corrección a mano, sin
+  IA** (`correccionManual`): responder con «viejo → nuevo» (uno por línea; también «cambiá X por Y», «sacá X») o con el
+  texto entero corregido («Editar yo» manda el texto solo para copiarlo) lo aplica tal cual; si ya estaba aprobado,
+  sigue programado. Cualquier otro texto o audio en respuesta va a la IA como pedido de corrección;
   `/linkedin …` arma uno con lo que cuenta Marco; desde Claude, herramienta `estudio_post_linkedin` del conector.
   Aprobado, sale a las 9:00 del próximo día hábil libre (cron `linkedin-programados`). Voz: prosa fluida, sin «¿» ni «¡»,
   sin exclamaciones ni fórmulas («no es X, es Y»): `limpiarPost` y `vicios` (si aparecen, pide otra versión). Tablas

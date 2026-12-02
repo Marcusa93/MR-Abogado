@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { AlertTriangle, Archive, CalendarCheck, CheckCircle2, Edit2, Loader2 } from 'lucide-react'
 import { useUpdateContenido, type Contenido } from '@/hooks/use-contenidos'
+import { createClient } from '@/lib/supabase/client'
 import { MediaContenido } from '@/components/contenidos/reels'
 import { toast } from '@/stores/toast-store'
 import { formatDate } from '@/lib/utils/date-helpers'
@@ -26,12 +27,38 @@ function proximoHabil(desde: string): string {
   return d.toISOString().slice(0, 10)
 }
 
+const HORA_FORMATO: Record<string, string> = { historia: '10:00', reel: '19:00', publicacion: '12:00', carrusel: '12:00' }
+
+function sumarDia(fecha: string): string {
+  const d = new Date(`${fecha}T12:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + 1)
+  return d.toISOString().slice(0, 10)
+}
+
+/**
+ * Una pieza del feed por día y una historia por día: si ese día ya tiene otra de su tipo aprobada o publicada, el
+ * primer día libre desde ahí, a la hora de su formato (lo mismo que hace diaSinChoque en las functions).
+ */
+async function diaSinChoque(c: Contenido, dia: string, hora: string | null): Promise<{ dia: string; hora: string | null }> {
+  const historia = c.instagram_formato === 'historia'
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data } = await (createClient() as any).from('contenidos').select('publicar_el, instagram_formato')
+    .eq('categoria', 'instagram').is('deleted_at', null).in('estado', ['aprobado', 'publicado'])
+    .gte('publicar_el', dia).neq('id', c.id).limit(300)
+  const ocupados = new Set(((data ?? []) as { publicar_el: string | null; instagram_formato: string | null }[])
+    .filter((r) => r.publicar_el && (r.instagram_formato === 'historia') === historia)
+    .map((r) => (r.publicar_el as string).slice(0, 10)))
+  if (!ocupados.has(dia)) return { dia, hora }
+  let d = dia
+  for (let i = 0; i < 30 && ocupados.has(d); i++) d = sumarDia(d)
+  return { dia: d, hora: HORA_FORMATO[c.instagram_formato ?? ''] ?? hora }
+}
+
 function Tarjeta({ c, onAbrir }: { c: Contenido; onAbrir: (c: Contenido) => void }) {
   const actualizar = useUpdateContenido()
   const fecha = c.publicar_el && c.publicar_el >= hoyAR() ? c.publicar_el : null
-  const programar = () => {
-    const dia = fecha ?? proximoHabil(hoyAR())
-    const hora = fecha ? (c.publicar_hora ?? null) : '10:00'
+  const programar = async () => {
+    const { dia, hora } = await diaSinChoque(c, fecha ?? proximoHabil(hoyAR()), fecha ? (c.publicar_hora ?? null) : '10:00')
     actualizar.mutate({ id: c.id, estado: 'aprobado', publicar_el: dia, publicar_hora: hora, instagram_error: null }, {
       onSuccess: () => toast.success(`Programada para el ${formatDate(dia)}${hora ? ` a las ${hora.slice(0, 5)}` : ' a las 10:00'}. Se publica sola.`),
       onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudo programar'),

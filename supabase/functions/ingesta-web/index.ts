@@ -18,8 +18,9 @@
 // Los dos aceptan, opcional, `atribucion`: { fuente?, referrer?, entrada?,
 // utm_source?, utm_medium?, utm_campaign?, boton? } (ver _shared/web-atribucion.ts).
 // Se guarda en consultas.origen_web al crear la consulta y se menciona en la
-// nota ("Llegó desde Google por /areas/laboral-y-art"). Si la novedad se suma a
-// una consulta que ya tenía origen, se conserva el que tenía.
+// nota ("Llegó desde Google por /areas/laboral-y-art"); la fuente también completa
+// consultas.origen («cómo nos conoció»: instagram, google, sitio…). Si la novedad se
+// suma a una consulta que ya tenía origen, se conserva el que tenía.
 //
 // También guarda y consulta el registro de informes de integridad del
 // hasheador de la web: tipos `informe_registrar` e `informe_consultar`
@@ -36,7 +37,7 @@ import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supa
 import { corsHeaders } from '../_shared/cors.ts'
 import { secretoIgual } from '../_shared/secreto.ts'
 import { manejarInforme, TIPOS_INFORME } from '../_shared/informes-integridad.ts'
-import { type Atribucion, describirOrigen, leerAtribucion } from '../_shared/web-atribucion.ts'
+import { type Atribucion, describirOrigen, leerAtribucion, origenDeAtribucion } from '../_shared/web-atribucion.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = SupabaseClient<any, any, any>
@@ -201,9 +202,10 @@ interface ConsultaMin {
   fecha_turno: string | null
   notas_libres: string | null
   origen_web: Atribucion | null
+  origen: string | null
 }
 
-const COLS = 'id, nombre, apellido, telefono, estado, fecha_turno, notas_libres, origen_web'
+const COLS = 'id, nombre, apellido, telefono, estado, fecha_turno, notas_libres, origen_web, origen'
 
 async function porUid(admin: Admin, uid: string): Promise<ConsultaMin | null> {
   if (!uid) return null
@@ -257,7 +259,10 @@ interface Resultado {
 
 // Al sumar la novedad a una consulta existente, el origen que ya tenía manda.
 function origenSiFalta(c: ConsultaMin, a: Atribucion | null): Record<string, unknown> {
-  return !c.origen_web && a ? { origen_web: a } : {}
+  const out: Record<string, unknown> = !c.origen_web && a ? { origen_web: a } : {}
+  const origen = origenDeAtribucion(a)
+  if (!c.origen && origen) out.origen = origen
+  return out
 }
 
 function nombreDe(c: { nombre: string; apellido: string | null }): string {
@@ -302,6 +307,7 @@ async function reservaCreada(admin: Admin, d: Reserva): Promise<Resultado> {
     fecha_turno: d.inicio,
     cal_booking_uid: d.uid,
     origen_web: d.atribucion,
+    origen: origenDeAtribucion(d.atribucion),
   })
   if (!id) {
     const ya = await porUid(admin, d.uid)
@@ -384,6 +390,7 @@ async function contacto(admin: Admin, d: Contacto): Promise<Resultado> {
     areas_derecho: ['otro'],
     notas_libres: bloque,
     origen_web: d.atribucion,
+    origen: origenDeAtribucion(d.atribucion),
   })
   return {
     accion: 'creada',

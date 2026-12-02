@@ -24,7 +24,8 @@ const AJUSTE_MAX = 2
 const EPS = 0.05
 
 export const SITIO = 'www.marcorossi.com.ar'
-export const CTA_CONSULTA = `Si te pasa algo parecido, consultanos: atendemos de forma presencial y virtual. Más info en ${SITIO}`
+/** Cierre del caption (02/12/2026: la primera consulta es gratis y dura 20 minutos, como dice la web). */
+export const CTA_CONSULTA = `Si te pasa algo parecido, la primera consulta es gratis y dura 20 minutos, por videollamada o en el estudio. Reservala en ${SITIO}`
 
 export interface Segmento {
   inicio: number
@@ -132,7 +133,7 @@ CAPTION (el texto del post en Instagram)
 - Contá lo que se dice en el clip y por qué le importa a quien lo mira. No inventes datos, cifras ni casos que la transcripción no diga.
 - Sin nombres de clientes ni datos de casos, sin prometer resultados, sin hablar de honorarios.
 - Hasta ${REELS_CAPTION_MAX} caracteres contando el cierre.
-- Termina SIEMPRE invitando a consultar al estudio (consultas presenciales y virtuales) en ${SITIO}. Por ejemplo: "${CTA_CONSULTA}". Nunca digas que la consulta es gratis o sin costo.
+- Termina SIEMPRE invitando a la primera consulta en ${SITIO}: es gratis y dura 20 minutos, por videollamada o en el estudio. Por ejemplo: "${CTA_CONSULTA}". No prometas nada más sin costo (el caso, el seguimiento, un escrito) ni otra duración.
 - Los hashtags NO van en el caption.
 
 TOMAS DE APOYO (inserciones)
@@ -251,8 +252,9 @@ export function ajustarCaption(texto: string): string {
   t = t.replace(RE_SITIO, SITIO)
   const parrafos = t ? t.split(/\n{2,}/) : []
   const ultimo = parrafos[parrafos.length - 1] ?? ''
-  // Un cierre que promete consulta gratis se reemplaza: el estudio no la ofrece.
-  const cierraBien = ultimo.includes(SITIO) && /consult/i.test(ultimo) && !/gratis|gratuit|sin costo/i.test(ultimo)
+  // La primera consulta es gratis y dura 20 minutos: un cierre que promete algo gratis sin esos 20 minutos se reemplaza.
+  const prometeGratis = /gratis|gratuit|sin costo|sin cargo/i.test(ultimo)
+  const cierraBien = ultimo.includes(SITIO) && /consult/i.test(ultimo) && (!prometeGratis || /\b20 min/i.test(ultimo))
   if (cierraBien && largo(t) <= REELS_CAPTION_MAX) return t
 
   // Se saca el cierre que haya (párrafos finales con el sitio) y se pone el del estudio.

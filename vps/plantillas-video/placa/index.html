@@ -121,7 +121,7 @@
       { tipo: 'portada', titulo: '¿Te despidieron sin causa?', cuerpo: 'Esto es lo que te corresponde [por ley].' },
       { tipo: 'punto', titulo: 'Indemnización', cuerpo: 'Un sueldo por cada año trabajado: es el [art. 245] de la Ley de Contrato de Trabajo.' },
       { tipo: 'punto', titulo: 'Preaviso', cuerpo: 'Si no te avisaron antes, te deben [uno o dos meses] de sueldo.' },
-      { tipo: 'cierre', titulo: '¿Te pasó algo así?', cuerpo: 'Contanos tu caso y te decimos qué podés reclamar.', cierre: 'Consulta presencial y virtual' },
+      { tipo: 'cierre', titulo: '¿Te pasó algo así?', cuerpo: 'Contanos tu caso y te decimos qué podés reclamar.', cierre: 'Primera consulta gratis · 20 min' },
     ],
   };
   const placas = Array.isArray(D.placas) && D.placas.length ? D.placas : [{ tipo: 'publicacion', titulo: '', cuerpo: '' }];
@@ -199,7 +199,7 @@
       pie.appendChild(el('div', 'linea'));
       const fila = el('div', 'fila');
       const textos = el('div', 'textos');
-      textos.append(el('div', 'cta', p.cierre || 'Consulta presencial y virtual'), el('div', 'web', web));
+      textos.append(el('div', 'cta', p.cierre || 'Primera consulta gratis · 20 min'), el('div', 'web', web));
       fila.append(logo(), textos);
       pie.appendChild(fila);
     } else if (tipo === 'portada') {
@@ -232,7 +232,7 @@
         c.style.fontSize = escalon(nC, [[60, 48], [999, 44]]) + 'px';
         cont.appendChild(c);
       }
-      cont.append(el('div', 'boton', p.cierre || 'Consulta presencial y virtual'), el('div', 'web-grande', web));
+      cont.append(el('div', 'boton', p.cierre || 'Primera consulta gratis · 20 min'), el('div', 'web-grande', web));
       pie.append(logo(), el('div'));
     }
 

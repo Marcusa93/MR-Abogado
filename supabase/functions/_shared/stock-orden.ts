@@ -53,12 +53,14 @@ function palabras(s: string): string[] {
  * prohibidas (personas, marcas, monedas extranjeras).
  */
 export function ordenarFondos(
-  candidatos: FondoStock[], busquedas: string[], usados: Set<string> = new Set(), opciones: { estricto?: boolean } = {},
+  candidatos: FondoStock[], busquedas: string[], usados: Set<string> = new Set(),
+  opciones: { estricto?: boolean; curados?: boolean } = {},
 ): FondoStock[] {
   const buscadas = new Set(busquedas.flatMap(palabras))
   const vistos = new Set<string>()
   return candidatos
-    .filter((c) => !tieneProhibidas(c))
+    // curados (banco del estudio): ya se revisaron al entrar; las personas ahí sí van.
+    .filter((c) => opciones.curados || !tieneProhibidas(c))
     .map((c, i) => {
       const etiquetas = palabras(c.etiquetas)
       const coincidencias = etiquetas.filter((e) => buscadas.has(e)).length

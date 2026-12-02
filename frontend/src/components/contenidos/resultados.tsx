@@ -5,7 +5,8 @@ import {
 import {
   ArrowUpRight, Eye, Facebook, Heart, Info, Instagram, Linkedin, Loader2, MessageCircle, Music2, Trophy, Users, Youtube,
 } from 'lucide-react'
-import { useRedesEstado, useResultados, useSeguidores, type RedSocial, type Resultado } from '@/hooks/use-redes'
+import { useConsultasPorOrigen, useRedesEstado, useResultados, useSeguidores, type RedSocial, type Resultado } from '@/hooks/use-redes'
+import { ORIGEN_LABEL, type ConsultaOrigen } from '@/hooks/use-consultas'
 import { connectInstagram, connectLinkedIn } from '@/hooks/use-social'
 import { useAuth } from '@/hooks/use-auth'
 import { urlBanco } from '@/hooks/use-banco'
@@ -145,6 +146,37 @@ function agrupar(xs: Resultado[], clave: (x: Resultado) => string | null): [stri
   return [...m.entries()]
 }
 
+/**
+ * Consultas del período según cómo nos conocieron (consultas.origen). Es lo que dice si el contenido trae clientes:
+ * la web lo completa sola (utm y referrer) y en las que se cargan a mano lo elige el equipo.
+ */
+function ConsultasPorOrigen({ dias }: { dias: number }) {
+  const { data = [], isLoading } = useConsultasPorOrigen(dias)
+  const total = data.reduce((a, x) => a + x.n, 0)
+  const sinDato = data.find((x) => x.origen == null)?.n ?? 0
+  const conDato = data.filter((x) => x.origen != null)
+  const max = Math.max(1, ...conDato.map((x) => x.n))
+  return (
+    <div className="app-card p-4">
+      <h3 className="text-sm font-bold text-zinc-900 dark:text-white">Consultas según cómo nos conocieron</h3>
+      <p className="mb-3 text-[11.5px] text-zinc-500">
+        {isLoading ? 'Cargando…' : `${fmt(total)} consultas en ${dias} días · ${fmt(sinDato)} sin dato. Las de la web se completan solas; en las demás, cargalo en «Cómo nos conoció».`}
+      </p>
+      {conDato.length > 0 && (
+        <ul className="space-y-1.5">
+          {conDato.map((x) => (
+            <li key={x.origen} className="flex items-center gap-2 text-[12.5px]">
+              <span className="w-44 shrink-0 truncate text-zinc-700 dark:text-zinc-300">{ORIGEN_LABEL[x.origen as ConsultaOrigen] ?? x.origen}</span>
+              <span className="h-2 rounded-full bg-[var(--brand-accent)]" style={{ width: `${Math.max(4, (x.n / max) * 100)}%`, maxWidth: '60%' }} />
+              <span className="tabular-nums font-semibold text-zinc-900 dark:text-white">{x.n}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 export function ResultadosPanel() {
   const [dias, setDias] = useState<(typeof RANGOS)[number]>(30)
   const { data: res = [], isLoading } = useResultados(dias)
@@ -205,6 +237,8 @@ export function ResultadosPanel() {
         </div>
         <p className="text-[11px] text-zinc-500">Se actualiza a las 7:00 y a las 20:00. Incluye lo que se sube desde el celular.</p>
       </div>
+
+      <ConsultasPorOrigen dias={dias} />
 
       {isLoading ? (
         <p className="flex items-center gap-2 text-xs text-zinc-500"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Cargando números…</p>

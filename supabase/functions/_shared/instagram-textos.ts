@@ -22,7 +22,8 @@
 
 export const LINK_AGENDAR_DM =
   'https://www.marcorossi.com.ar/agendar?utm_source=instagram&utm_medium=dm&utm_campaign=autorespuesta'
-export const LINK_WHATSAPP_DM = 'https://wa.me/5493813007791'
+/** Con el texto ya escrito, así en el chat se sabe que la persona viene de Instagram (cuenta para consultas.origen). */
+export const LINK_WHATSAPP_DM = 'https://wa.me/5493813007791?text=' + encodeURIComponent('Hola, los vi en Instagram.')
 
 // ── 1. Respuesta automática ─────────────────────────────────────────────────
 // Se manda por mensaje directo cuando un mensaje (o un comentario, como

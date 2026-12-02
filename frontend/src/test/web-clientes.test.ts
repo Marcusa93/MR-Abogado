@@ -2,7 +2,7 @@
 // seguimiento-web, pedido-resena, estadisticas-web). Los módulos de
 // supabase/functions/_shared que se importan acá no usan APIs de Deno.
 import { describe, expect, it } from 'vitest'
-import { describirOrigen, leerAtribucion } from '../../../supabase/functions/_shared/web-atribucion.ts'
+import { describirOrigen, leerAtribucion, origenDeAtribucion } from '../../../supabase/functions/_shared/web-atribucion.ts'
 import { secretoIgual } from '../../../supabase/functions/_shared/secreto.ts'
 import {
   armarMail, LINK_AGENDAR, LINK_WHATSAPP, MAIL_PEDIDO_RESENA, MAIL_SEGUIMIENTO_WEB, nombrePropio,
@@ -43,6 +43,21 @@ describe('describirOrigen', () => {
     expect(describirOrigen({ entrada: '/agendar', boton: 'WhatsApp' })).toBe('Llegó por /agendar (botón: WhatsApp)')
     expect(describirOrigen({ fuente: 'Instagram', utm_campaign: 'art' })).toBe('Llegó desde Instagram (campaña: art)')
     expect(describirOrigen(null)).toBe('')
+  })
+})
+
+describe('origenDeAtribucion', () => {
+  it('traduce la fuente del sitio a «cómo nos conoció»', () => {
+    expect(origenDeAtribucion({ fuente: 'Instagram', utm_medium: 'dm' })).toBe('instagram')
+    expect(origenDeAtribucion({ fuente: 'Google' })).toBe('google')
+    expect(origenDeAtribucion({ fuente: 'Bing' })).toBe('google')
+    expect(origenDeAtribucion({ fuente: 'ChatGPT' })).toBe('ia')
+    expect(origenDeAtribucion({ fuente: 'directo' })).toBe('sitio')
+    expect(origenDeAtribucion({ utm_source: 'tiktok' })).toBe('tiktok')
+  })
+  it('no inventa: el mail del estudio o nada dan null', () => {
+    expect(origenDeAtribucion({ fuente: 'Mail del estudio' })).toBeNull()
+    expect(origenDeAtribucion(null)).toBeNull()
   })
 })
 

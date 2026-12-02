@@ -13,6 +13,10 @@
 // También atiende los botones de las propuestas y piezas de Instagram que manda reels-fabrica por este bot:
 // Hacer / Descartar una propuesta y Programar / Descartar una pieza terminada (callbackInstagram).
 //
+// Un video (respondiendo a un guion para grabar o suelto) se corta en reels: lo baja, lo sube a contenidos-media y
+// llama a reels-fabrica 'iniciar' a nombre de Marco (ver _shared/grabaciones.ts). Cada reel le vuelve con Programar /
+// Descartar.
+//
 // Y el LinkedIn diario de Marco (_shared/linkedin-diario.ts): los botones li_* de los borradores, '/linkedin …' o
 // 'linkedin: …' (texto o audio con ese texto) y las respuestas a un mensaje de LinkedIn del bot.
 //
@@ -23,7 +27,10 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { transcribeAudio, extraerDeUrl, generarGuion, guionAContenidoRow, guionACuerpo, materialDeCuerpo } from '../_shared/guion-reel-core.ts'
 import { ahoraEnArgentina } from '../_shared/instagram.ts'
-import { diaCorto, proximosHabiles } from '../_shared/propuestas-core.ts'
+import { diaCorto, horaDefecto, proximosHabiles } from '../_shared/propuestas-core.ts'
+import { diaSinChoque, diasConPieza, primerDiaLibre } from '../_shared/ritmo-contenidos.ts'
+import { esFormato } from '../_shared/historias-core.ts'
+import { contextoDeGuion, esVideoTelegram, MAX_MB_TELEGRAM, textoVideoGrande } from '../_shared/grabaciones.ts'
 import { callbackLinkedin, mensajeLinkedin } from '../_shared/linkedin-diario.ts'
 
 const TG_API = 'https://api.telegram.org'
@@ -38,6 +45,9 @@ interface TgUpdate {
     caption?: string
     voice?: { file_id: string; mime_type?: string }
     audio?: { file_id: string; mime_type?: string }
+    video?: { file_id: string; mime_type?: string; file_size?: number; duration?: number }
+    video_note?: { file_id: string; file_size?: number; duration?: number }
+    document?: { file_id: string; mime_type?: string; file_size?: number; file_name?: string }
     entities?: { type: string; offset: number; length: number }[]
     message_id?: number
     reply_to_message?: { message_id: number }
@@ -121,7 +131,8 @@ async function tgSinBotones(token: string, chatId: number, messageId: number) {
   }).catch(() => {})
 }
 
-async function directorId(admin: ReturnType<typeof createClient>): Promise<string | null> {
+// deno-lint-ignore no-explicit-any
+async function directorId(admin: any): Promise<string | null> {
   const fijo = Deno.env.get('TELEGRAM_TARGET_PROFILE_ID')
   if (fijo) return fijo
   const { data } = await admin.from('profiles').select('id').eq('rol', 'DIRECTOR').eq('activo', true)
@@ -130,20 +141,111 @@ async function directorId(admin: ReturnType<typeof createClient>): Promise<strin
 }
 
 /**
+ * Un video grabado: si responde a un guion para grabar (contenido_telegram), lo usa como contexto y como nombre. Lo
+ * baja (hasta 20 MB, el tope de Telegram), lo sube a contenidos-media/<autor>/ y llama a reels-fabrica 'iniciar'.
+ * El corte tarda: se avisa enseguida y el resto sigue en segundo plano.
+ */
+// deno-lint-ignore no-explicit-any
+async function recibirGrabacion(token: string, admin: any, msg: NonNullable<TgUpdate['message']>) {
+  const chatId = msg.chat.id
+  const v = msg.video ?? msg.video_note ?? msg.document
+  if (!v) return
+  const mb = (v.file_size ?? 0) / 1_048_576
+  if (mb > MAX_MB_TELEGRAM) { await tgSend(token, chatId, textoVideoGrande(mb)); return }
+  const autor = await directorId(admin)
+  if (!autor) { await tgSend(token, chatId, 'No encontré el perfil del estudio para guardar el video.'); return }
+
+  let guion: { titulo?: string; hooks?: string[]; escenas?: { a_camara?: string }[] } | null = null
+  if (msg.reply_to_message) {
+    const { data: m } = await admin.from('contenido_telegram').select('contenido_id')
+      .eq('chat_id', chatId).eq('message_id', msg.reply_to_message.message_id).maybeSingle()
+    const cid = (m as { contenido_id?: string } | null)?.contenido_id
+    if (cid) {
+      const { data: c } = await admin.from('contenidos').select('titulo, cuerpo').eq('id', cid).maybeSingle()
+      try { guion = JSON.parse((c as { cuerpo?: string } | null)?.cuerpo ?? '') } catch { guion = null }
+      if (guion && !guion.titulo) guion.titulo = (c as { titulo?: string } | null)?.titulo
+    }
+  }
+  const { fecha } = ahoraEnArgentina(new Date())
+  const nombre = guion?.titulo || `Video de Telegram del ${diaCorto(fecha)}`
+  await tgSend(token, chatId, `Recibí el video${guion?.titulo ? ` de «${guion.titulo}»` : ''}. Lo corto en reels con subtítulos y te los mando para programar; tarda unos minutos.`)
+
+  // @ts-ignore EdgeRuntime existe en Supabase Edge Functions
+  EdgeRuntime.waitUntil((async () => {
+    try {
+      const { data } = await tgDownload(token, v.file_id)
+      const path = `${autor}/${crypto.randomUUID()}-telegram.mp4`
+      const mime = ('mime_type' in v && v.mime_type) || 'video/mp4'
+      const { error } = await admin.storage.from('contenidos-media').upload(path, data, { contentType: mime })
+      if (error) throw new Error(`no se pudo guardar el video (${error.message})`)
+      const r = await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/reels-fabrica`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-cron-secret': Deno.env.get('CRON_SECRET') ?? '' },
+        body: JSON.stringify({ action: 'iniciar', autor_id: autor, path, nombre, contexto: contextoDeGuion(guion, msg.caption ?? '') }),
+      })
+      const j = await r.json().catch(() => ({})) as { error?: string }
+      if (!r.ok) await tgSend(token, chatId, `No pude cortar el video: ${j.error ?? `error ${r.status}`}`)
+    } catch (e) {
+      await tgSend(token, chatId, `No pude procesar el video: ${e instanceof Error ? e.message : 'error interno'}. Probá subirlo en Contenidos › Crear › «Desde algo que grabé».`)
+    }
+  })())
+}
+
+/**
  * Propuestas y piezas de Instagram (reels-fabrica):
  *   cp_si:<propuesta>  Hacer: la confirma y la manda a la fábrica (action hacer_propuesta)
  *   cp_no:<propuesta>  Descartar la propuesta
- *   pz_prog:<contenido> Programar: la pieza pasa a Aprobado con su fecha (sin fecha o vencida: el próximo día hábil);
+ *   pz_prog:<contenido> Programar: la pieza pasa a Aprobado con su fecha (sin fecha o vencida: el primer día libre de
+ *                       su tipo, a la hora de su formato; si su día ya tiene otra, el primer día libre desde ahí);
  *                       instagram-programados la publica a su hora
  *   pz_no:<contenido>  Descartar la pieza (queda archivada)
+ *   pz_borr:<contenido> No publicar: la pieza que se programó sola vuelve a borrador
+ *   pz_vacio:<contenido> Programar mañana (aviso de día vacío): al primer día sin feed desde mañana
+ *   cp_todas:<lote ms> Aprobar todas: las propuestas del lote que siguen esperando van a la cola de la fábrica
+ *   cp_pedir:lote      Pedir propuestas (aviso de día vacío sin piezas listas)
  *   tt_ok:<contenido>  Ya está en TikTok: lo subió a mano (contenido_redes, red tiktok)
  * Devuelve true si el botón era de estos.
  */
 async function callbackInstagram(token: string, callbackId: string, chatId: number, messageId: number, accion: string, id: string): Promise<boolean> {
-  if (!['cp_si', 'cp_no', 'pz_prog', 'pz_no', 'tt_ok'].includes(accion)) return false
-  if (!/^[0-9a-f-]{36}$/i.test(id)) { await tgAnswerCallback(token, callbackId); return true }
+  if (!['cp_si', 'cp_no', 'cp_todas', 'cp_pedir', 'pz_prog', 'pz_no', 'pz_borr', 'pz_vacio', 'tt_ok'].includes(accion)) return false
   const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
   const ahoraIso = new Date().toISOString()
+  const fabrica = (cuerpo: Record<string, unknown>) => fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/reels-fabrica`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-cron-secret': Deno.env.get('CRON_SECRET') ?? '' },
+    body: JSON.stringify(cuerpo),
+  }).catch(() => null)
+
+  // cp_todas: «Aprobar todas» del lote semanal. La fábrica las arma de a poco (cron contenido-cola).
+  if (accion === 'cp_todas') {
+    if (!/^\d{12,}$/.test(id)) { await tgAnswerCallback(token, callbackId); return true }
+    const res = await fabrica({ action: 'aprobar_lote', lote: id, autor_id: await directorId(admin) })
+    const out = await res?.json().catch(() => ({})) as { en_cola?: number; error?: string } | undefined
+    await tgAnswerCallback(token, callbackId, res?.ok ? 'Aprobadas' : 'No se pudo')
+    await tgSinBotones(token, chatId, messageId)
+    await tgSend(token, chatId, !res?.ok
+      ? `No pude aprobarlas: ${out?.error ?? 'la fábrica no respondió'}. Podés hacerlo desde Contenidos.`
+      : out?.en_cola
+      ? `Aprobadas ${out.en_cola}. Se arman de a dos cada pocos minutos; cada pieza te llega acá antes de salir, programada para su día.`
+      : 'No quedaba ninguna por aprobar: ya estaban hechas o descartadas.')
+    return true
+  }
+
+  // cp_pedir: pedir el lote de propuestas desde el aviso de día vacío.
+  if (accion === 'cp_pedir') {
+    await tgAnswerCallback(token, callbackId, 'Pidiendo propuestas…')
+    await tgSinBotones(token, chatId, messageId)
+    // @ts-ignore EdgeRuntime existe en Supabase Edge Functions
+    EdgeRuntime.waitUntil((async () => {
+      const res = await fabrica({ action: 'proponer', manual: true, autor_id: await directorId(admin) })
+      const out = await res?.json().catch(() => ({})) as { propuestas?: number; motivo?: string; error?: string } | undefined
+      if (!res?.ok) await tgSend(token, chatId, `No pude pedir propuestas: ${out?.error ?? 'la fábrica no respondió'}.`)
+      else if (!out?.propuestas) await tgSend(token, chatId, `No pedí otro lote: ${out?.motivo ?? 'ya hay propuestas esperando'}. Están en Contenidos.`)
+    })().catch((e) => console.error('[telegram-webhook] cp_pedir', e)))
+    return true
+  }
+
+  if (!/^[0-9a-f-]{36}$/i.test(id)) { await tgAnswerCallback(token, callbackId); return true }
 
   // tt_ok: Marco subió a mano a TikTok el video que le mandó instagram-programados (_shared/redes-contenidos.ts).
   if (accion === 'tt_ok') {
@@ -169,15 +271,10 @@ async function callbackInstagram(token: string, callbackId: string, chatId: numb
     await tgSinBotones(token, chatId, messageId)
     // @ts-ignore EdgeRuntime existe en Supabase Edge Functions
     EdgeRuntime.waitUntil((async () => {
-      const autor = await directorId(admin)
-      const res = await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/reels-fabrica`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-cron-secret': Deno.env.get('CRON_SECRET') ?? '' },
-        body: JSON.stringify({ action: 'hacer_propuesta', propuesta_id: id, autor_id: autor }),
-      }).catch(() => null)
+      const res = await fabrica({ action: 'hacer_propuesta', propuesta_id: id, autor_id: await directorId(admin) })
       const out = await res?.json().catch(() => ({})) as { textos?: { titulo?: string }; error?: string } | undefined
       await tgSend(token, chatId, res?.ok
-        ? `En la fábrica: «${out?.textos?.titulo ?? 'la pieza'}». Te llega acá para revisarla en unos minutos.`
+        ? `En la fábrica: «${out?.textos?.titulo ?? 'la pieza'}». En unos minutos te llega acá, ya programada para su día.`
         : `No se pudo hacer la propuesta: ${out?.error ?? 'la fábrica no respondió'}. Podés reintentarla desde Contenidos.`)
     })().catch((e) => console.error('[telegram-webhook] cp_si', e)))
     return true
@@ -197,6 +294,28 @@ async function callbackInstagram(token: string, callbackId: string, chatId: numb
     return true
   }
 
+  if (accion === 'pz_borr') {
+    const { data } = await admin.from('contenidos').update({ estado: 'borrador' }).eq('id', id).eq('estado', 'aprobado').select('id')
+    await tgAnswerCallback(token, callbackId, (data ?? []).length ? 'No se publica' : 'Ya no estaba programada')
+    await tgSinBotones(token, chatId, messageId)
+    if ((data ?? []).length) await tgSend(token, chatId, `No se publica: «${cont.titulo}». Queda como borrador en Contenidos; para que salga, programala desde ahí.`)
+    return true
+  }
+
+  if (accion === 'pz_vacio') {
+    const { data: f } = await admin.from('contenidos').select('instagram_formato').eq('id', id).maybeSingle()
+    const formato = (f as { instagram_formato?: string } | null)?.instagram_formato
+    const { fecha: hoy } = ahoraEnArgentina(new Date())
+    const fecha = primerDiaLibre(await diasConPieza(admin, false, hoy, id), hoy)
+    const hora = esFormato(formato) ? horaDefecto(formato) : '12:00'
+    const { error } = await admin.from('contenidos').update({
+      estado: 'aprobado', publicar_el: fecha, publicar_hora: hora, instagram_error: null,
+    }).eq('id', id)
+    await tgAnswerCallback(token, callbackId, error ? 'No se pudo programar' : 'Programada')
+    if (!error) await tgSend(token, chatId, `Programada: «${cont.titulo}». Sale sola el ${diaCorto(fecha, hora)}.`)
+    return true
+  }
+
   if (accion === 'pz_no') {
     await admin.from('contenidos').update({ estado: 'archivado' }).eq('id', id)
     await tgAnswerCallback(token, callbackId, 'Descartada')
@@ -206,12 +325,22 @@ async function callbackInstagram(token: string, callbackId: string, chatId: numb
   }
 
   // pz_prog: el cron publica lo aprobado cuya fecha llegó, hasta 2 días para atrás. Sin fecha o más vieja que eso,
-  // va al próximo día hábil a las 10:00.
+  // va al primer día libre de su tipo.
   const { fecha: hoy } = ahoraEnArgentina(new Date())
   const dosDiasAtras = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10)
+  const { data: fmt } = await admin.from('contenidos').select('instagram_formato').eq('id', id).maybeSingle()
+  const formato = (fmt as { instagram_formato?: string } | null)?.instagram_formato
   let fecha = cont.publicar_el
   let hora = cont.publicar_hora?.slice(0, 5) ?? null
-  if (!fecha || fecha < dosDiasAtras) { fecha = proximosHabiles(hoy, 1)[0]; hora = '10:00' }
+  if (!fecha || fecha < dosDiasAtras) {
+    // Sin fecha (p. ej. un reel cortado de un video): el primer día libre de su tipo desde mañana, a la hora de su formato.
+    if (esFormato(formato)) {
+      fecha = primerDiaLibre(await diasConPieza(admin, formato === 'historia', hoy, id), hoy)
+      hora = horaDefecto(formato)
+    } else { fecha = proximosHabiles(hoy, 1)[0]; hora = '10:00' }
+  }
+  // Si su día ya tiene otra pieza del feed (o, si es historia, otra historia), va al primer día libre desde ahí.
+  if (fecha >= hoy) ({ fecha, hora } = await diaSinChoque(admin, id, formato, fecha, hora ?? '10:00'))
   const { error } = await admin.from('contenidos').update({
     estado: 'aprobado', publicar_el: fecha, publicar_hora: hora, instagram_error: null,
   }).eq('id', id)
@@ -315,6 +444,9 @@ Deno.serve(async (req) => {
 
   try {
     const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
+
+    // Un video grabado (suelto o respondiendo a un guion para grabar) se corta en reels.
+    if (esVideoTelegram(msg)) { await recibirGrabacion(token, admin, msg); return new Response('ok') }
 
     // LinkedIn diario: '/linkedin …' o una respuesta a un mensaje de LinkedIn del bot.
     if (await mensajeLinkedin(admin, msg)) return new Response('ok')

@@ -24,7 +24,7 @@ describe('piezaSystem', () => {
 describe('validarPieza', () => {
   const base = {
     eyebrow: 'Derecho laboral', titulo: '¿Te despidieron?', cuerpo: 'Tenés [2 años] para reclamar.', fuente: '',
-    cierre: 'Consulta presencial y virtual', busqueda: 'oficina', por_que: 'sirve',
+    cierre: CIERRES[0], busqueda: 'oficina', por_que: 'sirve',
   }
 
   it('historia: sin texto de publicación ni hashtags', () => {
@@ -66,7 +66,7 @@ describe('validarPieza', () => {
     const v = validarPieza('carrusel', j({
       eyebrow: 'Derecho laboral', titulo: '¿Te despidieron sin causa?', bajada: 'Esto te corresponde [por ley].', puntos,
       fuente: 'Ley de Contrato de Trabajo', pregunta_cierre: '¿Te pasó algo así?', texto_cierre: 'Contanos tu caso.',
-      cierre: 'Consulta presencial y virtual', caption: 'Texto de la publicación con más de sesenta caracteres para que sirva.', hashtags: '#Tucumán',
+      cierre: CIERRES[0], caption: 'Texto de la publicación con más de sesenta caracteres para que sirva.', hashtags: '#Tucumán',
       busqueda: 'oficina', por_que: 'sirve',
     }))
     expect(v.ok).toBe(true)
@@ -78,7 +78,7 @@ describe('validarPieza', () => {
     expect(placas[0]).toEqual({ tipo: 'portada', titulo: '¿Te despidieron sin causa?', cuerpo: 'Esto te corresponde [por ley].' })
     expect(placas[5].fuente).toBe('Ley de Contrato de Trabajo') // la norma, en el último punto
     expect(placas[1].fuente).toBe('')
-    expect(placas[6]).toEqual({ tipo: 'cierre', titulo: '¿Te pasó algo así?', cuerpo: 'Contanos tu caso.', cierre: 'Consulta presencial y virtual' })
+    expect(placas[6]).toEqual({ tipo: 'cierre', titulo: '¿Te pasó algo así?', cuerpo: 'Contanos tu caso.', cierre: CIERRES[0] })
     expect(textoPlaca(v.h)).toContain('1. Indemnización: Un sueldo por año: art. 245.')
   })
 

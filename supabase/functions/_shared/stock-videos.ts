@@ -24,6 +24,8 @@ export type VideoStock = FondoStock
 const CACHE_HORAS = 24
 /** No se repite un fondo usado en este lapso. */
 export const DIAS_SIN_REPETIR = 45
+/** Con al menos esta cantidad de medios en el banco, los fondos salen solo del banco (sin Pixabay). */
+export const BANCO_LLENO = 40
 
 function claveCache(tipo: TipoFondo, q: string, idioma: string, extra: string | number) {
   const base = `${q.trim().toLowerCase().replace(/\s+/g, ' ')}|${idioma}|${extra}`
@@ -138,6 +140,18 @@ export async function buscarFotosStock(
   return candidatos.slice(0, cantidad)
 }
 
+const CATEGORIAS_PIXABAY = new Set(['business', 'people', 'computer', 'education', 'buildings', 'industry', 'health', 'places', 'transportation', 'feelings'])
+
+/** Fotos verticales para sumar al banco (banco_importar): una página de 50, sin caché, opcionalmente de una categoría. */
+export async function buscarFotosParaBanco(q: string, pagina = 1, categoria?: string): Promise<FondoStock[]> {
+  const hits = await pedirPixabay<HitFoto>('', {
+    q: q.slice(0, 100), lang: 'en', image_type: 'photo', orientation: 'vertical', safesearch: 'true',
+    per_page: '50', page: String(Math.min(Math.max(pagina, 1), 10)), min_height: '1350', order: 'popular',
+    ...(categoria && CATEGORIAS_PIXABAY.has(categoria) ? { category: categoria } : {}),
+  })
+  return hits.map(deFoto).filter((c) => !!c.url)
+}
+
 /** Vuelve a pedir un fondo por su id (link fresco). null si Pixabay (o el banco del estudio) ya no lo tiene. */
 export async function fondoPorId(admin: SupabaseClient, tipo: TipoFondo, id: string, proveedor?: string): Promise<FondoStock | null> {
   if (proveedor === 'estudio' || /^[0-9a-f-]{36}$/i.test(id)) return medioPropio(admin, id)
@@ -174,6 +188,8 @@ export async function candidatosFondo(
     estricto?: boolean
     /** Solo el banco del estudio, sin stock (escenas del video largo: el stock no acompaña lo que se dice). */
     soloPropios?: boolean
+    /** Para un video que acepta una foto de fondo (la VPS la mueve): si faltan videos del banco, fotos del banco. */
+    conFotos?: boolean
   },
 ): Promise<FondoStock[]> {
   const usados = p.usados ?? await fondosUsados(admin).catch(() => new Set<string>())
@@ -191,10 +207,20 @@ export async function candidatosFondo(
   }
   const busquedas = [p.busqueda, p.busquedaEn ?? '']
   const ordenar = (lista: FondoStock[]) => ordenarFondos(lista, busquedas, usados, { estricto: p.estricto })
-  // Primero el banco del estudio, solo lo que coincide con la búsqueda; después el stock.
-  const propios = ordenarFondos(await mediosPropios(admin, p.tipo).catch(() => []), busquedas, new Set(), { estricto: true })
+  // Primero el banco del estudio, solo lo que coincide con la búsqueda (videos y, si se aceptan, fotos).
+  const bancoTipo = await mediosPropios(admin, p.tipo).catch(() => [])
+  const bancoFotos = p.tipo === 'video' && p.conFotos ? await mediosPropios(admin, 'foto').catch(() => []) : []
+  const curados = (lista: FondoStock[]) => ordenarFondos(lista, busquedas, new Set(), { estricto: true, curados: true })
+  const propios = [...curados(bancoTipo), ...curados(bancoFotos)]
   const cantidad = p.cantidad ?? 4
   if (propios.length >= cantidad || p.soloPropios) return propios.slice(0, cantidad)
+  // Con el banco lleno, Pixabay no se usa (01/12/2026: traía paisajes y cosas sin relación): se completa con lo
+  // menos usado del banco.
+  const banco = [...bancoTipo, ...bancoFotos]
+  if (banco.length >= BANCO_LLENO) {
+    const vistos = new Set(propios.map(claveFondo))
+    return [...propios, ...banco.filter((f) => !vistos.has(claveFondo(f)))].slice(0, cantidad)
+  }
   let elegidos = ordenar(await buscar(p.tipo))
   if (!elegidos.length && p.tipo === 'foto') elegidos = ordenar(await buscar('video'))
   return [...propios, ...elegidos].slice(0, cantidad)
