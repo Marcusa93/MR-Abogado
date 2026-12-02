@@ -4,6 +4,8 @@ import { Card } from './detail-helpers'
 import { CuentaCorriente } from '@/components/caja/cuenta-corriente'
 import { useExpedienteOpcion } from '@/components/caja/selectores'
 import { EmptyState } from '@/components/shared/empty-state'
+import { PendientesExpediente } from '@/components/caja/pendientes'
+import { usePuedeVerCajaExpediente } from '@/hooks/use-caja-pendientes'
 import { useCajaPorExpediente, type CajaPorExpedienteGasto, type CajaPorExpedienteIngreso } from '@/hooks/use-caja-expediente'
 import {
   useTieneAccesoCaja, useCreateGasto, useCreateIngreso,
@@ -29,13 +31,16 @@ interface Props {
 }
 
 export function TabCaja({ expedienteId }: Props) {
+  // Caja del estudio: carga directo, edita y ve la cuenta corriente. Los abogados del expediente ven su
+  // contabilidad y cargan movimientos para que Marco los valide (caja_pendientes).
   const { data: tieneAcceso, isLoading: loadingAcceso } = useTieneAccesoCaja()
-  const { data, isLoading, isError } = useCajaPorExpediente(expedienteId, Boolean(tieneAcceso))
+  const { data: puedeVer, isLoading: loadingVer } = usePuedeVerCajaExpediente(expedienteId)
+  const { data, isLoading, isError } = useCajaPorExpediente(expedienteId, Boolean(puedeVer))
   const [dialogOpen, setDialogOpen] = useState<null | 'gasto' | 'ingreso'>(null)
   const { data: expOpcion } = useExpedienteOpcion(expedienteId)
   const clienteId = expOpcion?.cliente_id ?? null
 
-  if (loadingAcceso) {
+  if (loadingAcceso || loadingVer) {
     return (
       <div className="flex items-center justify-center py-12">
         <Loader2 className="h-5 w-5 animate-spin text-zinc-500" />
@@ -43,13 +48,13 @@ export function TabCaja({ expedienteId }: Props) {
     )
   }
 
-  if (!tieneAcceso) {
+  if (!puedeVer) {
     return (
       <Card title="Caja del expediente">
         <EmptyState
           icon={Lock}
-          title="Sin acceso a Caja"
-          description="No tenés permisos para ver los movimientos económicos del estudio. Pedile al administrador que active tu acceso."
+          title="Sin acceso a la caja de este expediente"
+          description="La ven los abogados del expediente y quienes tienen acceso a la caja del estudio."
         />
       </Card>
     )
@@ -75,12 +80,15 @@ export function TabCaja({ expedienteId }: Props) {
 
   return (
     <div className="space-y-4">
-    <Card title="Cuenta corriente del cliente en este expediente">
-      <CuentaCorriente clienteId={clienteId} expedienteId={expedienteId} />
-    </Card>
+    <PendientesExpediente expedienteId={expedienteId} />
+    {tieneAcceso && (
+      <Card title="Cuenta corriente del cliente en este expediente">
+        <CuentaCorriente clienteId={clienteId} expedienteId={expedienteId} />
+      </Card>
+    )}
     <Card
       title="Caja del expediente"
-      headerRight={
+      headerRight={tieneAcceso ? (
         <div className="flex items-center gap-2">
           <button
             onClick={() => setDialogOpen('ingreso')}
@@ -97,7 +105,7 @@ export function TabCaja({ expedienteId }: Props) {
             Gasto
           </button>
         </div>
-      }
+      ) : undefined}
     >
       <div className="space-y-4">
         {/* Totales */}
@@ -114,8 +122,8 @@ export function TabCaja({ expedienteId }: Props) {
 
         {/* Listas */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-          <ListaIngresos items={data.ingresos} />
-          <ListaGastos items={data.gastos} />
+          <ListaIngresos items={data.ingresos} editable={Boolean(tieneAcceso)} />
+          <ListaGastos items={data.gastos} editable={Boolean(tieneAcceso)} />
         </div>
       </div>
 
@@ -149,7 +157,7 @@ function StatMini({ label, value, sub, icon: Icon, color }: {
   )
 }
 
-function ListaIngresos({ items }: { items: import('@/hooks/use-caja-expediente').CajaPorExpedienteIngreso[] }) {
+function ListaIngresos({ items, editable }: { items: import('@/hooks/use-caja-expediente').CajaPorExpedienteIngreso[]; editable: boolean }) {
   return (
     <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
       <div className="flex items-center gap-2 mb-2">
@@ -160,14 +168,14 @@ function ListaIngresos({ items }: { items: import('@/hooks/use-caja-expediente')
         <p className="text-[11px] text-zinc-500 py-2 text-center">Sin ingresos cargados a este expediente.</p>
       ) : (
         <div className="space-y-1">
-          {items.map((i) => <FilaIngreso key={i.id} i={i} />)}
+          {items.map((i) => <FilaIngreso key={i.id} i={i} editable={editable} />)}
         </div>
       )}
     </div>
   )
 }
 
-function FilaIngreso({ i }: { i: CajaPorExpedienteIngreso }) {
+function FilaIngreso({ i, editable }: { i: CajaPorExpedienteIngreso; editable: boolean }) {
   const [editing, setEditing] = useState(false)
   const del = useDeleteIngreso()
   return (
@@ -179,17 +187,17 @@ function FilaIngreso({ i }: { i: CajaPorExpedienteIngreso }) {
         </span>
         <span className="text-zinc-400 line-clamp-1 flex-1">{i.descripcion || '—'}</span>
         <span className="font-medium text-zinc-100 tabular-nums">{fmt(Number(i.monto), i.moneda)}</span>
-        <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+        {editable && <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
           <button onClick={() => setEditing(true)} className="rounded p-1 text-zinc-500 hover:text-cyan-400" title="Editar"><Pencil className="h-3 w-3" /></button>
           <button onClick={() => { if (confirm('¿Borrar este ingreso?')) del.mutate(i.id) }} className="rounded p-1 text-zinc-500 hover:text-rose-400" title="Borrar"><Trash2 className="h-3 w-3" /></button>
-        </div>
+        </div>}
       </div>
       {editing && <EditarIngresoDialog i={i} onClose={() => setEditing(false)} />}
     </>
   )
 }
 
-function ListaGastos({ items }: { items: import('@/hooks/use-caja-expediente').CajaPorExpedienteGasto[] }) {
+function ListaGastos({ items, editable }: { items: import('@/hooks/use-caja-expediente').CajaPorExpedienteGasto[]; editable: boolean }) {
   return (
     <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
       <div className="flex items-center gap-2 mb-2">
@@ -200,14 +208,14 @@ function ListaGastos({ items }: { items: import('@/hooks/use-caja-expediente').C
         <p className="text-[11px] text-zinc-500 py-2 text-center">Sin gastos cargados a este expediente.</p>
       ) : (
         <div className="space-y-1">
-          {items.map((g) => <FilaGasto key={g.id} g={g} />)}
+          {items.map((g) => <FilaGasto key={g.id} g={g} editable={editable} />)}
         </div>
       )}
     </div>
   )
 }
 
-function FilaGasto({ g }: { g: CajaPorExpedienteGasto }) {
+function FilaGasto({ g, editable }: { g: CajaPorExpedienteGasto; editable: boolean }) {
   const [editing, setEditing] = useState(false)
   const del = useDeleteGasto()
   return (
@@ -227,10 +235,10 @@ function FilaGasto({ g }: { g: CajaPorExpedienteGasto }) {
         )}
         <span className="text-zinc-400 line-clamp-1 flex-1">{g.descripcion || '—'}</span>
         <span className="font-medium text-zinc-100 tabular-nums">{fmt(Number(g.monto), g.moneda)}</span>
-        <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+        {editable && <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
           <button onClick={() => setEditing(true)} className="rounded p-1 text-zinc-500 hover:text-cyan-400" title="Editar"><Pencil className="h-3 w-3" /></button>
           <button onClick={() => { if (confirm('¿Borrar este gasto?')) del.mutate(g.id) }} className="rounded p-1 text-zinc-500 hover:text-rose-400" title="Borrar"><Trash2 className="h-3 w-3" /></button>
-        </div>
+        </div>}
       </div>
       {editing && <EditarGastoDialog g={g} onClose={() => setEditing(false)} />}
     </>

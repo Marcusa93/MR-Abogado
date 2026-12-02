@@ -4,6 +4,7 @@ import {
   Wallet, TrendingUp, TrendingDown, Calendar, Plus, AlertTriangle,
   Loader2, Trash2, Lock, Users, Repeat, Pencil, ChevronLeft, ChevronRight,
   DollarSign, Search, RotateCcw, CheckCircle2, Sparkles, Send, Handshake, ArrowLeftRight,
+  BellRing,
 } from 'lucide-react'
 import {
   useTieneAccesoCaja, useCajaResumen, useGastos, useIngresos, useAbonos,
@@ -31,10 +32,12 @@ import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { toast } from '@/stores/toast-store'
 import { formatDate } from '@/lib/utils/date-helpers'
 import { cn } from '@/lib/utils'
+import { PendientesGeneral } from '@/components/caja/pendientes'
+import { usePendientesGeneral } from '@/hooks/use-caja-pendientes'
 import { useUsdRate, type CotizacionUSD } from '@/hooks/use-cotizacion'
 import { useCuentasSaldos } from '@/hooks/use-cuenta-corriente'
 
-type Tab = 'resumen' | 'ingresos' | 'gastos' | 'socios' | 'cuentas' | 'abonos' | 'gastos_fijos' | 'ia'
+type Tab = 'resumen' | 'validar' | 'ingresos' | 'gastos' | 'socios' | 'cuentas' | 'abonos' | 'gastos_fijos' | 'ia'
 
 const fmt = (n: number, moneda: MonedaCaja = 'ARS') => {
   const formatter = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 })
@@ -61,7 +64,9 @@ const TIPO_INGRESO_LABEL: Record<string, string> = Object.fromEntries(INGRESO_TI
 const CATEGORIA_GASTO_LABEL: Record<string, string> = Object.fromEntries(GASTO_CATEGORIAS.map(c => [c.value, c.label]))
 
 export default function CajaPage() {
-  const [activeTab, setActiveTab] = useState<Tab>('resumen')
+  const [activeTab, setActiveTab] = useState<Tab>(() => (new URLSearchParams(window.location.search).get('tab') === 'validar' ? 'validar' : 'resumen'))
+  const { data: porValidar = [] } = usePendientesGeneral()
+  const nPorValidar = porValidar.filter((p) => p.estado === 'pendiente').length
   const [dialogOpen, setDialogOpen] = useState<null | 'gasto' | 'ingreso' | 'abono' | 'gasto_fijo'>(null)
   const [editingGasto, setEditingGasto] = useState<Gasto | null>(null)
   const [editingIngreso, setEditingIngreso] = useState<Ingreso | null>(null)
@@ -178,6 +183,7 @@ export default function CajaPage() {
         <nav className="flex gap-1 -mb-px overflow-x-auto no-scrollbar">
           {[
             { id: 'resumen' as const, label: 'Resumen', icon: Wallet },
+            { id: 'validar' as const, label: nPorValidar ? `Para validar (${nPorValidar})` : 'Para validar', icon: BellRing },
             { id: 'ingresos' as const, label: 'Ingresos', icon: TrendingUp },
             { id: 'gastos' as const, label: 'Gastos', icon: TrendingDown },
             { id: 'socios' as const, label: 'Socios', icon: Handshake },
@@ -218,6 +224,7 @@ export default function CajaPage() {
       </div>
 
       {activeTab === 'resumen' && <TabResumen onGoTab={setActiveTab} onEditFijo={esAdmin ? (gf) => setEditingGastoFijo(gf) : undefined} />}
+      {activeTab === 'validar' && <PendientesGeneral />}
       {activeTab === 'ingresos' && <TabIngresos onEdit={(i) => setEditingIngreso(i)} />}
       {activeTab === 'gastos' && <TabGastos onEdit={(g) => setEditingGasto(g)} />}
       {activeTab === 'socios' && <TabSocios onEditar={(m) => setMovSocio({ tipo: m.tipo, initial: m })} />}

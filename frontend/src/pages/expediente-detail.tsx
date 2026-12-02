@@ -30,6 +30,7 @@ import { ResumenExpediente } from '@/components/expedientes/resumen-expediente'
 import { fichaKeys } from '@/hooks/use-ficha'
 import { useQueryClient } from '@tanstack/react-query'
 import { TabCaja } from '@/components/expedientes/tab-caja'
+import { usePuedeVerCajaExpediente } from '@/hooks/use-caja-pendientes'
 import { TabProceso } from '@/components/expedientes/tab-proceso'
 import { useTieneAccesoCaja } from '@/hooks/use-caja'
 import { useExpediente, useExpedienteTimeline, useDeleteExpediente } from '@/hooks/use-expedientes'
@@ -153,7 +154,9 @@ function ExpedienteClasico({ onExpedienteLm }: { onExpedienteLm: () => void }) {
   const tieneSae = !!(expediente as { numero_sae?: string | null } | null | undefined)?.numero_sae
 
   // En expedientes del SAE, las actuaciones van primero.
-  const visibleTabs = TABS.filter((t) => t.id !== 'caja' || tieneAccesoCaja)
+  // La caja la ven quienes tienen caja del estudio, dirección y los abogados del expediente.
+  const { data: puedeVerCaja } = usePuedeVerCajaExpediente(id)
+  const visibleTabs = TABS.filter((t) => t.id !== 'caja' || tieneAccesoCaja || puedeVerCaja)
   const { data: timeline, isLoading: timelineLoading } = useExpedienteTimeline(id!)
   const deleteExpediente = useDeleteExpediente()
   const queryClient = useQueryClient()

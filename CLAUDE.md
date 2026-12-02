@@ -96,6 +96,10 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   `caja_socios` (50/50); lo que se llevan va a `caja_movimientos_socios` (retiro/aporte), nunca a `gastos`
   (hasta el 29/11/2026 se cargaban como "Sueldos" e inflaban los gastos). Los pagos a otros abogados y al
   personal sí son gastos, con `gastos.beneficiario_id`. Lo reclasificado ese día está en `caja_reclasificacion_20261129`.
+  **Caja de cada expediente (02/12/2026):** la ven sus abogados (responsable, creador o miembro activo), dirección y
+  quien tiene caja (`puede_ver_caja_expediente`, también en `caja_por_expediente`). Los abogados cargan cobros, pagos,
+  gastos o recordatorios en `caja_pendientes` (pestaña Caja del expediente, «Por validar»); Marco los valida en Caja ›
+  Para validar (`caja_validar_pendiente` crea el ingreso o gasto real del expediente; `caja_rechazar_pendiente`).
   Quien tiene acceso a caja ve y carga; **modificar o borrar es solo de Marco** (`profiles.caja_admin`,
   `can_admin_caja()` en las políticas UPDATE/DELETE y en `soft_delete_*`). Una pantalla o función nueva que edite caja
   tiene que respetarlo. Alquiler, expensas y CISI se comparten con BruCa: `gastos_fijos.monto` es la parte del estudio
