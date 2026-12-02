@@ -133,8 +133,8 @@ export function usePedirPropuestas() {
   const supabase = createClient()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async () => {
-      const { data, error } = await supabase.functions.invoke('reels-fabrica', { body: { action: 'proponer' } })
+    mutationFn: async (tipo: 'feed' | 'historias' = 'feed') => {
+      const { data, error } = await supabase.functions.invoke('reels-fabrica', { body: { action: 'proponer', tipo } })
       if (error) throw await fnErr(error)
       if ((data as { error?: string })?.error) throw new Error((data as { error: string }).error)
       return data as { propuestas: number }

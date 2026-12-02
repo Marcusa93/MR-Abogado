@@ -29,3 +29,13 @@ describe('textos', () => {
     expect(t).toContain('1. carrusel: «Aguinaldo»')
   })
 })
+
+describe('primerTurnoLibre (historias: dos por día)', () => {
+  it('toma el primer turno libre, mañana o tarde', async () => {
+    const { primerTurnoLibre } = await import('../../../supabase/functions/_shared/ritmo-contenidos')
+    expect(primerTurnoLibre(new Set(), '2026-12-07')).toEqual({ fecha: '2026-12-07', hora: '10:00' })
+    expect(primerTurnoLibre(new Set(['2026-12-07 10:00']), '2026-12-07')).toEqual({ fecha: '2026-12-07', hora: '18:00' })
+    expect(primerTurnoLibre(new Set(['2026-12-07 18:00']), '2026-12-07', '12:00')).toEqual({ fecha: '2026-12-08', hora: '10:00' })
+    expect(primerTurnoLibre(new Set(), '2026-12-07', '10:00', true)).toEqual({ fecha: '2026-12-07', hora: '18:00' })
+  })
+})

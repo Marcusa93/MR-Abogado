@@ -129,8 +129,11 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
 - **Propuestas de Instagram (30/11/2026; ritmo semanal desde 01/12/2026):** como Editorial, nada se fabrica sin
   confirmar. Para crecer, una pieza del feed y una historia por día: cron `contenido-propuestas` (sábados 10:00 AR:
   Marco revisa todo junto el fin de semana) → `reels-fabrica` action `proponer` (`_shared/propuestas-core.ts`): el lote
-  de la semana que viene, 4 reels, 2 carruseles, 1 publicación y 7 historias, de lunes a domingo (`inicioLote`,
-  `ORDEN_FEED`; pedido a mano en la semana, desde mañana), con material real
+  de la semana que viene, 4 reels, 2 carruseles y 1 publicación, de lunes a domingo (`inicioLote`,
+  `ORDEN_FEED`; pedido a mano en la semana, desde mañana). **Historias aparte (02/12/2026):** dos por día, a las 10:00 y
+  18:00 (`TURNOS_HISTORIA`, `turnoHistoria`), con su propio lote (`proponer` con `tipo: 'historias'`, cron
+  `contenido-historias` sábados 10:20 AR), un solo mensaje de Telegram con «Aprobar las N historias», y el ritmo por turno
+  (`primerTurnoLibre`, `turnosConHistoria`); solo Instagram (y Facebook): a TikTok y YouTube van los videos del feed. Con material real
   (artículos aprobados, notas publicadas, áreas de las consultas sin datos de nadie, ideas del equipo) y 4 fondos para
   elegir. Tabla `contenido_propuestas`; se confirman en Contenidos («Propuestas para Instagram», «Aprobar todas») o por
   Telegram (bot de contenidos, callbacks `cp_*`, `cp_todas` al final del lote). «Aprobar todas» (`aprobar_lote`) las deja

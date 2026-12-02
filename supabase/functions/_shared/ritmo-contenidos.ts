@@ -1,4 +1,5 @@
-// Ritmo de Instagram (desde 01/12/2026): una pieza del feed y una historia por día. Lo usan reels-fabrica (cada pieza
+// Ritmo de Instagram (desde 01/12/2026): una pieza del feed por día y (desde 02/12/2026) dos historias por día, una
+// por turno (TURNOS_HISTORIA: mañana y tarde). Lo usan reels-fabrica (cada pieza
 // que sale de una propuesta se programa sola para su día), instagram-programados (aviso de día vacío a las 18:00 AR)
 // y telegram-contenido-webhook (botones «No publicar» y «Programar mañana»).
 //
@@ -6,7 +7,7 @@
 
 import { ahoraEnArgentina, sumarDias } from './instagram.ts'
 import { esFormato, type FormatoPieza, NOMBRE_FORMATO } from './historias-core.ts'
-import { diaCorto, horaDefecto } from './propuestas-core.ts'
+import { diaCorto, horaDefecto, TURNOS_HISTORIA, turnoHistoria } from './propuestas-core.ts'
 
 // deno-lint-ignore no-explicit-any
 type Admin = any
@@ -26,6 +27,32 @@ export function primerDiaLibre(ocupados: Set<string>, desde: string, incluirDesd
     if (!ocupados.has(f)) return f
   }
   return sumarDias(desde, 1)
+}
+
+/**
+ * El primer turno de historia libre (`ocupados`: '2026-12-08 10:00') desde el día y la hora dados (sin incluir ese
+ * turno si `despuesDe`), hasta 30 días adelante.
+ */
+export function primerTurnoLibre(ocupados: Set<string>, desde: string, horaDesde = '00:00', despuesDe = false): { fecha: string; hora: string } {
+  for (let i = 0; i <= 30; i++) {
+    const f = sumarDias(desde, i)
+    for (const t of TURNOS_HISTORIA) {
+      if (i === 0 && (despuesDe ? t <= horaDesde : t < horaDesde)) continue
+      if (!ocupados.has(`${f} ${t}`)) return { fecha: f, hora: t }
+    }
+  }
+  return { fecha: sumarDias(desde, 1), hora: TURNOS_HISTORIA[0] }
+}
+
+/** Turnos de historia (desde `desde`) ya tomados por una historia aprobada o publicada: '2026-12-08 18:00'. */
+export async function turnosConHistoria(admin: Admin, desde: string, sinContar?: string): Promise<Set<string>> {
+  let q = admin.from('contenidos').select('id, publicar_el, publicar_hora')
+    .eq('categoria', 'instagram').eq('instagram_formato', 'historia').is('deleted_at', null).in('estado', ['aprobado', 'publicado'])
+    .gte('publicar_el', desde).limit(300)
+  if (sinContar) q = q.neq('id', sinContar)
+  const { data } = await q
+  return new Set(((data ?? []) as { publicar_el: string | null; publicar_hora: string | null }[])
+    .filter((r) => r.publicar_el).map((r) => `${(r.publicar_el as string).slice(0, 10)} ${turnoHistoria(r.publicar_hora)}`))
 }
 
 /** Días (desde `desde`) que ya tienen una pieza de ese tipo aprobada o publicada en Instagram. */
@@ -49,6 +76,11 @@ export async function diasConPieza(admin: Admin, historia: boolean, desde: strin
 export async function diaSinChoque(
   admin: Admin, id: string, formato: string | null | undefined, fecha: string, hora: string,
 ): Promise<{ fecha: string; hora: string; movida: boolean }> {
+  if (esHistoria(formato)) {
+    const turnos = await turnosConHistoria(admin, fecha.slice(0, 10), id)
+    if (!turnos.has(`${fecha.slice(0, 10)} ${turnoHistoria(hora)}`)) return { fecha: fecha.slice(0, 10), hora, movida: false }
+    return { ...primerTurnoLibre(turnos, fecha.slice(0, 10), turnoHistoria(hora), true), movida: true }
+  }
   const ocupados = await diasConPieza(admin, esHistoria(formato), fecha.slice(0, 10), id)
   if (!ocupados.has(fecha.slice(0, 10))) return { fecha: fecha.slice(0, 10), hora, movida: false }
   return {
@@ -70,8 +102,12 @@ export async function programarPieza(
   let f = fecha?.slice(0, 10) ?? null
   let h = (hora ?? horaDefecto(formato)).slice(0, 5)
   if (!f || `${f} ${h}` <= `${ahora.fecha} ${ahora.hora}`) {
-    f = primerDiaLibre(await diasConPieza(admin, esHistoria(formato), ahora.fecha, id), ahora.fecha)
-    h = horaDefecto(formato)
+    if (esHistoria(formato)) {
+      ;({ fecha: f, hora: h } = primerTurnoLibre(await turnosConHistoria(admin, ahora.fecha, id), ahora.fecha, ahora.hora, true))
+    } else {
+      f = primerDiaLibre(await diasConPieza(admin, false, ahora.fecha, id), ahora.fecha)
+      h = horaDefecto(formato)
+    }
   } else {
     ;({ fecha: f, hora: h } = await diaSinChoque(admin, id, formato, f, h))
   }

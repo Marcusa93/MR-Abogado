@@ -144,28 +144,69 @@ function Tarjeta({ p }: { p: PropuestaContenido }) {
   )
 }
 
-export function PropuestasPanel() {
-  const { data: propuestas = [], isLoading } = usePropuestasContenido()
+/** Un grupo del lote (feed o historias), con su «Aprobar todas» y su «Pedir». */
+function GrupoPropuestas({ tipo, propuestas }: { tipo: 'feed' | 'historias'; propuestas: PropuestaContenido[] }) {
   const pedir = usePedirPropuestas()
   const aprobar = useAprobarLote()
-  const [open, setOpen] = useState(true)
-  const pendientes = propuestas.filter((p) => p.estado === 'propuesta').length
+  const esperando = propuestas.filter((p) => p.estado === 'propuesta')
   // El lote más nuevo con propuestas esperando: «Aprobar todas» confirma las que no se descartaron.
-  const lote = propuestas.filter((p) => p.estado === 'propuesta').map((p) => p.lote).sort().pop() ?? null
-  const delLote = lote ? propuestas.filter((p) => p.lote === lote && p.estado === 'propuesta').length : 0
+  const lote = esperando.map((p) => p.lote).sort().pop() ?? null
+  const delLote = lote ? esperando.filter((p) => p.lote === lote).length : 0
+  const historias = tipo === 'historias'
 
   const aprobarTodas = () => {
     if (!lote) return
     aprobar.mutate(lote, {
-      onSuccess: (r) => toast.success(`${r.en_cola} aprobadas. Se arman de a poco y cada una sale en su día; te llegan por Telegram antes de salir.`),
+      onSuccess: (r) => toast.success(`${r.en_cola} aprobadas. Se arman de a poco y cada una sale en su ${historias ? 'turno' : 'día'}.`),
       onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudieron aprobar'),
     })
   }
-
-  const pedirAhora = () => pedir.mutate(undefined, {
-    onSuccess: (r) => toast.success(`${r.propuestas} propuestas nuevas. También te llegan por Telegram.`),
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudieron pedir propuestas'),
+  const pedirAhora = () => pedir.mutate(tipo, {
+    onSuccess: (r) => toast.success(`${r.propuestas} ${historias ? 'historias' : 'propuestas'} nuevas. También te llegan por Telegram.`),
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudieron pedir'),
   })
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="mr-auto">
+          <h3 className="flex items-center gap-1.5 text-[13px] font-bold text-zinc-900 dark:text-white">
+            {historias ? <Smartphone className="h-4 w-4" /> : <Clapperboard className="h-4 w-4" />}
+            {historias ? 'Historias de la semana' : 'Feed de la semana'}
+            {esperando.length > 0 && <span className="rounded-full bg-cyan-500/20 px-1.5 text-[10px] font-bold text-cyan-800 dark:text-cyan-200">{esperando.length}</span>}
+          </h3>
+          <p className="text-[11px] text-zinc-500">
+            {historias
+              ? 'Dos por día, a las 10:00 y a las 18:00. Solo Instagram (y Facebook cuando esté conectado).'
+              : 'Una por día: reels, carruseles y publicaciones. Los videos salen también en TikTok y YouTube Shorts.'}
+          </p>
+        </div>
+        {delLote > 1 && (
+          <button type="button" onClick={aprobarTodas} disabled={aprobar.isPending} className="btn btn-primary btn-sm">
+            {aprobar.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />} Aprobar {historias ? 'las' : 'todas'} ({delLote})
+          </button>
+        )}
+        <button type="button" onClick={pedirAhora} disabled={pedir.isPending} className="btn btn-secondary btn-sm">
+          {pedir.isPending ? <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Pensando…</> : <><Sparkles className="h-3.5 w-3.5" /> Pedir {historias ? 'historias' : 'propuestas'}</>}
+        </button>
+      </div>
+      {propuestas.length === 0 ? (
+        <p className="text-xs italic text-zinc-500">{historias ? 'No hay historias pendientes.' : 'No hay propuestas del feed pendientes.'} Pedí un lote o esperá al sábado.</p>
+      ) : (
+        <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {propuestas.map((p) => <Tarjeta key={p.id} p={p} />)}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+export function PropuestasPanel() {
+  const { data: propuestas = [], isLoading } = usePropuestasContenido()
+  const [open, setOpen] = useState(true)
+  const pendientes = propuestas.filter((p) => p.estado === 'propuesta').length
+  const feed = propuestas.filter((p) => p.formato !== 'historia')
+  const historias = propuestas.filter((p) => p.formato === 'historia')
 
   return (
     <section className="overflow-hidden rounded-2xl border border-cyan-500/25 bg-cyan-500/[0.03]">
@@ -178,31 +219,21 @@ export function PropuestasPanel() {
             <span className="rounded-full bg-cyan-500/20 px-1.5 text-[10px] font-bold text-cyan-800 dark:text-cyan-200">{pendientes}</span>
           )}
         </button>
-        {delLote > 1 && (
-          <button type="button" onClick={aprobarTodas} disabled={aprobar.isPending} className="btn btn-primary btn-sm ml-auto">
-            {aprobar.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />} Aprobar todas ({delLote})
-          </button>
-        )}
-        <button type="button" onClick={pedirAhora} disabled={pedir.isPending} className={cn('btn btn-secondary btn-sm', delLote > 1 ? '' : 'ml-auto')}>
-          {pedir.isPending ? <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Pensando propuestas…</> : <><Sparkles className="h-3.5 w-3.5" /> Pedir propuestas</>}
-        </button>
       </div>
       {open && (
-        <div className="space-y-3 px-4 pb-4">
+        <div className="space-y-6 px-4 pb-4">
           <p className="text-[11.5px] text-zinc-600 dark:text-zinc-400">
-            El lote de la semana que viene llega solo los sábados, también por Telegram: una pieza del feed y una historia
-            por día, de lunes a domingo.
-            Nada se arma hasta que tocás «Hacer» o «Aprobar todas»; antes podés cambiar el texto, la fecha, la voz o el
-            fondo. Lo que confirmás se programa solo para su día y te llega por Telegram antes de salir, por si querés sacarlo.
+            Los sábados llegan dos lotes para la semana que viene, también por Telegram: el feed (una pieza por día) y las
+            historias (dos por día). Nada se arma hasta que tocás «Hacer» o «Aprobar»; antes podés cambiar el texto, la
+            fecha, la voz o el fondo. Lo que confirmás se programa solo y te llega por Telegram antes de salir.
           </p>
           {isLoading ? (
             <p className="flex items-center gap-2 text-xs text-zinc-500"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Cargando…</p>
-          ) : propuestas.length === 0 ? (
-            <p className="text-xs italic text-zinc-500">No hay propuestas pendientes. Pedí un lote o esperá al sábado.</p>
           ) : (
-            <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-              {propuestas.map((p) => <Tarjeta key={p.id} p={p} />)}
-            </ul>
+            <>
+              <GrupoPropuestas tipo="feed" propuestas={feed} />
+              <GrupoPropuestas tipo="historias" propuestas={historias} />
+            </>
           )}
         </div>
       )}

@@ -29,7 +29,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { transcribeAudio, extraerDeUrl, generarGuion, guionAContenidoRow, guionACuerpo, materialDeCuerpo } from '../_shared/guion-reel-core.ts'
 import { ahoraEnArgentina } from '../_shared/instagram.ts'
 import { diaCorto, horaDefecto, proximosHabiles } from '../_shared/propuestas-core.ts'
-import { diaSinChoque, diasConPieza, primerDiaLibre } from '../_shared/ritmo-contenidos.ts'
+import { diaSinChoque, diasConPieza, primerDiaLibre, primerTurnoLibre, turnosConHistoria } from '../_shared/ritmo-contenidos.ts'
 import { esFormato } from '../_shared/historias-core.ts'
 import { contextoDeGuion, esVideoTelegram, MAX_MB_TELEGRAM, textoVideoGrande } from '../_shared/grabaciones.ts'
 import { callbackLinkedin, mensajeLinkedin } from '../_shared/linkedin-diario.ts'
@@ -336,8 +336,10 @@ async function callbackInstagram(token: string, callbackId: string, chatId: numb
   let hora = cont.publicar_hora?.slice(0, 5) ?? null
   if (!fecha || fecha < dosDiasAtras) {
     // Sin fecha (p. ej. un reel cortado de un video): el primer día libre de su tipo desde mañana, a la hora de su formato.
-    if (esFormato(formato)) {
-      fecha = primerDiaLibre(await diasConPieza(admin, formato === 'historia', hoy, id), hoy)
+    if (formato === 'historia') {
+      ;({ fecha, hora } = primerTurnoLibre(await turnosConHistoria(admin, hoy, id), hoy, ahoraEnArgentina(new Date()).hora, true))
+    } else if (esFormato(formato)) {
+      fecha = primerDiaLibre(await diasConPieza(admin, false, hoy, id), hoy)
       hora = horaDefecto(formato)
     } else { fecha = proximosHabiles(hoy, 1)[0]; hora = '10:00' }
   }

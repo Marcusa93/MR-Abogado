@@ -14,8 +14,21 @@ import { esFormato, esVideo, NOMBRE_FORMATO, type FormatoPieza } from './histori
  * día). El día 1 es mañana. Con menos piezas, los días que faltan quedan libres y avisa el control de día vacío.
  */
 export const ORDEN_FEED: FormatoPieza[] = ['reel', 'carrusel', 'reel', 'publicacion', 'reel', 'carrusel', 'reel']
-/** Mezcla del lote semanal (cron de los lunes): el feed de la semana y siete historias. */
-export const MEZCLA_LOTE: FormatoPieza[] = [...ORDEN_FEED, ...Array<FormatoPieza>(7).fill('historia')]
+/**
+ * Historias (desde 02/12/2026): un generador aparte, dos por día en dos turnos (mañana y tarde), con su propio lote
+ * semanal (cron contenido-historias, action 'proponer' con tipo 'historias'). Solo Instagram (y Facebook cuando esté):
+ * a TikTok y YouTube van solo los videos del feed.
+ */
+export const TURNOS_HISTORIA = ['10:00', '18:00'] as const
+/** El turno de una hora (para saber si la mañana o la tarde de un día ya tiene historia). */
+export function turnoHistoria(hora: string | null | undefined): string {
+  return (hora ?? '10:00').slice(0, 5) < '14:00' ? TURNOS_HISTORIA[0] : TURNOS_HISTORIA[1]
+}
+export type TipoLote = 'feed' | 'historias'
+/** Mezcla del lote semanal del feed: una pieza por día. */
+export const MEZCLA_LOTE: FormatoPieza[] = [...ORDEN_FEED]
+/** Mezcla del lote semanal de historias: dos por día. */
+export const MEZCLA_HISTORIAS: FormatoPieza[] = Array<FormatoPieza>(7 * TURNOS_HISTORIA.length).fill('historia')
 /** Días que cubre un lote: 7 seguidos, fines de semana incluidos (el del sábado, de lunes a domingo). */
 export const DIAS_LOTE = 7
 /** Una propuesta sin respuesta en este lapso se descarta sola (también cuando su día ya pasó). */
@@ -147,17 +160,23 @@ export function diasDelLote(hoy: string, semanaQueViene: boolean): string[] {
   return diasDesde(sumarDias(hoy, 1), 7 - d)
 }
 
-/** Qué va cada día del lote: una pieza del feed (con el formato que le toca en ORDEN_FEED) y una historia. */
+/** Qué va en el lote: una pieza del feed por día (con el formato que le toca en ORDEN_FEED) o dos historias por día. */
 export interface PlanLote {
   feed: { fecha: string; formato: FormatoPieza }[]
-  historias: string[]
+  historias: { fecha: string; hora: string }[]
 }
 
-/** El plan sin los días que ya tienen pieza (aprobada o publicada) o propuesta pendiente de ese tipo. */
-export function planLote(dias: string[], ocupadosFeed: Set<string> = new Set(), ocupadosHistorias: Set<string> = new Set()): PlanLote {
+/**
+ * El plan sin lo que ya está ocupado (aprobado, publicado o propuesta pendiente): días del feed y turnos de historia
+ * ('2026-12-08 10:00'). `tipo` arma solo el feed o solo las historias.
+ */
+export function planLote(
+  dias: string[], ocupadosFeed: Set<string> = new Set(), ocupadosHistorias: Set<string> = new Set(), tipo: TipoLote = 'feed',
+): PlanLote {
   return {
-    feed: dias.map((fecha, i) => ({ fecha, formato: ORDEN_FEED[i % ORDEN_FEED.length] })).filter((x) => !ocupadosFeed.has(x.fecha)),
-    historias: dias.filter((f) => !ocupadosHistorias.has(f)),
+    feed: tipo !== 'feed' ? [] : dias.map((fecha, i) => ({ fecha, formato: ORDEN_FEED[i % ORDEN_FEED.length] })).filter((x) => !ocupadosFeed.has(x.fecha)),
+    historias: tipo !== 'historias' ? [] : dias.flatMap((fecha) => TURNOS_HISTORIA.map((hora) => ({ fecha, hora })))
+      .filter((x) => !ocupadosHistorias.has(`${x.fecha} ${x.hora}`)),
   }
 }
 
@@ -174,7 +193,7 @@ export function diaCorto(fecha: string | null | undefined, hora?: string | null)
 
 export function propuestasSystem(mezcla: FormatoPieza[] = MEZCLA_LOTE): string {
   const lista = describirMezcla(mezcla)
-  return `Sos el responsable de contenidos de Instagram del Estudio Jurídico Marco Rossi (Tucumán, Argentina: derecho laboral, previsional, civil, familia y penal). Proponés ${mezcla.length} piezas para los días que indica el mensaje: una del feed y una historia por día, para que la cuenta crezca. Ninguna se hace hasta que Marco la confirma, así que cada propuesta tiene que dejar claro qué se va a publicar.
+  return `Sos el responsable de contenidos de Instagram del Estudio Jurídico Marco Rossi (Tucumán, Argentina: derecho laboral, previsional, civil, familia y penal). Proponés ${mezcla.length} piezas para los días que indica el mensaje: ${mezcla.every((f) => f === 'historia') ? 'solo historias, dos por día (una a la mañana y otra a la tarde), distintas entre sí' : 'una del feed por día'}, para que la cuenta crezca. Ninguna se hace hasta que Marco la confirma, así que cada propuesta tiene que dejar claro qué se va a publicar.
 
 Formatos:
 - carrusel: un tema con 2 a 5 puntos distintos (portada, una placa por punto, cierre).
@@ -187,7 +206,7 @@ Este lote lleva: ${lista}.
 Reglas:
 - Los datos concretos (plazos, montos, porcentajes, artículos, requisitos) salen SOLO de los artículos aprobados y de las notas de la web que vienen en el mensaje: copialos tal cual en "material". Si una propuesta sale de los temas de las consultas, de una idea del equipo sin respaldo o de una fecha, no pongas cifras, plazos ni artículos: que sea de orientación (qué hacer, qué juntar, cuándo consultar) o de servicio del estudio.
 - No repitas temas de la lista de publicaciones recientes ni entre las propuestas del lote. Variá las áreas a lo largo de la semana.
-- Los reels y los carruseles son los que llegan a gente nueva: que den ganas de mandárselos a alguien ("esto le sirve a quien lo despidieron"). Las historias acompañan: avisos cortos, recordatorios, servicio del estudio o una pregunta para la caja de preguntas.
+- Los reels y los carruseles son los que llegan a gente nueva: que den ganas de mandárselos a alguien ("esto le sirve a quien lo despidieron"). Las historias acompañan a quien ya sigue la cuenta: avisos cortos, recordatorios, un dato útil, servicio del estudio, detrás de escena o una pregunta para la caja de preguntas. Las de la mañana, más informativas; las de la tarde, más cercanas (pregunta, recordatorio, servicio).
 - Nada de casos de clientes ni datos de personas. Tono claro, cercano y profesional, en castellano argentino (vos).
 - Usá el calendario argentino cuando venga al caso (aguinaldo, vacaciones, feria judicial de enero, fin de año, aumentos de jubilaciones), sin inventar fechas exactas que no estén en el material.
 - Si el mensaje trae cómo les fue a las publicaciones, inclinate por los temas y enfoques de las que mejor anduvieron: al menos la mitad de los reels y carruseles van por ahí, con otro ángulo o un tema vecino (no el mismo). Evitá los enfoques de las que peor anduvieron.
@@ -301,7 +320,7 @@ export function validarPropuestas(
   }
   for (const [i, p] of historias.entries()) {
     if (i >= plan.historias.length) break
-    out.push({ ...p, publicar_el: plan.historias[i] })
+    out.push({ ...p, publicar_el: plan.historias[i].fecha, publicar_hora: plan.historias[i].hora })
   }
   // Por día, primero la historia (sale a la mañana) y después el feed.
   out.sort((x, y) => x.publicar_el.localeCompare(y.publicar_el) || x.publicar_hora.localeCompare(y.publicar_hora))

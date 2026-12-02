@@ -18,6 +18,9 @@ import { cn } from '@/lib/utils'
 
 const FORMATO: Record<string, string> = { historia: 'Historia', reel: 'Reel', publicacion: 'Publicación', carrusel: 'Carrusel' }
 const HORA_FORMATO: Record<string, string> = { historia: '10:00', reel: '19:00', publicacion: '12:00', carrusel: '12:00' }
+/** Historias: dos por día, una por turno (TURNOS_HISTORIA en _shared/propuestas-core.ts). */
+const TURNOS_HISTORIA = ['10:00', '18:00']
+const turnoHistoria = (h: string | null | undefined) => ((h ?? '10:00').slice(0, 5) < '14:00' ? TURNOS_HISTORIA[0] : TURNOS_HISTORIA[1])
 const DIAS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb']
 
 function hoyAR(): string {
@@ -39,15 +42,17 @@ function proximoHabil(desde: string): string {
 const esHistoria = (c: { instagram_formato?: string | null }) => c.instagram_formato === 'historia'
 const tipoDe = (c: { instagram_formato?: string | null }) => (esHistoria(c) ? 'historia' : 'feed')
 
-/** Días ocupados (aprobado o publicado) por tipo, desde `desde`. */
+/** Ocupados (aprobado o publicado) desde `desde`: días del feed y turnos de historia ('2026-12-08 18:00'). */
 async function ocupadosDesde(desde: string): Promise<{ feed: Set<string>; historia: Set<string> }> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data } = await (createClient() as any).from('contenidos').select('id, publicar_el, instagram_formato')
+  const { data } = await (createClient() as any).from('contenidos').select('id, publicar_el, publicar_hora, instagram_formato')
     .eq('categoria', 'instagram').is('deleted_at', null).in('estado', ['aprobado', 'publicado'])
     .gte('publicar_el', desde).limit(500)
   const out = { feed: new Set<string>(), historia: new Set<string>() }
-  for (const r of (data ?? []) as { publicar_el: string | null; instagram_formato: string | null }[]) {
-    if (r.publicar_el) out[tipoDe(r)].add(r.publicar_el.slice(0, 10))
+  for (const r of (data ?? []) as { publicar_el: string | null; publicar_hora: string | null; instagram_formato: string | null }[]) {
+    if (!r.publicar_el) continue
+    if (esHistoria(r)) out.historia.add(`${r.publicar_el.slice(0, 10)} ${turnoHistoria(r.publicar_hora)}`)
+    else out.feed.add(r.publicar_el.slice(0, 10))
   }
   return out
 }
@@ -55,6 +60,16 @@ async function ocupadosDesde(desde: string): Promise<{ feed: Set<string>; histor
 /** El día para una pieza: su fecha sugerida (o el próximo hábil) y, si ese día ya tiene otra de su tipo, el primero libre. */
 function diaPara(c: Contenido, ocupados: Set<string>): { dia: string; hora: string } {
   const sugerida = c.publicar_el && c.publicar_el >= hoyAR() ? c.publicar_el.slice(0, 10) : null
+  if (esHistoria(c)) {
+    // Historias: el primer turno libre (mañana o tarde) desde su fecha y hora sugeridas.
+    let dia = sugerida ?? sumarDia(hoyAR())
+    let t = sugerida ? turnoHistoria(c.publicar_hora) : TURNOS_HISTORIA[0]
+    for (let i = 0; i < 120 && ocupados.has(`${dia} ${t}`); i++) {
+      if (t === TURNOS_HISTORIA[0]) t = TURNOS_HISTORIA[1]
+      else { dia = sumarDia(dia); t = TURNOS_HISTORIA[0] }
+    }
+    return { dia, hora: t }
+  }
   let dia = sugerida ?? proximoHabil(hoyAR())
   const hora = (sugerida && c.publicar_hora ? c.publicar_hora.slice(0, 5) : null) ?? HORA_FORMATO[c.instagram_formato ?? ''] ?? '10:00'
   if (!ocupados.has(dia)) return { dia, hora }
@@ -64,21 +79,25 @@ function diaPara(c: Contenido, ocupados: Set<string>): { dia: string; hora: stri
 
 // ── La semana de un vistazo ─────────────────────────────────────────────────
 
-type Casillero = { estado: 'programado' | 'esperando' | 'vacio' | 'no_aplica'; titulo?: string }
+type Casillero = { estado: 'programado' | 'esperando' | 'vacio' | 'no_aplica'; titulo?: string; cuenta?: string }
 
 function SemanaVistazo({ contenidos }: { contenidos: Contenido[] }) {
   const dias = useMemo(() => Array.from({ length: 7 }, (_, i) => sumarDia(hoyAR(), i)), [])
-  const fila = (pred: (c: Contenido) => boolean, soloHabiles = false) => dias.map((d): Casillero => {
+  const fila = (pred: (c: Contenido) => boolean, soloHabiles = false, porDia = 1) => dias.map((d): Casillero => {
     if (soloHabiles && [0, 6].includes(new Date(`${d}T12:00:00Z`).getUTCDay())) return { estado: 'no_aplica' }
     const delDia = contenidos.filter((c) => pred(c) && c.publicar_el?.slice(0, 10) === d && c.estado !== 'archivado')
-    const prog = delDia.find((c) => c.estado === 'aprobado' || c.estado === 'publicado')
-    if (prog) return { estado: 'programado', titulo: prog.titulo }
+    const progs = delDia.filter((c) => c.estado === 'aprobado' || c.estado === 'publicado')
+    const prog = progs[0]
+    if (porDia > 1 && progs.length > 0 && progs.length < porDia) {
+      return { estado: 'esperando', titulo: progs.map((c) => c.titulo).join(' · '), cuenta: `${progs.length}/${porDia}` }
+    }
+    if (prog) return { estado: 'programado', titulo: progs.map((c) => c.titulo).join(' · '), cuenta: porDia > 1 ? `${progs.length}/${porDia}` : undefined }
     const esp = delDia.find((c) => c.estado === 'borrador' || c.estado === 'en_revision')
     return esp ? { estado: 'esperando', titulo: esp.titulo } : { estado: 'vacio' }
   })
   const filas = [
     { label: 'Feed', celdas: fila((c) => c.categoria === 'instagram' && !esHistoria(c)) },
-    { label: 'Historia', celdas: fila((c) => c.categoria === 'instagram' && esHistoria(c)) },
+    { label: 'Historias', celdas: fila((c) => c.categoria === 'instagram' && esHistoria(c), false, TURNOS_HISTORIA.length) },
     { label: 'LinkedIn', celdas: fila((c) => c.categoria === 'linkedin', true) },
   ]
   const huecos = filas.reduce((n, f) => n + f.celdas.filter((c) => c.estado === 'vacio').length, 0)
@@ -122,7 +141,9 @@ function SemanaVistazo({ contenidos }: { contenidos: Contenido[] }) {
                 <td className="pr-2 text-right font-semibold text-zinc-600 dark:text-zinc-300">{f.label}</td>
                 {f.celdas.map((c, i) => (
                   <td key={i}>
-                    <div className={cn('h-7 rounded-md', clase[c.estado])} title={c.titulo ?? (c.estado === 'vacio' ? 'Vacío' : c.estado === 'no_aplica' ? 'LinkedIn sale de lunes a viernes' : '')} />
+                    <div className={cn('flex h-7 items-center justify-center rounded-md text-[10px] font-bold text-white', clase[c.estado])} title={c.titulo ?? (c.estado === 'vacio' ? 'Vacío' : c.estado === 'no_aplica' ? 'LinkedIn sale de lunes a viernes' : '')}>
+                      {c.cuenta}
+                    </div>
                   </td>
                 ))}
               </tr>
@@ -251,11 +272,11 @@ function ProgramarTodas({ listas }: { listas: Contenido[] }) {
       const plan = orden.map((c) => {
         const set = ocupados[tipoDe(c)]
         const { dia, hora } = diaPara(c, set)
-        set.add(dia)
+        set.add(esHistoria(c) ? `${dia} ${hora}` : dia)
         return { c, dia, hora }
       })
       const ultimo = plan.reduce((m, p) => (p.dia > m ? p.dia : m), plan[0]?.dia ?? hoyAR())
-      if (!window.confirm(`Se programan ${plan.length} piezas, una del feed y una historia por día, hasta el ${formatDate(ultimo)}. ¿Seguimos?`)) return
+      if (!window.confirm(`Se programan ${plan.length} piezas (una del feed por día y dos historias por día) hasta el ${formatDate(ultimo)}. ¿Seguimos?`)) return
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const db = createClient() as any
       let ok = 0
