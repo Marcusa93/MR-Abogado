@@ -258,14 +258,14 @@ export async function elegirMaterial(admin: Admin, pilar: Pilar, hoy: string, ex
 
 interface FilaPost {
   id: string; titulo: string; cuerpo: string | null; hashtags: string | null; estado: string
-  publicar_el: string | null; publicar_hora: string | null; imagen_url: string | null; publicado_url: string | null
+  publicar_el: string | null; publicar_hora: string | null; imagen_url: string | null; imagenes?: string[] | null; publicado_url: string | null
   deleted_at: string | null
   lp: { origen: Origen; pilar: Pilar | null; fuente: string | null; material: string | null; telegram_message_id: number | null; intentos: number } | null
 }
 
 async function leerFila(admin: Admin, id: string): Promise<FilaPost | null> {
   const [{ data: c }, { data: lp }] = await Promise.all([
-    admin.from('contenidos').select('id, titulo, cuerpo, hashtags, estado, publicar_el, publicar_hora, imagen_url, publicado_url, deleted_at')
+    admin.from('contenidos').select('id, titulo, cuerpo, hashtags, estado, publicar_el, publicar_hora, imagen_url, imagenes, publicado_url, deleted_at')
       .eq('id', id).eq('categoria', 'linkedin').maybeSingle(),
     admin.from('linkedin_posts').select('origen, pilar, fuente, material, telegram_message_id, intentos').eq('contenido_id', id).maybeSingle(),
   ])
@@ -296,6 +296,22 @@ function turnoDe(f: Pick<FilaPost, 'publicar_el'>, hoy: string, hora: string, oc
     return { fecha: propio, hora: HORA_LINKEDIN, ya: false }
   }
   return turnoParaAprobar(hoy, hora, ocupados)
+}
+
+/** Las imágenes del post, en orden (las varias o la única), solo links https. */
+export function imagenesDePost(f: { imagen_url?: string | null; imagenes?: string[] | null }): string[] {
+  const lista = f.imagenes?.length ? f.imagenes : f.imagen_url ? [f.imagen_url] : []
+  return lista.filter((u) => typeof u === 'string' && u.startsWith('https://')).slice(0, 20)
+}
+
+/** Un link de nuestro Storage (bucket privado) se firma para que se pueda bajar; cualquier otro va tal cual. */
+export async function urlParaBajar(admin: Admin, url: string): Promise<string> {
+  const base = `${(Deno.env.get('SUPABASE_URL') ?? '').replace(/\/$/, '')}/storage/v1/object/`
+  if (!url.startsWith(base)) return url
+  const m = url.slice(base.length).split('?')[0].match(/^(?:public|sign|authenticated)\/([^/]+)\/(.+)$/)
+  if (!m) return url
+  const { data } = await admin.storage.from(m[1]).createSignedUrl(decodeURIComponent(m[2]), 600)
+  return data?.signedUrl ?? url
 }
 
 /** Aprobar desde la app (Contenidos › Para revisar): mismo turno que el botón de Telegram. */
@@ -497,8 +513,10 @@ export async function publicar(admin: Admin, id: string): Promise<{ ok: boolean;
     if (conn.expires_at && new Date(conn.expires_at).getTime() < ahora.getTime()) {
       throw new LinkedinError('La conexión con LinkedIn venció. Reconectala desde Contenidos › Resultados.', 401)
     }
-    const imagen = f.imagen_url?.startsWith('https://') ? await subirImagen(conn.access_token, conn.account_id, f.imagen_url) : null
-    const r = await publicarPost(conn.access_token, conn.account_id, aLittleText(f.cuerpo ?? '', hashtagsDeTexto(f.hashtags)), imagen)
+    const urls = imagenesDePost(f)
+    const urns: string[] = []
+    for (const u of urls) urns.push(await subirImagen(conn.access_token, conn.account_id, await urlParaBajar(admin, u)))
+    const r = await publicarPost(conn.access_token, conn.account_id, aLittleText(f.cuerpo ?? '', hashtagsDeTexto(f.hashtags)), urns)
     const { fecha, hora } = ahoraEnArgentina(ahora)
     await admin.from('contenidos').update({
       estado: 'publicado', publicado_at: ahora.toISOString(), publicado_url: r.url,

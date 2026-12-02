@@ -236,7 +236,7 @@ export function useHacerReels() {
 
 /** Ruta dentro de contenidos-media/reels/ o historias/ de un link de Storage (como los que guarda reels-fabrica). */
 export function rutaReelEnStorage(url: string | null | undefined): string | null {
-  const m = url?.match(/\/storage\/v1\/object\/(?:public|sign|authenticated)\/contenidos-media\/((?:reels|historias|piezas|banco)\/[^?#]+)/)
+  const m = url?.match(/\/storage\/v1\/object\/(?:public|sign|authenticated)\/contenidos-media\/((?:reels|historias|piezas|banco|images)\/[^?#]+)/)
   return m ? decodeURIComponent(m[1]) : null
 }
 

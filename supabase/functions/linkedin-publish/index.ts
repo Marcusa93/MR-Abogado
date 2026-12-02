@@ -16,7 +16,7 @@ import { corsHeaders } from '../_shared/cors.ts'
 import { secretoIgual } from '../_shared/secreto.ts'
 import { aLittleText, hashtagsDeTexto } from '../_shared/linkedin-core.ts'
 import { LI_VERSION, LinkedinError, probarVersion, publicarPost, subirImagen } from '../_shared/linkedin-api.ts'
-import { aprobarDesdeApp, conexionLinkedin, prepararDelDia, prepararSemana, publicarProgramados } from '../_shared/linkedin-diario.ts'
+import { aprobarDesdeApp, conexionLinkedin, imagenesDePost, urlParaBajar, prepararDelDia, prepararSemana, publicarProgramados } from '../_shared/linkedin-diario.ts'
 
 function json(req: Request, body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -86,8 +86,11 @@ Deno.serve(async (req) => {
       return json(req, { error: 'Tu conexión con LinkedIn venció. Reconectá tu cuenta.' }, 401)
     }
 
-    const imageUrn = body.imagen_url ? await subirImagen(c.access_token, c.account_id, body.imagen_url) : null
-    const r = await publicarPost(c.access_token, c.account_id, aLittleText(cuerpo, hashtagsDeTexto(body.hashtags, 30)), imageUrn)
+    const urns: string[] = []
+    for (const u of imagenesDePost({ imagen_url: body.imagen_url, imagenes: (body as { imagenes?: string[] }).imagenes })) {
+      urns.push(await subirImagen(c.access_token, c.account_id, await urlParaBajar(service, u)))
+    }
+    const r = await publicarPost(c.access_token, c.account_id, aLittleText(cuerpo, hashtagsDeTexto(body.hashtags, 30)), urns)
 
     if (body.contenido_id) {
       await service.from('contenidos').update({

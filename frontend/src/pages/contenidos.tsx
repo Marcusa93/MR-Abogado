@@ -1210,7 +1210,10 @@ function ContenidoDialog({ editing, defaultPublicarEl, onClose }: { editing: Con
   const [cuerpo, setCuerpo] = useState(editing?.cuerpo ?? '')
   const [hashtags, setHashtags] = useState(editing?.hashtags ?? '')
   const [publicarEl, setPublicarEl] = useState(editing?.publicar_el ?? defaultPublicarEl ?? '')
-  const [imagenUrl, setImagenUrl] = useState<string | null>(editing?.imagen_url ?? null)
+  // Imágenes adjuntas: en LinkedIn, varias (se publican juntas); en el resto, una.
+  const [imagenes, setImagenes] = useState<string[]>(() =>
+    editing?.categoria === 'linkedin' && editing.imagenes?.length ? editing.imagenes : editing?.imagen_url ? [editing.imagen_url] : [])
+  const imagenUrl = imagenes[0] ?? null
   const [videoUrl, setVideoUrl] = useState(editing?.video_url ?? '')
   const [publicarHora, setPublicarHora] = useState(editing?.publicar_hora?.slice(0, 5) ?? '')
   const imagenRef = useRef<HTMLInputElement>(null)
@@ -1231,6 +1234,7 @@ function ContenidoDialog({ editing, defaultPublicarEl, onClose }: { editing: Con
     cuerpo: cuerpo.trim() || null,
     hashtags: hashtags.trim() || null,
     imagen_url: imagenUrl,
+    ...(categoria === 'linkedin' ? { imagenes: imagenes.length > 1 ? imagenes : null } : {}),
     publicar_el: publicarEl || null,
     ...camposInstagram(),
   })
@@ -1250,6 +1254,7 @@ function ContenidoDialog({ editing, defaultPublicarEl, onClose }: { editing: Con
           cuerpo: cuerpo.trim() || null,
           hashtags: hashtags.trim() || null,
           imagen_url: imagenUrl,
+          ...(categoria === 'linkedin' && imagenes.length > 1 ? { imagenes } : {}),
           publicar_el: publicarEl || null,
           video_url: videoUrl.trim() || null,
           publicar_hora: publicarHora || null,
@@ -1324,7 +1329,7 @@ function ContenidoDialog({ editing, defaultPublicarEl, onClose }: { editing: Con
   const handlePublicarLinkedIn = async () => {
     if (!editing) return
     try {
-      await liPublish.mutateAsync({ cuerpo: cuerpo.trim(), hashtags: hashtags.trim() || undefined, imagen_url: imagenUrl ?? undefined, contenido_id: editing.id })
+      await liPublish.mutateAsync({ cuerpo: cuerpo.trim(), hashtags: hashtags.trim() || undefined, imagen_url: imagenUrl ?? undefined, imagenes: categoria === 'linkedin' && imagenes.length > 1 ? imagenes : undefined, contenido_id: editing.id })
       toast.success('¡Publicado en LinkedIn!')
       onClose()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'No se pudo publicar en LinkedIn') }
@@ -1425,20 +1430,27 @@ function ContenidoDialog({ editing, defaultPublicarEl, onClose }: { editing: Con
 
           {/* Imagen adjunta */}
           {editing?.instagram_formato !== 'carrusel' && <div className="space-y-2">
-            <label className="block text-[11px] font-bold uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-400">Imagen (opcional)</label>
-            {imagenUrl ? (
-              <div className="relative">
-                <ImagenFirmada src={imagenUrl} alt="Vista previa" className="max-h-48 w-full rounded-xl object-cover" />
-                <button
-                  type="button"
-                  onClick={() => setImagenUrl(null)}
-                  className="absolute right-1.5 top-1.5 rounded-full bg-black/60 p-1 text-zinc-200 transition-colors hover:text-rose-400"
-                  title="Quitar imagen"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+            <label className="block text-[11px] font-bold uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-400">
+              {categoria === 'linkedin' ? 'Imágenes (opcional, hasta 9: se publican juntas)' : 'Imagen (opcional)'}
+            </label>
+            {imagenes.length > 0 && (
+              <div className={cn('grid gap-2', imagenes.length > 1 ? 'grid-cols-3' : 'grid-cols-1')}>
+                {imagenes.map((url, i) => (
+                  <div key={url} className="relative">
+                    <ImagenFirmada src={url} alt={`Imagen ${i + 1}`} className={cn('w-full rounded-xl object-cover', imagenes.length > 1 ? 'h-24' : 'max-h-48')} />
+                    <button
+                      type="button"
+                      onClick={() => setImagenes((l) => l.filter((u) => u !== url))}
+                      className="absolute right-1.5 top-1.5 rounded-full bg-black/60 p-1 text-zinc-200 transition-colors hover:text-rose-400"
+                      title="Quitar imagen"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
               </div>
-            ) : (
+            )}
+            {(imagenes.length === 0 || (categoria === 'linkedin' && imagenes.length < 9)) && (
               <button
                 type="button"
                 onClick={() => imagenRef.current?.click()}
@@ -1447,25 +1459,30 @@ function ContenidoDialog({ editing, defaultPublicarEl, onClose }: { editing: Con
               >
                 {uploadImagen.isPending
                   ? <><Loader2 className="h-4 w-4 animate-spin" /> Subiendo…</>
-                  : <><ImagePlus className="h-4 w-4" /> Adjuntar imagen</>}
+                  : <><ImagePlus className="h-4 w-4" /> {imagenes.length ? 'Agregar otra imagen' : categoria === 'linkedin' ? 'Adjuntar imágenes' : 'Adjuntar imagen'}</>}
               </button>
             )}
             <input
               ref={imagenRef}
               type="file"
               accept="image/*"
+              multiple={categoria === 'linkedin'}
               className="hidden"
               onChange={async (e) => {
-                const file = e.target.files?.[0]
-                if (!file) return
+                const files = Array.from(e.target.files ?? [])
                 e.target.value = ''
-                if (file.size > 10 * 1024 * 1024) { toast.error('La imagen supera 10 MB'); return }
-                try {
-                  const url = await uploadImagen.mutateAsync(file)
-                  setImagenUrl(url)
-                } catch (err) {
-                  toast.error(err instanceof Error ? err.message : 'No se pudo subir la imagen')
+                if (!files.length) return
+                const lugar = categoria === 'linkedin' ? 9 - imagenes.length : 1
+                for (const file of files.slice(0, lugar)) {
+                  if (file.size > 10 * 1024 * 1024) { toast.error(`${file.name} supera 10 MB`); continue }
+                  try {
+                    const url = await uploadImagen.mutateAsync(file)
+                    setImagenes((l) => (categoria === 'linkedin' ? [...l, url] : [url]))
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : 'No se pudo subir la imagen')
+                  }
                 }
+                if (files.length > lugar) toast.info(`Se agregaron ${lugar}: el máximo es 9 imágenes`)
               }}
             />
           </div>}

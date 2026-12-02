@@ -56,8 +56,9 @@ export async function subirImagen(token: string, personId: string, imagenUrl: st
 
 /** Publica en el perfil. `commentary` ya en little text (ver aLittleText de linkedin-core.ts). */
 export async function publicarPost(
-  token: string, personId: string, commentary: string, imageUrn?: string | null,
+  token: string, personId: string, commentary: string, imagen?: string | string[] | null,
 ): Promise<{ postId: string | null; url: string | null }> {
+  const urns = (Array.isArray(imagen) ? imagen : imagen ? [imagen] : []).filter(Boolean)
   const body: Record<string, unknown> = {
     author: `urn:li:person:${personId}`,
     commentary,
@@ -66,7 +67,9 @@ export async function publicarPost(
     lifecycleState: 'PUBLISHED',
     isReshareDisabledByAuthor: false,
   }
-  if (imageUrn) body.content = { media: { id: imageUrn } }
+  // Una imagen va como media; dos o más, como multiImage (LinkedIn acepta hasta 20).
+  if (urns.length === 1) body.content = { media: { id: urns[0] } }
+  else if (urns.length > 1) body.content = { multiImage: { images: urns.slice(0, 20).map((id) => ({ id, altText: '' })) } }
   const res = await fetch(POSTS_URL, { method: 'POST', headers: liHeaders(token), body: JSON.stringify(body) })
   if (!res.ok) throw errorLinkedin(res.status, await res.text(), 'la publicación')
   const postId = res.headers.get('x-restli-id') ?? res.headers.get('x-linkedin-id')
