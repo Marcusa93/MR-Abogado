@@ -1,8 +1,8 @@
 // Guías para descargar (_shared/guias-core.ts). Sin APIs de Deno.
 import { describe, expect, it } from 'vitest'
 import {
-  claveEnTexto, claveValida, indicesAnuncio, leerGuia, linkGuia, mensajeGuia, normalizarClave, paginasParaDibujar,
-  textoGuiaParaRevisar, TOPES,
+  bloqueCriterio, claveEnTexto, claveValida, GUIA_SYSTEM, indicesAnuncio, leerGuia, leerPreguntas, linkGuia, mensajeGuia,
+  normalizarClave, paginasParaDibujar, textoGuiaParaRevisar, textoPreguntas, TOPES,
 } from '../../../supabase/functions/_shared/guias-core.ts'
 
 const crudo = {
@@ -96,5 +96,36 @@ describe('páginas', () => {
     expect(indicesAnuncio(ps.length)).toEqual([0, 1, 2, 7])
     expect(textoGuiaParaRevisar(r.guia, 7).length).toBeLessThanOrEqual(4000)
     expect(textoGuiaParaRevisar(r.guia, 7)).toContain('palabra clave DIGITAL')
+  })
+})
+
+describe('entrevista antes de escribir', () => {
+  it('lee las preguntas, recorta a cinco y descarta las vacías', () => {
+    const r = leerPreguntas({ enfoque: 'legaltech', preguntas: ['¿Qué herramientas usás de verdad?', '', 'ok', 'P3 larga suficiente', 'P4 larga suficiente', 'P5 larga suficiente', 'P6 larga suficiente'] })
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.enfoque).toBe('legaltech')
+      expect(r.preguntas).toHaveLength(5)
+      expect(r.preguntas).not.toContain('ok')
+    }
+  })
+  it('sin preguntas útiles falla y un enfoque raro queda en jurídico', () => {
+    expect(leerPreguntas({ preguntas: ['una sola pregunta'] }).ok).toBe(false)
+    const r = leerPreguntas({ enfoque: 'otro', preguntas: ['Primera pregunta', 'Segunda pregunta'] })
+    expect(r.ok && r.enfoque).toBe('juridico')
+  })
+  it('el mensaje numera las preguntas y pide responder al mensaje', () => {
+    const t = textoPreguntas('cómo combinar NotebookLM con Claude', ['Uno?', 'Dos?'])
+    expect(t).toContain('1. Uno?')
+    expect(t).toContain('2. Dos?')
+    expect(t).toMatch(/Respondé a este mensaje/)
+  })
+  it('el criterio va solo si Marco contestó algo', () => {
+    expect(bloqueCriterio(['P?'], '  ')).toBe('')
+    expect(bloqueCriterio(['P?'], 'Uso Gemini para extraer')).toContain('CRITERIO DEL ESTUDIO')
+  })
+  it('las instrucciones contemplan legaltech y el criterio', () => {
+    expect(GUIA_SYSTEM).toMatch(/Legaltech/)
+    expect(GUIA_SYSTEM).toMatch(/CRITERIO DEL ESTUDIO/)
   })
 })

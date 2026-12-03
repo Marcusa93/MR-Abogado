@@ -1,5 +1,6 @@
-// Guías para descargar: «comentá DIGITAL y te la mando». Se piden acá o por el bot (/guia …); la IA las redacta con
-// la normativa de la base, la fábrica dibuja las páginas con el diseño del estudio y llegan a Marco por Telegram.
+// Guías para descargar: «comentá DIGITAL y te la mando». Se piden acá o por el bot (/guia …); antes de escribir, la IA
+// le hace a Marco unas preguntas (guia-entrevistas.tsx); después las redacta con su criterio y la normativa de la base,
+// la fábrica dibuja las páginas con el diseño del estudio y llegan a Marco por Telegram.
 // Publicadas, quedan en marcorossi.com.ar/guias y ManyChat manda el link a quien comenta la palabra clave.
 import { useState } from 'react'
 import { BookOpenText, ExternalLink, FileDown, Loader2, MessageCircle, Send, Trash2 } from 'lucide-react'
@@ -7,6 +8,7 @@ import { toast } from '@/stores/toast-store'
 import { useAuth } from '@/hooks/use-auth'
 import { type EstadoGuia, useGuiaIA, useGuias, urlGuia, webGuia, type WebGuia } from '@/hooks/use-guias'
 import { cn } from '@/lib/utils'
+import { EntrevistasGuia } from './guia-entrevistas'
 
 const ESTADO: Record<EstadoGuia, { label: string; clase: string }> = {
   armando: { label: 'Armándose', clase: 'bg-amber-500/15 text-amber-800 dark:text-amber-300' },
@@ -24,12 +26,15 @@ export function GuiasPanel() {
   const [tema, setTema] = useState('')
   const [publico, setPublico] = useState<'clientes' | 'colegas'>('clientes')
   const [clave, setClave] = useState('')
+  const [sinPreguntas, setSinPreguntas] = useState(false)
 
   const pedir = () => {
     if (tema.trim().length < 10) { toast.error('Contá de qué es la guía (al menos una frase)'); return }
-    ia.mutate({ modo: 'guia_generar', tema: tema.trim(), publico, palabra_clave: clave.trim() || undefined }, {
+    ia.mutate({ modo: 'guia_generar', tema: tema.trim(), publico, palabra_clave: clave.trim() || undefined, sin_preguntas: sinPreguntas }, {
       onSuccess: (r) => {
-        toast.success(`Armando «${r.titulo ?? 'la guía'}» (palabra ${r.palabra_clave ?? ''}). Llega a Telegram en unos minutos.`)
+        toast.success(r.preguntas?.length
+          ? `Te hice ${r.preguntas.length} preguntas: contestalas acá abajo o por Telegram y la escribo.`
+          : 'La escribo. Te llega por Telegram para revisar en unos minutos.')
         setTema(''); setClave('')
       },
       onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudo'),
@@ -50,14 +55,15 @@ export function GuiasPanel() {
           <h2 className="text-sm font-bold">Nueva guía para descargar</h2>
         </div>
         <p className="mb-4 text-xs text-zinc-500">
-          Corta, precisa y con ejemplos prácticos. La IA la escribe con la normativa cargada, se dibuja con el diseño del
-          estudio y te llega por Telegram para aprobar. Publicada, queda en la web y su palabra se activa en «Palabras clave»:
+          Corta, precisa y con ejemplos prácticos, jurídica o de legaltech. Antes de escribirla, la IA te hace unas preguntas
+          para que salga con tu mirada; después la escribe con tus respuestas y la normativa cargada, se dibuja con el diseño
+          del estudio y te llega por Telegram para aprobar. Publicada, queda en la web y su palabra se activa en «Palabras clave»:
           quien la comenta la recibe por privado.
         </p>
         <div className="grid gap-3 md:grid-cols-[1fr_auto_auto]">
           <textarea
             value={tema} onChange={(e) => setTema(e.target.value)} rows={2} className="field"
-            placeholder="De qué es: «cómo incorporar documentos digitales a un juicio», «cómo impugnar una pericia»…"
+            placeholder="De qué es: «cómo impugnar una pericia», «extraer con NotebookLM y procesar con Claude», «una calculadora de indemnizaciones con vibecoding»…"
           />
           <div className="segmented inline-flex h-fit">
             {(['clientes', 'colegas'] as const).map((p) => (
@@ -71,12 +77,18 @@ export function GuiasPanel() {
             className="field h-fit w-40" placeholder="Palabra (opcional)" aria-label="Palabra clave"
           />
         </div>
-        <div className="mt-3 flex justify-end">
+        <div className="mt-3 flex flex-wrap items-center justify-end gap-3">
+          <label className="mr-auto inline-flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400">
+            <input type="checkbox" checked={sinPreguntas} onChange={(e) => setSinPreguntas(e.target.checked)} />
+            Sin preguntas: escribirla directo
+          </label>
           <button onClick={pedir} disabled={ia.isPending} className="btn btn-primary">
             {ia.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <BookOpenText className="h-4 w-4" />} Armar la guía
           </button>
         </div>
       </section>
+
+      <EntrevistasGuia />
 
       {isLoading ? (
         <p className="text-sm text-zinc-500">Cargando…</p>

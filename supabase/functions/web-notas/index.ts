@@ -8,8 +8,12 @@
 //   enviar    (app) vuelve a mandar una nota a Telegram para aprobarla.
 //
 // Guías para descargar (marcorossi.com.ar/guias, _shared/guias-core.ts y guias.ts):
-//   guia_generar   (app, bot o sistema) { tema, publico?, palabra_clave?, area?, estilo_visual? }: la IA la redacta
-//                  con la normativa de la base y la fábrica de la VPS dibuja las páginas (estado 'armando').
+//   guia_generar   (app, bot o sistema) { tema, publico?, palabra_clave?, area?, estilo_visual?, sin_preguntas? }:
+//                  primero la entrevista: la IA le hace a Marco de 3 a 5 preguntas (guia_entrevistas, por el bot y en
+//                  la app). Con sin_preguntas la escribe directo.
+//   guia_responder { entrevista_id, respuestas? }: con lo que contestó Marco (o sin nada) la IA la redacta con la
+//                  normativa de la base y su criterio, y la fábrica de la VPS dibuja las páginas (estado 'armando').
+//   guia_cancelar  { entrevista_id }.
 //   guia_corregir  { guia_id, instrucciones }: la rehace y la vuelve a dibujar.
 //   guia_enviar    { guia_id }: le vuelve a mandar la guía a Marco por el bot de contenidos.
 //   guia_publicar  { guia_id } (Marco o el bot): queda en la web y se arma el carrusel que la anuncia.
@@ -28,10 +32,14 @@ import { fetchOpenRouter } from '../_shared/openrouter.ts'
 import { MODELO } from '../_shared/modelos-ia.ts'
 import { tgSendKb, type TgButton } from '../_shared/tareas-telegram.ts'
 import { secretoIgual } from '../_shared/secreto.ts'
-import { claveValida, GUIA_SYSTEM, leerGuia, normalizarClave, PUBLICOS, type Guia, type Publico } from '../_shared/guias-core.ts'
 import {
-  armarPdf, avisarMarco, dibujarGuia, type FilaGuia, mandarGuiaAMarco, publicarGuia,
+  bloqueCriterio, claveValida, type Enfoque, GUIA_SYSTEM, leerGuia, leerPreguntas, normalizarClave, PREGUNTAS_SYSTEM, PUBLICOS,
+  textoPreguntas, type Guia, type Publico,
+} from '../_shared/guias-core.ts'
+import {
+  armarPdf, avisarMarco, chatMarco, dibujarGuia, type FilaGuia, mandarGuiaAMarco, publicarGuia, tg,
 } from '../_shared/guias.ts'
+import { RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
 
 // deno-lint-ignore no-explicit-any
 type Admin = SupabaseClient<any, any, any>
@@ -40,6 +48,8 @@ const FUNCTION_NAME = 'web-notas'
 const OPENROUTER = 'https://openrouter.ai/api/v1'
 const APP_URL = 'https://app.marcorossi.com.ar'
 const MODELO_NOTA = Deno.env.get('WEB_NOTAS_MODEL') ?? MODELO.equilibrado
+// Las guías las escribe el modelo más fuerte: son pocas y cada una tiene que valer la pena.
+const MODELO_GUIA = Deno.env.get('WEB_GUIAS_MODEL') ?? MODELO.preciso
 
 function json(req: Request, body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { ...corsHeaders(req), 'Content-Type': 'application/json' } })
@@ -219,7 +229,7 @@ async function redactarGuia(mensajeUsuario: string, apiKey: string, pedido: { pu
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, 'HTTP-Referer': APP_URL, 'X-Title': 'MR Abogado guias' },
     body: JSON.stringify({
-      model: MODELO_NOTA,
+      model: MODELO_GUIA,
       messages: [{ role: 'system', content: GUIA_SYSTEM }, { role: 'user', content: mensajeUsuario }],
       max_tokens: 9000,
       reasoning: { effort: 'medium', exclude: true },
@@ -480,44 +490,68 @@ async function modoGuia(
     const publico = PUBLICOS.includes(body.publico as Publico) ? body.publico as Publico : undefined
     const claveFija = normalizarClave(body.palabra_clave)
     const area = typeof body.area === 'string' && AREAS.includes(body.area as typeof AREAS[number]) ? body.area : null
-    const activas = await clavesActivas(admin)
     if (claveFija && !claveValida(claveFija)) return json(req, { error: 'La palabra clave va de 3 a 15 letras o números, sin espacios' }, 400)
-    if (claveFija && activas.has(claveFija)) return json(req, { error: `Ya hay una guía con la palabra ${claveFija}` }, 409)
+    if (claveFija && (await clavesActivas(admin)).has(claveFija)) return json(req, { error: `Ya hay una guía con la palabra ${claveFija}` }, 409)
     const inputBytes = new TextEncoder().encode(tema).length + 30_000
     if (userId) {
       const guard = await checkLlmGuard(admin, userId, `${FUNCTION_NAME}-guia`, inputBytes)
       if (!guard.ok) return json(req, { error: guard.error }, guard.status)
     }
+    const pedido = { tema, publico: publico ?? null, palabra_clave: claveFija || null, area, estilo_visual: estiloVisual ?? null, created_by: userId }
+
+    if (body.sin_preguntas === true) {
+      const { data: e, error } = await admin.from('guia_entrevistas').insert({ ...pedido, estado: 'redactando' }).select('*').single()
+      if (error) throw new Error(error.message)
+      escribirEnSegundoPlano(admin, apiKey, e as Entrevista)
+      if (userId) logLlmCall(admin, userId, `${FUNCTION_NAME}-guia`, inputBytes)
+      return json(req, { ok: true, entrevista_id: (e as Entrevista).id, preguntas: [], escribiendo: true })
+    }
+
+    // La entrevista: la IA ve el tema y qué normas encontró, y pregunta lo que solo Marco sabe.
     const fuentes = await fuentesPara(admin, tema, apiKey)
-    const g = await redactarGuia(
-      `TEMA: ${tema}\nPÚBLICO: ${publico ?? 'elegilo según el tema (clientes o colegas)'}\n` +
-      `${claveFija ? `PALABRA CLAVE (fija): ${claveFija}\n` : ''}${area ? `ÁREA SUGERIDA: ${area}\n` : ''}` +
-      `\nFUENTES (normativa de la base del estudio; solo podés citar esto):\n${fuentes}`,
-      apiKey, { publico, palabra_clave: claveFija || undefined, area },
+    const normas = [...new Set([...fuentes.matchAll(/^### (.+)$/gm)].map((m) => m[1]))].slice(0, 12)
+    const q = await preguntarIA(
+      `TEMA: ${tema}\nPÚBLICO: ${publico ?? 'a definir (clientes o colegas)'}\n\nFUENTES que encontró el sistema en la normativa del estudio:\n` +
+      `${normas.length ? normas.map((n) => `- ${n}`).join('\n') : '(ninguna)'}`,
+      apiKey,
     )
     if (userId) logLlmCall(admin, userId, `${FUNCTION_NAME}-guia`, inputBytes)
-    // Si la IA eligió una palabra que ya está en uso, se le agrega un número.
-    let clave = g.palabra_clave
-    for (let i = 2; activas.has(clave) && i < 10; i++) clave = `${g.palabra_clave.slice(0, 14)}${i}`
-    if (activas.has(clave)) return json(req, { error: `La palabra ${g.palabra_clave} ya está en uso: pedí la guía con otra` }, 409)
-    const alertas = alertasConfidencialidad(JSON.stringify(g.paginas))
-    const { data: creada, error } = await admin.from('web_guias').insert({
-      slug: await slugLibre(admin, g.slug, undefined, 'web_guias'), titulo: g.titulo, bajada: g.bajada, publico: g.publico,
-      area: g.area, palabra_clave: clave, para_quien: g.para_quien, paginas: g.paginas,
-      caption_anuncio: g.caption_anuncio.replaceAll(g.palabra_clave, clave), prompt_imagen: g.prompt_imagen,
-      meta_title: g.meta_title, meta_description: g.meta_description, fuentes: g.fuentes,
-      alertas: [...alertas, ...g.dudas.map((d) => `Verificar: ${d}`)], tema, estado: 'armando', modelo: MODELO_NOTA,
-      created_by: userId,
+    const { data: e, error } = await admin.from('guia_entrevistas').insert({
+      ...pedido, enfoque: q.enfoque, preguntas: q.preguntas, estado: 'preguntando',
     }).select('*').single()
     if (error) throw new Error(error.message)
-    dibujarEnSegundoPlano(admin, creada as FilaGuia, estiloVisual)
-    return json(req, { ok: true, guia_id: (creada as { id: string }).id, titulo: g.titulo, palabra_clave: clave, paginas: g.paginas.length })
+    await preguntarPorTelegram(admin, e as Entrevista)
+    return json(req, { ok: true, entrevista_id: (e as Entrevista).id, enfoque: q.enfoque, preguntas: q.preguntas })
+  }
+
+  if (modo === 'guia_responder' || modo === 'guia_cancelar') {
+    const eid = String(body.entrevista_id ?? '')
+    if (!/^[0-9a-f-]{36}$/i.test(eid)) return json(req, { error: 'entrevista_id inválido' }, 400)
+    if (modo === 'guia_cancelar') {
+      const { data } = await admin.from('guia_entrevistas').update({ estado: 'cancelada', updated_at: new Date().toISOString() })
+        .eq('id', eid).in('estado', ['preguntando', 'error']).select('id')
+      return json(req, { ok: true, cancelada: !!data?.length })
+    }
+    const respuestas = typeof body.respuestas === 'string' ? body.respuestas.trim().slice(0, 8000) : ''
+    if (userId) {
+      const guard = await checkLlmGuard(admin, userId, `${FUNCTION_NAME}-guia`, respuestas.length + 30_000)
+      if (!guard.ok) return json(req, { error: guard.error }, guard.status)
+    }
+    // Solo una vez: si ya contestó por el bot o la app, la segunda no vuelve a escribirla.
+    const { data } = await admin.from('guia_entrevistas')
+      .update({ respuestas: respuestas || null, estado: 'redactando', error: null, updated_at: new Date().toISOString() })
+      .eq('id', eid).in('estado', ['preguntando', 'error']).select('*')
+    const e = (data ?? [])[0] as Entrevista | undefined
+    if (!e) return json(req, { error: 'Esa guía ya se está escribiendo o se canceló' }, 409)
+    escribirEnSegundoPlano(admin, apiKey, e)
+    if (userId) logLlmCall(admin, userId, `${FUNCTION_NAME}-guia`, respuestas.length + 30_000)
+    return json(req, { ok: true, entrevista_id: e.id, escribiendo: true })
   }
 
   const id = String(body.guia_id ?? '')
   if (!/^[0-9a-f-]{36}$/i.test(id)) return json(req, { error: 'guia_id inválido' }, 400)
   const { data } = await admin.from('web_guias').select('*').eq('id', id).maybeSingle()
-  const f = data as (FilaGuia & { tema: string | null; correcciones: unknown[] }) | null
+  const f = data as (FilaGuia & { tema: string | null; correcciones: unknown[]; criterio: string | null }) | null
   if (!f) return json(req, { error: 'No encontré la guía' }, 404)
 
   // Publicar, descartar o tocar una publicada: Marco (desde la app) o el bot (que solo atiende a Marco).
@@ -567,6 +601,7 @@ async function modoGuia(
     const g = await redactarGuia(
       `Corregí esta guía según las indicaciones del Dr. Rossi. Mantené todo lo que no pide cambiar (mismo público y misma palabra clave).\n\n` +
       `INDICACIONES:\n${instrucciones}\n\nGUÍA ACTUAL (JSON):\n${JSON.stringify(actual)}\n\n` +
+      `${f.criterio ? `CRITERIO DEL ESTUDIO (lo que contestó Marco antes de escribirla):\n${f.criterio.slice(0, 8000)}\n\n` : ''}` +
       `FUENTES (normativa de la base del estudio; solo podés citar esto):\n${fuentes}`,
       apiKey, { publico: f.publico, palabra_clave: f.palabra_clave, area: f.area },
     )
@@ -577,7 +612,7 @@ async function modoGuia(
       alertas: [...alertasConfidencialidad(JSON.stringify(g.paginas)), ...g.dudas.map((d) => `Verificar: ${d}`)],
       correcciones: [...(Array.isArray(f.correcciones) ? f.correcciones : []), { at: new Date().toISOString(), texto: instrucciones }],
       // Una publicada sigue en la web con la versión anterior hasta que se dibuja la nueva.
-      estado: f.estado === 'publicada' ? 'publicada' : 'armando', modelo: MODELO_NOTA,
+      estado: f.estado === 'publicada' ? 'publicada' : 'armando', modelo: MODELO_GUIA,
     }).eq('id', f.id).select('*').single()
     if (error) throw new Error(error.message)
     dibujarEnSegundoPlano(admin, upd as FilaGuia, estiloVisual)
@@ -585,4 +620,103 @@ async function modoGuia(
   }
 
   return json(req, { error: 'Modo inválido' }, 400)
+}
+
+// ── Entrevista y redacción de la guía ───────────────────────────────────────
+
+interface Entrevista {
+  id: string
+  tema: string
+  publico: Publico | null
+  palabra_clave: string | null
+  area: string | null
+  estilo_visual: string | null
+  enfoque: Enfoque | null
+  preguntas: string[]
+  respuestas: string | null
+  created_by: string | null
+}
+
+async function preguntarIA(mensaje: string, apiKey: string): Promise<{ enfoque: Enfoque; preguntas: string[] }> {
+  const res = await fetchOpenRouter(`${FUNCTION_NAME}-guia-preguntas`, `${OPENROUTER}/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, 'HTTP-Referer': APP_URL, 'X-Title': 'MR Abogado guias' },
+    body: JSON.stringify({
+      model: MODELO.equilibrado,
+      messages: [{ role: 'system', content: PREGUNTAS_SYSTEM }, { role: 'user', content: mensaje }],
+      max_tokens: 1500,
+      reasoning: RAZONAMIENTO_BAJO,
+    }),
+  })
+  if (!res.ok) throw new Error(`IA ${res.status}: ${(await res.text().catch(() => '')).slice(0, 200)}`)
+  const d = await res.json() as { choices?: { message?: { content?: string } }[] }
+  const crudo = d.choices?.[0]?.message?.content ?? ''
+  const ini = crudo.indexOf('{'), fin = crudo.lastIndexOf('}')
+  if (ini < 0 || fin < ini) throw new Error('La IA no devolvió las preguntas')
+  const r = leerPreguntas(JSON.parse(jsonrepair(crudo.slice(ini, fin + 1))))
+  if (!r.ok) throw new Error(r.error)
+  return r
+}
+
+/** Las preguntas por el bot de contenidos: un mensaje para responder (texto o audio) y otro con los botones. */
+async function preguntarPorTelegram(admin: Admin, e: Entrevista): Promise<void> {
+  const chat = chatMarco()
+  if (!chat) return
+  const msgs: number[] = []
+  const a = await tg('sendMessage', {
+    chat_id: chat, text: textoPreguntas(e.tema, e.preguntas),
+    reply_markup: { force_reply: true, input_field_placeholder: 'Tus respuestas (texto o audio)' },
+  })
+  const idA = (a.result as { message_id?: number } | undefined)?.message_id
+  if (idA) msgs.push(idA)
+  const b = await tg('sendMessage', {
+    chat_id: chat, text: 'Si preferís, la escribo sin tus respuestas.',
+    reply_markup: { inline_keyboard: [[{ text: 'Escribila así', callback_data: `gu_ya:${e.id}` }, { text: 'Cancelar', callback_data: `gu_can:${e.id}` }]] },
+  })
+  const idB = (b.result as { message_id?: number } | undefined)?.message_id
+  if (idB) msgs.push(idB)
+  if (msgs.length) await admin.from('guia_entrevistas').update({ telegram_chat: chat, telegram_msgs: msgs }).eq('id', e.id)
+}
+
+/** Escribe la guía con la normativa y el criterio de Marco y la manda a dibujar. Si falla, Marco se entera. */
+async function escribirGuia(admin: Admin, apiKey: string, e: Entrevista): Promise<void> {
+  const activas = await clavesActivas(admin)
+  const claveFija = e.palabra_clave && !activas.has(e.palabra_clave) ? e.palabra_clave : ''
+  const criterio = bloqueCriterio(e.preguntas, e.respuestas)
+  const fuentes = await fuentesPara(admin, `${e.tema}\n${(e.respuestas ?? '').slice(0, 1500)}`, apiKey)
+  const g = await redactarGuia(
+    `TEMA: ${e.tema}\nPÚBLICO: ${e.publico ?? 'elegilo según el tema (clientes o colegas)'}\n` +
+    `${e.enfoque ? `ENFOQUE: ${e.enfoque}\n` : ''}${claveFija ? `PALABRA CLAVE (fija): ${claveFija}\n` : ''}${e.area ? `ÁREA SUGERIDA: ${e.area}\n` : ''}` +
+    `${criterio ? `\n${criterio}\n` : ''}` +
+    `\nFUENTES (normativa de la base del estudio; las normas solo podés citarlas de acá):\n${fuentes}`,
+    apiKey, { publico: e.publico ?? undefined, palabra_clave: claveFija || undefined, area: e.area },
+  )
+  // Si la IA eligió una palabra que ya está en uso, se le agrega un número.
+  let clave = g.palabra_clave
+  for (let i = 2; activas.has(clave) && i < 10; i++) clave = `${g.palabra_clave.slice(0, 14)}${i}`
+  if (activas.has(clave)) throw new Error(`la palabra ${g.palabra_clave} ya está en uso: pedí la guía con otra`)
+  const alertas = alertasConfidencialidad(JSON.stringify(g.paginas))
+  const { data: creada, error } = await admin.from('web_guias').insert({
+    slug: await slugLibre(admin, g.slug, undefined, 'web_guias'), titulo: g.titulo, bajada: g.bajada, publico: g.publico,
+    area: g.area, palabra_clave: clave, para_quien: g.para_quien, paginas: g.paginas,
+    caption_anuncio: g.caption_anuncio.replaceAll(g.palabra_clave, clave), prompt_imagen: g.prompt_imagen,
+    meta_title: g.meta_title, meta_description: g.meta_description, fuentes: g.fuentes,
+    alertas: [...alertas, ...g.dudas.map((d) => `Verificar: ${d}`)], tema: e.tema, estado: 'armando', modelo: MODELO_GUIA,
+    criterio: criterio || null, enfoque: e.enfoque, created_by: e.created_by,
+  }).select('*').single()
+  if (error) throw new Error(error.message)
+  await admin.from('guia_entrevistas').update({ estado: 'hecha', guia_id: (creada as { id: string }).id, updated_at: new Date().toISOString() }).eq('id', e.id)
+  dibujarEnSegundoPlano(admin, creada as FilaGuia, e.estilo_visual ?? undefined)
+}
+
+function escribirEnSegundoPlano(admin: Admin, apiKey: string, e: Entrevista) {
+  const tarea = escribirGuia(admin, apiKey, e).catch(async (err) => {
+    const motivo = err instanceof Error ? err.message : String(err)
+    console.error('[web-notas] escribir guía:', motivo)
+    await admin.from('guia_entrevistas').update({ estado: 'error', error: motivo.slice(0, 500), updated_at: new Date().toISOString() }).eq('id', e.id)
+    await avisarMarco(`No pude escribir la guía sobre «${e.tema.slice(0, 120)}»: ${motivo}. Probá de nuevo desde Contenidos › Guías.`)
+  })
+  // deno-lint-ignore no-explicit-any
+  const er = (globalThis as any).EdgeRuntime
+  if (er?.waitUntil) er.waitUntil(tarea)
 }

@@ -112,19 +112,32 @@ export function indicesAnuncio(total: number): number[] {
 
 export const GUIA_SYSTEM = `Sos el redactor de las guías para descargar del Estudio Jurídico Marco Rossi (Tucumán, Argentina). Cada guía es corta, precisa y muy útil: alguien la abre en el celular, la entiende en tres minutos y sabe qué hacer, con ejemplos prácticos. Sale firmada por el Dr. Marco Rossi y él la revisa antes de publicarla.
 
+TONO
+- Disruptiva: con punto de vista propio. Decí lo que la mayoría hace mal y cómo hacerlo mejor, con una idea fuerte por página. Títulos que llamen la atención por lo que prometen de verdad, no por exagerar.
+- Primera persona del estudio cuando cuenta experiencia («en el estudio lo hacemos así»). Sin fórmulas de bot ni frases hechas («no es X, es Y», «en la era de», «revolucionar»), sin «¡» ni exclamaciones.
+
 PÚBLICO
 - "clientes": personas sin formación jurídica. Tuteo, rioplatense, cero jerga (si usás un término técnico, lo explicás en la misma frase).
 - "colegas": abogados litigantes y estudiantes avanzados. Técnico y directo, con el artículo exacto cuando está en las FUENTES, pensado para usar mañana en un expediente.
 
 FORMA
 - La guía tiene de ${PAGINAS_MEDIO.min} a ${PAGINAS_MEDIO.max} páginas de contenido (la portada y el cierre los pone el sistema). Cada página es una idea. Elegí los tipos que mejor muestren el tema:
-  problema (qué pasa y por qué importa, con un dato si lo hay), pasos (de 3 a 6, en orden, con el plazo si corre uno), linea_tiempo (de 3 a 6 hitos con plazos), ejemplo (un caso práctico realista e inventado, sin nombres: situación, qué se hizo, cómo terminó), checklist (de 4 a 8 cosas: las que hay que hacer, bien = true, y los errores comunes, bien = false), comparativa (dos opciones lado a lado, de 3 a 5 filas), modelo (un texto para copiar: un escrito, un telegrama, un mail o un prompt, con [corchetes] donde van los datos), normas (de 2 a 5 normas con su artículo y qué dice en una frase).
+  problema (qué pasa y por qué importa, con un dato si lo hay), pasos (de 3 a 6, en orden, con el plazo si corre uno), linea_tiempo (de 3 a 6 hitos con plazos), ejemplo (un caso práctico realista e inventado, sin nombres: situación, qué se hizo, cómo terminó), checklist (de 4 a 8 cosas: las que hay que hacer, bien = true, y los errores comunes, bien = false), comparativa (dos opciones lado a lado, de 3 a 5 filas), modelo (un texto para copiar: un escrito, un telegrama, un mail, un prompt o las instrucciones de un skill, con [corchetes] donde van los datos), normas (de 2 a 5 normas con su artículo y qué dice en una frase).
 - Obligatorio: al menos una de pasos o linea_tiempo, un ejemplo, y normas si las FUENTES traen alguna que sirva.
 - Frases cortas. Sin relleno, sin "es importante destacar", sin emojis. Cada texto entra en una página: respetá los largos máximos.
 
+DOS CLASES DE TEMA
+- Jurídico (un trámite, un derecho, un proceso): se apoya en las FUENTES; normas si traen alguna que sirva.
+- Legaltech y práctica profesional (prompting jurídico, cómo crear un skill o un asistente útil, combinar herramientas, por ejemplo extraer con una y procesar con otra, armar con vibecoding herramientas simples como calculadoras de indemnizaciones o anonimizadores): se apoya en el CRITERIO DEL ESTUDIO y en lo que sabés de las herramientas. Acá la página "modelo" vale oro: el prompt, las instrucciones del skill o el pedido para la herramienta de vibecoding, listos para copiar. Los pasos son concretos (qué abrir, qué pegar, qué revisar). La página "normas" solo si hay una que importe de verdad (datos personales, secreto profesional, firma digital).
+- En legaltech no inventes funciones, nombres de menús, precios ni planes de una herramienta: si no estás seguro de que exista así hoy, decilo en general y anotalo en "dudas". Siempre: qué verificar a mano, que no se cargan datos de clientes sin anonimizar ni en herramientas sin resguardo, y que la responsabilidad sigue siendo del abogado.
+
+CRITERIO DEL ESTUDIO
+- Si el pedido trae «CRITERIO DEL ESTUDIO», son las respuestas de Marco: su experiencia, su enfoque y cómo trabaja. Es lo más valioso de la guía: usalo entero, que se note su mirada, y tomá de ahí el ángulo, los ejemplos y los errores comunes.
+- Lo que dice Marco puede ir como práctica o experiencia del estudio, nunca como si fuera una norma. Plazos o montos que él da podés usarlos; si contradicen las FUENTES, anotalo en "dudas".
+
 PRECISIÓN (no se negocia)
 - Solo citás normas y artículos que estén en las FUENTES. Si algo importante no está, explicalo en general sin número y anotalo en "dudas".
-- Nada de plazos, montos ni porcentajes que no surjan de las FUENTES o del pedido: si hacen falta, anotalos en "dudas".
+- Nada de plazos, montos ni porcentajes que no surjan de las FUENTES, del CRITERIO DEL ESTUDIO o del pedido: si hacen falta, anotalos en "dudas".
 - Si la norma es de Tucumán, decilo; si es nacional, también.
 - Nunca nombres personas, carátulas ni expedientes reales. Nada de garantías de resultado.
 - Si el tema mezcla IA, la guía dice qué verificar a mano y que no se cargan datos de clientes en herramientas sin resguardo.
@@ -261,4 +274,50 @@ export function textoGuiaParaRevisar(g: Pick<Guia, 'titulo' | 'bajada' | 'public
     'Si la publicás, queda en marcorossi.com.ar/guias y te armo el carrusel que la anuncia. Para corregir, respondé a este mensaje con lo que hay que cambiar.',
   ]
   return lineas.filter(Boolean).join('\n\n').slice(0, 4000)
+}
+
+// ── Entrevista antes de escribir ────────────────────────────────────────────
+// La IA lee el tema y la normativa que encontró y le hace a Marco de 3 a 5 preguntas. Sus respuestas van a la
+// redacción como «CRITERIO DEL ESTUDIO» (tabla guia_entrevistas; web-notas modos guia_generar y guia_responder).
+
+export const ENFOQUES = ['juridico', 'legaltech', 'mixto'] as const
+export type Enfoque = typeof ENFOQUES[number]
+
+export const PREGUNTAS_SYSTEM = `Vas a escribir una guía para descargar del Estudio Jurídico Marco Rossi (Tucumán, Argentina), firmada por el Dr. Marco Rossi. Antes de escribirla le hacés a Marco unas preguntas para que la guía tenga su mirada y no sea genérica. Marco es abogado litigante (civil, laboral, familia, previsional) y además hace contenido de legaltech: prompting jurídico, skills y asistentes, combinar herramientas (extraer con una, procesar con otra), herramientas simples hechas con vibecoding (calculadoras, anonimizadores). Quiere guías disruptivas, con punto de vista.
+
+Primero decidí el enfoque del tema: "juridico" (un trámite, un derecho, un proceso), "legaltech" (herramientas, IA, prompting, automatización) o "mixto".
+
+Después escribí de 3 a 5 preguntas que solo Marco puede contestar y que cambian la guía:
+- Jurídico: el caso que más llega al estudio, cómo se trabaja de verdad en el foro de Tucumán, el error que más ve, qué plazos o montos maneja en la práctica, qué haría distinto que la mayoría.
+- Legaltech: qué herramientas usa de verdad y para qué, su flujo paso a paso, el prompt o las instrucciones que le funcionan, qué salió mal y cómo lo resolvió, qué resultado concreto le dio (tiempo, errores evitados), qué opinión fuerte tiene que otros no dicen.
+- Siempre: a quién le habla exactamente y qué tiene que poder hacer al terminar de leer.
+Reglas: preguntas cortas (una idea cada una, hasta 160 caracteres), concretas, que se respondan en un audio; nada que ya responda el tema o las FUENTES; nada de pedir datos de clientes. Tuteo, español rioplatense.
+
+Devolvé SOLO un JSON válido: { "enfoque": "juridico" | "legaltech" | "mixto", "preguntas": ["…", "…", "…"] }`
+
+export type LecturaPreguntas = { ok: true; enfoque: Enfoque; preguntas: string[] } | { ok: false; error: string }
+
+export function leerPreguntas(j: unknown): LecturaPreguntas {
+  if (!j || typeof j !== 'object') return { ok: false, error: 'La IA no devolvió las preguntas' }
+  const o = j as Record<string, unknown>
+  const preguntas = (Array.isArray(o.preguntas) ? o.preguntas : []).map((p) => t(p, 220)).filter((p) => p.length >= 8).slice(0, 5)
+  if (preguntas.length < 2) return { ok: false, error: 'La IA no devolvió las preguntas' }
+  const enfoque: Enfoque = ENFOQUES.includes(o.enfoque as Enfoque) ? o.enfoque as Enfoque : 'juridico'
+  return { ok: true, enfoque, preguntas }
+}
+
+/** El mensaje del bot con las preguntas. */
+export function textoPreguntas(tema: string, preguntas: string[]): string {
+  return [
+    `Antes de escribir la guía sobre «${tema.slice(0, 200)}», unas preguntas para que salga con tu mirada:`,
+    preguntas.map((p, i) => `${i + 1}. ${p}`).join('\n'),
+    'Respondé a este mensaje con texto o audio, todas juntas y como te salga. Las que no quieras contestar, salteálas.',
+  ].join('\n\n').slice(0, 4000)
+}
+
+/** El bloque que va a la redacción con lo que contestó Marco. */
+export function bloqueCriterio(preguntas: string[], respuestas: string | null | undefined): string {
+  const r = String(respuestas ?? '').trim()
+  if (!r) return ''
+  return `CRITERIO DEL ESTUDIO (lo que contestó Marco; usalo entero):\nPreguntas que se le hicieron:\n${preguntas.map((p, i) => `${i + 1}. ${p}`).join('\n')}\n\nRespuestas:\n${r.slice(0, 8000)}`
 }

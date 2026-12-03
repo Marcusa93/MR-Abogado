@@ -51,13 +51,50 @@ export function useGuias() {
   })
 }
 
-type ModoGuia = 'guia_generar' | 'guia_enviar' | 'guia_publicar' | 'guia_descartar' | 'guia_redibujar' | 'guia_corregir'
+type ModoGuia = 'guia_generar' | 'guia_responder' | 'guia_cancelar' | 'guia_enviar' | 'guia_publicar' | 'guia_descartar' | 'guia_redibujar' | 'guia_corregir'
+
+export type EstadoEntrevista = 'preguntando' | 'redactando' | 'hecha' | 'cancelada' | 'error'
+
+/** La entrevista antes de escribir una guía: las preguntas de la IA a Marco (también le llegan por Telegram). */
+export interface EntrevistaGuia {
+  id: string
+  tema: string
+  publico: 'clientes' | 'colegas' | null
+  enfoque: 'juridico' | 'legaltech' | 'mixto' | null
+  preguntas: string[]
+  respuestas: string | null
+  estado: EstadoEntrevista
+  error: string | null
+  created_at: string
+}
+
+const KEY_ENTREVISTAS = ['guia-entrevistas'] as const
+
+/** Las que esperan respuesta, se están escribiendo o fallaron (las hechas ya son guías). */
+export function useEntrevistasGuia() {
+  return useQuery({
+    queryKey: KEY_ENTREVISTAS,
+    queryFn: async (): Promise<EntrevistaGuia[]> => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data, error } = await (createClient() as any).from('guia_entrevistas')
+        .select('id, tema, publico, enfoque, preguntas, respuestas, estado, error, created_at')
+        .in('estado', ['preguntando', 'redactando', 'error'])
+        .gte('created_at', new Date(Date.now() - 14 * 86_400_000).toISOString())
+        .order('created_at', { ascending: false })
+      if (error) throw error
+      return (data ?? []) as EntrevistaGuia[]
+    },
+    // Mientras se escribe una, se mira cada 15 s (cuando termina pasa a ser una guía «Armándose»).
+    refetchInterval: (q) => ((q.state.data as EntrevistaGuia[] | undefined)?.some((e) => e.estado === 'redactando') ? 15_000 : false),
+  })
+}
 
 export function useGuiaIA() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async (body: {
       modo: ModoGuia; guia_id?: string; tema?: string; publico?: 'clientes' | 'colegas'; palabra_clave?: string; instrucciones?: string
+      entrevista_id?: string; respuestas?: string; sin_preguntas?: boolean
     }) => {
       const { data, error } = await createClient().functions.invoke('web-notas', { body })
       if (error) {
@@ -68,8 +105,14 @@ export function useGuiaIA() {
         }
         throw new Error('Se cortó la conexión. Si la guía se terminó de redactar, te llega igual por Telegram.')
       }
-      return data as { ok?: boolean; guia_id?: string; titulo?: string; palabra_clave?: string; enviada?: boolean }
+      return data as {
+        ok?: boolean; guia_id?: string; titulo?: string; palabra_clave?: string; enviada?: boolean
+        entrevista_id?: string; preguntas?: string[]; escribiendo?: boolean
+      }
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: KEY }),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: KEY })
+      qc.invalidateQueries({ queryKey: KEY_ENTREVISTAS })
+    },
   })
 }

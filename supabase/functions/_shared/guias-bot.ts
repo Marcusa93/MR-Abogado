@@ -1,6 +1,8 @@
 // Guías para descargar en el bot de contenidos (telegram-contenido-webhook):
 //   botones gu_pub (Publicar), gu_cor (Corregir), gu_des (Descartar) del mensaje que manda guias.ts;
-//   '/guia <tema>' (con «para colegas» o «para clientes» y «clave PALABRA» opcionales) pide una guía nueva;
+//   '/guia <tema>' (con «para colegas» o «para clientes», «clave PALABRA» y «sin preguntas» opcionales) pide una
+//   guía nueva: primero llegan las preguntas de la entrevista; la respuesta (texto o audio) a ese mensaje la escribe,
+//   y los botones gu_ya (Escribila así) y gu_can (Cancelar) también;
 //   una respuesta (texto o audio) a un mensaje de una guía son correcciones.
 // Todo el trabajo lo hace web-notas (modos guia_*), llamada con x-cron-secret.
 
@@ -43,9 +45,19 @@ async function textoPalabra(admin: Admin, guiaId: string, clave: string): Promis
 }
 
 export async function callbackGuia(admin: Admin, callbackId: string, chatId: number, messageId: number, accion: string, id: string): Promise<boolean> {
-  if (!['gu_pub', 'gu_cor', 'gu_des'].includes(accion)) return false
+  if (!['gu_pub', 'gu_cor', 'gu_des', 'gu_ya', 'gu_can'].includes(accion)) return false
   const responder = (text?: string) => tg('answerCallbackQuery', { callback_query_id: callbackId, ...(text ? { text } : {}) })
   const sinBotones = () => tg('editMessageReplyMarkup', { chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: [] } })
+
+  // La entrevista: escribirla sin respuestas o cancelarla.
+  if (accion === 'gu_ya' || accion === 'gu_can') {
+    const r = await llamar('web-notas', { modo: accion === 'gu_ya' ? 'guia_responder' : 'guia_cancelar', entrevista_id: id })
+    await sinBotones()
+    if (accion === 'gu_can') { await responder(r.ok ? 'Cancelada' : 'No se pudo'); return true }
+    await responder(r.ok ? 'La escribo' : 'No se pudo')
+    await mandar(chatId, r.ok ? 'La escribo así. Te llega acá para revisar en unos minutos.' : `No la pude escribir: ${String(r.datos.error ?? 'sin respuesta')}.`)
+    return true
+  }
   const { data } = await admin.from('web_guias').select('id, titulo, slug, palabra_clave, estado').eq('id', id).maybeSingle()
   const g = data as { id: string; titulo: string; slug: string; palabra_clave: string; estado: string } | null
   if (!g || g.estado === 'descartada') { await responder('Esa guía ya no está'); await sinBotones(); return true }
@@ -108,13 +120,19 @@ export async function mensajeGuia(admin: Admin, msg: MsgTg): Promise<boolean> {
   const texto = (msg.text ?? msg.caption ?? '').trim()
   const chat = msg.chat.id
   let guiaId: string | null = null
+  let entrevista: { id: string; estado: string } | null = null
   if (msg.reply_to_message) {
     const { data } = await admin.from('guia_telegram').select('guia_id')
       .eq('chat_id', chat).eq('message_id', msg.reply_to_message.message_id).maybeSingle()
     guiaId = (data as { guia_id?: string } | null)?.guia_id ?? null
+    if (!guiaId) {
+      const { data: e } = await admin.from('guia_entrevistas').select('id, estado')
+        .eq('telegram_chat', chat).contains('telegram_msgs', [msg.reply_to_message.message_id]).maybeSingle()
+      entrevista = e as { id: string; estado: string } | null
+    }
   }
   const pedido = /^\/guia(@\w+)?\b/i.test(texto) ? texto.replace(/^\/guia(@\w+)?/i, '').trim() : null
-  if (!guiaId && pedido === null) return false
+  if (!guiaId && !entrevista && pedido === null) return false
 
   const marco = chatMarco()
   if (marco && chat !== marco) { await mandar(chat, 'Las guías son solo para Marco.'); return true }
@@ -126,11 +144,41 @@ export async function mensajeGuia(admin: Admin, msg: MsgTg): Promise<boolean> {
     }
     const publico = /\bcolegas?\b|abogad/i.test(pedido) ? 'colegas' : /\bclientes?\b/i.test(pedido) ? 'clientes' : undefined
     const clave = normalizarClave(pedido.match(/\bclave\s+([A-Za-zÁÉÍÓÚÑáéíóúñ0-9]{3,15})\b/i)?.[1])
-    const tema = pedido.replace(/,?\s*\bclave\s+\S+/i, '').trim()
-    await mandar(chat, 'Armo la guía. Te llega acá para revisar en unos minutos (la IA la escribe y después se dibujan las páginas).')
+    const sinPreguntas = /\bsin preguntas\b/i.test(pedido)
+    const tema = pedido.replace(/,?\s*\bclave\s+\S+/i, '').replace(/,?\s*\bsin preguntas\b/i, '').trim()
+    await mandar(chat, sinPreguntas
+      ? 'Armo la guía. Te llega acá para revisar en unos minutos (la IA la escribe y después se dibujan las páginas).'
+      : 'Antes de escribirla te hago unas preguntas. Llegan en un momento.')
     enSegundoPlano((async () => {
-      const r = await llamar('web-notas', { modo: 'guia_generar', tema, publico, palabra_clave: clave || undefined })
+      const r = await llamar('web-notas', { modo: 'guia_generar', tema, publico, palabra_clave: clave || undefined, sin_preguntas: sinPreguntas })
       if (!r.ok) await mandar(chat, `No pude armar la guía: ${String(r.datos.error ?? 'sin respuesta')}.`)
+    })())
+    return true
+  }
+
+  // Las respuestas a la entrevista (texto o audio): con eso se escribe la guía.
+  if (entrevista) {
+    if (entrevista.estado !== 'preguntando' && entrevista.estado !== 'error') {
+      await mandar(chat, entrevista.estado === 'cancelada' ? 'Esa guía se canceló.' : 'Esa guía ya se está escribiendo. Cuando llegue, corregila respondiendo a su mensaje.')
+      return true
+    }
+    const audioE = msg.voice ?? msg.audio
+    if (!texto && !audioE) { await mandar(chat, 'Mandame las respuestas por escrito o en un audio.'); return true }
+    await mandar(chat, 'Gracias. La escribo con eso y te llega acá para revisar en unos minutos.')
+    enSegundoPlano((async () => {
+      try {
+        let respuestas = texto
+        if (audioE) {
+          const { data, mime } = await bajarAudio(audioE.file_id)
+          const dicho = (await transcribeAudio(data, mime, Deno.env.get('GROQ_API_KEY'), Deno.env.get('OPENAI_API_KEY'))).trim()
+          if (!dicho) throw new Error('No entendí el audio. Probá de nuevo o mandámelo por escrito.')
+          respuestas = [respuestas, dicho].filter(Boolean).join('\n\n')
+        }
+        const r = await llamar('web-notas', { modo: 'guia_responder', entrevista_id: entrevista!.id, respuestas })
+        if (!r.ok) throw new Error(String(r.datos.error ?? 'sin respuesta'))
+      } catch (e) {
+        await mandar(chat, `No pude escribir la guía: ${e instanceof Error ? e.message : e}`)
+      }
     })())
     return true
   }

@@ -231,7 +231,12 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   `ingesta-web` lo completa desde `origen_web.fuente`; cuadro en Contenidos › Resultados. El WhatsApp de la respuesta
   automática de Instagram ya trae «Hola, los vi en Instagram.».
 - **Guías para descargar (02/12/2026):** «comentá DIGITAL y te la mando». Se piden en Contenidos › Guías o con
-  `/guia …` en el bot de contenidos (público clientes o colegas, palabra clave opcional). `web-notas` modos `guia_*`
+  `/guia …` en el bot de contenidos (público clientes o colegas, palabra clave opcional). **Entrevista antes de escribir
+  (03/12/2026):** la IA le hace a Marco de 3 a 5 preguntas (tabla `guia_entrevistas`, `PREGUNTAS_SYSTEM`), por el bot
+  (se responde al mensaje con texto o audio; botones `gu_ya` «Escribila así» y `gu_can`) y en Contenidos › Guías;
+  `guia_responder` la escribe con sus respuestas como «criterio del estudio» (`web_guias.criterio`, que las correcciones
+  reusan) y con `MODELO.preciso`; «sin preguntas» la escribe directo. Hay guías jurídicas y de legaltech (prompting,
+  skills, herramientas combinadas, vibecoding), con tono disruptivo. `web-notas` modos `guia_*`
   (`_shared/guias-core.ts`: formato de páginas, `GUIA_SYSTEM`, validación; `guias.ts`: fábrica, PDF con pdf-lib y
   Telegram; `guias-bot.ts`: botones `gu_*` y correcciones respondiendo con texto o audio). La IA escribe anclada en
   `normativa_chunks` como las notas; la fábrica dibuja las páginas 4:5 con la plantilla `vps/plantillas-video/guia`
