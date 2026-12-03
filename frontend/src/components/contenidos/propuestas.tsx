@@ -1,10 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   AlertTriangle, Check, ChevronDown, ChevronRight, Clapperboard, GalleryHorizontal, Image as ImageIcon, Loader2, Mic,
   Smartphone, Sparkles, X, type LucideIcon,
 } from 'lucide-react'
 import {
-  useActualizarPropuesta, useAprobarLote, useHacerPropuesta, usePedirPropuestas, usePropuestasContenido,
+  useActualizarPropuesta, useAprobarLote, useEncolarPropuesta, useHacerPropuesta, usePedirPropuestas, usePropuestasContenido,
   type FondoPropuesta, type PropuestaContenido,
 } from '@/hooks/use-propuestas'
 import type { FormatoPieza } from '@/hooks/use-contenidos'
@@ -27,9 +27,26 @@ const FORMATO: Record<FormatoPieza, { nombre: string; icono: LucideIcon }> = {
   carrusel: { nombre: 'Carrusel', icono: GalleryHorizontal },
 }
 
+/** Acciones de la tarjeta para el teclado del modo sábado. */
+export type AccionesPropuesta = { aprobar: () => void; descartar: () => void }
+
 function Tarjeta({ p }: { p: PropuestaContenido }) {
+  return <TarjetaPropuesta p={p} />
+}
+
+/**
+ * Una propuesta, editable. En el modo sábado (`sabado`), «Aprobar» la deja en la cola de la fábrica con lo corregido
+ * (como «Aprobar todas») y avisa con `onDecidida` para pasar a la siguiente; `registrar` le da al teclado las acciones.
+ */
+export function TarjetaPropuesta({ p, sabado = false, onDecidida, registrar }: {
+  p: PropuestaContenido
+  sabado?: boolean
+  onDecidida?: (accion: 'aprobada' | 'descartada') => void
+  registrar?: (a: AccionesPropuesta) => void
+}) {
   const hacer = useHacerPropuesta()
   const actualizar = useActualizarPropuesta()
+  const encolar = useEncolarPropuesta()
   const [material, setMaterial] = useState(p.material)
   const [fecha, setFecha] = useState(p.publicar_el ?? '')
   const [hora, setHora] = useState(p.publicar_hora?.slice(0, 5) ?? '')
@@ -39,11 +56,19 @@ function Tarjeta({ p }: { p: PropuestaContenido }) {
   const Icono = f.icono
   const enFabrica = p.estado === 'en_fabrica'
   const enCola = p.estado === 'en_cola'
-  const busy = hacer.isPending || actualizar.isPending || enFabrica || enCola
+  const busy = hacer.isPending || actualizar.isPending || encolar.isPending || enFabrica || enCola
   const esVideo = p.formato === 'historia' || p.formato === 'reel'
 
   const confirmar = () => {
     if (material.trim().length < 15) { toast.error('El texto de la propuesta es muy corto.'); return }
+    if (sabado && p.estado === 'propuesta') {
+      const fondo = p.fondos.find((x) => x.id === fondoId) ?? p.fondo ?? null
+      encolar.mutate({ id: p.id, material: material.trim(), publicar_el: fecha || null, publicar_hora: hora || null, con_voz: esVideo && conVoz, fondo }, {
+        onSuccess: () => { toast.success(`«${p.titulo}» aprobada: se arma en la cola y sale en su ${p.formato === 'historia' ? 'turno' : 'día'}.`); onDecidida?.('aprobada') },
+        onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudo aprobar'),
+      })
+      return
+    }
     hacer.mutate({
       propuesta_id: p.id, material: material.trim(), publicar_el: fecha || null, publicar_hora: hora || null,
       con_voz: esVideo && conVoz, fondo_id: fondoId,
@@ -58,9 +83,12 @@ function Tarjeta({ p }: { p: PropuestaContenido }) {
     actualizar.mutate(cambios, { onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudo guardar el cambio') })
   }
   const descartar = () => actualizar.mutate({ id: p.id, estado: 'descartada' }, {
-    onSuccess: () => toast.info('Propuesta descartada'),
+    onSuccess: () => { toast.info('Propuesta descartada'); onDecidida?.('descartada') },
     onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudo descartar'),
   })
+
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { registrar?.({ aprobar: confirmar, descartar }) })
 
   return (
     <li className={cn(
@@ -146,8 +174,8 @@ function Tarjeta({ p }: { p: PropuestaContenido }) {
           </button>
         )}
         <button type="button" onClick={confirmar} disabled={busy} className="btn btn-primary btn-sm">
-          {hacer.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
-          {p.estado === 'error' ? 'Reintentar' : 'Hacer'}
+          {hacer.isPending || encolar.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+          {p.estado === 'error' ? 'Reintentar' : sabado ? 'Aprobar' : 'Hacer'}
         </button>
       </div>}
     </li>

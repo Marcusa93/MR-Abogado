@@ -1,5 +1,6 @@
 import { useState, useMemo, useRef, useEffect, lazy, Suspense } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   DndContext, PointerSensor, TouchSensor, useSensor, useSensors,
   useDroppable, useDraggable, type DragEndEvent,
@@ -9,7 +10,7 @@ import {
   Instagram, Linkedin, Facebook, Twitter, Mail, Send, MessageSquare,
   BookOpen, Video, Hash, LayoutGrid, List as ListIcon, ChevronLeft, ChevronRight,
   CalendarDays, CalendarRange, FolderOpen, Clapperboard, ImagePlus, Clock, Scissors,
-  Inbox, Library, Wand2, PenLine, Lightbulb, BarChart3, BookOpenText, MessageSquareText,
+  Inbox, Library, Wand2, PenLine, Lightbulb, BarChart3, BookOpenText, MessageSquareText, Grid3x3, CheckSquare, Archive,
 } from 'lucide-react'
 import {
   useContenidos, useCreateContenido, useUpdateContenido, useDeleteContenido,
@@ -29,6 +30,8 @@ import { ParaRevisar } from '@/components/contenidos/para-revisar'
 import { GuiasPanel } from '@/components/contenidos/guias'
 import { EditarConIA } from '@/components/contenidos/editar-con-ia'
 import { PalabrasClavePanel } from '@/components/contenidos/palabras-clave'
+import { EntradaModoSabado } from '@/components/contenidos/revision-sabado'
+import { GrillaPerfil } from '@/components/contenidos/grilla-perfil'
 import { usePropuestasContenido } from '@/hooks/use-propuestas'
 import { useGoogleDriveStatus, startGoogleDriveOAuth } from '@/hooks/use-google-drive'
 import {
@@ -235,7 +238,7 @@ const PESTANAS: { id: Pestana; label: string; icon: React.ComponentType<{ classN
 ]
 const ALIAS: Record<string, Pestana> = { todo: 'calendario', palabras: 'guias', banco: 'crear' }
 const esPestana = (v: string | null): v is Pestana => PESTANAS.some((p) => p.id === v)
-type VistaCalendario = 'calendario' | 'agenda' | 'tablero' | 'lista'
+type VistaCalendario = 'calendario' | 'agenda' | 'grilla' | 'tablero' | 'lista'
 
 export default function ContenidosPage() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -266,6 +269,14 @@ export default function ContenidosPage() {
     () => new Set(PLATAFORMAS_GENERABLES.map((p) => p.key)),
   )
   const [calendarioOpen, setCalendarioOpen] = useState(false)
+  // Elegir varias (agenda y «Todo»): reprogramar, quitar la fecha, pasar a borrador o archivar de una vez.
+  const [seleccion, setSeleccion] = useState<Set<string> | null>(null)
+  const toggleSel = (id: string) => setSeleccion((prev) => {
+    const n = new Set(prev ?? [])
+    if (n.has(id)) n.delete(id)
+    else n.add(id)
+    return n
+  })
   const generar = useGenerarContenidoDesdeVideo()
 
   const togglePlataforma = (key: string) => {
@@ -400,7 +411,7 @@ export default function ContenidosPage() {
       </div>
     </>
   )
-  const lista = <ListaContenidos contenidos={contenidos} onAbrir={abrirContenido} onEliminar={(id) => setConfirmDelete(id)} />
+  const lista = <ListaContenidos contenidos={contenidos} onAbrir={abrirContenido} onEliminar={(id) => setConfirmDelete(id)} seleccion={seleccion} onToggle={toggleSel} />
 
   return (
     <div className="space-y-5 animate-fade-in pb-12">
@@ -441,6 +452,7 @@ export default function ContenidosPage() {
 
       {pestana === 'revisar' && (
         <div className="space-y-6">
+          <EntradaModoSabado contenidos={contenidos} onAbrir={abrirContenido} />
           <PropuestasPanel />
           {isLoading ? cargando : <ParaRevisar contenidos={contenidos} onAbrir={abrirContenido} />}
         </div>
@@ -498,16 +510,21 @@ export default function ContenidosPage() {
         <div className="space-y-4">
           <div className="segmented inline-flex" role="group" aria-label="Vista del calendario">
             {([
-              ['calendario', 'Calendario', CalendarDays], ['agenda', 'Agenda', ListIcon],
+              ['calendario', 'Calendario', CalendarDays], ['agenda', 'Agenda', ListIcon], ['grilla', 'Grilla', Grid3x3],
               ['tablero', 'Tablero', LayoutGrid], ['lista', 'Todo', ListIcon],
             ] as const).map(([id, label, Icono]) => (
-              <button key={id} onClick={() => setVistaCalendario(id)} aria-pressed={vistaCalendario === id} className="px-2.5 text-xs font-semibold">
+              <button key={id} onClick={() => { setVistaCalendario(id); setSeleccion(null) }} aria-pressed={vistaCalendario === id} className="px-2.5 text-xs font-semibold">
                 <Icono className="h-4 w-4" /> {label}
               </button>
             ))}
           </div>
           {/* Calendario y agenda muestran lo que va a salir (sin archivados); tablero y «Todo», todo, con filtros. */}
           {(vistaCalendario === 'tablero' || vistaCalendario === 'lista') && filtros}
+          {(vistaCalendario === 'agenda' || vistaCalendario === 'lista') && contenidos.length > 0 && (
+            <button type="button" onClick={() => setSeleccion((s) => (s ? null : new Set()))} aria-pressed={!!seleccion} className="chip">
+              <CheckSquare className="h-3.5 w-3.5" /> {seleccion ? 'Terminar de elegir' : 'Elegir varias'}
+            </button>
+          )}
           {isLoading ? cargando : contenidos.length === 0 ? vacio : vistaCalendario === 'calendario' ? (
             <ContenidoCalendar
               contenidos={contenidos.filter((c) => c.estado !== 'archivado')}
@@ -523,7 +540,11 @@ export default function ContenidosPage() {
               contenidos={contenidos.filter((c) => c.publicar_el && c.estado !== 'archivado').sort((a, b) => (a.publicar_el ?? '').localeCompare(b.publicar_el ?? ''))}
               onAbrir={abrirContenido}
               onEliminar={(id) => setConfirmDelete(id)}
+              seleccion={seleccion}
+              onToggle={toggleSel}
             />
+          ) : vistaCalendario === 'grilla' ? (
+            <GrillaPerfil contenidos={contenidos} onAbrir={abrirContenido} />
           ) : vistaCalendario === 'tablero' ? (
             <ContenidoBoard contenidos={contenidos} onEdit={abrirContenido} onDelete={(id) => setConfirmDelete(id)} />
           ) : lista}
@@ -548,6 +569,10 @@ export default function ContenidosPage() {
         <Suspense fallback={cargando}>
           <ResultadosPanel />
         </Suspense>
+      )}
+
+      {seleccion && seleccion.size > 0 && pestana === 'calendario' && (
+        <AccionesLote ids={[...seleccion]} onListo={() => setSeleccion(new Set())} onCancelar={() => setSeleccion(null)} />
       )}
 
       {dialogOpen && <ContenidoDialog editing={editing} defaultPublicarEl={initialPublicarEl} onClose={() => { setDialogOpen(false); setEditing(null); setInitialPublicarEl('') }} />}
@@ -580,10 +605,53 @@ export default function ContenidosPage() {
   )
 }
 
+// ── Acciones en lote (barra abajo al elegir varias) ──────────────────────────
+
+function AccionesLote({ ids, onListo, onCancelar }: { ids: string[]; onListo: () => void; onCancelar: () => void }) {
+  const qc = useQueryClient()
+  const [fecha, setFecha] = useState('')
+  const [trabajando, setTrabajando] = useState(false)
+  const aplicar = async (cambios: Record<string, unknown>, aviso: string) => {
+    setTrabajando(true)
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { error } = await (createClient() as any).from('contenidos').update(cambios).in('id', ids)
+      if (error) throw error
+      toast.success(aviso)
+      qc.invalidateQueries({ queryKey: ['contenidos'] })
+      onListo()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'No se pudo cambiar')
+    } finally {
+      setTrabajando(false)
+    }
+  }
+  const n = ids.length
+  return (
+    <div className="fixed inset-x-0 bottom-3 z-40 flex justify-center px-3">
+      <div className="app-card flex flex-wrap items-center gap-2 px-3 py-2 shadow-xl">
+        <span className="text-[12.5px] font-bold text-zinc-900 dark:text-white">{n} {n === 1 ? 'elegida' : 'elegidas'}</span>
+        <input type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} aria-label="Nueva fecha" className="field h-8 w-[9rem] py-0 text-[12px]" />
+        <button type="button" disabled={!fecha || trabajando} onClick={() => aplicar({ publicar_el: fecha }, `${n} movidas al ${formatDate(fecha)}`)} className="btn btn-primary btn-sm">
+          <CalendarDays className="h-3.5 w-3.5" /> Mover
+        </button>
+        <button type="button" disabled={trabajando} onClick={() => aplicar({ publicar_el: null }, `${n} sin fecha`)} className="btn btn-ghost btn-sm">Quitar fecha</button>
+        <button type="button" disabled={trabajando} onClick={() => aplicar({ estado: 'borrador' }, `${n} pasadas a borrador: no salen hasta que las apruebes`)} className="btn btn-ghost btn-sm">A borrador</button>
+        <button type="button" disabled={trabajando} onClick={() => aplicar({ estado: 'archivado' }, `${n} archivadas`)} className="btn btn-ghost btn-sm">
+          <Archive className="h-3.5 w-3.5" /> Archivar
+        </button>
+        <button type="button" onClick={onCancelar} className="btn btn-ghost btn-sm" aria-label="Dejar de elegir"><X className="h-3.5 w-3.5" /></button>
+        {trabajando && <Loader2 className="h-4 w-4 animate-spin text-zinc-500" />}
+      </div>
+    </div>
+  )
+}
+
 // ── Lista de contenidos (pestañas Calendario y Todo) ─────────────────────────
 
-function ListaContenidos({ contenidos, onAbrir, onEliminar }: {
+function ListaContenidos({ contenidos, onAbrir, onEliminar, seleccion, onToggle }: {
   contenidos: Contenido[]; onAbrir: (c: Contenido) => void; onEliminar: (id: string) => void
+  seleccion?: Set<string> | null; onToggle?: (id: string) => void
 }) {
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -593,7 +661,12 @@ function ListaContenidos({ contenidos, onAbrir, onEliminar }: {
         const guion = parseGuionReel(c)
         const headline = guion ? (guion.hooks[0] ?? guion.tema ?? c.titulo) : c.titulo
         return (
-          <div key={c.id} className={cn('app-card group flex flex-col p-4', tema.border)}>
+          <div key={c.id} className={cn('app-card group relative flex flex-col p-4', tema.border, seleccion?.has(c.id) && 'ring-2 ring-cyan-500')}>
+            {seleccion && onToggle && (
+              <label className="absolute left-2 top-2 z-20 flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/90 shadow dark:bg-black/60">
+                <input type="checkbox" checked={seleccion.has(c.id)} onChange={() => onToggle(c.id)} className="h-4 w-4 accent-cyan-600" aria-label={`Elegir «${c.titulo}»`} />
+              </label>
+            )}
             <MediaContenido c={c} />
             <div className="flex items-start justify-between gap-2 mb-2">
               <span className={cn('inline-flex shrink-0 items-center rounded-full border px-2 py-px text-[10.5px] font-semibold gap-1', tema.pill)}>
@@ -1339,7 +1412,7 @@ function ContenidoDialog({ editing, defaultPublicarEl, onClose }: { editing: Con
   const inputCls = 'field'
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-3 backdrop-blur-sm sm:items-center sm:p-4" onClick={onClose}>
+    <div data-dialogo-contenido className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-3 backdrop-blur-sm sm:items-center sm:p-4" onClick={onClose}>
       <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl border border-zinc-200 bg-white shadow-2xl dark:border-white/10 dark:bg-[var(--popover)]" onClick={e => e.stopPropagation()}>
         <div className="sticky top-0 z-10 flex items-center justify-between border-b border-zinc-200 bg-white px-5 py-4 dark:border-white/[0.08] dark:bg-[var(--popover)]">
           <h3 className="text-lg font-extrabold tracking-tight text-zinc-900 dark:text-white">{editing ? 'Editar contenido' : 'Nuevo contenido'}</h3>

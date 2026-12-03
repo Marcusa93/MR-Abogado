@@ -23,7 +23,7 @@ const TURNOS_HISTORIA = ['10:00', '18:00']
 const turnoHistoria = (h: string | null | undefined) => ((h ?? '10:00').slice(0, 5) < '14:00' ? TURNOS_HISTORIA[0] : TURNOS_HISTORIA[1])
 const DIAS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb']
 
-function hoyAR(): string {
+export function hoyAR(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date())
 }
 
@@ -39,11 +39,11 @@ function proximoHabil(desde: string): string {
   return d
 }
 
-const esHistoria = (c: { instagram_formato?: string | null }) => c.instagram_formato === 'historia'
-const tipoDe = (c: { instagram_formato?: string | null }) => (esHistoria(c) ? 'historia' : 'feed')
+export const esHistoria = (c: { instagram_formato?: string | null }) => c.instagram_formato === 'historia'
+export const tipoDe = (c: { instagram_formato?: string | null }) => (esHistoria(c) ? 'historia' : 'feed')
 
 /** Ocupados (aprobado o publicado) desde `desde`: días del feed y turnos de historia ('2026-12-08 18:00'). */
-async function ocupadosDesde(desde: string): Promise<{ feed: Set<string>; historia: Set<string> }> {
+export async function ocupadosDesde(desde: string): Promise<{ feed: Set<string>; historia: Set<string> }> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data } = await (createClient() as any).from('contenidos').select('id, publicar_el, publicar_hora, instagram_formato')
     .eq('categoria', 'instagram').is('deleted_at', null).in('estado', ['aprobado', 'publicado'])
@@ -58,7 +58,7 @@ async function ocupadosDesde(desde: string): Promise<{ feed: Set<string>; histor
 }
 
 /** El día para una pieza: su fecha sugerida (o el próximo hábil) y, si ese día ya tiene otra de su tipo, el primero libre. */
-function diaPara(c: Contenido, ocupados: Set<string>): { dia: string; hora: string } {
+export function diaPara(c: Contenido, ocupados: Set<string>): { dia: string; hora: string } {
   const sugerida = c.publicar_el && c.publicar_el >= hoyAR() ? c.publicar_el.slice(0, 10) : null
   if (esHistoria(c)) {
     // Historias: el primer turno libre (mañana o tarde) desde su fecha y hora sugeridas.
@@ -75,6 +75,17 @@ function diaPara(c: Contenido, ocupados: Set<string>): { dia: string; hora: stri
   if (!ocupados.has(dia)) return { dia, hora }
   for (let i = 0; i < 60 && ocupados.has(dia); i++) dia = sumarDia(dia)
   return { dia, hora: HORA_FORMATO[c.instagram_formato ?? ''] ?? hora }
+}
+
+/** Aprueba un post de LinkedIn (linkedin-publish app 'aprobar'): sale a las 9:00 del próximo día hábil libre. */
+export async function aprobarLinkedin(id: string): Promise<{ fecha?: string; hora?: string }> {
+  const { data, error } = await createClient().functions.invoke('linkedin-publish', { body: { app: 'aprobar', contenido_id: id } })
+  if (error) {
+    const ctx = (error as { context?: unknown }).context
+    const msg = ctx instanceof Response ? await ctx.json().then((j: { error?: string }) => j.error).catch(() => null) : null
+    throw new Error(msg ?? error.message)
+  }
+  return data as { fecha?: string; hora?: string }
 }
 
 // ── La semana de un vistazo ─────────────────────────────────────────────────
@@ -205,13 +216,7 @@ function TarjetaLinkedin({ c, onAbrir }: { c: Contenido; onAbrir: (c: Contenido)
   const aprobar = async () => {
     setAprobando(true)
     try {
-      const { data, error } = await createClient().functions.invoke('linkedin-publish', { body: { app: 'aprobar', contenido_id: c.id } })
-      if (error) {
-        const ctx = (error as { context?: unknown }).context
-        const msg = ctx instanceof Response ? await ctx.json().then((j: { error?: string }) => j.error).catch(() => null) : null
-        throw new Error(msg ?? error.message)
-      }
-      const r = data as { fecha?: string; hora?: string }
+      const r = await aprobarLinkedin(c.id)
       toast.success(`Aprobado: sale el ${r.fecha ? formatDate(r.fecha) : 'próximo día hábil'} a las ${r.hora ?? '09:00'}.`)
       qc.invalidateQueries({ queryKey: ['contenidos'] })
     } catch (e) {

@@ -191,6 +191,12 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   quien tiene LinkedIn conectado; armándose y con problemas: `components/contenidos/para-revisar.tsx`), Crear (con el
   Banco al final), Calendario (calendario y agenda sin archivados; tablero y «Todo» con filtros), Guías y palabras, y
   Resultados. El encabezado solo tiene el título y «Crear».
+- **Control de Contenidos (02/12/2026):** «Revisar de a una» arriba de Para revisar (`components/contenidos/revision-sabado.tsx`):
+  propuestas, piezas listas, LinkedIn y guías en una sola fila, con teclado (A, D, flechas, Esc); aprobar una propuesta
+  la deja `en_cola` (`useEncolarPropuesta`; la política UPDATE de `contenido_propuestas` acepta `en_cola`). Calendario
+  suma la vista «Grilla» (cómo queda el perfil, `grilla-perfil.tsx`) y «Elegir varias» en Agenda y Todo (mover, quitar
+  fecha, a borrador, archivar). Resultados abre con «Cómo está todo» (`estado-sistema.tsx` → RPC `contenidos_estado()`:
+  fallas de 14 días, vencimientos, cupo de Shorts, cola de la fábrica y gasto de IA del mes por grupo de `llm_costos`).
 - **Otras redes y métricas (01/12/2026):** Facebook sale del mismo login de Meta: si la configuración trae permisos de
   páginas, `instagram-oauth-callback` guarda la página (`social_connections` provider `facebook`, token de página).
   Crear esa configuración pide acceso avanzado a `public_profile`, que exige el portfolio verificado: Marco eligió

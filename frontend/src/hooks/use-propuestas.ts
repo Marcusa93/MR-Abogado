@@ -113,6 +113,25 @@ export function useHacerPropuesta() {
   })
 }
 
+/** Aprobar una sola (modo sábado): queda en la cola con lo corregido, como «Aprobar todas»; la fábrica la arma de a poco. */
+export function useEncolarPropuesta() {
+  const supabase = createClient()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ id, ...cambios }: { id: string } & Partial<Pick<PropuestaContenido,
+      'material' | 'publicar_el' | 'publicar_hora' | 'con_voz' | 'fondo'>>) => {
+      const { data: u } = await supabase.auth.getUser()
+      const ahora = new Date().toISOString()
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { error } = await (supabase.from as any)('contenido_propuestas')
+        .update({ ...cambios, estado: 'en_cola', decidido_por: u.user?.id ?? null, decidido_at: ahora, updated_at: ahora, error: null })
+        .eq('id', id)
+      if (error) throw error
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: KEY }),
+  })
+}
+
 /** «Aprobar todas»: las propuestas del lote que siguen esperando van a la cola de la fábrica. */
 export function useAprobarLote() {
   const supabase = createClient()

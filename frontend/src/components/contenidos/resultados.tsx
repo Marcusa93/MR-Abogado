@@ -11,6 +11,7 @@ import { connectInstagram, connectLinkedIn } from '@/hooks/use-social'
 import { useAuth } from '@/hooks/use-auth'
 import { urlBanco } from '@/hooks/use-banco'
 import { ImagenFirmada } from '@/components/contenidos/reels'
+import { EstadoSistema } from '@/components/contenidos/estado-sistema'
 import { toast } from '@/stores/toast-store'
 import { cn } from '@/lib/utils'
 import { formatDate } from '@/lib/utils/date-helpers'
@@ -217,6 +218,7 @@ export function ResultadosPanel() {
 
   return (
     <div className="space-y-5">
+      <EstadoSistema />
       <Conexiones />
 
       {sinInsights && (
