@@ -212,6 +212,7 @@ function ExpedienteClasico({ onExpedienteLm }: { onExpedienteLm: () => void }) {
   const [editDialogOpen, setEditDialogOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [moreActionsOpen, setMoreActionsOpen] = useState(false)
+  const [caratulaCompleta, setCaratulaCompleta] = useState(false)
   const [seguimientoDialogOpen, setSeguimientoDialogOpen] = useState(false)
   const [turnoDialogOpen, setTurnoDialogOpen] = useState(false)
   const [tareaDialogOpen, setTareaDialogOpen] = useState(false)
@@ -285,7 +286,11 @@ function ExpedienteClasico({ onExpedienteLm }: { onExpedienteLm: () => void }) {
             <div className="min-w-0 flex-1">
               <div className="flex items-start gap-1.5">
                 <FavoritoStar expedienteId={id!} size="md" className="-ml-1.5 shrink-0" />
-                <h1 className="page-title line-clamp-2 break-words text-lg font-bold leading-snug sm:text-[1.3rem]">
+                <h1
+                  onClick={() => setCaratulaCompleta((v) => !v)}
+                  title={caratulaCompleta ? undefined : 'Tocá para ver la carátula completa'}
+                  className={cn('page-title cursor-pointer break-words text-lg font-bold leading-snug sm:cursor-auto sm:text-[1.3rem]', !caratulaCompleta && 'line-clamp-2')}
+                >
                   {expediente.caratula || (expediente as any).numero}
                 </h1>
               </div>
@@ -299,6 +304,11 @@ function ExpedienteClasico({ onExpedienteLm }: { onExpedienteLm: () => void }) {
               </div>
               <div className="mt-2 flex items-center gap-1.5 flex-wrap">
                 <EstadoBadge estado={expediente.estado_interno} />
+                {(expediente as any).seguimiento_activo && (
+                  <span className="tag-mono !text-amber-700 dark:!text-amber-300 sm:hidden">
+                    <Eye className="h-3 w-3" /> en seguimiento
+                  </span>
+                )}
                 <button type="button" onClick={() => setDatosPlazosOpen(true)} className="tag-mono hover:opacity-80"
                   title="Parte que representa el estudio y fuero: se usan para calcular los plazos">
                   {datosPlazos && etiquetaParte(datosPlazos)
@@ -324,12 +334,12 @@ function ExpedienteClasico({ onExpedienteLm }: { onExpedienteLm: () => void }) {
             </div>
 
             {/* Acciones */}
-            <div className="flex items-center gap-1.5 flex-wrap sm:flex-shrink-0">
+            <div className="flex items-center gap-1.5 sm:flex-wrap sm:flex-shrink-0">
               <button
                 type="button"
                 onClick={onExpedienteLm}
                 title="Conversar con el proceso, con las fuentes al costado"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--brand-navy)] px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-opacity hover:opacity-90 dark:bg-[var(--brand-accent)]"
+                className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg sm:flex-none bg-[var(--brand-navy)] px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-opacity hover:opacity-90 dark:bg-[var(--brand-accent)]"
               >
                 <MessagesSquare className="h-3.5 w-3.5" /> Expediente LM
               </button>
@@ -349,7 +359,7 @@ function ExpedienteClasico({ onExpedienteLm }: { onExpedienteLm: () => void }) {
                       : 'Activar seguimiento — recibirás alertas si el expediente no tiene actividad en 48 hs.'
                   }
                   className={cn(
-                    'btn btn-ghost',
+                    'btn btn-ghost max-sm:!hidden',
                     (expediente as any).seguimiento_activo && '!border-amber-500/50 !bg-amber-500/10 !text-amber-700 dark:!text-amber-300',
                   )}
                 >
@@ -382,7 +392,7 @@ function ExpedienteClasico({ onExpedienteLm }: { onExpedienteLm: () => void }) {
               {(expediente.clientes as any)?.telefono && (
                 <button
                   onClick={() => setNotificarClienteOpen(true)}
-                  className="btn btn-ghost"
+                  className="btn btn-ghost max-sm:!hidden"
                   title="Enviar mensaje al cliente"
                 >
                   <Send className="h-3.5 w-3.5" />
@@ -392,14 +402,14 @@ function ExpedienteClasico({ onExpedienteLm }: { onExpedienteLm: () => void }) {
               {/* CTAs principales — siempre visibles */}
               <button
                 onClick={() => setTareaDialogOpen(true)}
-                className="btn btn-primary"
+                className="btn btn-primary shrink-0"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Tarea
               </button>
               <button
                 onClick={() => setEstadoDialogOpen(true)}
-                className="btn btn-ghost"
+                className="btn btn-ghost max-sm:!hidden"
                 title="Cambiar estado"
                 aria-label="Cambiar estado"
               >
@@ -408,13 +418,13 @@ function ExpedienteClasico({ onExpedienteLm }: { onExpedienteLm: () => void }) {
               </button>
               <button
                 onClick={() => setEditDialogOpen(true)}
-                className="btn btn-ghost"
+                className="btn btn-ghost max-sm:!hidden"
               >
                 <Edit className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Editar</span>
               </button>
               {/* "..." menú con acciones secundarias (descargas + eliminar) */}
-              <div className="relative">
+              <div className="relative shrink-0">
                 <button
                   onClick={() => setMoreActionsOpen(v => !v)}
                   className="btn btn-ghost btn-icon"
@@ -427,6 +437,34 @@ function ExpedienteClasico({ onExpedienteLm }: { onExpedienteLm: () => void }) {
                   <>
                     <div className="fixed inset-0 z-10" onClick={() => setMoreActionsOpen(false)} />
                     <div className="absolute right-0 top-full z-20 mt-1.5 w-60 overflow-hidden rounded-2xl border border-zinc-200 bg-white py-1 shadow-2xl dark:border-white/10 dark:bg-[var(--popover)]">
+                      {/* En el celular, lo que no entra en la fila de arriba */}
+                      <div className="sm:hidden">
+                        <button onClick={() => { setMoreActionsOpen(false); setEstadoDialogOpen(true) }} className="w-full flex items-center gap-2.5 px-4 py-2.5 text-[13px] font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-white/[0.06] dark:hover:text-white">
+                          <RefreshCw className="h-4 w-4" /> Cambiar estado
+                        </button>
+                        <button onClick={() => { setMoreActionsOpen(false); setEditDialogOpen(true) }} className="w-full flex items-center gap-2.5 px-4 py-2.5 text-[13px] font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-white/[0.06] dark:hover:text-white">
+                          <Edit className="h-4 w-4" /> Editar datos
+                        </button>
+                        {profile?.rol !== 'SECRETARIA' && (
+                          <button
+                            onClick={() => {
+                              setMoreActionsOpen(false)
+                              toggleSeguimiento.mutate({ expedienteId: expediente.id, activo: !(expediente as any).seguimiento_activo })
+                            }}
+                            disabled={toggleSeguimiento.isPending}
+                            className="w-full flex items-center gap-2.5 px-4 py-2.5 text-[13px] font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-white/[0.06] dark:hover:text-white"
+                          >
+                            {(expediente as any).seguimiento_activo ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                            {(expediente as any).seguimiento_activo ? 'Dejar de seguir' : 'Seguir (alertas sin actividad)'}
+                          </button>
+                        )}
+                        {(expediente.clientes as any)?.telefono && (
+                          <button onClick={() => { setMoreActionsOpen(false); setNotificarClienteOpen(true) }} className="w-full flex items-center gap-2.5 px-4 py-2.5 text-[13px] font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-white/[0.06] dark:hover:text-white">
+                            <Send className="h-4 w-4" /> Notificar al cliente
+                          </button>
+                        )}
+                        <div className="border-t border-zinc-200 dark:border-white/10" />
+                      </div>
                       <button
                         onClick={() => { setMoreActionsOpen(false); setTurnoDialogOpen(true) }}
                         className="w-full flex items-center gap-2.5 px-4 py-2.5 text-[13px] font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-white/[0.06] dark:hover:text-white"
@@ -490,7 +528,7 @@ function ExpedienteClasico({ onExpedienteLm }: { onExpedienteLm: () => void }) {
                 ref={isActive ? activeTabRef : undefined}
                 onClick={() => setActiveTab(tab.id)}
                 className={cn(
-                  'flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-3 text-[13px] font-semibold transition-colors',
+                  'flex items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 py-3 text-[13px] font-semibold transition-colors sm:px-3',
                   isActive
                     ? tab.activeClasses
                     : 'border-transparent text-zinc-500 hover:border-zinc-400 hover:text-zinc-800 dark:text-zinc-400 dark:hover:border-white/20 dark:hover:text-white'
