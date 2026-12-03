@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Loader2, ArrowRight, UserCheck, FileSearch, PenLine, CheckCircle, XCircle, FolderPlus, RotateCcw, Clock, ClipboardList } from 'lucide-react'
-import { useCambiarEstadoConsulta, useCriterioProfile, useActiveProfiles, useAsignarTareaConsulta, ESTADO_LABEL, type ConsultaEstado, type Consulta } from '@/hooks/use-consultas'
+import { useCambiarEstadoConsulta, useCriterioProfile, useActiveProfiles, useAsignarTareaConsulta, ESTADO_LABEL, MOTIVO_DESCARTE_LABEL, type ConsultaEstado, type Consulta, type MotivoDescarte } from '@/hooks/use-consultas'
+import { ResultadoSheet, type ConsultaResultado } from '@/components/consultas/resultado-consulta'
+import { formatDate } from '@/lib/utils/date-helpers'
 import { ConvertirExpedienteModal } from '@/components/consultas/convertir-expediente-modal'
 import { cn } from '@/lib/utils'
 import { toast } from '@/stores/toast-store'
@@ -186,6 +188,9 @@ interface ConsultaForPipeline {
   preguntas_sugeridas?: string[]
   hechos_ordenados_at?: string | null
   recordatorio_enviado_at?: string | null
+  motivo_descarte?: MotivoDescarte | null
+  seguimiento_el?: string | null
+  fecha_turno?: string | null
   created_by?: string
   created_at?: string
   updated_at?: string
@@ -213,7 +218,7 @@ export function ConsultaPipeline({ consulta, profile, onConvertir }: Props) {
   const asignar = useAsignarTareaConsulta()
   const { data: criterioProfile } = useCriterioProfile()
   const { data: activeProfiles = [] } = useActiveProfiles()
-  const [modal, setModal] = useState<null | 'requiere_info' | 'pasar_claudio_manual' | 'asignar_tarea' | 'convertir'>(null)
+  const [modal, setModal] = useState<null | 'requiere_info' | 'pasar_claudio_manual' | 'asignar_tarea' | 'convertir' | 'resultado'>(null)
 
   const { estado } = consulta
   const isCriterio = profile.rol === 'CRITERIO'
@@ -357,7 +362,13 @@ export function ConsultaPipeline({ consulta, profile, onConvertir }: Props) {
         ESTADO_COLOR[estado],
       )}>
         <div>
-          <div className="text-xs font-semibold">{ESTADO_LABEL[estado]}</div>
+          <div className="text-xs font-semibold">
+            {ESTADO_LABEL[estado]}
+            {estado === 'descartada' && consulta.motivo_descarte && <span className="font-normal"> · {MOTIVO_DESCARTE_LABEL[consulta.motivo_descarte]}</span>}
+          </div>
+          {!isTerminal && consulta.seguimiento_el && (
+            <div className="mt-0.5 text-[11px] font-medium">Volver a contactar el {formatDate(consulta.seguimiento_el)}</div>
+          )}
           {consulta.estado_notas && (
             <div className="text-[11px] opacity-80 mt-0.5">{consulta.estado_notas}</div>
           )}
@@ -500,18 +511,27 @@ export function ConsultaPipeline({ consulta, profile, onConvertir }: Props) {
           {profile.rol !== 'SECRETARIA' && (
             <button
               type="button"
-              onClick={handleDescartar}
+              onClick={() => setModal('resultado')}
               disabled={cambiar.isPending}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-zinc-600 dark:text-zinc-400 border border-zinc-200 dark:border-white/10 hover:border-red-300 dark:hover:border-red-800 hover:text-red-600 dark:hover:text-red-400 rounded-lg transition-colors disabled:opacity-50"
+              className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-semibold text-zinc-800 dark:text-zinc-200 border border-zinc-300 dark:border-white/15 hover:border-[var(--brand-accent)] rounded-lg transition-colors disabled:opacity-50"
             >
               <XCircle className="h-3.5 w-3.5" />
-              Descartar
+              ¿Qué pasó? Presupuesto, sigue o no sigue
             </button>
           )}
         </div>
       )}
 
+      {isTerminal && profile.rol !== 'SECRETARIA' && (
+        <button type="button" onClick={() => setModal('resultado')} className="btn btn-ghost btn-sm">
+          <RotateCcw className="h-3.5 w-3.5" /> Cambiar el resultado o reabrirla
+        </button>
+      )}
+
       {/* Modales */}
+      {modal === 'resultado' && (
+        <ResultadoSheet consulta={consulta as unknown as ConsultaResultado} onClose={() => setModal(null)} />
+      )}
       {modal === 'requiere_info' && (
         <ModalNotas
           titulo="¿Qué información falta?"

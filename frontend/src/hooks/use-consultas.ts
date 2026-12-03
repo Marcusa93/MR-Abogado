@@ -98,6 +98,11 @@ export interface Consulta {
   origen?: ConsultaOrigen | null
   seguimiento_web_enviado_at?: string | null
   resena_pedida_at?: string | null
+  /** Por qué no siguió (solo descartadas). */
+  motivo_descarte?: MotivoDescarte | null
+  /** Cuándo volver a contactar: el recordatorio diario no avisa antes y avisa ese día. */
+  seguimiento_el?: string | null
+  resultado_at?: string | null
   created_by: string
   created_at: string
   updated_at: string
@@ -196,6 +201,21 @@ export const CANAL_LABEL: Record<ConsultaCanal, string> = {
   referido: 'Referido',
 }
 
+export type MotivoDescarte =
+  | 'sin_caso' | 'honorarios' | 'no_responde' | 'plazo_vencido' | 'fuera_de_area' | 'derivada' | 'otro_abogado' | 'conflicto' | 'otro'
+
+export const MOTIVO_DESCARTE_LABEL: Record<MotivoDescarte, string> = {
+  sin_caso: 'No tiene caso',
+  honorarios: 'No aceptó los honorarios',
+  no_responde: 'No volvió o no responde',
+  plazo_vencido: 'Prescripto o plazo vencido',
+  fuera_de_area: 'No es de nuestras áreas',
+  derivada: 'La derivamos a un colega',
+  otro_abogado: 'Eligió otro abogado',
+  conflicto: 'Conflicto de intereses',
+  otro: 'Otro motivo',
+}
+
 export const ESTADO_LABEL: Record<ConsultaEstado, string> = {
   pendiente: 'Pendiente',
   en_proceso: 'En proceso',
@@ -256,7 +276,8 @@ export function useConsultas(filters: ConsultasFilters = {}) {
         .from('consultas')
         .select(`
           id, nombre, apellido, telefono, email, canal, tipo_asunto,
-          estado, diagnostico_at, created_at, assigned_to, estado_changed_at,
+          estado, diagnostico_at, created_at, assigned_to, estado_changed_at, estado_notas,
+          motivo_descarte, seguimiento_el, fecha_turno, notas_libres, origen,
           assigned_profile:profiles!consultas_assigned_to_fkey(nombre, apellido)
         `)
         .order('created_at', { ascending: false })
@@ -981,5 +1002,65 @@ export function useConsultasFunnel() {
       }
     },
     staleTime: 60_000,
+  })
+}
+
+
+// ---------------------------------------------------------------------------
+// Qué pasó con la consulta (panel «¿Qué pasó?»): el resultado en un solo paso, con el motivo si no sigue y la fecha
+// para volver a contactar si queda abierta. Al cerrarla (descartada o resuelta) se cierran sus tareas pendientes.
+// ---------------------------------------------------------------------------
+
+export interface ResultadoConsultaInput {
+  consultaId: string
+  estado: ConsultaEstado
+  motivo?: MotivoDescarte | null
+  nota?: string | null
+  seguimientoEl?: string | null
+}
+
+export function useResultadoConsulta() {
+  const supabase = createClient()
+  const qc = useQueryClient()
+  const userId = useAuthStore((s) => s.user?.id)
+  return useMutation({
+    mutationFn: async ({ consultaId, estado, motivo, nota, seguimientoEl }: ResultadoConsultaInput) => {
+      const ahora = new Date().toISOString()
+      const cierra = estado === 'descartada' || estado === 'resuelta'
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const db = supabase as any
+      const { error } = await db.from('consultas').update({
+        estado,
+        estado_changed_at: ahora,
+        updated_at: ahora,
+        resultado_at: ahora,
+        estado_notas: nota?.trim() || null,
+        motivo_descarte: estado === 'descartada' ? (motivo ?? 'otro') : null,
+        seguimiento_el: cierra ? null : (seguimientoEl || null),
+        ...(cierra ? { assigned_to: null } : {}),
+      }).eq('id', consultaId)
+      if (error) throw error
+      const partes = [
+        `Resultado: ${ESTADO_LABEL[estado]}`,
+        estado === 'descartada' ? MOTIVO_DESCARTE_LABEL[motivo ?? 'otro'] : null,
+        !cierra && seguimientoEl ? `volver a contactar el ${seguimientoEl.split('-').reverse().join('/')}` : null,
+        nota?.trim() || null,
+      ].filter(Boolean)
+      await db.from('consulta_actividad').insert({
+        consulta_id: consultaId, tipo: 'cambio_estado', descripcion: partes.join(' — '), created_by: userId,
+      })
+      // Cerrada, sus tareas pendientes ya no tienen sentido.
+      if (cierra) {
+        await db.from('tareas').update({ estado: 'CANCELADA', updated_at: ahora })
+          .eq('consulta_id', consultaId).in('estado', ['PENDIENTE', 'EN_PROGRESO'])
+      }
+    },
+    onSettled: (_d, _e, v) => {
+      qc.invalidateQueries({ queryKey: ['consultas'] })
+      qc.invalidateQueries({ queryKey: ['consultas-conteo'] })
+      qc.invalidateQueries({ queryKey: ['consulta', v.consultaId] })
+      qc.invalidateQueries({ queryKey: ['consulta-actividad', v.consultaId] })
+      qc.invalidateQueries({ queryKey: ['tareas'] })
+    },
   })
 }

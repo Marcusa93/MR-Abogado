@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   useConsultas, useCreateConsulta, useConsultasConteo,
-  TIPO_ASUNTO_LABEL, CANAL_LABEL, ESTADO_LABEL, ORIGEN_LABEL,
-  type ConsultaEstado, type ConsultaCanal, type ConsultaOrigen, type ConsultaTipoAsunto,
+  TIPO_ASUNTO_LABEL, CANAL_LABEL, ESTADO_LABEL, ORIGEN_LABEL, MOTIVO_DESCARTE_LABEL,
+  type ConsultaEstado, type MotivoDescarte, type ConsultaCanal, type ConsultaOrigen, type ConsultaTipoAsunto,
 } from '@/hooks/use-consultas'
 import { cn } from '@/lib/utils'
 import { toast } from '@/stores/toast-store'
@@ -15,7 +15,11 @@ import {
   Plus, Search, Users, X,
   ChevronRight, LayoutGrid, List, Clock, CheckCircle2,
 } from 'lucide-react'
-import { timeAgo } from '@/lib/utils/date-helpers'
+import { formatDate, timeAgo } from '@/lib/utils/date-helpers'
+import {
+  consultasParaResolver, ResolverEnSerie, ResultadoSheet, type ConsultaResultado,
+} from '@/components/consultas/resultado-consulta'
+import { CalendarClock, ListChecks } from 'lucide-react'
 
 function diasDesde(iso: string | null | undefined): number {
   if (!iso) return 0
@@ -209,17 +213,19 @@ function NuevaConsultaDialog({ onClose, onCreated }: { onClose: () => void; onCr
 
 // ── Card de consulta ────────────────────────────────────────────────────────
 
-function ConsultaCard({ consulta, onClick }: { consulta: any; onClick: () => void }) {
+function ConsultaCard({ consulta, onClick, onResultado }: { consulta: any; onClick: () => void; onResultado: () => void }) {
   const nombre = [consulta.apellido, consulta.nombre].filter(Boolean).join(', ')
   const asignado = consulta.assigned_profile
     ? [consulta.assigned_profile.nombre, consulta.assigned_profile.apellido].filter(Boolean).join(' ')
     : null
   const estado = consulta.estado as ConsultaEstado
+  const cerrada = estado === 'descartada' || estado === 'resuelta' || estado === 'convertida'
   return (
+    <div className="app-card group flex w-full items-stretch">
     <button
       type="button"
       onClick={onClick}
-      className="app-card group flex w-full items-center gap-3 px-4 py-3.5 text-left sm:px-5"
+      className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3.5 text-left sm:px-5"
     >
       <div className="min-w-0 flex-1">
         {/* El nombre va solo en su línea: en el celular no compite con la etiqueta de estado */}
@@ -238,11 +244,46 @@ function ConsultaCard({ consulta, onClick }: { consulta: any; onClick: () => voi
               Diagnóstico listo
             </span>
           )}
-          <span className="ml-auto"><TiempoEstadoBadge estadoChangedAt={consulta.estado_changed_at} /></span>
+          {estado === 'descartada' && consulta.motivo_descarte && (
+            <span className="text-zinc-600 dark:text-zinc-300">{MOTIVO_DESCARTE_LABEL[consulta.motivo_descarte as MotivoDescarte]}</span>
+          )}
+          {!cerrada && consulta.seguimiento_el && (
+            <span className="inline-flex items-center gap-1 text-violet-700 dark:text-violet-300">
+              <CalendarClock className="h-3.5 w-3.5" /> {formatDate(consulta.seguimiento_el)}
+            </span>
+          )}
+          {!consulta.seguimiento_el && <span className="ml-auto"><TiempoEstadoBadge estadoChangedAt={consulta.estado_changed_at} /></span>}
         </div>
       </div>
-      <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400 transition-colors group-hover:text-[var(--brand-accent)] dark:text-zinc-600" />
+      <ChevronRight className="hidden h-4 w-4 shrink-0 text-zinc-400 transition-colors group-hover:text-[var(--brand-accent)] dark:text-zinc-600 sm:block" />
     </button>
+    <button type="button" onClick={onResultado} title="¿Qué pasó con la consulta?"
+      className="flex shrink-0 flex-col items-center justify-center gap-0.5 border-l border-zinc-200 px-3 text-[10.5px] font-semibold text-zinc-500 transition-colors hover:text-[var(--brand-accent)] dark:border-white/10 sm:px-4">
+      <ListChecks className="h-4 w-4" />
+      <span className="leading-tight">{cerrada ? 'Cambiar' : '¿Qué pasó?'}</span>
+    </button>
+    </div>
+  )
+}
+
+/** Por qué no siguen las descartadas de la lista (aparece al filtrar Descartadas). */
+function MotivosDescarte({ consultas }: { consultas: { motivo_descarte?: string | null }[] }) {
+  const cuenta = new Map<string, number>()
+  for (const c of consultas) {
+    const m = c.motivo_descarte ?? 'sin_dato'
+    cuenta.set(m, (cuenta.get(m) ?? 0) + 1)
+  }
+  const filas = [...cuenta].sort((a, b) => b[1] - a[1])
+  if (!filas.length) return null
+  return (
+    <div className="app-card flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-[12.5px]">
+      <span className="font-bold text-zinc-900 dark:text-white">Por qué no siguieron:</span>
+      {filas.map(([m, n]) => (
+        <span key={m} className="text-zinc-600 dark:text-zinc-300">
+          {m === 'sin_dato' ? 'Sin motivo cargado' : MOTIVO_DESCARTE_LABEL[m as MotivoDescarte]} <b className="tabular-nums">{n}</b>
+        </span>
+      ))}
+    </div>
   )
 }
 
@@ -357,6 +398,11 @@ export default function ConsultasPage() {
   const [vista, setVista] = useState<VistaMode>(getVistaInicial)
 
   const { data: consultas, isLoading, error } = useConsultas({ estado, search })
+  // Todas (sin filtro) para saber cuáles esperan un resultado.
+  const { data: todas = [] } = useConsultas({})
+  const paraResolver = consultasParaResolver(todas as unknown as ConsultaResultado[])
+  const [resultadoDe, setResultadoDe] = useState<ConsultaResultado | null>(null)
+  const [enSerie, setEnSerie] = useState(false)
   // Cuántas hay abiertas en cada estado (consulta liviana, ya la usa el tablero)
   const { data: conteo } = useConsultasConteo()
   const abiertas = conteo ? Object.values(conteo).reduce((a, n) => a + n, 0) : null
@@ -389,6 +435,17 @@ export default function ConsultasPage() {
           </>
         }
       />
+
+      {paraResolver.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/[0.06] px-4 py-3">
+          <ListChecks className="h-5 w-5 shrink-0 text-amber-700 dark:text-amber-300" />
+          <p className="min-w-0 flex-1 text-[13px] text-zinc-800 dark:text-zinc-200">
+            <b>{paraResolver.length} {paraResolver.length === 1 ? 'consulta espera' : 'consultas esperan'} un resultado:</b>{' '}
+            quietas hace más de una semana, con el turno pasado o con la fecha para volver a contactar cumplida.
+          </p>
+          <button type="button" onClick={() => setEnSerie(true)} className="btn btn-primary btn-sm">Resolver de a una</button>
+        </div>
+      )}
 
       {vista === 'kanban' ? (
         <KanbanView onCardClick={id => navigate(`/consultas/${id}`)} />
@@ -440,13 +497,18 @@ export default function ConsultasPage() {
             />
           ) : (
             <div className="space-y-2">
+              {estado === 'descartada' && <MotivosDescarte consultas={consultas} />}
               {consultas.map(c => (
-                <ConsultaCard key={c.id} consulta={c} onClick={() => navigate(`/consultas/${c.id}`)} />
+                <ConsultaCard key={c.id} consulta={c} onClick={() => navigate(`/consultas/${c.id}`)}
+                  onResultado={() => setResultadoDe(c as unknown as ConsultaResultado)} />
               ))}
             </div>
           )}
         </>
       )}
+
+      {resultadoDe && <ResultadoSheet consulta={resultadoDe} onClose={() => setResultadoDe(null)} />}
+      {enSerie && <ResolverEnSerie consultas={paraResolver} onClose={() => setEnSerie(false)} />}
 
       {showNueva && (
         <NuevaConsultaDialog

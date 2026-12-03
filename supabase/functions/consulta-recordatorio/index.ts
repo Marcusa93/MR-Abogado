@@ -13,6 +13,9 @@
 // despliega con --no-verify-jwt (con verify_jwt el gateway lo rechaza con 401
 // antes de llegar acá, que es lo que pasaba hasta 2026-11).
 //
+// Fecha para volver a contactar (consultas.seguimiento_el, panel «¿Qué pasó?»): antes de esa fecha la consulta no
+// entra aunque esté quieta; ese día entra aunque se haya movido hace poco.
+//
 // Body opcional: { "dry_run": true } → devuelve qué se mandaría, sin escribir nada.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
@@ -40,6 +43,8 @@ interface Consulta {
   estado: string
   assigned_to: string | null
   estado_changed_at: string
+  seguimiento_el: string | null
+  recordatorio_enviado_at: string | null
 }
 
 function diasDesde(iso: string): number {
@@ -48,6 +53,7 @@ function diasDesde(iso: string): number {
 
 function etiqueta(c: Consulta): string {
   const nombre = [c.apellido, c.nombre].filter(Boolean).join(', ')
+  if (c.seguimiento_el) return `${nombre} (${c.estado.replace(/_/g, ' ')}: tocaba volver a contactar hoy)`
   return `${nombre} (${c.estado.replace(/_/g, ' ')}, ${diasDesde(c.estado_changed_at)} días)`
 }
 
@@ -82,12 +88,17 @@ Deno.serve(async (req) => {
   const limite = new Date(Date.now() - DIAS_SIN_MOVIMIENTO * 24 * 60 * 60 * 1000).toISOString()
 
   // Consultas activas, sin movimiento > 7 días, sin recordatorio reciente
-  const { data: consultas, error } = await admin
+  const hoy = new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 10) // fecha en Argentina
+  const { data: abiertas, error } = await admin
     .from('consultas')
-    .select('id, nombre, apellido, estado, assigned_to, estado_changed_at')
+    .select('id, nombre, apellido, estado, assigned_to, estado_changed_at, seguimiento_el, recordatorio_enviado_at')
     .not('estado', 'in', `(${TERMINAL_ESTADOS.join(',')})`)
-    .lt('estado_changed_at', limite)
-    .or(`recordatorio_enviado_at.is.null,recordatorio_enviado_at.lt.${limite}`)
+    .or(`estado_changed_at.lt.${limite},seguimiento_el.lte.${hoy}`)
+  // Con fecha de seguimiento: solo el día que toca (o después, si no se avisó desde entonces). Sin fecha: quietas
+  // hace más de 7 días y sin recordatorio en la última semana.
+  const consultas = ((abiertas ?? []) as Consulta[]).filter((c) => c.seguimiento_el
+    ? c.seguimiento_el <= hoy && (!c.recordatorio_enviado_at || c.recordatorio_enviado_at.slice(0, 10) < c.seguimiento_el)
+    : c.estado_changed_at < limite && (!c.recordatorio_enviado_at || c.recordatorio_enviado_at < limite))
 
   if (error) {
     console.error('[consulta-recordatorio] query error:', error)
