@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useAbrirPorUrl } from '@/hooks/use-abrir-por-url'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   useConsultas, useCreateConsulta, useConsultasConteo,
@@ -395,6 +396,7 @@ export default function ConsultasPage() {
   const [search, setSearch] = useState('')
   const [estado, setEstado] = useState<ConsultaEstado | ''>('')
   const [showNueva, setShowNueva] = useState(params.get('nueva') === '1')
+  useAbrirPorUrl({ '1': () => setShowNueva(true) })
   const [vista, setVista] = useState<VistaMode>(getVistaInicial)
 
   const { data: consultas, isLoading, error } = useConsultas({ estado, search })

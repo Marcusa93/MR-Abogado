@@ -13,6 +13,7 @@ import {
   type TareaWithRelations,
 } from '@/hooks/use-tareas'
 import { useTeamMembers } from '@/hooks/use-team-members'
+import { useAbrirPorUrl } from '@/hooks/use-abrir-por-url'
 import { useAuthStore } from '@/stores/auth-store'
 import { EtiquetasInput } from '@/components/shared/etiquetas-input'
 import { AsignadosSelect } from '@/components/shared/asignados-select'
@@ -648,6 +649,7 @@ export default function TareasPage() {
 
   const [vista, setVista] = useState<Vista>('tablero')
   const [showNueva, setShowNueva] = useState(false)
+  useAbrirPorUrl({ '1': () => setShowNueva(true) })
   const [editTarea, setEditTarea] = useState<TareaWithRelations | null>(null)
   const [misTareas, setMisTareas] = useState(true)
   const [filtroAsignado, setFiltroAsignado] = useState('')

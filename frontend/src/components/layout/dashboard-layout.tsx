@@ -4,6 +4,7 @@ import { Sidebar } from './sidebar'
 import { Header } from './header'
 import { MobileNav } from './mobile-nav'
 import { MenuMas } from './menu-mas'
+import { TirarParaActualizar, useRestaurarScroll } from './desplazamiento'
 import { useAlertasRealtime, requestNotificationPermission } from '@/hooks/use-alertas'
 import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts'
 import { useOnboardingStore } from '@/stores/onboarding-store'
@@ -43,7 +44,17 @@ export function DashboardLayout() {
     el.addEventListener('scroll', onScroll, { passive: true })
     return () => { el.removeEventListener('scroll', onScroll); clearTimeout(quieto); delete document.body.dataset.scrollAbajo }
   }, [])
+  useRestaurarScroll(mainRef)
   const { pathname } = useLocation()
+  // Sin conexión se ve lo último guardado en el celular (lib/cache-local.ts); el aviso lo dice.
+  const [sinConexion, setSinConexion] = useState(() => typeof navigator !== 'undefined' && !navigator.onLine)
+  useEffect(() => {
+    const on = () => setSinConexion(false)
+    const off = () => setSinConexion(true)
+    window.addEventListener('online', on)
+    window.addEventListener('offline', off)
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off) }
+  }, [])
   const onboardingCompleted = useOnboardingStore((s) => s.completed)
   const openOnboarding = useOnboardingStore((s) => s.open)
   const inmersiva = useVistaInmersiva((s) => s.activa)
@@ -99,7 +110,12 @@ export function DashboardLayout() {
       <div className="flex flex-1 flex-col overflow-hidden">
         <Header />
 
-        {realtimeStatus === 'disconnected' && (
+        {sinConexion ? (
+          <div className="flex items-center justify-center gap-2 bg-zinc-500/10 border-b border-zinc-500/20 px-4 py-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-300">
+            <WifiOff className="h-3.5 w-3.5" />
+            Sin conexión: ves lo último que abriste en este dispositivo
+          </div>
+        ) : realtimeStatus === 'disconnected' && (
           <div className="flex items-center justify-center gap-2 bg-amber-500/10 border-b border-amber-500/20 px-4 py-1.5 text-xs text-amber-600 dark:text-amber-400">
             <WifiOff className="h-3.5 w-3.5" />
             Las alertas en tiempo real pueden estar demoradas — reconectando...
@@ -119,6 +135,7 @@ export function DashboardLayout() {
       </div>
 
       <MobileNav onOpenMenu={() => setIsMobileOpen(true)} />
+      <TirarParaActualizar mainRef={mainRef} activo={!inmersiva} />
       <Suspense fallback={null}>
         {!inmersiva && <BogaBotChat />}
         <OnboardingTour />

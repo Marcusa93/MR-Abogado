@@ -6,6 +6,7 @@ import {
   ChevronLeft, ChevronRight, List, X, CalendarPlus, Users, Pencil, Loader2,
 } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth-store'
+import { useAbrirPorUrl } from '@/hooks/use-abrir-por-url'
 import { createClient } from '@/lib/supabase/client'
 import { AppSplash } from '@/components/shared/app-splash'
 import { cn } from '@/lib/utils'
@@ -873,6 +874,10 @@ function AgendaUnificada() {
   const [modalAudiencia, setModalAudiencia] = useState(false)
   const [defaultFechaAudiencia, setDefaultFechaAudiencia] = useState<string | undefined>(undefined)
   const [editandoItem, setEditandoItem] = useState<AgendaItem | null>(null)
+  useAbrirPorUrl({
+    reunion: () => { setDefaultFechaReunion(undefined); setModalReunion(true) },
+    audiencia: () => { setDefaultFechaAudiencia(undefined); setModalAudiencia(true) },
+  })
 
   // Vista: lista o calendario
   const [vista, setVista] = useState<'lista' | 'calendario'>(() => {

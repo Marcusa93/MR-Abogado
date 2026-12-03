@@ -2,6 +2,7 @@ import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@ta
 import { useState } from 'react'
 import { toast } from '@/stores/toast-store'
 import { useBogaBotStore } from '@/stores/bogabot-chat-store'
+import { borrarCacheLocal, iniciarCacheLocal } from '@/lib/cache-local'
 import { createClient } from '@/lib/supabase/client'
 
 /** Extract a user-friendly error message from Supabase or generic errors. */
@@ -33,6 +34,7 @@ function isAuthError(error: unknown): boolean {
 
 async function handleAuthError() {
   try {
+    await borrarCacheLocal()
     await createClient().auth.signOut()
   } finally {
     window.location.href = '/login'
@@ -40,12 +42,14 @@ async function handleAuthError() {
 }
 
 export function QueryProvider({ children }: { children: React.ReactNode }) {
-  const [queryClient] = useState(
-    () =>
+  const [queryClient] = useState(() => {
+    const qc =
       new QueryClient({
         defaultOptions: {
           queries: {
             staleTime: 60 * 1000,
+            // Lo que se guarda en el celular para ver sin señal (cache-local.ts) tiene que seguir en memoria.
+            gcTime: 24 * 60 * 60 * 1000,
             refetchOnWindowFocus: false,
             retry: (failureCount, error) => {
               if (isAuthError(error)) return false
@@ -76,7 +80,9 @@ export function QueryProvider({ children }: { children: React.ReactNode }) {
           },
         }),
       })
-  )
+    iniciarCacheLocal(qc)
+    return qc
+  })
 
   return (
     <QueryClientProvider client={queryClient}>

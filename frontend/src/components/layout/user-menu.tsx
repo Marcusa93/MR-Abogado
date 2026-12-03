@@ -4,6 +4,7 @@ import { useNavigate, Link } from 'react-router-dom'
 import { LogOut, Settings, HelpCircle } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth-store'
 import { useOnboardingStore } from '@/stores/onboarding-store'
+import { borrarCacheLocal } from '@/lib/cache-local'
 import { createClient } from '@/lib/supabase/client'
 import { displayRol } from '@/lib/utils/display-rol'
 import { useQueryClient } from '@tanstack/react-query'
@@ -46,6 +47,7 @@ export function UserMenu() {
     const supabase = createClient()
     // scope:'local' limpia el token localmente sin depender de red
     // (evita que iOS Safari falle silenciosamente con timeouts)
+    await borrarCacheLocal()
     await supabase.auth.signOut({ scope: 'local' })
     queryClient.clear()
     useAuthStore.getState().reset()

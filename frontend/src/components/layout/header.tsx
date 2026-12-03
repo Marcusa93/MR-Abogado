@@ -7,6 +7,7 @@ import { HelpButton } from './help-button'
 import { PushToggle } from './push-toggle'
 import { SaeHealthBadge } from './sae-health-badge'
 import { ChatEquipo } from '@/components/shared/chat-equipo'
+import { CargarRapido } from './cargar-rapido'
 
 const pageTitles: Record<string, string> = {
   '/inicio': 'Inicio',
@@ -70,6 +71,7 @@ export function Header() {
 
         {/* Derecha: estado del SAE, avisos, ayuda, chat, novedades, usuario */}
         <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5">
+          <CargarRapido />
           <button
             type="button"
             onClick={openCommandPalette}

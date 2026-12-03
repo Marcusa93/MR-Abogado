@@ -6,6 +6,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { LogOut, Settings, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { borrarCacheLocal } from '@/lib/cache-local'
 import { createClient } from '@/lib/supabase/client'
 import { useAuthStore } from '@/stores/auth-store'
 import { displayRol } from '@/lib/utils/display-rol'
@@ -114,6 +115,7 @@ export function MenuMas({ open, onClose }: { open: boolean; onClose: () => void 
 
   async function salir() {
     const supabase = createClient()
+    await borrarCacheLocal()
     await supabase.auth.signOut({ scope: 'local' })
     queryClient.clear()
     useAuthStore.getState().reset()
