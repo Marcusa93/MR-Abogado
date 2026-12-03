@@ -90,7 +90,7 @@ export function Card({
         className
       )}
     >
-      <div className="flex items-center justify-between border-b border-zinc-200 dark:border-white/5 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-zinc-200 dark:border-white/5 px-4 py-3">
         <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
           {title}
         </h3>
