@@ -1,28 +1,46 @@
 import { Link, useLocation } from 'react-router-dom'
-import { Sun, FolderOpen, ClipboardList, CalendarDays, Menu } from 'lucide-react'
+import { Sun, Bell, FolderOpen, ClipboardList, CalendarDays, Menu } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useSidebarBadges } from '@/hooks/use-sidebar-badges'
+import { useAuthStore } from '@/stores/auth-store'
+import { useAvisosMas } from './menu-mas'
 
 interface MobileNavProps {
   onOpenMenu: () => void
 }
 
-const ITEMS = [
-  { href: '/inicio', label: 'Inicio', icon: Sun },
+type Badge = 'agenda' | 'sae'
+interface ItemBarra { href: string; label: string; icon: typeof Sun; badge?: Badge }
+
+const NOVEDADES: ItemBarra = { href: '/notificaciones', label: 'Novedades', icon: Bell, badge: 'sae' }
+const INICIO: ItemBarra = { href: '/inicio', label: 'Inicio', icon: Sun }
+const FIJOS: ItemBarra[] = [
   { href: '/expedientes', label: 'Expedientes', icon: FolderOpen },
   { href: '/consultas', label: 'Consultas', icon: ClipboardList },
-  { href: '/agenda', label: 'Agenda', icon: CalendarDays, badge: 'agenda' as const },
+  { href: '/agenda', label: 'Agenda', icon: CalendarDays, badge: 'agenda' },
 ]
+
+/** Primer lugar de la barra: Novedades del SAE (lo urgente del día); la secretaria conserva Inicio. Al inicio se
+ *  vuelve siempre con el logo del encabezado. */
+function itemsBarra(rol: string | undefined): ItemBarra[] {
+  return [rol === 'SECRETARIA' ? INICIO : NOVEDADES, ...FIJOS]
+}
+
+export function hrefsBarra(rol: string | undefined): string[] {
+  return itemsBarra(rol).map((i) => i.href)
+}
 
 /**
  * Barra inferior para el celular: las cuatro secciones de todos los días a un toque
- * y "Más" abre el menú completo. Solo se ve por debajo de lg (en escritorio está la barra lateral).
+ * y "Más" abre el panel con el resto (menu-mas.tsx). Solo se ve por debajo de lg (en escritorio está la barra lateral).
  * Marca el <body> con data-bottom-nav para que los botones flotantes (BogaBot, chat, toasts)
  * se corran hacia arriba (ver --bottom-nav-h en index.css).
  */
 export function MobileNav({ onOpenMenu }: MobileNavProps) {
   const { pathname } = useLocation()
   const badges = useSidebarBadges()
+  const rol = useAuthStore((s) => s.profile?.rol)
+  const avisosMas = useAvisosMas()
 
   return (
     <nav
@@ -32,9 +50,9 @@ export function MobileNav({ onOpenMenu }: MobileNavProps) {
       style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
       <div className="mx-auto grid h-16 max-w-lg grid-cols-5">
-        {ITEMS.map(({ href, label, icon: Icon, badge }) => {
+        {itemsBarra(rol).map(({ href, label, icon: Icon, badge }) => {
           const active = pathname.startsWith(href)
-          const count = badge === 'agenda' ? badges.turnosHoy : 0
+          const count = badge === 'agenda' ? badges.turnosHoy : badge === 'sae' ? badges.saeNotifUnread : 0
           return (
             <Link
               key={href}
@@ -49,7 +67,12 @@ export function MobileNav({ onOpenMenu }: MobileNavProps) {
               <span className="relative">
                 <Icon className={cn('h-[22px] w-[22px]', active && 'text-[var(--brand-accent)]')} />
                 {count > 0 && (
-                  <span className="absolute -right-2 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-white px-1 text-[9px] font-bold tabular-nums text-[#1c2633]">
+                  <span
+                    className={cn(
+                      'absolute -right-2 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-bold tabular-nums',
+                      badge === 'sae' ? 'bg-cyan-400 text-cyan-950' : 'bg-white text-[#1c2633]',
+                    )}
+                  >
                     {count > 99 ? '99+' : count}
                   </span>
                 )}
@@ -61,9 +84,15 @@ export function MobileNav({ onOpenMenu }: MobileNavProps) {
         <button
           type="button"
           onClick={onOpenMenu}
+          aria-label={avisosMas > 0 ? `Más secciones (${avisosMas} pendientes)` : 'Más secciones'}
           className="flex flex-col items-center justify-center gap-1 text-[10.5px] font-semibold text-zinc-500 active:text-zinc-200"
         >
-          <Menu className="h-[22px] w-[22px]" />
+          <span className="relative">
+            <Menu className="h-[22px] w-[22px]" />
+            {avisosMas > 0 && (
+              <span className="absolute -right-1 -top-0.5 h-2.5 w-2.5 rounded-full bg-cyan-400 ring-2 ring-[var(--sidebar-bg)]" aria-hidden />
+            )}
+          </span>
           Más
         </button>
       </div>

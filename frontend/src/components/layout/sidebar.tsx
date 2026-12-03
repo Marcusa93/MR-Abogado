@@ -45,7 +45,7 @@ type BadgeKey = 'agenda' | 'sae'
 
 type GroupKey = 'principal' | 'estudio' | 'herramientas'
 
-interface NavItem {
+export interface NavItem {
   href: string
   label: string
   icon: typeof LayoutDashboard
@@ -75,7 +75,7 @@ const GROUP_ORDER: GroupKey[] = ['principal', 'estudio', 'herramientas']
 const DEFAULT_COLLAPSED: GroupKey[] = ['herramientas']
 
 // Lo de todos los días queda a la vista; el resto, plegado en Herramientas (y en Cmd+K).
-const navItems: readonly NavItem[] = [
+export const navItems: readonly NavItem[] = [
   { href: '/inicio', label: 'Inicio', icon: Sun, group: 'principal' },
   { href: '/notificaciones', label: 'Novedades SAE', icon: Bell, group: 'principal', badgeKey: 'sae' },
   { href: '/criterio', label: 'Mis asignaciones', icon: LayoutDashboard, group: 'principal', criterioOnly: true },
@@ -105,6 +105,25 @@ const navItems: readonly NavItem[] = [
 
 const COLLAPSED_GROUPS_KEY = 'sidebar-collapsed-groups-v2'
 
+/** Las secciones que puede ver cada uno (rol, caja, editorial). La usan la barra lateral y el menú «Más» del celular. */
+export function useNavItemsVisibles(): NavItem[] {
+  const profile = useAuthStore((s) => s.profile)
+  const { data: tieneAccesoCaja } = useTieneAccesoCaja()
+  const { data: accesoEditorial } = useAccesoEditorial()
+  const esSecretaria = profile?.rol === 'SECRETARIA'
+  const esCriterio = profile?.rol === 'CRITERIO'
+  return navItems.filter((item) => {
+    if (item.adminOnly && profile?.rol !== 'ADMIN' && profile?.rol !== 'DIRECTOR') return false
+    if (item.cajaOnly && !tieneAccesoCaja) return false
+    if (item.editorialOnly && !accesoEditorial) return false
+    if (item.hideForSecretaria && esSecretaria) return false
+    if (item.secretariaOnly && !esSecretaria) return false
+    if (item.criterioOnly && !esCriterio) return false
+    if (item.hideForCriterio && esCriterio) return false
+    return true
+  })
+}
+
 function loadCollapsedGroups(): Set<GroupKey> {
   if (typeof window === 'undefined') return new Set(DEFAULT_COLLAPSED)
   try {
@@ -119,10 +138,8 @@ function loadCollapsedGroups(): Set<GroupKey> {
 
 export function Sidebar({ isCollapsed, onToggle }: SidebarProps) {
   const { pathname } = useLocation()
-  const profile = useAuthStore((s) => s.profile)
   const badges = useSidebarBadges()
-  const { data: tieneAccesoCaja } = useTieneAccesoCaja()
-  const { data: accesoEditorial } = useAccesoEditorial()
+  const visibleItems = useNavItemsVisibles()
   const [collapsedGroups, setCollapsedGroups] = useState<Set<GroupKey>>(loadCollapsedGroups)
 
   const toggleGroup = (g: GroupKey) => {
@@ -194,19 +211,6 @@ export function Sidebar({ isCollapsed, onToggle }: SidebarProps) {
       {/* Navigation */}
       <nav className="flex-1 space-y-0.5 overflow-y-auto px-2 py-3 no-scrollbar">
         {(() => {
-          const esSecretaria = profile?.rol === 'SECRETARIA'
-          const esCriterio = profile?.rol === 'CRITERIO'
-          const visibleItems = navItems.filter((item) => {
-            if (item.adminOnly && profile?.rol !== 'ADMIN' && profile?.rol !== 'DIRECTOR') return false
-            if (item.cajaOnly && !tieneAccesoCaja) return false
-            if (item.editorialOnly && !accesoEditorial) return false
-            if (item.hideForSecretaria && esSecretaria) return false
-            if (item.secretariaOnly && !esSecretaria) return false
-            if (item.criterioOnly && !esCriterio) return false
-            if (item.hideForCriterio && esCriterio) return false
-            return true
-          })
-
           return GROUP_ORDER.map((groupKey) => {
             const items = visibleItems.filter((i) => i.group === groupKey)
             if (items.length === 0) return null

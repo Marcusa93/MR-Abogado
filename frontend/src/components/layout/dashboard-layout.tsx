@@ -1,8 +1,9 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 import { Sidebar } from './sidebar'
 import { Header } from './header'
 import { MobileNav } from './mobile-nav'
+import { MenuMas } from './menu-mas'
 import { BogaBotChat } from '@/components/chat/bogabot-chat'
 import { useAlertasRealtime, requestNotificationPermission } from '@/hooks/use-alertas'
 import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts'
@@ -19,6 +20,7 @@ export function DashboardLayout() {
   useKeyboardShortcuts()
   const [isCollapsed, setIsCollapsed] = useState(() => localStorage.getItem('sidebar-collapsed') === 'true')
   const [isMobileOpen, setIsMobileOpen] = useState(false)
+  const cerrarMenu = useCallback(() => setIsMobileOpen(false), [])
   const { pathname } = useLocation()
   const onboardingCompleted = useOnboardingStore((s) => s.completed)
   const openOnboarding = useOnboardingStore((s) => s.open)
@@ -53,19 +55,12 @@ export function DashboardLayout() {
 
   return (
     <div className="flex h-screen overflow-hidden bg-[var(--layout-bg)]">
-      {/* Mobile overlay */}
-      {isMobileOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-black/30 dark:bg-black/50 lg:hidden"
-          onClick={() => setIsMobileOpen(false)}
-        />
-      )}
+      {/* «Más» del celular: panel con el resto de las secciones (la barra lateral queda para computadora) */}
+      <MenuMas open={isMobileOpen} onClose={cerrarMenu} />
 
       {/* Sidebar */}
       <div
-        className={`fixed inset-y-0 left-0 z-50 lg:relative lg:z-auto transition-transform duration-200 ease-in-out ${
-          isMobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
-        }`}
+        className="fixed inset-y-0 left-0 z-50 -translate-x-full lg:relative lg:z-auto lg:translate-x-0"
       >
         <Sidebar
           isCollapsed={inmersiva ? !abiertaEnInmersiva && !isMobileOpen : isCollapsed}
