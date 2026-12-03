@@ -81,13 +81,18 @@ export function Header() {
           <div className="hidden sm:flex items-center gap-1.5">
             <SaeHealthBadge />
           </div>
-          <PushToggle />
+          {/* En el celular, los avisos del dispositivo y el perfil están en «Más» (menu-mas.tsx) */}
+          <div className="hidden lg:block">
+            <PushToggle />
+          </div>
           <div className="hidden sm:block">
             <HelpButton />
           </div>
           <ChatEquipo />
           <NotificationDropdown />
-          <UserMenu />
+          <div className="hidden lg:block">
+            <UserMenu />
+          </div>
         </div>
       </header>
     </>

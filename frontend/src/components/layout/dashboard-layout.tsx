@@ -1,19 +1,21 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 import { Sidebar } from './sidebar'
 import { Header } from './header'
 import { MobileNav } from './mobile-nav'
 import { MenuMas } from './menu-mas'
-import { BogaBotChat } from '@/components/chat/bogabot-chat'
 import { useAlertasRealtime, requestNotificationPermission } from '@/hooks/use-alertas'
 import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts'
-import { OnboardingTour } from '@/components/shared/onboarding-tour'
-import { InstallPwaPrompt } from '@/components/shared/install-pwa-prompt'
-import { CommandPalette } from '@/components/shared/command-palette'
 import { useOnboardingStore } from '@/stores/onboarding-store'
 import { useVistaInmersiva } from '@/stores/vista-inmersiva-store'
 import { cn } from '@/lib/utils'
 import { WifiOff } from 'lucide-react'
+
+// Se cargan después de la primera pantalla: la app abre más rápido, sobre todo con datos móviles.
+const BogaBotChat = lazy(() => import('@/components/chat/bogabot-chat').then((m) => ({ default: m.BogaBotChat })))
+const OnboardingTour = lazy(() => import('@/components/shared/onboarding-tour').then((m) => ({ default: m.OnboardingTour })))
+const InstallPwaPrompt = lazy(() => import('@/components/shared/install-pwa-prompt').then((m) => ({ default: m.InstallPwaPrompt })))
+const CommandPalette = lazy(() => import('@/components/shared/command-palette').then((m) => ({ default: m.CommandPalette })))
 
 export function DashboardLayout() {
   const realtimeStatus = useAlertasRealtime()
@@ -21,6 +23,26 @@ export function DashboardLayout() {
   const [isCollapsed, setIsCollapsed] = useState(() => localStorage.getItem('sidebar-collapsed') === 'true')
   const [isMobileOpen, setIsMobileOpen] = useState(false)
   const cerrarMenu = useCallback(() => setIsMobileOpen(false), [])
+
+  // Mientras se baja por la página, el botón flotante de BogaBot se corre para no tapar contenido (CSS en index.css,
+  // body[data-scroll-abajo]); vuelve al subir o al quedarse quieto.
+  const mainRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const el = mainRef.current
+    if (!el) return
+    let ultimo = el.scrollTop
+    let quieto: ReturnType<typeof setTimeout> | undefined
+    const onScroll = () => {
+      const y = el.scrollTop
+      if (y > ultimo + 6 && y > 80) document.body.dataset.scrollAbajo = '1'
+      else if (y < ultimo - 6) delete document.body.dataset.scrollAbajo
+      ultimo = y
+      clearTimeout(quieto)
+      quieto = setTimeout(() => { delete document.body.dataset.scrollAbajo }, 1200)
+    }
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => { el.removeEventListener('scroll', onScroll); clearTimeout(quieto); delete document.body.dataset.scrollAbajo }
+  }, [])
   const { pathname } = useLocation()
   const onboardingCompleted = useOnboardingStore((s) => s.completed)
   const openOnboarding = useOnboardingStore((s) => s.open)
@@ -84,7 +106,7 @@ export function DashboardLayout() {
           </div>
         )}
 
-        <main className={cn(
+        <main ref={mainRef} className={cn(
           'dashboard-shell mesh-gradient-bg flex-1',
           inmersiva
             ? 'overflow-hidden pb-[calc(4rem+env(safe-area-inset-bottom))] lg:pb-0'
@@ -97,10 +119,12 @@ export function DashboardLayout() {
       </div>
 
       <MobileNav onOpenMenu={() => setIsMobileOpen(true)} />
-      {!inmersiva && <BogaBotChat />}
-      <OnboardingTour />
-      {!inmersiva && <InstallPwaPrompt />}
-      <CommandPalette />
+      <Suspense fallback={null}>
+        {!inmersiva && <BogaBotChat />}
+        <OnboardingTour />
+        {!inmersiva && <InstallPwaPrompt />}
+        <CommandPalette />
+      </Suspense>
     </div>
   )
 }
