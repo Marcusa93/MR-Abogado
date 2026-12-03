@@ -261,7 +261,8 @@ export default function ContenidosPage() {
   const [viewingGuion, setViewingGuion] = useState<Contenido | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   // Dentro de Calendario: calendario o lista; dentro de Todo: tablero o lista.
-  const [vistaCalendario, setVistaCalendario] = useState<VistaCalendario>(tabUrl === 'todo' ? 'tablero' : 'calendario')
+  const [vistaCalendario, setVistaCalendario] = useState<VistaCalendario>(tabUrl === 'todo' ? 'tablero'
+    : typeof window !== 'undefined' && window.matchMedia('(max-width: 639px)').matches ? 'agenda' : 'calendario')
   const videoInputRef = useRef<HTMLInputElement>(null)
   const [genStage, setGenStage] = useState<string | null>(null)
   const [filtrosOpen, setFiltrosOpen] = useState(false)
@@ -508,7 +509,8 @@ export default function ContenidosPage() {
 
       {pestana === 'calendario' && (
         <div className="space-y-4">
-          <div className="segmented inline-flex" role="group" aria-label="Vista del calendario">
+          <div className="-mx-1 overflow-x-auto px-1">
+          <div className="segmented inline-flex min-w-max" role="group" aria-label="Vista del calendario">
             {([
               ['calendario', 'Calendario', CalendarDays], ['agenda', 'Agenda', ListIcon], ['grilla', 'Grilla', Grid3x3],
               ['tablero', 'Tablero', LayoutGrid], ['lista', 'Todo', ListIcon],
@@ -517,6 +519,7 @@ export default function ContenidosPage() {
                 <Icono className="h-4 w-4" /> {label}
               </button>
             ))}
+          </div>
           </div>
           {/* Calendario y agenda muestran lo que va a salir (sin archivados); tablero y «Todo», todo, con filtros. */}
           {(vistaCalendario === 'tablero' || vistaCalendario === 'lista') && filtros}
@@ -628,10 +631,10 @@ function AccionesLote({ ids, onListo, onCancelar }: { ids: string[]; onListo: ()
   }
   const n = ids.length
   return (
-    <div className="fixed inset-x-0 bottom-3 z-40 flex justify-center px-3">
+    <div className="fixed inset-x-0 bottom-[calc(var(--bottom-nav-h)+0.75rem)] z-40 flex justify-center px-3">
       <div className="app-card flex flex-wrap items-center gap-2 px-3 py-2 shadow-xl">
         <span className="text-[12.5px] font-bold text-zinc-900 dark:text-white">{n} {n === 1 ? 'elegida' : 'elegidas'}</span>
-        <input type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} aria-label="Nueva fecha" className="field h-8 w-[9rem] py-0 text-[12px]" />
+        <input type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} aria-label="Nueva fecha" className="field h-8 w-[8.5rem] py-0 text-[12px]" />
         <button type="button" disabled={!fecha || trabajando} onClick={() => aplicar({ publicar_el: fecha }, `${n} movidas al ${formatDate(fecha)}`)} className="btn btn-primary btn-sm">
           <CalendarDays className="h-3.5 w-3.5" /> Mover
         </button>
@@ -954,6 +957,8 @@ function ContenidoCalendar({ contenidos, onEdit, onCreateForDate }: {
   const pad = (n: number) => String(n).padStart(2, '0')
   const dateStr = (d: number) => `${y}-${pad(m + 1)}-${pad(d)}`
   const todayStr = `${hoy.getFullYear()}-${pad(hoy.getMonth() + 1)}-${pad(hoy.getDate())}`
+  // En el celular las casillas son chicas: muestran puntos y lo del día elegido va abajo.
+  const [diaSel, setDiaSel] = useState(todayStr)
 
   const byDate = useMemo(() => {
     const map: Record<string, Contenido[]> = {}
@@ -1003,7 +1008,7 @@ function ContenidoCalendar({ contenidos, onEdit, onCreateForDate }: {
 
       <div className="grid grid-cols-7 gap-px overflow-hidden rounded-2xl border border-zinc-200 bg-zinc-200 dark:border-white/[0.09] dark:bg-white/[0.06]">
         {DIAS_SEMANA.map((d) => (
-          <div key={d} className="bg-zinc-50 px-2 py-1.5 text-center text-[10px] font-bold uppercase tracking-[0.1em] text-zinc-500 dark:bg-[var(--card)]">{d}</div>
+          <div key={d} className="bg-zinc-50 px-0.5 py-1.5 text-center text-[10px] font-bold uppercase tracking-[0.05em] text-zinc-500 dark:bg-[var(--card)] sm:px-2 sm:tracking-[0.1em]">{d}</div>
         ))}
         {cells.map((d, i) => {
           const items = d ? (byDate[dateStr(d)] ?? []) : []
@@ -1013,12 +1018,19 @@ function ContenidoCalendar({ contenidos, onEdit, onCreateForDate }: {
               key={i}
               id={d ? dateStr(d) : null}
               vacio={!d}
+              elegido={d != null && dateStr(d) === diaSel}
+              onElegir={d ? () => setDiaSel(dateStr(d)) : undefined}
               onCreateClick={d && onCreateForDate ? () => onCreateForDate(dateStr(d)) : undefined}
             >
               {d && (
                 <>
                   <div className={cn('mb-1 text-[11px] tabular-nums', esHoy ? 'inline-flex h-5 w-5 items-center justify-center rounded-full bg-[var(--brand-navy)] font-bold text-white dark:bg-white dark:text-[#1c2633]' : 'font-medium text-zinc-500')}>{d}</div>
-                  <div className="space-y-1.5">
+                  {items.length > 0 && (
+                    <div className="flex flex-wrap gap-0.5 sm:hidden" aria-label={`${items.length} ${items.length === 1 ? 'pieza' : 'piezas'}`}>
+                      {items.slice(0, 6).map((c) => <span key={c.id} className={cn('h-1.5 w-1.5 rounded-full', temaDe(c).bar, c.estado === 'borrador' && 'opacity-40')} />)}
+                    </div>
+                  )}
+                  <div className="hidden space-y-1.5 sm:block">
                     {items.map((c) => (
                       <CalChip key={c.id} c={c} onClick={() => onEdit(c)}
                         className={cn('flex w-full items-center gap-1 rounded-md border px-1.5 py-1 text-left text-[10px] font-semibold leading-tight transition-all hover:brightness-110', temaDe(c).pill)}
@@ -1030,6 +1042,29 @@ function ContenidoCalendar({ contenidos, onEdit, onCreateForDate }: {
                 </>
               )}
             </CalDia>
+          )
+        })}
+      </div>
+
+      {/* Celular: lo del día elegido, entero y fácil de tocar. */}
+      <div className="space-y-2 sm:hidden">
+        <div className="flex items-center justify-between">
+          <p className="text-[13px] font-bold text-zinc-900 dark:text-white">{diaSel === todayStr ? 'Hoy' : formatDate(diaSel)}</p>
+          {onCreateForDate && (
+            <button type="button" onClick={() => onCreateForDate(diaSel)} className="btn btn-ghost btn-sm"><Plus className="h-3.5 w-3.5" /> Agregar</button>
+          )}
+        </div>
+        {(byDate[diaSel] ?? []).length === 0 ? (
+          <p className="text-[12px] text-zinc-500">Nada para este día. Tocá otro día del mes.</p>
+        ) : (byDate[diaSel] ?? []).map((c) => {
+          const Icon = CATEGORIA_ICON[c.categoria]
+          return (
+            <button key={c.id} type="button" onClick={() => onEdit(c)}
+              className={cn('flex w-full items-center gap-2 rounded-xl border px-3 py-2.5 text-left text-[13px] font-semibold', temaDe(c).pill)}>
+              <Icon className="h-4 w-4 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">{c.titulo}</span>
+              <span className="shrink-0 text-[11px] font-medium opacity-80">{c.publicar_hora?.slice(0, 5) ?? ''} {ESTADO_LABEL[c.estado]}</span>
+            </button>
           )
         })}
       </div>
@@ -1051,22 +1086,26 @@ function ContenidoCalendar({ contenidos, onEdit, onCreateForDate }: {
 }
 
 // Celda de día: zona donde se puede soltar una tarjeta para agendarla.
-function CalDia({ id, vacio, children, onCreateClick }: {
+function CalDia({ id, vacio, children, onCreateClick, elegido, onElegir }: {
   id: string | null
   vacio: boolean
   children: React.ReactNode
   onCreateClick?: () => void
+  elegido?: boolean
+  onElegir?: () => void
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: id ?? `empty-${Math.random()}`, disabled: !id })
   return (
-    <div ref={id ? setNodeRef : undefined}
-      className={cn('group/day flex min-h-[92px] flex-col bg-white p-1.5 transition-colors dark:bg-[var(--card)]', vacio && 'opacity-40', isOver && '!bg-cyan-500/10 ring-1 ring-inset ring-cyan-500/50')}>
+    <div ref={id ? setNodeRef : undefined} onClick={onElegir}
+      className={cn('group/day flex min-h-[48px] flex-col bg-white p-1 transition-colors dark:bg-[var(--card)] sm:min-h-[92px] sm:p-1.5', vacio && 'opacity-40',
+        elegido && 'max-sm:!bg-cyan-500/10 max-sm:ring-1 max-sm:ring-inset max-sm:ring-cyan-500/50',
+        isOver && '!bg-cyan-500/10 ring-1 ring-inset ring-cyan-500/50')}>
       <div className="flex-1">{children}</div>
       {id && onCreateClick && (
         <button
           type="button"
           onClick={(e) => { e.stopPropagation(); onCreateClick() }}
-          className="mt-0.5 flex w-full items-center justify-center rounded-md py-0.5 text-zinc-400 opacity-0 transition-all hover:bg-zinc-100 hover:text-zinc-700 group-hover/day:opacity-100 dark:text-zinc-500 dark:hover:bg-white/[0.06] dark:hover:text-zinc-300"
+          className="mt-0.5 hidden w-full items-center justify-center rounded-md py-0.5 text-zinc-400 opacity-0 transition-all sm:flex hover:bg-zinc-100 hover:text-zinc-700 group-hover/day:opacity-100 dark:text-zinc-500 dark:hover:bg-white/[0.06] dark:hover:text-zinc-300"
           title="Agregar contenido en esta fecha"
         >
           <Plus className="h-3 w-3" />
@@ -1413,7 +1452,7 @@ function ContenidoDialog({ editing, defaultPublicarEl, onClose }: { editing: Con
 
   return (
     <div data-dialogo-contenido className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-3 backdrop-blur-sm sm:items-center sm:p-4" onClick={onClose}>
-      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl border border-zinc-200 bg-white shadow-2xl dark:border-white/10 dark:bg-[var(--popover)]" onClick={e => e.stopPropagation()}>
+      <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-3xl border border-zinc-200 bg-white shadow-2xl dark:border-white/10 dark:bg-[var(--popover)]" onClick={e => e.stopPropagation()}>
         <div className="sticky top-0 z-10 flex items-center justify-between border-b border-zinc-200 bg-white px-5 py-4 dark:border-white/[0.08] dark:bg-[var(--popover)]">
           <h3 className="text-lg font-extrabold tracking-tight text-zinc-900 dark:text-white">{editing ? 'Editar contenido' : 'Nuevo contenido'}</h3>
           <button onClick={onClose} aria-label="Cerrar" className="btn btn-ghost btn-icon border-transparent">
@@ -1424,10 +1463,10 @@ function ContenidoDialog({ editing, defaultPublicarEl, onClose }: { editing: Con
         <form onSubmit={submit} className="space-y-4 p-5">
           <div className="space-y-1.5">
             <label className="block text-[11px] font-bold uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-400">Título</label>
-            <input type="text" value={titulo} onChange={e => setTitulo(e.target.value)} required autoFocus className={inputCls} placeholder="Ej: Tips para divorcios express" />
+            <input type="text" value={titulo} onChange={e => setTitulo(e.target.value)} required autoFocus={!editing} className={inputCls} placeholder="Ej: Tips para divorcios express" />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
               <label className="block text-[11px] font-bold uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-400">Categoría</label>
               <select value={categoria} onChange={e => setCategoria(e.target.value as CategoriaContenido)} className={inputCls}>

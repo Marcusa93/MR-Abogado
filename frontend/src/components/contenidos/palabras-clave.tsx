@@ -144,7 +144,7 @@ function PalabraDialog({ palabra, onClose }: { palabra: PalabraClave | null; onC
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4" onClick={onClose}>
-      <div className="app-card w-full max-w-md p-5 shadow-2xl max-h-[90vh] !overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+      <div className="app-card w-full max-w-md p-5 shadow-2xl max-h-[90dvh] !overflow-y-auto" onClick={(e) => e.stopPropagation()}>
         <div className="mb-4 flex items-center justify-between">
           <h3 className="text-sm font-bold">{palabra ? `Editar ${palabra.clave}` : 'Nueva palabra clave'}</h3>
           <button onClick={onClose} className="rounded p-1 text-zinc-500" aria-label="Cerrar"><X className="h-4 w-4" /></button>

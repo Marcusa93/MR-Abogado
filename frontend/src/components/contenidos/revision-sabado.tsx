@@ -158,7 +158,7 @@ function ModoSabado({ inicial, contenidos, propuestas, guias, onAbrir, onClose }
 
   return (
     <div className="fixed inset-0 z-[45] flex flex-col bg-zinc-50/[0.98] backdrop-blur-sm dark:bg-[#0f141b]/[0.98]" role="dialog" aria-modal="true" aria-label="Revisión del sábado">
-      <header className="border-b border-zinc-200 bg-white px-4 py-3 dark:border-white/10 dark:bg-[var(--card)]">
+      <header className="border-b border-zinc-200 bg-white px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] dark:border-white/10 dark:bg-[var(--card)]">
         <div className="mx-auto flex max-w-3xl items-center gap-3">
           <div className="min-w-0 flex-1">
             <p className="text-sm font-bold text-zinc-900 dark:text-white">
@@ -184,7 +184,7 @@ function ModoSabado({ inicial, contenidos, propuestas, guias, onAbrir, onClose }
         </div>
       </header>
 
-      <main className="flex-1 overflow-y-auto px-4 py-5">
+      <main className="flex-1 overflow-y-auto overscroll-contain px-3 py-4 sm:px-4 sm:py-5">
         <div className="mx-auto max-w-3xl">
           {terminado ? (
             <div className="app-card flex flex-col items-center gap-3 p-8 text-center">
@@ -210,14 +210,19 @@ function ModoSabado({ inicial, contenidos, propuestas, guias, onAbrir, onClose }
       </main>
 
       {!terminado && (
-        <footer className="border-t border-zinc-200 bg-white px-4 py-2.5 dark:border-white/10 dark:bg-[var(--card)]">
-          <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-2">
-            <button type="button" onClick={() => setI((n) => Math.max(n - 1, 0))} disabled={i === 0} className="btn btn-ghost btn-sm">
-              <ArrowLeft className="h-4 w-4" /> Anterior
+        <footer className="border-t border-zinc-200 bg-white px-3 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] dark:border-white/10 dark:bg-[var(--card)] sm:px-4">
+          <div className="mx-auto flex max-w-3xl items-center gap-2 sm:flex-wrap">
+            <button type="button" onClick={() => setI((n) => Math.max(n - 1, 0))} disabled={i === 0} className="btn btn-ghost btn-sm" aria-label="Anterior">
+              <ArrowLeft className="h-4 w-4" /> <span className="hidden sm:inline">Anterior</span>
             </button>
             <button type="button" onClick={saltar} className="btn btn-ghost btn-sm">
               Después <ArrowRight className="h-4 w-4" />
             </button>
+            {/* En el celular, aprobar y descartar quedan a mano abajo (en la tarjeta están al final del texto). */}
+            <div className="ml-auto flex gap-2 sm:hidden">
+              <button type="button" onClick={() => acciones.current?.descartar()} className="btn btn-ghost btn-sm text-red-600">Descartar</button>
+              <button type="button" onClick={() => acciones.current?.aprobar()} className="btn btn-primary btn-sm">Aprobar</button>
+            </div>
             <p className="ml-auto hidden items-center gap-1.5 text-[11px] text-zinc-500 sm:flex">
               <Keyboard className="h-3.5 w-3.5" /> A aprobar · D descartar · → después · ← anterior · Esc cerrar
             </p>

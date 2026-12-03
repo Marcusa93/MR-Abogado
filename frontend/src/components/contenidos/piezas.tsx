@@ -103,7 +103,7 @@ export function HacerPiezaDialog({ onClose }: { onClose: () => void }) {
         <div className="space-y-4 overflow-y-auto px-5 py-4">
           <div className="space-y-1.5">
             <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-400">Formato</p>
-            <div role="radiogroup" aria-label="Formato" className="grid grid-cols-5 gap-1.5">
+            <div role="radiogroup" aria-label="Formato" className="grid grid-cols-3 gap-1.5 sm:grid-cols-5">
               {FORMATOS.map((f) => {
                 const Icono = f.icono
                 const activo = f.id === formato

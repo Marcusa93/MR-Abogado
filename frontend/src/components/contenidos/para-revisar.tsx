@@ -107,9 +107,9 @@ function SemanaVistazo({ contenidos }: { contenidos: Contenido[] }) {
     return esp ? { estado: 'esperando', titulo: esp.titulo } : { estado: 'vacio' }
   })
   const filas = [
-    { label: 'Feed', celdas: fila((c) => c.categoria === 'instagram' && !esHistoria(c)) },
-    { label: 'Historias', celdas: fila((c) => c.categoria === 'instagram' && esHistoria(c), false, TURNOS_HISTORIA.length) },
-    { label: 'LinkedIn', celdas: fila((c) => c.categoria === 'linkedin', true) },
+    { label: 'Feed', corto: 'Feed', celdas: fila((c) => c.categoria === 'instagram' && !esHistoria(c)) },
+    { label: 'Historias', corto: 'Hist.', celdas: fila((c) => c.categoria === 'instagram' && esHistoria(c), false, TURNOS_HISTORIA.length) },
+    { label: 'LinkedIn', corto: 'In', celdas: fila((c) => c.categoria === 'linkedin', true) },
   ]
   const huecos = filas.reduce((n, f) => n + f.celdas.filter((c) => c.estado === 'vacio').length, 0)
   const clase: Record<Casillero['estado'], string> = {
@@ -131,16 +131,16 @@ function SemanaVistazo({ contenidos }: { contenidos: Contenido[] }) {
           {huecos > 0 && <span className="font-semibold text-amber-700 dark:text-amber-300">{huecos} {huecos === 1 ? 'hueco' : 'huecos'}</span>}
         </div>
       </div>
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[520px] border-separate border-spacing-1 text-[11px]">
+      <div>
+        <table className="w-full table-fixed border-separate border-spacing-0.5 text-[11px] sm:border-spacing-1">
           <thead>
             <tr>
-              <th />
+              <th className="w-11 sm:w-20" />
               {dias.map((d, i) => {
                 const f = new Date(`${d}T12:00:00Z`)
                 return (
-                  <th key={d} className={cn('font-semibold text-zinc-500', i === 0 && 'text-zinc-900 dark:text-white')}>
-                    {i === 0 ? 'Hoy' : DIAS[f.getUTCDay()]} {f.getUTCDate()}
+                  <th key={d} className={cn('font-semibold leading-tight text-zinc-500', i === 0 && 'text-zinc-900 dark:text-white')}>
+                    <span className="block sm:inline">{i === 0 ? 'Hoy' : DIAS[f.getUTCDay()]}</span> {f.getUTCDate()}
                   </th>
                 )
               })}
@@ -149,7 +149,9 @@ function SemanaVistazo({ contenidos }: { contenidos: Contenido[] }) {
           <tbody>
             {filas.map((f) => (
               <tr key={f.label}>
-                <td className="pr-2 text-right font-semibold text-zinc-600 dark:text-zinc-300">{f.label}</td>
+                <td className="truncate pr-1 text-right font-semibold text-zinc-600 dark:text-zinc-300 sm:pr-2">
+                  <span className="sm:hidden">{f.corto}</span><span className="hidden sm:inline">{f.label}</span>
+                </td>
                 {f.celdas.map((c, i) => (
                   <td key={i}>
                     <div className={cn('flex h-7 items-center justify-center rounded-md text-[10px] font-bold text-white', clase[c.estado])} title={c.titulo ?? (c.estado === 'vacio' ? 'Vacío' : c.estado === 'no_aplica' ? 'LinkedIn sale de lunes a viernes' : '')}>
