@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { BotonCompartir } from '@/components/shared/boton-compartir'
 import { X, Download, ExternalLink, Loader2, AlertCircle, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react'
 
 interface Props {
@@ -110,6 +111,12 @@ export function SaePdfViewerDialog({
                 >
                   <ExternalLink className="h-4 w-4" />
                 </a>
+                <BotonCompartir
+                  clave={objectUrl}
+                  nombre={fileName.toLowerCase().endsWith('.pdf') ? fileName : `${fileName}.pdf`}
+                  obtener={async () => objectUrl}
+                  className="p-1.5 text-zinc-400 hover:text-zinc-100 dark:text-zinc-400 [&_svg]:h-4 [&_svg]:w-4"
+                />
                 <a
                   href={objectUrl}
                   download={fileName}

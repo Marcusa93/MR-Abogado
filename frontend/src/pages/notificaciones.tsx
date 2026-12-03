@@ -20,6 +20,7 @@ import { SnoozeMenu } from '@/components/layout/snooze-menu'
 import { ConstanciaModal } from '@/components/sae/constancia-modal'
 import { timeAgo } from '@/lib/utils/date-helpers'
 import { cn } from '@/lib/utils'
+import { Deslizable } from '@/components/shared/deslizable'
 
 // ──────────────────────────────────────────────────────────────────────────
 // Tabs
@@ -564,22 +565,30 @@ export default function NotificacionesPage() {
         ) : (
           items.map(item => {
             const key = `${item.kind}-${item.data.id}`
+            // En el celular: deslizar a la izquierda la marca leída; a la derecha abre el expediente.
+            const expId = item.data.expediente_id
+            const deslizar = (marcar: () => void) => ({
+              izquierda: 'leida' in item.data && item.data.leida ? undefined : { label: 'Leída', icon: <CheckCheck className="h-4 w-4" />, onAccion: marcar },
+              derecha: expId ? { label: 'Abrir expediente', icon: <FolderOpen className="h-4 w-4" />, onAccion: () => { marcar(); navigate(`/expedientes/${expId}`) }, color: 'bg-sky-500/25 text-sky-200' } : undefined,
+            })
             if (item.kind === 'alerta') {
+              const marcar = () => marcarLeida.mutate(item.data.id)
               if (item.data.tipo === 'SEGUIMIENTO_PENDIENTE') {
                 return (
+                  <Deslizable key={key} {...deslizar(marcar)}>
                   <SeguimientoRow
-                    key={key}
                     alerta={item.data}
                     selected={selected.has(key)}
                     onToggleSelect={() => toggleOne(key)}
                     onMarkRead={() => marcarLeida.mutate(item.data.id)}
                     onSnooze={(until) => snoozeAlerta.mutate({ id: item.data.id, until })}
                   />
+                  </Deslizable>
                 )
               }
               return (
+                <Deslizable key={key} {...deslizar(marcar)}>
                 <AlertaRow
-                  key={key}
                   alerta={item.data}
                   selected={selected.has(key)}
                   onToggleSelect={() => toggleOne(key)}
@@ -588,11 +597,13 @@ export default function NotificacionesPage() {
                   onNavigate={(path) => navigate(path)}
                   onCompletarTarea={(tareaId) => completarTarea.mutate(tareaId)}
                 />
+                </Deslizable>
               )
             }
+            const marcarSae = () => { if (!item.data.leida) markSaeRead.mutate(item.data.id) }
             return (
+              <Deslizable key={key} {...deslizar(marcarSae)}>
               <SaeRow
-                key={key}
                 notif={item.data}
                 selected={selected.has(key)}
                 onToggleSelect={() => toggleOne(key)}
@@ -606,6 +617,7 @@ export default function NotificacionesPage() {
                   navigate(`/expedientes/${exp}?nueva_tarea=1&titulo=${t}`)
                 }}
               />
+              </Deslizable>
             )
           })
         )}

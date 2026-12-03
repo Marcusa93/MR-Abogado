@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback } from 'react'
+import { BotonCompartir } from '@/components/shared/boton-compartir'
 import { Card } from './detail-helpers'
 import { EmptyState } from '@/components/shared/empty-state'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
@@ -776,6 +777,7 @@ export function TabDocumentos({ expedienteId }: { expedienteId: string }) {
                       >
                         <Eye className="h-3.5 w-3.5" />
                       </button>
+                      <BotonCompartir clave={adj.storage_path} nombre={fileName} obtener={() => getSignedUrl(adj.storage_path)} />
                       <button
                         onClick={() => handleDownload(adj.storage_path, fileName)}
                         className="rounded-lg p-1.5 text-zinc-600 dark:text-zinc-300 hover:text-blue-400 hover:bg-blue-950/30"

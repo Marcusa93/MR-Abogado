@@ -923,3 +923,19 @@ body:has([data-oculta-bogabot]) [data-tour="bogabot-trigger"] { display: none; }
     font-size: 16px !important;
   }
 }
+
+/* Formularios sobre el teclado (celular): un cuadro de carga (fixed inset-0 con campos) sube desde abajo, ocupa solo
+   la parte que el teclado deja libre (--vv-top y --teclado, lib/celular-teclado.ts) y se desplaza por dentro hasta
+   «Guardar». Los que no tienen campos (fotos, avisos) quedan como estaban. */
+@media (max-width: 639.98px) {
+  .fixed.inset-0.flex:has(input:not([type=checkbox]):not([type=radio]):not([type=file]), textarea, select) {
+    align-items: flex-end;
+    top: var(--vv-top, 0px);
+    bottom: var(--teclado, 0px);
+  }
+  .fixed.inset-0.flex:has(input:not([type=checkbox]):not([type=radio]):not([type=file]), textarea, select) > :not(.absolute):not(.fixed) {
+    max-height: 100% !important;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
