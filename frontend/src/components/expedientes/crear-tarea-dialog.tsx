@@ -9,6 +9,7 @@ import { PRIORIDAD_VALUES, PRIORIDAD_LABELS } from '@/types/enums'
 import { toast } from '@/stores/toast-store'
 import MentionTextarea from '@/components/shared/mention-textarea'
 import { X, Loader2 } from 'lucide-react'
+import { esEncolado } from '@/lib/cola-envios'
 
 interface CrearTareaDialogProps {
   open: boolean
@@ -63,7 +64,7 @@ export function CrearTareaDialog({
     if (!isValid) return
 
     try {
-      await createTarea.mutateAsync({
+      const r = await createTarea.mutateAsync({
         expediente_id: effectiveExpId || null,
         titulo: titulo.trim(),
         descripcion: descripcion.trim() || null,
@@ -74,7 +75,7 @@ export function CrearTareaDialog({
         created_by: profile?.id ?? '',
         ...({ etiquetas, asignados, ...(consultaId ? { consulta_id: consultaId } : {}), ...(saeMovementId ? { sae_movement_id: saeMovementId } : {}) } as any),
       })
-      toast.success('Tarea creada')
+      if (!esEncolado(r)) toast.success('Tarea creada')
       resetAndClose()
     } catch (err) {
       toast.error('Error al guardar', err instanceof Error ? err.message : 'Error desconocido')

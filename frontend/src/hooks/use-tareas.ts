@@ -12,6 +12,7 @@ import { parseMentions } from '@/lib/utils/mentions'
 import { useAuthStore } from '@/stores/auth-store'
 import { DEFAULT_PAGE_SIZE } from '@/lib/utils/constants'
 import { toast } from '@/stores/toast-store'
+import { enviarOEncolar, esEncolado, registrarEjecutor } from '@/lib/cola-envios'
 
 // Devuelve IDs de socios (DIRECTOR/SOCIO/ADMIN) excluyendo los IDs dados.
 // Se usa para notificar a la dirección del estudio en eventos de tareas.
@@ -509,128 +510,149 @@ export function useUpdateTarea() {
 // useCreateTarea - Insert a new task
 // ---------------------------------------------------------------------------
 
+// Alta de una tarea: lo mismo con señal y al enviar lo que quedó pendiente sin señal (lib/cola-envios).
+type NuevaTareaInput = TablesInsert<'tareas'> & { asignados?: string[] }
+type AutorTarea = { id: string; nombre: string | null; apellido: string | null } | null
+
+async function insertarTarea(supabase: SupabaseClient, input: NuevaTareaInput) {
+  const { data, error } = await (supabase as any)
+    .from('tareas')
+    .insert(input)
+    .select(`
+      *,
+      expediente:expedientes!tareas_expediente_id_fkey (
+        id,
+        numero,
+        caratula
+      )
+    `)
+    .single()
+  if (error) throw error
+  return data as Tables<'tareas'> & { expediente?: unknown }
+}
+
+/** Alertas de la tarea nueva: a los asignados, a los mencionados y a los socios. */
+async function avisarTareaCreada(supabase: SupabaseClient, data: any, profile: AutorTarea) {
+  // Notificar a todos los asignados
+  const asignadosIds: string[] = ((data as any).asignados as string[] | undefined)
+    ?? (data.asignado_a ? [data.asignado_a] : [])
+  const currentUserId = profile?.id
+  const toNotifyAssigned = asignadosIds.filter(id => id && id !== currentUserId)
+
+  if (toNotifyAssigned.length > 0) {
+    const exp = (data as any).expediente as
+      | { numero?: string | null; numero_expediente?: string | null; caratula?: string | null }
+      | null
+    const expLabel = exp?.caratula || exp?.numero_expediente || exp?.numero || null
+    const titulo = expLabel
+      ? `Nueva tarea en ${expLabel}: ${data.titulo}`
+      : `Nueva tarea asignada: ${data.titulo}`
+    const mensaje = data.descripcion
+      ? data.descripcion
+      : expLabel
+        ? `Se te asignó una tarea en el expediente ${expLabel}.`
+        : 'Se te asignó una nueva tarea.'
+
+    try {
+      await supabase.from('alertas').insert(
+        toNotifyAssigned.map(userId => ({
+          tipo: 'TAREA_ASIGNADA',
+          titulo,
+          mensaje,
+          expediente_id: data.expediente_id ?? null,
+          destinatario_id: userId,
+          payload: {
+            tarea_id: data.id,
+            link: data.expediente_id ? `/expedientes/${data.expediente_id}` : '/tareas',
+          },
+        })) as never
+      )
+    } catch (e) {
+      console.error('[useCreateTarea] insert alertas TAREA_ASIGNADA falló', e)
+    }
+  }
+
+  // Create MENCION alerts for @mentioned users in description
+  if (data.descripcion && data.expediente_id) {
+    const mentions = parseMentions(data.descripcion)
+    const authorName = profile ? `${profile.nombre} ${profile.apellido}` : 'Alguien'
+    const toNotify = mentions.filter(
+      (m) => m.userId !== currentUserId && !asignadosIds.includes(m.userId),
+    )
+    if (toNotify.length > 0) {
+      try {
+        await supabase.from('alertas').insert(
+          toNotify.map((m) => ({
+            tipo: 'MENCION' as const,
+            titulo: `${authorName} te mencionó en una tarea`,
+            mensaje: data.descripcion!.substring(0, 200),
+            expediente_id: data.expediente_id,
+            destinatario_id: m.userId,
+            payload: { tarea_id: data.id, link: `/expedientes/${data.expediente_id}` },
+          })) as never,
+        )
+      } catch (e) {
+        console.error('[useCreateTarea] insert alertas MENCION falló', e)
+      }
+    }
+  }
+
+  // Notificar socios/directores que no estén entre los asignados
+  try {
+    const exp = (data as any).expediente as { numero?: string | null; caratula?: string | null } | null
+    const expLabel = exp?.caratula || exp?.numero || null
+    const sociosIds = await fetchSociosIds(supabase, [currentUserId ?? '', ...asignadosIds].filter(Boolean))
+    if (sociosIds.length > 0) {
+      await supabase.from('alertas').insert(
+        sociosIds.map(userId => ({
+          tipo: 'TAREA_ASIGNADA',
+          titulo: expLabel
+            ? `Nueva tarea en ${expLabel}: ${data.titulo}`
+            : `Nueva tarea creada: ${data.titulo}`,
+          mensaje: expLabel
+            ? `Se creó una tarea en el expediente ${expLabel}.`
+            : 'Se creó una nueva tarea.',
+          expediente_id: data.expediente_id ?? null,
+          destinatario_id: userId,
+          payload: { tarea_id: data.id, link: data.expediente_id ? `/expedientes/${data.expediente_id}` : '/tareas' },
+        })) as never
+      )
+    }
+  } catch (e) {
+    console.error('[useCreateTarea] insert alertas socios falló', e)
+  }
+}
+
+registrarEjecutor('crear-tarea', async (p) => {
+  const { input, autor } = p as { input: NuevaTareaInput; autor: AutorTarea }
+  const supabase = createClient()
+  const data = await insertarTarea(supabase, input)
+  await avisarTareaCreada(supabase, data, autor)
+})
+
 export function useCreateTarea() {
   const supabase = createClient()
   const queryClient = useQueryClient()
   const profile = useAuthStore((s) => s.profile)
 
   return useMutation({
-    mutationFn: async (input: TablesInsert<'tareas'> & { asignados?: string[] }) => {
-      const { data, error } = await supabase
-        .from('tareas')
-        .insert(input)
-        .select(`
-          *,
-          expediente:expedientes!tareas_expediente_id_fkey (
-            id,
-            numero,
-            caratula
-          )
-        `)
-        .single()
-
-      if (error) throw error
-      return data
+    // Sin señal se guarda para después (sin 'always', React Query ni la intentaría y quedaría esperando).
+    networkMode: 'always',
+    mutationFn: async (datos: NuevaTareaInput) => {
+      const input = { ...datos, id: datos.id ?? crypto.randomUUID() }
+      const autor: AutorTarea = profile ? { id: profile.id, nombre: profile.nombre, apellido: profile.apellido } : null
+      return enviarOEncolar('crear-tarea', `Tarea «${input.titulo}»`, { input, autor }, () => insertarTarea(supabase, input))
     },
     onSuccess: async (data) => {
+      if (esEncolado(data)) return
       queryClient.invalidateQueries({ queryKey: tareasKeys.all })
       queryClient.invalidateQueries({ queryKey: ['dashboard-metrics'] })
-      // Also invalidate the parent expediente detail
       if (data.expediente_id) {
         queryClient.invalidateQueries({
           queryKey: ['expedientes', 'detail', data.expediente_id],
         })
       }
-
-      // Notificar a todos los asignados
-      const asignadosIds: string[] = ((data as any).asignados as string[] | undefined)
-        ?? (data.asignado_a ? [data.asignado_a] : [])
-      const currentUserId = profile?.id
-      const toNotifyAssigned = asignadosIds.filter(id => id && id !== currentUserId)
-
-      if (toNotifyAssigned.length > 0) {
-        const exp = (data as any).expediente as
-          | { numero?: string | null; numero_expediente?: string | null; caratula?: string | null }
-          | null
-        const expLabel = exp?.caratula || exp?.numero_expediente || exp?.numero || null
-        const titulo = expLabel
-          ? `Nueva tarea en ${expLabel}: ${data.titulo}`
-          : `Nueva tarea asignada: ${data.titulo}`
-        const mensaje = data.descripcion
-          ? data.descripcion
-          : expLabel
-            ? `Se te asignó una tarea en el expediente ${expLabel}.`
-            : 'Se te asignó una nueva tarea.'
-
-        try {
-          await supabase.from('alertas').insert(
-            toNotifyAssigned.map(userId => ({
-              tipo: 'TAREA_ASIGNADA',
-              titulo,
-              mensaje,
-              expediente_id: data.expediente_id ?? null,
-              destinatario_id: userId,
-              payload: {
-                tarea_id: data.id,
-                link: data.expediente_id ? `/expedientes/${data.expediente_id}` : '/tareas',
-              },
-            })) as never
-          )
-        } catch (e) {
-          console.error('[useCreateTarea] insert alertas TAREA_ASIGNADA falló', e)
-        }
-      }
-
-      // Create MENCION alerts for @mentioned users in description
-      if (data.descripcion && data.expediente_id) {
-        const mentions = parseMentions(data.descripcion)
-        const authorName = profile ? `${profile.nombre} ${profile.apellido}` : 'Alguien'
-        const toNotify = mentions.filter(
-          (m) => m.userId !== currentUserId && !asignadosIds.includes(m.userId),
-        )
-        if (toNotify.length > 0) {
-          try {
-            await supabase.from('alertas').insert(
-              toNotify.map((m) => ({
-                tipo: 'MENCION' as const,
-                titulo: `${authorName} te mencionó en una tarea`,
-                mensaje: data.descripcion!.substring(0, 200),
-                expediente_id: data.expediente_id,
-                destinatario_id: m.userId,
-                payload: { tarea_id: data.id, link: `/expedientes/${data.expediente_id}` },
-              })) as never,
-            )
-          } catch (e) {
-            console.error('[useCreateTarea] insert alertas MENCION falló', e)
-          }
-        }
-      }
-
-      // Notificar socios/directores que no estén entre los asignados
-      try {
-        const exp = (data as any).expediente as { numero?: string | null; caratula?: string | null } | null
-        const expLabel = exp?.caratula || exp?.numero || null
-        const sociosIds = await fetchSociosIds(supabase, [currentUserId ?? '', ...asignadosIds].filter(Boolean))
-        if (sociosIds.length > 0) {
-          await supabase.from('alertas').insert(
-            sociosIds.map(userId => ({
-              tipo: 'TAREA_ASIGNADA',
-              titulo: expLabel
-                ? `Nueva tarea en ${expLabel}: ${data.titulo}`
-                : `Nueva tarea creada: ${data.titulo}`,
-              mensaje: expLabel
-                ? `Se creó una tarea en el expediente ${expLabel}.`
-                : 'Se creó una nueva tarea.',
-              expediente_id: data.expediente_id ?? null,
-              destinatario_id: userId,
-              payload: { tarea_id: data.id, link: data.expediente_id ? `/expedientes/${data.expediente_id}` : '/tareas' },
-            })) as never
-          )
-        }
-      } catch (e) {
-        console.error('[useCreateTarea] insert alertas socios falló', e)
-      }
-
+      await avisarTareaCreada(supabase, data, profile ? { id: profile.id, nombre: profile.nombre, apellido: profile.apellido } : null)
       queryClient.invalidateQueries({ queryKey: ['alertas'] })
     },
   })

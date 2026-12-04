@@ -10,6 +10,7 @@ import {
   ChevronDown, ChevronUp, Clock, Sparkles, CheckSquare,
 } from 'lucide-react'
 import type { TablesInsert } from '@/types/database.types'
+import { esEncolado } from '@/lib/cola-envios'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -375,7 +376,7 @@ export function NovedadesPanel({
           asignado_a: t.asignado_a || profile.id,
           created_by: profile.id,
         } as TablesInsert<'tareas'>)
-        tareasCreadas.push(result.id)
+        if (!esEncolado(result)) tareasCreadas.push(result.id)
       }
 
       // 3. Link tareas to novedad

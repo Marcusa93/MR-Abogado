@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
 import { useAuthStore } from '@/stores/auth-store'
+import { enviarOEncolar, registrarEjecutor } from '@/lib/cola-envios'
 
 // ---------------------------------------------------------------------------
 // Tipos
@@ -1019,41 +1020,50 @@ export interface ResultadoConsultaInput {
   seguimientoEl?: string | null
 }
 
+/** Escrituras del resultado de una consulta: con señal y al enviar lo que quedó pendiente (lib/cola-envios). */
+async function guardarResultadoConsulta({ input, userId, ahora }: { input: ResultadoConsultaInput; userId: string | undefined; ahora: string }) {
+  const { consultaId, estado, motivo, nota, seguimientoEl } = input
+  const cierra = estado === 'descartada' || estado === 'resuelta'
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const db = createClient() as any
+  const { error } = await db.from('consultas').update({
+    estado,
+    estado_changed_at: ahora,
+    updated_at: ahora,
+    resultado_at: ahora,
+    estado_notas: nota?.trim() || null,
+    motivo_descarte: estado === 'descartada' ? (motivo ?? 'otro') : null,
+    seguimiento_el: cierra ? null : (seguimientoEl || null),
+    ...(cierra ? { assigned_to: null } : {}),
+  }).eq('id', consultaId)
+  if (error) throw error
+  const partes = [
+    `Resultado: ${ESTADO_LABEL[estado]}`,
+    estado === 'descartada' ? MOTIVO_DESCARTE_LABEL[motivo ?? 'otro'] : null,
+    !cierra && seguimientoEl ? `volver a contactar el ${seguimientoEl.split('-').reverse().join('/')}` : null,
+    nota?.trim() || null,
+  ].filter(Boolean)
+  await db.from('consulta_actividad').insert({
+    consulta_id: consultaId, tipo: 'cambio_estado', descripcion: partes.join(' — '), created_by: userId,
+  })
+  // Cerrada, sus tareas pendientes ya no tienen sentido.
+  if (cierra) {
+    await db.from('tareas').update({ estado: 'CANCELADA', updated_at: ahora })
+      .eq('consulta_id', consultaId).in('estado', ['PENDIENTE', 'EN_PROGRESO'])
+  }
+}
+
+registrarEjecutor('resultado-consulta', (p) => guardarResultadoConsulta(p as Parameters<typeof guardarResultadoConsulta>[0]))
+
 export function useResultadoConsulta() {
-  const supabase = createClient()
   const qc = useQueryClient()
   const userId = useAuthStore((s) => s.user?.id)
   return useMutation({
-    mutationFn: async ({ consultaId, estado, motivo, nota, seguimientoEl }: ResultadoConsultaInput) => {
-      const ahora = new Date().toISOString()
-      const cierra = estado === 'descartada' || estado === 'resuelta'
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const db = supabase as any
-      const { error } = await db.from('consultas').update({
-        estado,
-        estado_changed_at: ahora,
-        updated_at: ahora,
-        resultado_at: ahora,
-        estado_notas: nota?.trim() || null,
-        motivo_descarte: estado === 'descartada' ? (motivo ?? 'otro') : null,
-        seguimiento_el: cierra ? null : (seguimientoEl || null),
-        ...(cierra ? { assigned_to: null } : {}),
-      }).eq('id', consultaId)
-      if (error) throw error
-      const partes = [
-        `Resultado: ${ESTADO_LABEL[estado]}`,
-        estado === 'descartada' ? MOTIVO_DESCARTE_LABEL[motivo ?? 'otro'] : null,
-        !cierra && seguimientoEl ? `volver a contactar el ${seguimientoEl.split('-').reverse().join('/')}` : null,
-        nota?.trim() || null,
-      ].filter(Boolean)
-      await db.from('consulta_actividad').insert({
-        consulta_id: consultaId, tipo: 'cambio_estado', descripcion: partes.join(' — '), created_by: userId,
-      })
-      // Cerrada, sus tareas pendientes ya no tienen sentido.
-      if (cierra) {
-        await db.from('tareas').update({ estado: 'CANCELADA', updated_at: ahora })
-          .eq('consulta_id', consultaId).in('estado', ['PENDIENTE', 'EN_PROGRESO'])
-      }
+    networkMode: 'always',
+    mutationFn: async (input: ResultadoConsultaInput) => {
+      const payload = { input, userId, ahora: new Date().toISOString() }
+      return enviarOEncolar('resultado-consulta', `Resultado de la consulta: ${ESTADO_LABEL[input.estado]}`, payload,
+        () => guardarResultadoConsulta(payload))
     },
     onSettled: (_d, _e, v) => {
       qc.invalidateQueries({ queryKey: ['consultas'] })

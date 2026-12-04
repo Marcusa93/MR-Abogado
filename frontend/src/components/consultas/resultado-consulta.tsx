@@ -16,6 +16,7 @@ import { toast } from '@/stores/toast-store'
 import { formatDate, timeAgo } from '@/lib/utils/date-helpers'
 import { cn } from '@/lib/utils'
 import { enlaceLlamar, enlaceWhatsApp } from '@/lib/utils/telefono'
+import { esEncolado } from '@/lib/cola-envios'
 
 export interface ConsultaResultado {
   id: string
@@ -88,7 +89,8 @@ export function ResultadoPanel({ consulta, onListo }: { consulta: ConsultaResult
     if (opcion === 'sigue') return
     const estado: ConsultaEstado = opcion === 'reabrir' ? 'en_proceso' : opcion
     guardar.mutate({ consultaId: consulta.id, estado, motivo, nota, seguimientoEl: fecha || null }, {
-      onSuccess: () => {
+      onSuccess: (r) => {
+        if (esEncolado(r)) { onListo(); return }
         toast.success(estado === 'descartada' ? `No sigue: ${MOTIVO_DESCARTE_LABEL[motivo ?? 'otro']}`
           : fecha && !terminal(estado) ? `${ESTADO_LABEL[estado]}. Te aviso el ${formatDate(fecha)}.` : ESTADO_LABEL[estado])
         onListo()

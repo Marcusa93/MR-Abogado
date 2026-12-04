@@ -5,6 +5,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { renderMentionParts } from '@/lib/utils/mentions'
 import { toast } from '@/stores/toast-store'
 import MentionTextarea from '@/components/shared/mention-textarea'
+import { esEncolado } from '@/lib/cola-envios'
 
 interface ComentariosPanelProps {
   expedienteId: string
@@ -142,14 +143,14 @@ export default function ComentariosPanel({ expedienteId }: ComentariosPanelProps
     if (!trimmed) return
 
     try {
-      await createNota.mutateAsync({
+      const r = await createNota.mutateAsync({
         expediente_id: expedienteId,
         contenido: trimmed,
         es_privada: esPrivada,
       })
       setContenido('')
       setEsPrivada(false)
-      toast.success('Nota agregada')
+      if (!esEncolado(r)) toast.success('Nota agregada')
     } catch {
       toast.error('Error al crear la nota')
     }

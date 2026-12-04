@@ -6,6 +6,7 @@ import { MobileNav } from './mobile-nav'
 import { MenuMas } from './menu-mas'
 import { TirarParaActualizar, useRestaurarScroll } from './desplazamiento'
 import { InvitacionAvisos } from './invitacion-avisos'
+import { PendientesEnvio } from './pendientes-envio'
 import { useAlertasRealtime, requestNotificationPermission } from '@/hooks/use-alertas'
 import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts'
 import { useNumeroEnIcono } from '@/hooks/use-numero-en-icono'
@@ -119,7 +120,7 @@ export function DashboardLayout() {
         {sinConexion ? (
           <div className="flex items-center justify-center gap-2 bg-zinc-500/10 border-b border-zinc-500/20 px-4 py-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-300">
             <WifiOff className="h-3.5 w-3.5" />
-            Sin conexión: ves lo último que abriste en este dispositivo
+            Sin conexión: ves lo último que abriste; lo que cargues se envía al volver la señal
           </div>
         ) : realtimeStatus === 'disconnected' && (
           <div className="flex items-center justify-center gap-2 bg-amber-500/10 border-b border-amber-500/20 px-4 py-1.5 text-xs text-amber-600 dark:text-amber-400">
@@ -127,6 +128,8 @@ export function DashboardLayout() {
             Las alertas en tiempo real pueden estar demoradas — reconectando...
           </div>
         )}
+
+        <PendientesEnvio />
 
         <main ref={mainRef} className={cn(
           'dashboard-shell mesh-gradient-bg flex-1',

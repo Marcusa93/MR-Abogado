@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
 import { parseMentions } from '@/lib/utils/mentions'
 import { useAuthStore } from '@/stores/auth-store'
+import { enviarOEncolar, esEncolado, registrarEjecutor } from '@/lib/cola-envios'
 import type { Tables } from '@/types/database.types'
 
 export type NotaWithAuthor = Tables<'expediente_notas'> & {
@@ -62,58 +63,63 @@ interface CreateNotaInput {
   es_privada?: boolean
 }
 
+type AutorNota = { id: string; nombre: string | null; apellido: string | null } | null
+
+// Alta de una nota: lo mismo con señal y al enviar lo que quedó pendiente sin señal (lib/cola-envios).
+async function insertarNota(input: CreateNotaInput & { id: string }, autor: AutorNota) {
+  const { data, error } = await createClient()
+    .from('expediente_notas')
+    .insert({
+      id: input.id,
+      expediente_id: input.expediente_id,
+      contenido: input.contenido,
+      es_privada: input.es_privada ?? false,
+      created_by: autor?.id ?? '',
+    })
+    .select()
+    .single()
+  if (error) throw error
+  return data
+}
+
+/** Alertas a los mencionados con @ (el trigger de alertas manda push y mail). */
+async function avisarMenciones(data: Tables<'expediente_notas'>, autor: AutorNota): Promise<boolean> {
+  const mentions = parseMentions(data.contenido).filter((m) => m.userId !== autor?.id)
+  if (!mentions.length) return false
+  const authorName = autor ? `${autor.nombre} ${autor.apellido}` : 'Alguien'
+  await createClient().from('alertas').insert(mentions.map((m) => ({
+    tipo: 'MENCION' as const,
+    titulo: `${authorName} te mencionó en una nota`,
+    mensaje: data.contenido.substring(0, 200),
+    expediente_id: data.expediente_id,
+    usuario_id: m.userId,
+    link: `/expedientes/${data.expediente_id}`,
+    payload: { nota_id: data.id },
+  })) as never)
+  return true
+}
+
+registrarEjecutor('crear-nota', async (p) => {
+  const { input, autor } = p as { input: CreateNotaInput & { id: string }; autor: AutorNota }
+  await avisarMenciones(await insertarNota(input, autor), autor)
+})
+
 export function useCreateNota() {
-  const supabase = createClient()
   const queryClient = useQueryClient()
   const profile = useAuthStore((s) => s.profile)
+  const autor: AutorNota = profile ? { id: profile.id, nombre: profile.nombre, apellido: profile.apellido } : null
 
   return useMutation({
-    mutationFn: async (input: CreateNotaInput) => {
-      const { data, error } = await supabase
-        .from('expediente_notas')
-        .insert({
-          expediente_id: input.expediente_id,
-          contenido: input.contenido,
-          es_privada: input.es_privada ?? false,
-          created_by: profile?.id ?? '',
-        })
-        .select()
-        .single()
-
-      if (error) throw error
-      return data
+    networkMode: 'always',
+    mutationFn: async (datos: CreateNotaInput) => {
+      const input = { ...datos, id: crypto.randomUUID() }
+      return enviarOEncolar('crear-nota', 'Nota del expediente', { input, autor }, () => insertarNota(input, autor))
     },
     onSuccess: async (data) => {
-      const expedienteId = data.expediente_id
-
-      queryClient.invalidateQueries({ queryKey: notasKeys.list(expedienteId) })
-      queryClient.invalidateQueries({
-        queryKey: ['expedientes', 'detail', expedienteId],
-      })
-
-      // Create MENCION alerts for mentioned users
-      const mentions = parseMentions(data.contenido)
-      const currentUserId = profile?.id
-      const authorName = profile ? `${profile.nombre} ${profile.apellido}` : 'Alguien'
-
-      const mentionsToNotify = mentions.filter((m) => m.userId !== currentUserId)
-
-      if (mentionsToNotify.length > 0) {
-        const alertas = mentionsToNotify.map((m) => ({
-          tipo: 'MENCION' as const,
-          titulo: `${authorName} te mencionó en una nota`,
-          mensaje: data.contenido.substring(0, 200),
-          expediente_id: expedienteId,
-          usuario_id: m.userId,
-          link: `/expedientes/${expedienteId}`,
-          payload: { nota_id: data.id },
-        }))
-
-        // El trigger alertas_dispatch_notification (migración 00045)
-        // dispara push/email automáticamente después del INSERT.
-        await supabase.from('alertas').insert(alertas as never)
-        queryClient.invalidateQueries({ queryKey: ['alertas'] })
-      }
+      if (esEncolado(data)) return
+      queryClient.invalidateQueries({ queryKey: notasKeys.list(data.expediente_id) })
+      queryClient.invalidateQueries({ queryKey: ['expedientes', 'detail', data.expediente_id] })
+      if (await avisarMenciones(data, autor)) queryClient.invalidateQueries({ queryKey: ['alertas'] })
     },
   })
 }

@@ -18,6 +18,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { EtiquetasInput } from '@/components/shared/etiquetas-input'
 import { AsignadosSelect } from '@/components/shared/asignados-select'
 import { toast } from '@/stores/toast-store'
+import { DictarBoton } from '@/components/shared/dictar-boton'
 import { cn } from '@/lib/utils'
 import { PageHeader } from '@/components/shared/page-header'
 import { formatDate, timeAgo } from '@/lib/utils/date-helpers'
@@ -26,6 +27,7 @@ import {
   PlayCircle, CheckCircle2, Save, RotateCcw,
   MessageSquare, Send, Columns3, List, Users,
 } from 'lucide-react'
+import { esEncolado } from '@/lib/cola-envios'
 
 // ---------------------------------------------------------------------------
 // Expediente search
@@ -346,12 +348,46 @@ function NuevaTareaDialog({ onClose }: { onClose: () => void }) {
   const [asignados, setAsignados] = useState<string[]>(profile?.id ? [profile.id] : [])
   const [expediente, setExpediente] = useState<ExpRef | null>(null)
   const [etiquetas, setEtiquetas] = useState<string[]>([])
+  // Dictado: «recordame el lunes presentar el alegato en López» completa el formulario para revisar antes de crear.
+  const [leyendo, setLeyendo] = useState(false)
+  const [otrosExp, setOtrosExp] = useState<ExpRef[]>([])
+
+  async function aplicarDictado(texto: string) {
+    setLeyendo(true)
+    try {
+      const { data, error } = await createClient().functions.invoke('transcribir-audio', { body: { action: 'tarea', texto } })
+      const r = data as {
+        error?: string; titulo?: string; descripcion?: string | null; fecha_vencimiento?: string | null
+        prioridad?: typeof form.prioridad; asignados?: string[]
+        expedientes?: { id: string; caratula: string | null; numero: string | null }[]
+      } | null
+      if (error || !r || r.error) {
+        // Sin la lectura, el dictado queda como título para corregir a mano.
+        setForm(f => ({ ...f, titulo: texto.slice(0, 200) }))
+        toast.info('Quedó el texto dictado', 'Completá la fecha y el expediente a mano.')
+        return
+      }
+      setForm(f => ({
+        ...f,
+        titulo: r.titulo || texto.slice(0, 200),
+        descripcion: r.descripcion ?? f.descripcion,
+        prioridad: r.prioridad ?? f.prioridad,
+        fecha_vencimiento: r.fecha_vencimiento ?? f.fecha_vencimiento,
+      }))
+      if (r.asignados?.length) setAsignados(r.asignados)
+      const exps = (r.expedientes ?? []).map(e => ({ id: e.id, label: e.caratula || e.numero || e.id }))
+      if (exps[0]) setExpediente(exps[0])
+      setOtrosExp(exps.slice(1))
+    } finally {
+      setLeyendo(false)
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (!form.titulo.trim()) { toast.error('El título es obligatorio'); return }
     try {
-      await create.mutateAsync({
+      const r = await create.mutateAsync({
         titulo: form.titulo.trim(),
         descripcion: form.descripcion.trim() || null,
         asignado_a: asignados[0] ?? '',
@@ -362,7 +398,7 @@ function NuevaTareaDialog({ onClose }: { onClose: () => void }) {
         estado: 'PENDIENTE',
         ...({ etiquetas, asignados } as any),
       })
-      toast.success('Tarea creada')
+      if (!esEncolado(r)) toast.success('Tarea creada')
       onClose()
     } catch { toast.error('No se pudo crear la tarea') }
   }
@@ -372,6 +408,11 @@ function NuevaTareaDialog({ onClose }: { onClose: () => void }) {
       <div className="w-full max-w-lg bg-white dark:bg-[var(--card)] rounded-xl shadow-xl overflow-hidden">
         <div className="px-6 py-4 border-b border-zinc-200 dark:border-white/10 flex items-center justify-between">
           <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">Nueva tarea</h2>
+          <div className="ml-auto mr-3">
+            {leyendo
+              ? <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-cyan-700 dark:text-cyan-300"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Leyendo…</span>
+              : <DictarBoton onTexto={aplicarDictado} label="Dictar" />}
+          </div>
           <button type="button" onClick={onClose} className="text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"><X className="h-5 w-5" /></button>
         </div>
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
@@ -411,6 +452,15 @@ function NuevaTareaDialog({ onClose }: { onClose: () => void }) {
               Expediente <span className="text-zinc-400 font-normal">(opcional)</span>
             </label>
             <ExpedienteCombobox value={expediente} onChange={setExpediente} />
+            {otrosExp.length > 0 && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-zinc-500">
+                <span>¿Otro?</span>
+                {otrosExp.map(o => (
+                  <button key={o.id} type="button" onClick={() => { setOtrosExp(xs => [...xs.filter(x => x.id !== o.id), ...(expediente ? [expediente] : [])]); setExpediente(o) }}
+                    className="tag-mono max-w-[220px] truncate hover:text-zinc-900 dark:hover:text-white">{o.label}</button>
+                ))}
+              </div>
+            )}
           </div>
           <div>
             <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1">

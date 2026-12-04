@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { toast } from '@/stores/toast-store'
 import { useBogaBotStore } from '@/stores/bogabot-chat-store'
 import { borrarCacheLocal, iniciarCacheLocal } from '@/lib/cache-local'
+import { iniciarColaEnvios } from '@/lib/cola-envios'
 import { createClient } from '@/lib/supabase/client'
 
 /** Extract a user-friendly error message from Supabase or generic errors. */
@@ -81,6 +82,7 @@ export function QueryProvider({ children }: { children: React.ReactNode }) {
         }),
       })
     iniciarCacheLocal(qc)
+    iniciarColaEnvios(qc)
     return qc
   })
 
