@@ -23,10 +23,17 @@ interacciones; lo automático, 1 y 7. Vistas, alcance y guardados llegan vacíos
 
 ## Evaluación crítica (art. 4)
 
-- Lo que más rinde hoy no es un motor más complejo sino Marco en cámara (art. 27: «no asumas que un motor más complejo
-  produce necesariamente una mejor solución»). Blender y Three.js no se suman hasta que una pieza concreta los pida.
-- Remotion cumple lo mismo que HyperFrames, que ya está instalado y probado; sumar los dos duplica mantenimiento.
-- La constitución entera no va en cada pedido a la IA: cuesta tokens y diluye. Se reparte en reglas por etapa.
+Corrección de Marco (04/12/2026): la constitución rige los videos que hace el sistema, no los que Marco graba. Ejemplo
+que dio: un creador que deja de usar modelos generativos «de guía» (gastan muchos créditos) y hace que Claude levante
+cada escenario y cada escena en Blender para generar cada video. La escena 3D fija el espacio, los objetos, la cámara y
+el movimiento; el modelo generativo solo pone el aspecto final. Así se dirige la toma en vez de sortearla.
+
+- Blender entra como **motor de guía** del video por escenas: Claude arma la escena (script de Python de Blender), la
+  VPS la renderiza en gris o en profundidad, a baja resolución y por CPU (no tiene placa de video), y eso guía la
+  generación. Primero el cuadro inicial y el final de cada toma, que el modelo de video anima entre los dos; si aparece
+  un modelo de video a video con control de profundidad accesible, el clip entero.
+- Three.js queda para gráficos y datos animados dentro de HyperFrames; Remotion sigue afuera (HyperFrames hace lo mismo).
+- La constitución entera no va en cada pedido a la IA: se reparte en reglas por etapa.
 
 ## Fases
 
@@ -42,4 +49,5 @@ interacciones; lo automático, 1 y 7. Vistas, alcance y guardados llegan vacíos
 **Fase 2: identidad.** Biblias de 2 o 3 universos (institucional, explicativo ilustrado, Marco en cámara); música con
 licencia y mezcla bajo la voz; manifiesto común para historia, reel, carrusel y video por escenas.
 
-**Fase 3: motores.** Registro de motores; Python para gráficos y datos; otros solo con una pieza que los justifique.
+**Fase 3: motores.** Blender como guía de escenas (piloto: un video de 20 a 30 s, comparado con el estilo ilustrado
+actual en costo, coherencia entre tomas y resultado); registro de motores; Python para gráficos y datos.
