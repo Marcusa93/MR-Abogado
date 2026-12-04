@@ -27,6 +27,7 @@
 // (ver _shared/informes-integridad.ts). No crean consultas ni avisan a nadie.
 //
 // Extensión de Chrome «Sellá tu prueba» → «Mandar al estudio» (la web hace de intermediaria):
+// POST { tipo: 'prueba_limpiar' } → borra los paquetes de pruebas-extension/ de más de 48 h (no terminaron en consulta).
 // POST { tipo: 'prueba_subida', sha256, bytes }
 //   → { ok, ruta, url, token }: URL firmada para subir el paquete .zip sellado al bucket
 //     adjuntos, en pruebas-extension/<AAAAMMDD>/<sha256>-<6 al azar>.zip (la usa
@@ -240,6 +241,57 @@ async function abiertaPorEmail(admin: Admin, email: string): Promise<ConsultaMin
     .limit(1)
   if (error) throw error
   return (data?.[0] as ConsultaMin | undefined) ?? null
+}
+
+// Los teléfonos se cargan con formatos distintos («+54 9 381 555-1234», «3815551234»): se comparan los
+// últimos 10 dígitos (código de área y número, sin 0, 15 ni prefijo de país).
+function digitosTelefono(t: string | null | undefined): string {
+  const d = (t ?? '').replace(/\D/g, '')
+  return d.length >= 8 ? d.slice(-10) : ''
+}
+
+async function abiertaPorTelefono(admin: Admin, telefono: string): Promise<ConsultaMin | null> {
+  const buscado = digitosTelefono(telefono)
+  if (!buscado) return null
+  const desde = new Date(Date.now() - VENTANA_DEDUP_DIAS * 24 * 60 * 60 * 1000).toISOString()
+  const { data, error } = await admin.from('consultas')
+    .select(COLS)
+    .not('telefono', 'is', null)
+    .not('estado', 'in', `(${ESTADOS_CERRADOS.join(',')})`)
+    .gte('created_at', desde)
+    .order('created_at', { ascending: false })
+    .limit(1000)
+  if (error) throw error
+  return ((data ?? []) as ConsultaMin[]).find((c) => {
+    const t = digitosTelefono(c.telefono)
+    // Con o sin el 15 del celular: alcanza con que coincidan los últimos 8 dígitos y el resto sea compatible.
+    return t === buscado || (t.length >= 8 && buscado.slice(-8) === t.slice(-8))
+  }) ?? null
+}
+
+/**
+ * Borra los paquetes subidos por la extensión que no terminaron en una consulta (quedan en pruebas-extension/
+ * hasta que prueba_consulta los mueve). Se llaman desde el servidor de la web cada 6 horas.
+ */
+async function limpiarPruebas(admin: Admin, horas = 48): Promise<number> {
+  const limite = Date.now() - horas * 3_600_000
+  const bucket = admin.storage.from(BUCKET_ADJUNTOS)
+  const { data: carpetas, error } = await bucket.list(CARPETA_PRUEBAS, { limit: 1000 })
+  if (error) throw error
+  let borrados = 0
+  for (const c of carpetas ?? []) {
+    if (!/^\d{8}$/.test(c.name)) continue
+    const { data: archivos } = await bucket.list(`${CARPETA_PRUEBAS}/${c.name}`, { limit: 1000 })
+    const viejos = (archivos ?? [])
+      .filter((a: { name: string; created_at?: string }) => a.name.endsWith('.zip') && Date.parse(a.created_at ?? '') < limite)
+      .map((a: { name: string }) => `${CARPETA_PRUEBAS}/${c.name}/${a.name}`)
+    if (viejos.length) {
+      const { error: e } = await bucket.remove(viejos)
+      if (e) console.error('[ingesta-web] limpiar pruebas:', e.message)
+      else borrados += viejos.length
+    }
+  }
+  return borrados
 }
 
 async function actualizar(admin: Admin, id: string, cambios: Record<string, unknown>) {
@@ -569,7 +621,7 @@ async function pruebaConsulta(admin: Admin, d: PruebaConsulta): Promise<Resultad
   let consultaId: string
   let notas: string
   let aviso: string
-  const abierta = await abiertaPorEmail(admin, d.email)
+  const abierta = (await abiertaPorEmail(admin, d.email)) ?? (await abiertaPorTelefono(admin, d.telefono))
   if (abierta) {
     notas = anexar(abierta.notas_libres, bloque)
     const cambios: Record<string, unknown> = {
@@ -674,6 +726,17 @@ Deno.serve(async (req) => {
       return json(req, r.cuerpo, r.estado)
     } catch (e) {
       console.error('[ingesta-web] informe:', e instanceof Error ? e.message : e)
+      return json(req, { ok: false, error: 'Error interno' }, 500)
+    }
+  }
+
+  if (body.tipo === 'prueba_limpiar') {
+    try {
+      const borrados = await limpiarPruebas(admin)
+      if (borrados) console.log(`[ingesta-web] prueba_limpiar: ${borrados} paquetes sin consulta borrados`)
+      return json(req, { ok: true, borrados })
+    } catch (e) {
+      console.error('[ingesta-web] prueba_limpiar:', e instanceof Error ? e.message : e)
       return json(req, { ok: false, error: 'Error interno' }, 500)
     }
   }
