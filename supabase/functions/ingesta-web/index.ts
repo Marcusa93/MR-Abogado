@@ -26,6 +26,19 @@
 // hasheador de la web: tipos `informe_registrar` e `informe_consultar`
 // (ver _shared/informes-integridad.ts). No crean consultas ni avisan a nadie.
 //
+// Extensión de Chrome «Sellá tu prueba» → «Mandar al estudio» (la web hace de intermediaria):
+// POST { tipo: 'prueba_subida', sha256, bytes }
+//   → { ok, ruta, url, token }: URL firmada para subir el paquete .zip sellado al bucket
+//     adjuntos, en pruebas-extension/<AAAAMMDD>/<sha256>-<6 al azar>.zip (la usa
+//     uploadToSignedUrl o un PUT a `url`). No crea nada más.
+// POST { tipo: 'prueba_consulta', nombre, telefono?, email?, mensaje, motivo: 'consulta' | 'acta',
+//        numero?, sha256?, ruta?, bytes?, atribucion? }  (teléfono o email, al menos uno)
+//   → { ok, accion, consulta_id, adjunto }: crea la consulta (o la suma a la abierta del mismo
+//     email) con la nota de la prueba; si vino `ruta` (la de prueba_subida), mueve el .zip a
+//     consultas/<id>/ y lo carga en adjuntos, visible en la ficha. Si no se puede mover, la
+//     consulta queda igual y la nota dice dónde quedó el archivo. Avisa al equipo.
+//     Sin atribución, se guarda { fuente: 'extension', utm_source: 'extension' } y origen 'sitio'.
+//
 // Si la persona ya tiene una consulta abierta (mismo email, últimos 60 días),
 // la novedad se agrega a esa consulta en lugar de crear otra.
 // Las consultas nuevas o con novedades avisan a DIRECTOR y SECRETARIA activos
@@ -399,6 +412,212 @@ async function contacto(admin: Admin, d: Contacto): Promise<Resultado> {
   }
 }
 
+// ── Extensión «Sellá tu prueba» ────────────────────────────────────────────
+
+const BUCKET_ADJUNTOS = 'adjuntos'
+const CARPETA_PRUEBAS = 'pruebas-extension'
+const MAX_BYTES_PRUEBA = 52_428_800 // tope del bucket adjuntos (50 MB)
+const NUMERO_INFORME = /^MR-\d{8}-[0-9A-Z]{8}$/
+const SHA256_HEX = /^[0-9a-f]{64}$/
+const RUTA_PRUEBA = /^pruebas-extension\/\d{8}\/[0-9a-f]{64}-[0-9a-z]{6}\.zip$/
+const ATRIBUCION_EXTENSION: Atribucion = { fuente: 'extension', utm_source: 'extension' }
+
+interface PruebaConsulta {
+  nombre: string
+  telefono: string
+  email: string
+  mensaje: string
+  motivo: 'consulta' | 'acta'
+  numero: string
+  sha256: string
+  ruta: string
+  bytes: number | null
+  atribucion: Atribucion | null // la que mandó la web; null = vino directo de la extensión
+}
+
+function bytesValidos(v: unknown): number | null {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= MAX_BYTES_PRUEBA ? v : null
+}
+
+function azar(n: number): string {
+  const abc = 'abcdefghijklmnopqrstuvwxyz0123456789'
+  return Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => abc[b % abc.length]).join('')
+}
+
+function tamanoLegible(bytes: number): string {
+  return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`
+}
+
+// deno-lint-ignore no-explicit-any
+async function pruebaSubida(admin: Admin, b: any): Promise<{ estado: number; cuerpo: unknown }> {
+  const sha256 = texto(b.sha256, 64).toLowerCase()
+  if (!SHA256_HEX.test(sha256)) return { estado: 400, cuerpo: { ok: false, error: 'sha256 inválido' } }
+  if (bytesValidos(b.bytes) === null) {
+    return { estado: 400, cuerpo: { ok: false, error: 'El paquete tiene que pesar entre 1 byte y 50 MB' } }
+  }
+  const dia = new Date().toISOString().slice(0, 10).replaceAll('-', '')
+  const ruta = `${CARPETA_PRUEBAS}/${dia}/${sha256}-${azar(6)}.zip`
+  const { data, error } = await admin.storage.from(BUCKET_ADJUNTOS).createSignedUploadUrl(ruta)
+  if (error || !data) {
+    console.error('[ingesta-web] prueba_subida:', error?.message)
+    return { estado: 500, cuerpo: { ok: false, error: 'No se pudo preparar la subida' } }
+  }
+  return { estado: 200, cuerpo: { ok: true, ruta, url: data.signedUrl, token: data.token } }
+}
+
+// deno-lint-ignore no-explicit-any
+function leerPruebaConsulta(b: any): PruebaConsulta | string {
+  const nombre = texto(b.nombre, 120)
+  const telefono = texto(b.telefono, 40)
+  const emailCrudo = texto(b.email, 200)
+  const email = emailValido(b.email)
+  const mensaje = texto(b.mensaje, 4000)
+  const motivo = b.motivo
+  if (!nombre) return 'falta nombre'
+  if (emailCrudo && !email) return 'email inválido'
+  if (!telefono && !email) return 'falta teléfono o email'
+  if (!mensaje) return 'falta mensaje'
+  if (motivo !== 'consulta' && motivo !== 'acta') return 'motivo inválido'
+
+  const numero = texto(b.numero, 40).toUpperCase()
+  if (numero && !NUMERO_INFORME.test(numero)) return 'número de informe inválido'
+  const sha256 = texto(b.sha256, 64).toLowerCase()
+  if (sha256 && !SHA256_HEX.test(sha256)) return 'sha256 inválido'
+  const ruta = texto(b.ruta, 200)
+  if (ruta && (ruta.includes('..') || !ruta.startsWith(`${CARPETA_PRUEBAS}/`) || !RUTA_PRUEBA.test(ruta))) {
+    return 'ruta inválida'
+  }
+  let bytes: number | null = null
+  if (b.bytes !== undefined && b.bytes !== null) {
+    bytes = bytesValidos(b.bytes)
+    if (bytes === null) return 'bytes inválido'
+  }
+  return { nombre, telefono, email, mensaje, motivo, numero, sha256, ruta, bytes, atribucion: leerAtribucion(b.atribucion) }
+}
+
+/** Tamaño del objeto en el bucket si existe, 0 si existe sin metadatos, null si no está. */
+async function tamanoEnBucket(admin: Admin, ruta: string): Promise<number | null> {
+  const corte = ruta.lastIndexOf('/')
+  const carpeta = ruta.slice(0, corte)
+  const archivo = ruta.slice(corte + 1)
+  const { data, error } = await admin.storage.from(BUCKET_ADJUNTOS).list(carpeta, { search: archivo, limit: 10 })
+  if (error) throw error
+  const obj = (data ?? []).find((o) => o.name === archivo)
+  if (!obj) return null
+  const size = Number(obj.metadata?.size)
+  return Number.isFinite(size) && size > 0 ? size : 0
+}
+
+/** Mueve el .zip de pruebas-extension/ a la carpeta de la consulta y lo carga en adjuntos. */
+async function adjuntarPaquete(admin: Admin, consultaId: string, d: PruebaConsulta): Promise<string | null> {
+  try {
+    const tamano = await tamanoEnBucket(admin, d.ruta)
+    if (tamano === null) return `No se encontró el paquete sellado en ${BUCKET_ADJUNTOS}/${d.ruta} (¿no se terminó de subir?).`
+    const etiqueta = d.numero || d.sha256.slice(0, 12) || d.ruta.split('/').pop()!.slice(0, 12)
+    const nombreArchivo = `prueba-${etiqueta}.zip`
+    // Mismo patrón que useUploadAdjuntoConsulta: consultas/<id>/<ts>_<nombre>; la policy
+    // adjuntos_consultas_select deja abrirlo desde la ficha a cualquier usuario del equipo.
+    const destino = `consultas/${consultaId}/${Date.now()}_${nombreArchivo}`
+    const { error: errMover } = await admin.storage.from(BUCKET_ADJUNTOS).move(d.ruta, destino)
+    if (errMover) {
+      console.error('[ingesta-web] prueba move:', errMover.message)
+      return `No se pudo pasar el paquete sellado a la consulta: quedó en ${BUCKET_ADJUNTOS}/${d.ruta}.`
+    }
+    const { error: errFila } = await admin.from('adjuntos').insert({
+      consulta_id: consultaId,
+      nombre_archivo: nombreArchivo,
+      tipo_mime: 'application/zip',
+      tamano_bytes: tamano || d.bytes,
+      storage_path: destino,
+      categoria: null,
+      descripcion: d.numero
+        ? `Paquete sellado de la extensión, informe N.º ${d.numero}`
+        : 'Paquete sellado de la extensión',
+      uploaded_by: OWNER_ID,
+    })
+    if (errFila) {
+      console.error('[ingesta-web] prueba adjunto:', errFila.message)
+      return `El paquete sellado quedó en ${BUCKET_ADJUNTOS}/${destino}, pero no se pudo cargar en Adjuntos.`
+    }
+    return null
+  } catch (e) {
+    console.error('[ingesta-web] prueba archivo:', e instanceof Error ? e.message : e)
+    return `No se pudo pasar el paquete sellado a la consulta: quedó en ${BUCKET_ADJUNTOS}/${d.ruta}.`
+  }
+}
+
+async function pruebaConsulta(admin: Admin, d: PruebaConsulta): Promise<Resultado & { adjunto: boolean }> {
+  const acta = d.motivo === 'acta'
+  const atribucion = d.atribucion ?? ATRIBUCION_EXTENSION
+  const origen = origenDeAtribucion(atribucion) ?? 'sitio'
+  const lineas = [
+    d.telefono ? `Teléfono: ${d.telefono}` : '',
+    d.email ? `Email: ${d.email}` : '',
+    d.numero ? `Informe de integridad: ${d.numero}` : '',
+    d.sha256 ? `Huella SHA-256 del paquete: ${d.sha256}` : '',
+    d.ruta ? `Paquete sellado: adjunto en la consulta${d.bytes ? ` (${tamanoLegible(d.bytes)})` : ''}` : '',
+    d.atribucion ? describirOrigen(d.atribucion) : '',
+    d.mensaje,
+  ]
+  const bloque = bloqueNota(
+    acta ? 'Pedido de acta notarial desde la extensión' : 'Prueba sellada desde la extensión «Sellá tu prueba»',
+    lineas,
+  )
+  const titulo = acta ? `Pedido de acta notarial: ${d.nombre}` : `Prueba sellada: ${d.nombre}`
+
+  let accion: Resultado['accion']
+  let consultaId: string
+  let notas: string
+  let aviso: string
+  const abierta = await abiertaPorEmail(admin, d.email)
+  if (abierta) {
+    notas = anexar(abierta.notas_libres, bloque)
+    const cambios: Record<string, unknown> = {
+      telefono: abierta.telefono ?? (d.telefono || null),
+      notas_libres: notas,
+    }
+    if (!abierta.origen_web) cambios.origen_web = atribucion
+    if (!abierta.origen) cambios.origen = origen
+    await actualizar(admin, abierta.id, cambios)
+    accion = 'actualizada'
+    consultaId = abierta.id
+    aviso = acta ? 'Pidió un acta notarial desde la extensión.' : 'Mandó una prueba sellada desde la extensión.'
+  } else {
+    const { nombre, apellido } = dividirNombre(d.nombre)
+    notas = bloque
+    const id = await insertar(admin, {
+      nombre, apellido,
+      email: d.email || null,
+      telefono: d.telefono || null,
+      canal: 'web',
+      tipo_asunto: 'otro',
+      areas_derecho: ['otro'],
+      notas_libres: notas,
+      origen_web: atribucion,
+      origen,
+    })
+    if (!id) throw new Error('No se pudo crear la consulta')
+    accion = 'creada'
+    consultaId = id
+    aviso = acta
+      ? 'Pidió un acta notarial desde la extensión «Sellá tu prueba».'
+      : 'Mandó una prueba sellada desde la extensión «Sellá tu prueba».'
+  }
+
+  let adjunto = false
+  if (d.ruta) {
+    const problema = await adjuntarPaquete(admin, consultaId, d)
+    adjunto = problema === null
+    if (problema) {
+      // La consulta queda igual; la nota cuenta dónde está el archivo.
+      await actualizar(admin, consultaId, { notas_libres: `${notas}\n${problema}` })
+        .catch((e) => console.error('[ingesta-web] prueba nota:', e instanceof Error ? e.message : e))
+    }
+  }
+
+  return { accion, consulta_id: consultaId, adjunto, aviso: { titulo, mensaje: aviso } }
+}
+
 // ── Aviso al equipo ────────────────────────────────────────────────────────
 
 // En modo prueba (header x-ingesta-prueba: 1) solo se avisa al dueño.
@@ -459,8 +678,18 @@ Deno.serve(async (req) => {
     }
   }
 
+  if (body.tipo === 'prueba_subida') {
+    try {
+      const r = await pruebaSubida(admin, body)
+      return json(req, r.cuerpo, r.estado)
+    } catch (e) {
+      console.error('[ingesta-web] prueba_subida:', e instanceof Error ? e.message : e)
+      return json(req, { ok: false, error: 'Error interno' }, 500)
+    }
+  }
+
   try {
-    let r: Resultado
+    let r: Resultado & { adjunto?: boolean }
     if (body.tipo === 'reserva') {
       const d = leerReserva(body)
       if (typeof d === 'string') return json(req, { error: d }, 400)
@@ -471,6 +700,10 @@ Deno.serve(async (req) => {
       const d = leerContacto(body)
       if (typeof d === 'string') return json(req, { error: d }, 400)
       r = await contacto(admin, d)
+    } else if (body.tipo === 'prueba_consulta') {
+      const d = leerPruebaConsulta(body)
+      if (typeof d === 'string') return json(req, { error: d }, 400)
+      r = await pruebaConsulta(admin, d)
     } else {
       return json(req, { error: 'tipo inválido' }, 400)
     }
@@ -487,7 +720,12 @@ Deno.serve(async (req) => {
     }
 
     console.log(`[ingesta-web] ${body.tipo}/${body.evento ?? '-'} → ${r.accion} ${r.consulta_id ?? ''}`)
-    return json(req, { ok: true, accion: r.accion, consulta_id: r.consulta_id })
+    return json(req, {
+      ok: true,
+      accion: r.accion,
+      consulta_id: r.consulta_id,
+      ...(r.adjunto !== undefined ? { adjunto: r.adjunto } : {}),
+    })
   } catch (e) {
     console.error('[ingesta-web] error:', e instanceof Error ? e.message : e)
     return json(req, { error: 'Error interno' }, 500)
