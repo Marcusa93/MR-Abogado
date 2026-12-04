@@ -12,7 +12,7 @@
 // { tipo: 'informe_consultar', sha256 }  → { ok, informes: [{ numero, tipo, creado }] } (hasta 20, más nuevos primero)
 //
 // Sello en Bitcoin (OpenTimestamps) y resellado a largo plazo (extensión «Sellá tu prueba»):
-// informe_registrar acepta además, opcionales, `ots` (comprobante .ots en base64, hasta 20.000
+// informe_registrar acepta además, opcionales, `origen` ('web' | 'extension'), `ots` (comprobante .ots en base64, hasta 20.000
 // caracteres) y `proximo_resello` (ISO). informe_consultar por número devuelve también
 // ots, ots_bloque, ots_hora y resellos.
 // { tipo: 'informe_ots_pendientes', limite? }
@@ -251,6 +251,8 @@ export async function manejarInforme(
     if (!proximo) return invalido
     fila.proximo_resello = proximo
   }
+  // De dónde salió el informe (para medir el uso): la web (/herramientas) o la extensión.
+  if (body.origen === 'web' || body.origen === 'extension') fila.origen = body.origen
   const { error } = await admin.from('informes_integridad').insert(fila)
   if (error) {
     if (error.code === '23505') return { estado: 409, cuerpo: { ok: false, error: 'El número ya existe' } }

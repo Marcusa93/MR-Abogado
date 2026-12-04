@@ -12,6 +12,7 @@ import { useAuth } from '@/hooks/use-auth'
 import { urlBanco } from '@/hooks/use-banco'
 import { ImagenFirmada } from '@/components/contenidos/reels'
 import { EstadoSistema } from '@/components/contenidos/estado-sistema'
+import { SellaTuPrueba } from '@/components/contenidos/sella-tu-prueba'
 import { toast } from '@/stores/toast-store'
 import { cn } from '@/lib/utils'
 import { formatDate } from '@/lib/utils/date-helpers'
@@ -241,6 +242,7 @@ export function ResultadosPanel() {
       </div>
 
       <ConsultasPorOrigen dias={dias} />
+      <SellaTuPrueba dias={dias} />
 
       {isLoading ? (
         <p className="flex items-center gap-2 text-xs text-zinc-500"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Cargando números…</p>
