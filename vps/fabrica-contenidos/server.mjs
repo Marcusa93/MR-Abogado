@@ -49,6 +49,10 @@
 //     }
 //     Voz de Daniela por escena, un fondo por escena (video en bucle o imagen con acercamiento lento sobre su propio
 //     desenfoque), subtítulos ASS (Montserrat, como los reels). Solo ffmpeg.
+//   Música (historias, reels y escenas), opcional en cualquier pieza de video:
+//     musica: { url: "https://…supabase.co/…", volumen: 0.2 }   // pista del banco del estudio (banco_medios 'musica')
+//     Va en bucle debajo de todo, entra y sale con fundido, baja sola mientras habla la voz (sidechain) y el total
+//     queda a -14 LUFS (lo que piden Instagram y TikTok). Si la mezcla falla, el video sale sin música.
 //   Aviso: { tipo: 'piezas', trabajo, estado, error?, piezas: [{ id, estado, error?, duracion, segundos, placas }] }
 // POST /miniatura  { url, tipo: 'video'|'foto', subir_a } → { ancho, alto, duracion }  (banco del estudio; sin cola)
 // GET /trabajos/<id>  → estado del trabajo
@@ -190,6 +194,52 @@ async function descargar(url, destino) {
   if (statSync(destino).size > MAX_FONDO) throw new Error('el video de fondo supera el tamaño máximo');
 }
 
+function tieneAudio(ruta) {
+  return new Promise((resolve) => {
+    const p = spawn('ffprobe', ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', ruta]);
+    let out = '';
+    p.stdout.on('data', (d) => (out += d));
+    p.on('close', () => resolve(out.trim().length > 0));
+    p.on('error', () => resolve(false));
+  });
+}
+
+/**
+ * Música debajo del video terminado (sin volver a codificar la imagen): en bucle, con fundidos, más baja mientras
+ * habla la voz (sidechaincompress con la voz como llave) y el total a -14 LUFS. Si algo falla, queda el video como
+ * estaba: la música es un extra, no un motivo para perder la pieza.
+ */
+async function mezclarMusica(video, musica, dir) {
+  if (!musica?.url) return false;
+  const pista = join(dir, `musica-${randomUUID().slice(0, 8)}`);
+  const salida = join(dir, `con-musica-${randomUUID().slice(0, 8)}.mp4`);
+  try {
+    await descargar(musica.url, pista);
+    const dur = await duracionDe(video);
+    const vol = Math.min(0.5, Math.max(0.05, Number(musica.volumen) || 0.2));
+    const fadeOut = Math.max(0, dur - 2.5).toFixed(2);
+    const cama = `[1:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=${vol},afade=t=in:d=1.5,afade=t=out:st=${fadeOut}:d=2.5`;
+    const filtro = (await tieneAudio(video))
+      ? `${cama}[m];[0:a]aformat=sample_rates=44100:channel_layouts=stereo,asplit=2[v][llave];` +
+        `[m][llave]sidechaincompress=threshold=0.015:ratio=10:attack=15:release=450[md];` +
+        `[v][md]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[a]`
+      : `${cama},volume=2.2,loudnorm=I=-16:TP=-1.5:LRA=11[a]`;
+    await correr('ffmpeg', [
+      '-y', '-hide_banner', '-loglevel', 'error', '-i', video, '-stream_loop', '-1', '-i', pista,
+      '-filter_complex', filtro, '-map', '0:v', '-map', '[a]', '-t', dur.toFixed(2),
+      '-c:v', 'copy', '-c:a', 'aac', '-b:a', '160k', '-ar', '44100', '-movflags', '+faststart', salida,
+    ]);
+    cpSync(salida, video);
+    return true;
+  } catch (e) {
+    console.warn(`[contenidos] música: ${e.message}`);
+    return false;
+  } finally {
+    rmSync(pista, { force: true });
+    rmSync(salida, { force: true });
+  }
+}
+
 /**
  * Los datos de una página de guía, tal cual llegan pero acotados: textos de hasta MAX_TEXTO_GUIA caracteres,
  * listas de hasta 12 elementos, claves simples y pocos niveles de profundidad (la plantilla usa tres).
@@ -270,13 +320,14 @@ async function hacerPieza(pieza, dirTrabajo) {
     '--variables', JSON.stringify(variables), '-o', salida,
   ], { cwd: dir });
 
+  const conMusica = await mezclarMusica(salida, pieza.musica, dir);
   await subir(pieza.subir_video_a, salida, 'video/mp4');
   if (pieza.subir_portada_a) {
     const portada = join(dir, 'portada.jpg');
     await correr('ffmpeg', ['-y', '-loglevel', 'error', '-ss', '7', '-i', salida, '-frames:v', '1', '-q:v', '3', portada]);
     await subir(pieza.subir_portada_a, portada, 'image/jpeg');
   }
-  return { duracion, segundos: Math.round((Date.now() - inicio) / 1000) };
+  return { duracion, segundos: Math.round((Date.now() - inicio) / 1000), musica: conMusica };
 }
 
 /**
@@ -560,13 +611,14 @@ async function hacerEscenas(pieza, dirTrabajo) {
     salida,
   ]);
 
+  const conMusica = await mezclarMusica(salida, pieza.musica, dir);
   await subir(pieza.subir_video_a, salida, 'video/mp4');
   if (pieza.subir_portada_a) {
     const portada = join(dir, 'portada.jpg');
     await correr('ffmpeg', ['-y', '-loglevel', 'error', '-ss', '1.2', '-i', salida, '-frames:v', '1', '-q:v', '3', portada]);
     await subir(pieza.subir_portada_a, portada, 'image/jpeg');
   }
-  return { duracion: Number(total.toFixed(1)), segundos: Math.round((Date.now() - inicio) / 1000), escenas: pieza.escenas.length };
+  return { duracion: Number(total.toFixed(1)), segundos: Math.round((Date.now() - inicio) / 1000), escenas: pieza.escenas.length, musica: conMusica };
 }
 
 async function procesar(id, pedido) {
@@ -634,6 +686,7 @@ function validar(p) {
         if (e.visual && (!['video', 'imagen'].includes(e.visual.tipo) || !hostPermitido(e.visual.url || ''))) return `el fondo de una escena de ${x.id} no viene de un banco permitido`;
       }
       if (!/^https:\/\//.test(x.subir_video_a || '')) return `a la pieza ${x.id} le falta subir_video_a`;
+      if (x.musica && !hostPermitido(x.musica.url || '')) return `la música de ${x.id} no viene del banco`;
       continue;
     }
     if (!/^[a-z0-9-]{1,40}$/.test(String(x.plantilla || '')) || !existsSync(join(PLANTILLAS, x.plantilla, 'index.html'))) {
@@ -651,6 +704,7 @@ function validar(p) {
       continue;
     }
     if (x.variables && (typeof x.variables !== 'object' || Array.isArray(x.variables))) return `variables inválidas en ${x.id}`;
+    if (x.musica && (!hostPermitido(x.musica.url || '') || (x.musica.volumen != null && !Number.isFinite(Number(x.musica.volumen))))) return `la música de ${x.id} no viene del banco`;
     if (x.voz && (typeof x.voz.texto !== 'string' || !x.voz.texto.trim() || x.voz.texto.length > 600)) return `la voz de ${x.id} necesita un texto de hasta 600 caracteres`;
     if (!/^https:\/\//.test(x.subir_video_a || '')) return `a la pieza ${x.id} le falta subir_video_a`;
   }

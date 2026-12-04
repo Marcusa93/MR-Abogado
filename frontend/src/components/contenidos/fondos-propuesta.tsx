@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils'
 /** Un medio del banco como fondo de propuesta (mismo formato que banco-propio.ts en las functions). */
 export function fondoDeMedio(m: MedioBanco & { ancho?: number | null; alto?: number | null }): FondoPropuesta {
   return {
-    proveedor: 'estudio', tipo: m.tipo, id: m.id, url: urlBanco(m.ruta),
+    proveedor: 'estudio', tipo: m.tipo === 'video' ? 'video' : 'foto', id: m.id, url: urlBanco(m.ruta),
     miniatura: m.miniatura ? urlBanco(m.miniatura) : urlBanco(m.ruta),
     pagina: m.nombre ?? '', autor: 'Banco del estudio', etiquetas: (m.etiquetas ?? []).join(', '),
     ...({ ancho: m.ancho ?? 1080, alto: m.alto ?? 1920, duracion: Number(m.duracion ?? 0) } as object),
@@ -63,7 +63,7 @@ function ElegirFondo({ aceptaVideo, onElegido, onClose }: { aceptaVideo: boolean
   const subir = useSubirBanco()
   const input = useRef<HTMLInputElement>(null)
   const [avance, setAvance] = useState<string | null>(null)
-  const listos = useMemo(() => medios.filter((m) => m.estado === 'listo' && (aceptaVideo || m.tipo === 'foto')), [medios, aceptaVideo])
+  const listos = useMemo(() => medios.filter((m) => m.estado === 'listo' && m.tipo !== 'musica' && (aceptaVideo || m.tipo === 'foto')), [medios, aceptaVideo])
 
   const subirArchivo = (archivo: File) => {
     setAvance('Subiendo…')

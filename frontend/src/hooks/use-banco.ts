@@ -6,7 +6,7 @@ import { createClient } from '@/lib/supabase/client'
 
 export interface MedioBanco {
   id: string
-  tipo: 'video' | 'foto'
+  tipo: 'video' | 'foto' | 'musica'
   ruta: string
   miniatura: string | null
   nombre: string | null
@@ -113,7 +113,7 @@ export function useActualizarMedio() {
   const supabase = createClient()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async ({ id, ...cambios }: { id: string; apto?: boolean; deleted_at?: string }) => {
+    mutationFn: async ({ id, ...cambios }: { id: string; apto?: boolean; deleted_at?: string; etiquetas?: string[] }) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { error } = await (supabase.from as any)('banco_medios')
         .update({ ...cambios, ...(cambios.apto === true ? { motivo_no_apto: null } : {}), updated_at: new Date().toISOString() })

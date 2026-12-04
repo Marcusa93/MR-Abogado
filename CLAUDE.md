@@ -292,6 +292,14 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   `motivo_descarte` en `contenido_propuestas` y `contenidos`. Las propuestas leen los descartes de 30 días, reparten
   formas de arrancar (`GANCHOS`, campo `gancho` y línea «Arranque:» en el material; la pregunta, una por lote) y sacan
   lo que repite un tema reciente (`mismoTema`), salvo en los pedidos a medida.
+- **Universos, música y manifiesto (04/12/2026):** `_shared/universos.ts` es la biblia de cada universo (institucional,
+  explicativo con personajes fijos Martín, Norma y Laura, escenario 3D): `reglasGuion` va al guionista,
+  `continuidadImagen` a cada dibujo, `musicaDe` a la fábrica. `video` acepta `universo`. Música con licencia en
+  `banco_medios` tipo `musica` (etiquetas = universos; se sube en el Banco); `_shared/musica-banco.ts` elige la pista
+  y la VPS la mezcla bajo la voz (`mezclarMusica`: ducking, -14 LUFS; si falla, sale sin música; `MUSICA_PIEZAS=no` la
+  apaga). Cada pieza deja su manifiesto plano por plano (`_shared/manifiesto.ts`) en `contenido_expedientes.manifiesto`.
+  Blender (fase 3, piloto): `/opt/blender` en la VPS y `vps/escenas-3d/construir.py` (JSON → cuadros inicial y final; la
+  IA nunca escribe Python).
 - **Antes de pushear algo de `frontend/`**, `cd frontend && npm run build` tiene que pasar. **Después**, verificá que la Action quedó en verde: `gh run list --workflow deploy-frontend-cloudflare.yml -L 1`. Si falla, producción sigue con la versión anterior sin avisar a nadie.
 
 ## Comandos útiles

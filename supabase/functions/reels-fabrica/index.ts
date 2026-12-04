@@ -100,6 +100,8 @@ import {
   urlParaFabrica,
 } from '../_shared/banco-propio.ts'
 import { guionTexto, validarGuionVideo, VIDEO_SYSTEM, type GuionVideo } from '../_shared/escenas-core.ts'
+import { continuidadImagen, IDS_UNIVERSOS, reglasGuion, UNIVERSOS, universoDe, type IdUniverso } from '../_shared/universos.ts'
+import { elegirMusica } from '../_shared/musica-banco.ts'
 import {
   DIAS_VENCE_PROPUESTA, diasDelLote, describirMezcla, diaCorto, type FuentesPropuestas, horaDefecto, MEZCLA_HISTORIAS, MEZCLA_LOTE, mezclaDePlan, type TipoLote, turnoHistoria,
   planLote, propuestasMensaje, bloquePedido, leerPedido, pedidoSystem, planDePedido, type PedidoPropuestas, resumenPedido, propuestasSystem, rankingResultados, textoTelegramPropuesta, validarPropuestas,
@@ -107,7 +109,8 @@ import {
 import { generarGuion, type Guion, guionAContenidoRow } from '../_shared/guion-reel-core.ts'
 import { DIAS_SIN_REPETIR_FUENTE, GUIONES_POR_SEMANA, textoGuionParaGrabar } from '../_shared/grabaciones.ts'
 import { programarPieza, textoPiezaProgramada } from '../_shared/ritmo-contenidos.ts'
-import { auditarConCorreccion, auditoriaActiva, guardarExpediente, type ResultadoAuditoria } from '../_shared/auditoria-contenidos.ts'
+import { auditarConCorreccion, auditoriaActiva, guardarExpediente, guardarManifiesto, type ResultadoAuditoria } from '../_shared/auditoria-contenidos.ts'
+import { manifiestoEscenas, manifiestoPieza } from '../_shared/manifiesto.ts'
 import { motivoBloqueo, resumenAuditoria, type TextosAuditables } from '../_shared/auditoria-core.ts'
 import {
   esFormato, esVideo, type FormatoPieza, HISTORIAS_BUCKET, leerAvisoPiezas, llevaCaption, NOMBRE_FORMATO, piezaSystem,
@@ -711,6 +714,8 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
         fondo_url: fondoUrl,
         fondo_tipo: fondoDibujo || fondo?.tipo === 'foto' ? 'imagen' : undefined,
         voz: conVoz ? { texto: h.locucion } : undefined,
+        // Música del banco del universo institucional, debajo de la voz (sin pistas en el banco, sin música).
+        musica: await elegirMusica(admin, 'institucional').catch(() => null) ?? undefined,
         subir_video_a: video,
         subir_portada_a: portada,
       }
@@ -739,6 +744,14 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
     const r = await respuesta.json().catch(() => ({})) as { trabajo?: string; en_cola?: number; error?: string }
     if (respuesta.status !== 202 || !r.trabajo) throw new Error(`la fábrica rechazó el pedido (${respuesta.status}${r.error ? `: ${r.error}` : ''})`)
     console.log(`[${FUNCTION_NAME}] ${formato} ${id} pedido (trabajo ${r.trabajo})`)
+    await guardarManifiesto(admin, {
+      contenido_id: id, formato, universo: 'institucional', material,
+      manifiesto: manifiestoPieza(h, {
+        frase_central: auditoria?.auditoria?.frase_central, pista_id: (piezaVps.musica as { id?: string } | undefined)?.id ?? null,
+        fondo: fondoDibujo ? `Dibujo: ${h.prompt_imagen}` : fondo ? `${fondo.tipo} de ${fondo.autor ?? 'banco'}` : undefined,
+        fuentes: auditoria?.normas.map((n) => `${n.titulo}${n.articulo ? ` art. ${n.articulo}` : ''}`),
+      }),
+    }).catch(() => {})
     return json(req, {
       contenido: id, trabajo: r.trabajo, en_cola: r.en_cola ?? null, formato,
       textos: {
@@ -957,6 +970,7 @@ interface VisualVps { tipo: 'video' | 'imagen'; url: string }
  */
 async function fondosDeEscenas(
   admin: Admin, contenidoId: string, g: GuionVideo, estilo: 'ilustrado' | 'real', estiloVisual?: IdEstiloVisual,
+  universo: IdUniverso = 'explicativo',
 ) {
   const usados = await fondosUsados(admin).catch(() => new Set<string>())
   const visuales: (VisualVps | null)[] = g.escenas.map(() => null)
@@ -988,7 +1002,8 @@ async function fondosDeEscenas(
   // Imágenes con IA, de a tres a la vez.
   for (let k = 0; k < paraIA.length; k += 3) {
     await Promise.all(paraIA.slice(k, k + 3).map(async (i) => {
-      const pedido = g.escenas[i].prompt_imagen || g.escenas[i].busqueda_en || g.escenas[i].locucion
+      // Continuidad del universo: la paleta y el personaje con su descripción fija en todas las escenas.
+      const pedido = continuidadImagen(universo, g.escenas[i].prompt_imagen || g.escenas[i].busqueda_en || g.escenas[i].locucion)
       const img = await generarImagenIA(pedido, ilustrado ? 'ilustrado' : 'foto', estiloVisual).catch(() => null)
       if (!img) return
       const { mime, ext } = tipoImagen(img.bytes)
@@ -1027,9 +1042,10 @@ async function video(
   req: Request, admin: Admin, autorId: string,
   body: {
     texto?: string; contexto?: string; publicar_el?: string | null; publicar_hora?: string | null; estilo?: string
-    animar?: boolean; estilo_visual?: string
+    animar?: boolean; estilo_visual?: string; universo?: string
   },
 ) {
+  const universo = universoDe('escenas', body.universo)
   // Ilustrado (dibujos con IA, como los reels que se ven en todos lados) si hay IA de imágenes; si no, real (banco del
   // estudio). Ilustrado y con animar (por defecto, salvo IA_ANIMAR=no): cada dibujo se anima con IA antes de armar.
   const estilo: 'ilustrado' | 'real' = body.estilo === 'real' || !iaImagenesDisponible() ? 'real' : 'ilustrado'
@@ -1045,7 +1061,8 @@ async function video(
       .map((p) => /Estilo de dibujo: [^(]*\((\w+)\)/.exec(p.notas_internas ?? '')?.[1] ?? '').filter(Boolean)
     estiloVisual = elegirEstilo(body.estilo_visual, ultimos)
   }
-  const notaEstilo = estilo === 'ilustrado' ? `Estilo de dibujo: ${ESTILOS_VISUALES[estiloVisual].nombre} (${estiloVisual}).` : ''
+  const notaEstilo = [estilo === 'ilustrado' ? `Estilo de dibujo: ${ESTILOS_VISUALES[estiloVisual].nombre} (${estiloVisual}).` : '',
+    `Universo: ${UNIVERSOS[universo].nombre}.`].filter(Boolean).join(' ')
   const material = String(body.texto ?? '').trim()
   if (material.length < 40) return json(req, { error: 'Para un video largo hace falta más material: al menos un párrafo.' }, 400)
   const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
@@ -1056,7 +1073,8 @@ async function video(
   if (!apiKey) return json(req, { error: 'OPENROUTER_API_KEY no configurada' }, 500)
   if (!fabricaToken || !secretoAviso) return json(req, { error: 'La fábrica no está configurada' }, 500)
 
-  const mensaje = [`Material:\n\n${material.slice(0, 10000)}`, body.contexto ? `Indicación: ${String(body.contexto).slice(0, 500)}` : '']
+  const mensaje = [`Material:\n\n${material.slice(0, 10000)}`, body.contexto ? `Indicación: ${String(body.contexto).slice(0, 500)}` : '',
+    reglasGuion(universo)]
     .filter(Boolean).join('\n\n')
   const inputBytes = estimateBytes(VIDEO_SYSTEM + mensaje)
   const guard = await checkLlmGuard(admin, autorId, FUNCTION_NAME, inputBytes)
@@ -1129,7 +1147,7 @@ async function video(
   }
 
   try {
-    const { visuales, detalle, primerStock, rutasIA } = await fondosDeEscenas(admin, id, g, estilo, estiloVisual)
+    const { visuales, detalle, primerStock, rutasIA } = await fondosDeEscenas(admin, id, g, estilo, estiloVisual, universo)
     const rutas = rutasPieza(id)
     const subida = async (ruta: string) => {
       const { data, error } = await admin.storage.from(HISTORIAS_BUCKET).createSignedUploadUrl(ruta, { upsert: true })
@@ -1146,9 +1164,17 @@ async function video(
     const pieza: PiezaEscenas = {
       id, tipo: 'escenas', titulo: g.titulo, subtitulos: 'grandes',
       escenas: g.escenas.map((e, i) => ({ texto: e.locucion, visual: visuales[i] ?? undefined })),
+      musica: await elegirMusica(admin, universo).catch(() => null) ?? undefined,
       subir_video_a: subirVideo, subir_portada_a: subirPortada,
     }
     const ia = visuales.filter((x) => x?.tipo === 'imagen' && x.url.includes('.supabase.co')).length
+    await guardarManifiesto(admin, {
+      contenido_id: id, formato: 'video', universo, material,
+      manifiesto: manifiestoEscenas(g, {
+        universo, frase_central: auditoria?.auditoria?.frase_central, pista_id: (pieza.musica as { id?: string } | undefined)?.id ?? null,
+        fondos: detalle, fuentes: auditoria?.normas.map((n) => `${n.titulo}${n.articulo ? ` art. ${n.articulo}` : ''}`),
+      }),
+    }).catch(() => {})
 
     // Animar: una animación por dibujo; el video se arma cuando estén (cron video-animaciones).
     if (animar) {
@@ -1194,6 +1220,7 @@ async function video(
 interface PiezaEscenas {
   id: string; tipo: 'escenas'; titulo: string; subtitulos: 'grandes'
   escenas: { texto: string; visual?: VisualVps & { sostener?: boolean } }[]
+  musica?: { url: string; volumen: number }
   subir_video_a: string; subir_portada_a: string
 }
 
@@ -1721,15 +1748,16 @@ async function cola(req: Request, admin: Admin) {
 
 // ── Banco del estudio (videos y fotos propios) ───────────────────────────────
 
-const EXT_BANCO: Record<string, 'video' | 'foto'> = {
+const EXT_BANCO: Record<string, 'video' | 'foto' | 'musica'> = {
   mp4: 'video', mov: 'video', m4v: 'video', webm: 'video', jpg: 'foto', jpeg: 'foto', png: 'foto', webp: 'foto',
+  mp3: 'musica', m4a: 'musica', wav: 'musica', ogg: 'musica', aac: 'musica',
 }
 
 /** 'banco_subida': crea la fila y el link para subir el archivo a contenidos-media/banco/<id>.<ext>. */
 async function bancoSubida(req: Request, admin: Admin, autorId: string, body: { nombre?: string; ext?: string }) {
   const ext = String(body.ext ?? '').toLowerCase().replace(/^\./, '')
   const tipo = EXT_BANCO[ext]
-  if (!tipo) return json(req, { error: 'Formato no admitido: videos MP4, MOV o WEBM, y fotos JPG, PNG o WEBP.' }, 400)
+  if (!tipo) return json(req, { error: 'Formato no admitido: videos MP4, MOV o WEBM, fotos JPG, PNG o WEBP, y música MP3, M4A o WAV.' }, 400)
   const id = crypto.randomUUID()
   const ruta = `${BANCO_CARPETA}/${id}.${ext}`
   const { error } = await admin.from('banco_medios').insert({
@@ -1748,8 +1776,21 @@ async function bancoSubida(req: Request, admin: Admin, autorId: string, body: { 
 async function bancoEtiquetar(req: Request, admin: Admin, autorId: string, body: { id?: string }) {
   const id = String(body.id ?? '')
   const { data: fila } = await admin.from('banco_medios').select('id, tipo, ruta, nombre').eq('id', id).maybeSingle()
-  const m = fila as { id: string; tipo: 'video' | 'foto'; ruta: string; nombre: string | null } | null
+  const m = fila as { id: string; tipo: 'video' | 'foto' | 'musica'; ruta: string; nombre: string | null } | null
   if (!m) return json(req, { error: 'No encontré ese archivo del banco' }, 404)
+  // Música: no hay imagen que mirar. Queda lista con los universos que nombre el archivo (o los tres) y el equipo los
+  // ajusta en el banco; la fábrica la elige por esas etiquetas (universos.ts, ordenarPistas).
+  if (m.tipo === 'musica') {
+    const nombre = (m.nombre ?? '').toLowerCase()
+    const universos = IDS_UNIVERSOS.filter((u) => nombre.includes(u))
+    const palabras = nombre.normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/).filter((w) => w.length > 2).slice(0, 6)
+    const { error } = await admin.from('banco_medios').update({
+      estado: 'listo', apto: true, error: null, descripcion: m.nombre ?? 'Pista de música',
+      etiquetas: [...new Set(['musica', ...(universos.length ? universos : IDS_UNIVERSOS), ...palabras])],
+      updated_at: new Date().toISOString(),
+    }).eq('id', m.id)
+    return error ? json(req, { error: error.message }, 500) : json(req, { ok: true, id: m.id, tipo: 'musica' })
+  }
   const apiKey = Deno.env.get('OPENROUTER_API_KEY')
   const contenidosUrl = (Deno.env.get('FABRICA_CONTENIDOS_URL') || CONTENIDOS_DEFAULT).replace(/\/$/, '')
   const fabricaToken = Deno.env.get('FABRICA_REELS_TOKEN')

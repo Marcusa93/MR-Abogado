@@ -48,6 +48,13 @@ el movimiento; el modelo generativo solo pone el aspecto final. Así se dirige l
 
 **Fase 2: identidad.** Biblias de 2 o 3 universos (institucional, explicativo ilustrado, Marco en cámara); música con
 licencia y mezcla bajo la voz; manifiesto común para historia, reel, carrusel y video por escenas.
+*Hecho (04/12/2026):* `_shared/universos.ts` (institucional, explicativo con Martín, Norma y Laura, y escenario 3D;
+el universo de Marco en cámara queda fuera: lo graba él), `_shared/musica-banco.ts` + mezcla con ducking en la VPS
+(`mezclarMusica`, -14 LUFS; sin pistas en el banco la pieza sale solo con voz), `_shared/manifiesto.ts` guardado en
+`contenido_expedientes.manifiesto`. La música se sube en Contenidos › Crear › Banco (sección «Música»).
 
 **Fase 3: motores.** Blender como guía de escenas (piloto: un video de 20 a 30 s, comparado con el estilo ilustrado
 actual en costo, coherencia entre tomas y resultado); registro de motores; Python para gráficos y datos.
+*Avance (04/12/2026):* Blender 5.3 en la VPS (`/opt/blender`, Cycles en CPU) y `vps/escenas-3d/construir.py`: arma la
+escena desde un JSON (lugar, objetos conocidos, luz, recorrido de cámara) y saca el cuadro inicial y el final. La IA
+solo escribe el JSON, nunca Python. Una sala de tribunal a 8 muestras tarda unos 64 s (2 cuadros).

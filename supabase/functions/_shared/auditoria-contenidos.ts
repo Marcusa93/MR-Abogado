@@ -181,3 +181,22 @@ export async function guardarExpediente(admin: Admin, fila: {
   })
   if (error) console.warn('[auditoria] expediente:', error.message)
 }
+
+/**
+ * El manifiesto de la pieza (manifiesto.ts) en su expediente. Si la pieza no tiene expediente (auditoría apagada),
+ * lo crea sin auditar. No frena la pieza si la tabla falla.
+ */
+export async function guardarManifiesto(admin: Admin, fila: {
+  contenido_id: string; formato: string; universo: string; manifiesto: unknown; material?: string
+}) {
+  const { data, error } = await admin.from('contenido_expedientes')
+    .update({ universo: fila.universo, manifiesto: fila.manifiesto, updated_at: new Date().toISOString() })
+    .eq('contenido_id', fila.contenido_id).select('id')
+  if (error) { console.warn('[auditoria] manifiesto:', error.message); return }
+  if ((data ?? []).length) return
+  const { error: e2 } = await admin.from('contenido_expedientes').insert({
+    contenido_id: fila.contenido_id, formato: fila.formato, universo: fila.universo, manifiesto: fila.manifiesto,
+    material: fila.material?.slice(0, 10000) ?? null, veredicto: 'sin_auditar',
+  })
+  if (e2) console.warn('[auditoria] manifiesto:', e2.message)
+}
