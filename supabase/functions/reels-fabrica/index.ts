@@ -107,9 +107,11 @@ import {
 import { generarGuion, type Guion, guionAContenidoRow } from '../_shared/guion-reel-core.ts'
 import { DIAS_SIN_REPETIR_FUENTE, GUIONES_POR_SEMANA, textoGuionParaGrabar } from '../_shared/grabaciones.ts'
 import { programarPieza, textoPiezaProgramada } from '../_shared/ritmo-contenidos.ts'
+import { auditarConCorreccion, auditoriaActiva, guardarExpediente, type ResultadoAuditoria } from '../_shared/auditoria-contenidos.ts'
+import { motivoBloqueo, resumenAuditoria, type TextosAuditables } from '../_shared/auditoria-core.ts'
 import {
   esFormato, esVideo, type FormatoPieza, HISTORIAS_BUCKET, leerAvisoPiezas, llevaCaption, NOMBRE_FORMATO, piezaSystem,
-  PLANTILLA_HISTORIA, PLANTILLA_PLACA, placasDe, rutasPieza, textoPlaca, validarPieza,
+  PLANTILLA_HISTORIA, PLANTILLA_PLACA, placasDe, rutasPieza, textoPlaca, validarPieza, type PiezaTextos,
 } from '../_shared/historias-core.ts'
 import {
   avisoAutorizado, leerAviso, leerJsonClips, mensajeReelsListos, mensajeUsuario, mmss, REELS_BUCKET,
@@ -516,6 +518,24 @@ interface PedidoPieza {
   publicar_hora?: string | null
   /** Estilo de dibujo para el fondo (estilos-visuales.ts) o 'variar'; sin él, foto del banco o de stock. */
   estilo_visual?: string
+  /** La propuesta de la que sale (para el expediente). */
+  propuesta_id?: string | null
+}
+
+/** Los textos que ve la gente, para la auditoría (el texto propio del equipo no se audita). */
+function textosAuditables(h: PiezaTextos, captionPropio: string): TextosAuditables {
+  return {
+    formato: h.formato,
+    titulo: h.titulo,
+    textos: [
+      { donde: 'placa', texto: [h.eyebrow, h.titulo, h.cuerpo].filter(Boolean).join('\n') },
+      ...h.puntos.map((p, i) => ({ donde: `placa ${i + 2}`, texto: `${p.titulo}: ${p.texto}` })),
+      { donde: 'cierre', texto: [h.pregunta_cierre, h.texto_cierre].filter(Boolean).join('\n') },
+      { donde: 'fuente citada', texto: h.fuente },
+      { donde: 'locución', texto: h.locucion },
+      { donde: 'texto de la publicación', texto: captionPropio ? '' : h.caption },
+    ],
+  }
 }
 
 /**
@@ -552,7 +572,30 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
   logLlmCall(admin, autorId, FUNCTION_NAME, inputBytes)
   const v = validarPieza(formato, salida)
   if (!v.ok) return json(req, { error: v.motivo }, 422)
-  const h = v.h
+  let h = v.h
+
+  // Auditoría independiente (_shared/auditoria-contenidos.ts): otro modelo revisa cada afirmación contra el material
+  // y la normativa; con problemas críticos o graves se pide otra versión. Si siguen, la pieza no se fabrica.
+  let auditoria: ResultadoAuditoria<PiezaTextos> | null = null
+  if (auditoriaActiva()) {
+    auditoria = await auditarConCorreccion(admin, apiKey, h, {
+      material,
+      textos: (x) => textosAuditables(x, captionPropio),
+      reescribir: async (pedido) => {
+        const otra = validarPieza(formato, await pedirPieza(apiKey, formato, `${mensaje}\n\n${pedido}`))
+        return otra.ok ? otra.h : null
+      },
+    })
+    h = auditoria.pieza
+    const a = auditoria.auditoria
+    if (a && a.veredicto !== 'aprobada') {
+      await guardarExpediente(admin, {
+        propuesta_id: body.propuesta_id, formato, material, resultado: auditoria, textos_finales: textosAuditables(h, captionPropio),
+      })
+      console.warn(`[${FUNCTION_NAME}] pieza bloqueada por la auditoría: ${motivoBloqueo(a)}`)
+      return json(req, { error: motivoBloqueo(a), auditoria: a }, 422)
+    }
+  }
   if (captionPropio) h.caption = captionPropio
   // Si el texto propio ya trae hashtags, no se suman los de la IA.
   if (captionPropio && /(^|\s)#[\p{L}\p{N}_]+/u.test(captionPropio)) h.hashtags = ''
@@ -595,6 +638,7 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
   const placas = placasDe(h)
   const notas = [
     h.por_que,
+    auditoria ? resumenAuditoria(auditoria.auditoria, auditoria.rondas.length) : '',
     estiloDibujo ? `Estilo de dibujo: ${ESTILOS_VISUALES[estiloDibujo].nombre} (${estiloDibujo}).` : '',
     conVoz ? `Voz (Daniela): «${h.locucion}»` : esVideo(formato) && body.con_voz ? 'Se pidió con voz, pero la IA no escribió una locución que sirva: va sin voz.' : '',
     llevaCaption(formato) ? `Texto de las placas:\n${textoPlaca(h)}` : '',
@@ -621,6 +665,12 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
   }).select('id').single()
   if (iErr || !fila) return json(req, { error: `No se pudo crear el borrador: ${iErr?.message}` }, 500)
   const id = (fila as { id: string }).id
+  if (auditoria) {
+    await guardarExpediente(admin, {
+      contenido_id: id, propuesta_id: body.propuesta_id, formato, material, resultado: auditoria,
+      textos_finales: textosAuditables(h, captionPropio),
+    })
+  }
 
   const marcarError = async (motivo: string) => {
     await admin.from('contenidos').update({
@@ -1011,36 +1061,72 @@ async function video(
   const inputBytes = estimateBytes(VIDEO_SYSTEM + mensaje)
   const guard = await checkLlmGuard(admin, autorId, FUNCTION_NAME, inputBytes)
   if (!guard.ok) return json(req, { error: guard.error }, guard.status)
-  const res = await fetchOpenRouter(`${FUNCTION_NAME}-video`, OPENROUTER_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`,
-      'HTTP-Referer': 'https://app.marcorossi.com.ar', 'X-Title': 'MR Abogado Contenidos',
-    },
-    body: JSON.stringify({
-      model: MODELO.equilibrado,
-      messages: [{ role: 'system', content: VIDEO_SYSTEM }, { role: 'user', content: mensaje }],
-      max_tokens: 4000, reasoning: RAZONAMIENTO_BAJO, response_format: { type: 'json_object' },
-    }),
-  })
+  const pedirGuion = async (texto: string): Promise<string | null> => {
+    const res = await fetchOpenRouter(`${FUNCTION_NAME}-video`, OPENROUTER_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`,
+        'HTTP-Referer': 'https://app.marcorossi.com.ar', 'X-Title': 'MR Abogado Contenidos',
+      },
+      body: JSON.stringify({
+        model: MODELO.equilibrado,
+        messages: [{ role: 'system', content: VIDEO_SYSTEM }, { role: 'user', content: texto }],
+        max_tokens: 4000, reasoning: RAZONAMIENTO_BAJO, response_format: { type: 'json_object' },
+      }),
+    })
+    if (!res.ok) return null
+    const d = await res.json() as { choices?: { message?: { content?: string } }[] }
+    return d.choices?.[0]?.message?.content ?? null
+  }
+  const crudo = await pedirGuion(mensaje)
   logLlmCall(admin, autorId, FUNCTION_NAME, inputBytes)
-  if (!res.ok) return json(req, { error: 'La IA no respondió. Probá de nuevo en un rato.' }, 502)
-  const d = await res.json() as { choices?: { message?: { content?: string } }[] }
-  const v = validarGuionVideo(d.choices?.[0]?.message?.content ?? null)
+  if (!crudo) return json(req, { error: 'La IA no respondió. Probá de nuevo en un rato.' }, 502)
+  const v = validarGuionVideo(crudo)
   if (!v.ok) return json(req, { error: v.motivo }, 422)
-  const g = v.g
+  let g = v.g
+
+  // Auditoría independiente, como en las piezas: con críticos o graves se pide otro guion; si siguen, no se fabrica.
+  const textosGuion = (x: GuionVideo): TextosAuditables => ({
+    formato: 'video por escenas',
+    titulo: x.titulo,
+    textos: [
+      ...x.escenas.map((e, i) => ({ donde: `escena ${i + 1} (voz)`, texto: e.locucion })),
+      { donde: 'texto de la publicación', texto: x.caption },
+    ],
+  })
+  let auditoria: ResultadoAuditoria<GuionVideo> | null = null
+  if (auditoriaActiva()) {
+    auditoria = await auditarConCorreccion(admin, apiKey, g, {
+      material,
+      textos: textosGuion,
+      reescribir: async (pedido) => {
+        const otra = validarGuionVideo(await pedirGuion(`${mensaje}\n\n${pedido}`))
+        return otra.ok ? otra.g : null
+      },
+    })
+    g = auditoria.pieza
+    const a = auditoria.auditoria
+    if (a && a.veredicto !== 'aprobada') {
+      await guardarExpediente(admin, { formato: 'video', material, resultado: auditoria, textos_finales: textosGuion(g) })
+      return json(req, { error: motivoBloqueo(a), auditoria: a }, 422)
+    }
+  }
+  const notaAuditoria = auditoria ? resumenAuditoria(auditoria.auditoria, auditoria.rondas.length) : ''
   const caption = g.caption.length >= 60 ? g.caption : `${g.titulo}\n\n${g.escenas.map((e) => e.locucion).join(' ')}`.slice(0, 1800)
 
   const fecha = /^\d{4}-\d{2}-\d{2}$/.test(String(body.publicar_el ?? '')) ? String(body.publicar_el) : null
   const hora = /^\d{2}:\d{2}/.test(String(body.publicar_hora ?? '')) ? String(body.publicar_hora).slice(0, 5) : null
   const { data: fila, error: iErr } = await admin.from('contenidos').insert({
     titulo: g.titulo, categoria: 'instagram', estado: 'borrador', cuerpo: caption, hashtags: g.hashtags || null,
-    notas_internas: [g.por_que, notaEstilo, `Guion (voz de Daniela):\n${guionTexto(g)}`].filter(Boolean).join('\n\n'),
+    notas_internas: [g.por_que, notaAuditoria, notaEstilo, `Guion (voz de Daniela):\n${guionTexto(g)}`].filter(Boolean).join('\n\n'),
     created_by: autorId, reel_estado: 'procesando', instagram_formato: 'reel',
     publicar_el: fecha, publicar_hora: fecha ? hora : null,
   }).select('id').single()
   if (iErr || !fila) return json(req, { error: `No se pudo crear el borrador: ${iErr?.message}` }, 500)
   const id = (fila as { id: string }).id
+  if (auditoria) {
+    await guardarExpediente(admin, { contenido_id: id, formato: 'video', material, resultado: auditoria, textos_finales: textosGuion(g) })
+  }
 
   try {
     const { visuales, detalle, primerStock, rutasIA } = await fondosDeEscenas(admin, id, g, estilo, estiloVisual)
@@ -1053,7 +1139,7 @@ async function video(
     const [subirVideo, subirPortada] = await Promise.all([subida(rutas.video), subida(rutas.portada)])
     await admin.from('contenidos').update({
       fondo_stock: primerStock ? claveFondo(primerStock) : null,
-      notas_internas: [g.por_que, notaEstilo, `Guion (voz de Daniela):\n${guionTexto(g)}`,
+      notas_internas: [g.por_que, notaAuditoria, notaEstilo, `Guion (voz de Daniela):\n${guionTexto(g)}`,
         `Fondos:\n${detalle.map((x, i) => `${i + 1}. ${x}`).join('\n')}`].filter(Boolean).join('\n\n').slice(0, 5000),
     }).eq('id', id)
 
@@ -1218,7 +1304,7 @@ const TEMA_CONSULTA: Record<string, string> = {
 /** Material para las propuestas. De las consultas se toman solo las áreas (cuántas de cada una), nunca datos de nadie. */
 async function juntarFuentes(admin: Admin, hoy: string): Promise<FuentesPropuestas> {
   const hace = (dias: number) => new Date(Date.now() - dias * 86_400_000).toISOString()
-  const [art, notas, ideas, cons, recientes, props, res] = await Promise.all([
+  const [art, notas, ideas, cons, recientes, props, res, descP, descC] = await Promise.all([
     admin.from('editorial_articulos').select('titulo, bajada, cuerpo').in('estado', ['aprobado', 'publicado'])
       .order('updated_at', { ascending: false }).limit(5),
     admin.from('web_notas').select('titulo, bajada, cuerpo').eq('estado', 'publicada')
@@ -1233,6 +1319,11 @@ async function juntarFuentes(admin: Admin, hoy: string): Promise<FuentesPropuest
     admin.from('redes_resultados')
       .select('tipo, texto, contenido_titulo, vistas, alcance, me_gusta, comentarios, guardados, compartidos')
       .eq('red', 'instagram').gte('publicado_at', hace(120)).order('publicado_at', { ascending: false }).limit(60),
+    // Descartes con motivo (si la columna todavía no existe, vuelve vacío y el lote sigue igual).
+    admin.from('contenido_propuestas').select('titulo, motivo_descarte').eq('estado', 'descartada')
+      .not('motivo_descarte', 'is', null).gte('updated_at', hace(30)).limit(30),
+    admin.from('contenidos').select('titulo, motivo_descarte').eq('categoria', 'instagram')
+      .not('motivo_descarte', 'is', null).gte('updated_at', hace(30)).limit(30),
   ])
   const material = (filas: unknown, max: number) => ((filas ?? []) as { titulo: string; bajada?: string | null; cuerpo?: string | null }[])
     .filter((f) => f.titulo)
@@ -1260,6 +1351,9 @@ async function juntarFuentes(admin: Admin, hoy: string): Promise<FuentesPropuest
       tipo: string | null; texto: string | null; contenido_titulo: string | null; vistas: number | null; alcance: number | null
       me_gusta: number | null; comentarios: number | null; guardados: number | null; compartidos: number | null
     }[]).map((r) => ({ ...r, tema: extracto(r.contenido_titulo || r.texto, 110) })),
+    descartes: [...((descP.data ?? []) as { titulo: string; motivo_descarte: string }[]),
+      ...((descC.data ?? []) as { titulo: string; motivo_descarte: string }[])]
+      .filter((d) => d.titulo).map((d) => ({ titulo: d.titulo, motivo: d.motivo_descarte })),
   }
 }
 
@@ -1498,7 +1592,12 @@ async function proponer(req: Request, admin: Admin, autorId: string, origen: 'au
     return json(req, { error: 'La IA no respondió. Probá de nuevo en un rato.' }, 502)
   }
   const d = await res.json() as { choices?: { message?: { content?: string } }[] }
-  const v = validarPropuestas(d.choices?.[0]?.message?.content ?? null, hoy, plan)
+  // Lo que habla de un tema reciente (o descartado por el tema) se saca; lo que Marco pide a medida, no.
+  const evitar = pedido && indicaciones ? [] : [
+    ...fuentes.recientes,
+    ...(fuentes.descartes ?? []).filter((x) => x.motivo === 'tema' || x.motivo === 'repetido').map((x) => x.titulo),
+  ]
+  const v = validarPropuestas(d.choices?.[0]?.message?.content ?? null, hoy, plan, evitar)
   if (!v.ok) return json(req, { error: v.motivo }, 422)
 
   // Fondos para elegir: 4 por propuesta, sin repetir entre ellas ni con lo usado en 45 días.
@@ -1512,7 +1611,10 @@ async function proponer(req: Request, admin: Admin, autorId: string, origen: 'au
     })
     for (const f of fondos.slice(0, 1)) usados.add(claveFondo(f))
     filas.push({
-      lote, origen, formato: p.formato, titulo: p.titulo, material: p.material, por_que: p.por_que || null,
+      lote, origen, formato: p.formato, titulo: p.titulo,
+      // El arranque va en el material: Marco lo ve y lo corrige en la tarjeta, y la pieza lo usa de gancho.
+      material: p.arranque ? `${p.material}\n\nArranque: ${p.arranque}` : p.material,
+      por_que: p.por_que || null,
       fuente: p.fuente, con_voz: p.con_voz, publicar_el: p.publicar_el, publicar_hora: p.publicar_hora,
       busqueda: `${p.busqueda} / ${p.busqueda_en}`, fondos,
     })
@@ -1554,6 +1656,7 @@ async function hacerPropuesta(
   const fondos = Array.isArray(p.fondos) ? p.fondos : []
   const fondo = (body.fondo_id ? fondos.find((f) => f.id === String(body.fondo_id)) : null) ?? p.fondo ?? fondos[0] ?? null
   const r = await pieza(req, admin, autorId, {
+    propuesta_id: p.id,
     texto: p.material, formato: p.formato, con_voz: p.con_voz,
     fondo: fondo ? { tipo: fondo.tipo, id: fondo.id, proveedor: fondo.proveedor } : null, publicar_el: p.publicar_el, publicar_hora: p.publicar_hora,
   })

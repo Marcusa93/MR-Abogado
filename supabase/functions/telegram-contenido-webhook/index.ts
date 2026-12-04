@@ -229,7 +229,28 @@ async function pedirPropuestas(token: string, admin: any, chatId: number, indica
   })())
 }
 
+/** Motivos de descarte en un toque (contenido_propuestas / contenidos.motivo_descarte). Las propuestas nuevas los leen. */
+const MOTIVOS_DESCARTE: [string, string][] = [
+  ['tema', 'El tema'], ['texto', 'El texto'], ['imagen', 'La imagen'],
+  ['repetido', 'Repetido'], ['momento', 'No es el momento'], ['otro', 'Otro'],
+]
+/** dmp_<motivo>:<propuesta> y dmz_<motivo>:<contenido> (callback_data de hasta 64 bytes). */
+function botonesMotivo(tipo: 'p' | 'z', id: string): TgButton[][] {
+  const b = MOTIVOS_DESCARTE.map(([m, t]) => ({ text: t, callback_data: `dm${tipo}_${m}:${id}` }))
+  return [b.slice(0, 3), b.slice(3)]
+}
+
 async function callbackInstagram(token: string, callbackId: string, chatId: number, messageId: number, accion: string, id: string): Promise<boolean> {
+  const motivo = /^dm([pz])_([a-z]+)$/.exec(accion)
+  if (motivo) {
+    if (!/^[0-9a-f-]{36}$/i.test(id) || !MOTIVOS_DESCARTE.some(([m]) => m === motivo[2])) { await tgAnswerCallback(token, callbackId); return true }
+    const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
+    const { error } = await admin.from(motivo[1] === 'p' ? 'contenido_propuestas' : 'contenidos')
+      .update({ motivo_descarte: motivo[2] }).eq('id', id)
+    await tgAnswerCallback(token, callbackId, error ? 'No se pudo anotar' : 'Anotado: las próximas lo tienen en cuenta')
+    if (!error) await tgSinBotones(token, chatId, messageId)
+    return true
+  }
   if (!['cp_si', 'cp_no', 'cp_todas', 'cp_pedir', 'pz_prog', 'pz_no', 'pz_borr', 'pz_vacio', 'tt_ok'].includes(accion)) return false
   const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
   const ahoraIso = new Date().toISOString()
@@ -285,7 +306,7 @@ async function callbackInstagram(token: string, callbackId: string, chatId: numb
       .eq('id', id).eq('estado', 'propuesta').select('titulo').maybeSingle()
     await tgAnswerCallback(token, callbackId, data ? 'Descartada' : 'Ya estaba confirmada o descartada')
     await tgSinBotones(token, chatId, messageId)
-    if (data) await tgSend(token, chatId, `Descartada: «${(data as { titulo: string }).titulo}».`)
+    if (data) await tgSend(token, chatId, `Descartada: «${(data as { titulo: string }).titulo}». ¿Qué no te gustó?`, botonesMotivo('p', id))
     return true
   }
 
@@ -343,7 +364,7 @@ async function callbackInstagram(token: string, callbackId: string, chatId: numb
     await admin.from('contenidos').update({ estado: 'archivado' }).eq('id', id)
     await tgAnswerCallback(token, callbackId, 'Descartada')
     await tgSinBotones(token, chatId, messageId)
-    await tgSend(token, chatId, `Descartada: «${cont.titulo}». Queda archivada en Contenidos.`)
+    await tgSend(token, chatId, `Descartada: «${cont.titulo}». Queda archivada en Contenidos. ¿Qué no te gustó?`, botonesMotivo('z', id))
     return true
   }
 

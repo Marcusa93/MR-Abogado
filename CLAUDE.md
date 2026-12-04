@@ -281,6 +281,17 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   documentos, la retomo, resuelta o no sigue con `consultas.motivo_descarte`; `seguimiento_el` es cuándo volver a
   contactar y `consulta-recordatorio` no avisa antes y avisa ese día. Cerrada, se cancelan sus tareas pendientes.
   «Resolver de a una» recorre las abiertas quietas, con turno pasado o seguimiento cumplido (`consultasParaResolver`).
+- **Auditoría y expediente de cada pieza (04/12/2026, constitución audiovisual en `docs/contenidos/`):** antes de
+  fabricar, `reels-fabrica` (`pieza` y `video`) pasa los textos por un auditor independiente (`_shared/auditoria-core.ts`
+  reglas y lectura, testeado con vitest; `auditoria-contenidos.ts` busca normas en `normativa_chunks` y llama a
+  `MODELO.preciso`, distinto del redactor). Crítico: no se fabrica (422, la propuesta queda en error con el motivo);
+  grave: pide otra versión, hasta 3 auditorías; moderado y leve van a las notas. Si la IA del auditor falla, la pieza
+  sigue con la nota. `AUDITORIA_CONTENIDOS=no` lo apaga. Todo queda en `contenido_expedientes` (material, frase
+  central, normas, textos, rondas). **Motivo de descarte** en un toque: Telegram (`dmp_<motivo>`, `dmz_<motivo>` en
+  `telegram-contenido-webhook`) y aviso con opciones en Contenidos (`lib/contenidos/motivo-descarte.ts`); columnas
+  `motivo_descarte` en `contenido_propuestas` y `contenidos`. Las propuestas leen los descartes de 30 días, reparten
+  formas de arrancar (`GANCHOS`, campo `gancho` y línea «Arranque:» en el material; la pregunta, una por lote) y sacan
+  lo que repite un tema reciente (`mismoTema`), salvo en los pedidos a medida.
 - **Antes de pushear algo de `frontend/`**, `cd frontend && npm run build` tiene que pasar. **Después**, verificá que la Action quedó en verde: `gh run list --workflow deploy-frontend-cloudflare.yml -L 1`. Si falla, producción sigue con la versión anterior sin avisar a nadie.
 
 ## Comandos útiles

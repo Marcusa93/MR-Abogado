@@ -12,6 +12,7 @@ import { MediaContenido } from '@/components/contenidos/reels'
 import { EditarConIA } from '@/components/contenidos/editar-con-ia'
 import { aprobarLinkedin, diaPara, hoyAR, ocupadosDesde, tipoDe } from '@/components/contenidos/para-revisar'
 import { toast } from '@/stores/toast-store'
+import { pedirMotivoDescarte } from '@/lib/contenidos/motivo-descarte'
 import { formatDate } from '@/lib/utils/date-helpers'
 import { cn } from '@/lib/utils'
 
@@ -289,7 +290,7 @@ function TarjetaContenido({ c, registrar, onAbrir, onDecidida }: {
   const descartar = () => {
     if (trabajando) return
     actualizar.mutate({ id: c.id, estado: 'archivado' }, {
-      onSuccess: () => { toast.info('Descartada: queda archivada'); onDecidida('descartada') },
+      onSuccess: () => { pedirMotivoDescarte('contenidos', c.id, 'Descartada: queda archivada'); onDecidida('descartada') },
       onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudo descartar'),
     })
   }

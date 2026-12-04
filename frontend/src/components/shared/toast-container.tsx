@@ -53,6 +53,20 @@ export function ToastContainer() {
               {t.description && (
                 <p className="mt-0.5 text-xs opacity-80">{t.description}</p>
               )}
+              {t.opciones && t.opciones.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {t.opciones.map((o) => (
+                    <button
+                      key={o.label}
+                      type="button"
+                      onClick={() => { removeToast(t.id); o.onClick() }}
+                      className="rounded-full border border-current/30 px-2.5 py-1 text-xs font-semibold hover:bg-white/10"
+                    >
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {t.action && (

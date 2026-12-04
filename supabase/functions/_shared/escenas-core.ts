@@ -40,7 +40,7 @@ export const VIDEO_SYSTEM = `Sos el guionista de los reels del Estudio Jurídico
 Reglas:
 - Usá SOLO lo que dice el material: no agregues plazos, montos, porcentajes, artículos ni requisitos que no estén ahí.
 - Castellano argentino, con vos, claro y cercano. Frases cortas que se entiendan al oído.
-- La primera escena engancha (una pregunta o una situación que quien mira reconoce). La última invita a la primera consulta (gratis, 20 minutos), sin prometer resultados.
+- La primera escena engancha con una situación que quien mira reconoce, un dato, el error común o mito y realidad; una pregunta solo si el material trae un «Arranque:» que lo sea (si lo trae, usalo). La última invita a la primera consulta (gratis, 20 minutos), sin prometer resultados.
 - Entre ${ESCENAS_MIN} y ${ESCENAS_MAX} escenas, de 8 a 30 palabras cada una. En total, entre ${PALABRAS_MIN} y ${PALABRAS_MAX} palabras.
 - Sin nombres de clientes ni datos de casos. Sin hablar de honorarios.
 - Fondo de cada escena: algo visual que acompañe la frase. "visual": "stock" si alcanza con algo genérico (oficina, ciudad, documentos, manos, calendario); "ia" si hace falta algo concreto que un banco de videos no tiene (un recibo de sueldo sobre una mesa, una persona mayor revisando papeles en una cocina). Nunca personas reconocibles, marcas, texto ni logos.

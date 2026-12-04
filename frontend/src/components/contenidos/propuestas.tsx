@@ -11,6 +11,7 @@ import type { FormatoPieza } from '@/hooks/use-contenidos'
 import { FondosPropuesta } from '@/components/contenidos/fondos-propuesta'
 import { EditarConIA } from '@/components/contenidos/editar-con-ia'
 import { toast } from '@/stores/toast-store'
+import { pedirMotivoDescarte } from '@/lib/contenidos/motivo-descarte'
 import { cn } from '@/lib/utils'
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -83,7 +84,7 @@ export function TarjetaPropuesta({ p, sabado = false, onDecidida, registrar }: {
     actualizar.mutate(cambios, { onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudo guardar el cambio') })
   }
   const descartar = () => actualizar.mutate({ id: p.id, estado: 'descartada' }, {
-    onSuccess: () => { toast.info('Propuesta descartada'); onDecidida?.('descartada') },
+    onSuccess: () => { pedirMotivoDescarte('contenido_propuestas', p.id, 'Propuesta descartada'); onDecidida?.('descartada') },
     onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudo descartar'),
   })
 

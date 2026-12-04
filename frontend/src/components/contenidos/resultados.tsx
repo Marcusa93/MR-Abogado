@@ -80,7 +80,10 @@ function Conexiones() {
   const liOk = !!redes.linkedin && !redes.linkedin.vencida
   return (
     <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
-      {fila('instagram')}
+      {/* Reconectar también conectada: así se suman permisos nuevos de Meta (métricas) sin desconectar antes. */}
+      {fila('instagram', esDirector
+        ? <button type="button" onClick={conectarMeta} className="btn btn-ghost btn-sm shrink-0">{redes.instagram && !redes.instagram.vencida ? 'Reconectar' : 'Conectar'}</button>
+        : undefined)}
       {fila('facebook', !fbOk && esDirector
         ? <button type="button" onClick={conectarMeta} className="btn btn-secondary btn-sm shrink-0">Conectar</button>
         : undefined)}
@@ -226,7 +229,7 @@ export function ResultadosPanel() {
         <p className="flex items-start gap-2 rounded-xl border border-cyan-500/25 bg-cyan-500/[0.05] px-3 py-2 text-[12px] leading-relaxed text-cyan-900 dark:text-cyan-100">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           Por ahora se ven me gusta y comentarios. Las vistas, el alcance y los guardados de Instagram aparecen cuando un
-          director vuelva a tocar «Conectar» con Meta, con la configuración nueva que suma Facebook y métricas.
+          director toque «Reconectar» en Instagram, con la configuración nueva de Meta que suma las métricas.
         </p>
       )}
 

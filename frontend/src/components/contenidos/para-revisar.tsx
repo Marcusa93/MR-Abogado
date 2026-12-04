@@ -6,6 +6,7 @@ import { useUpdateContenido, type Contenido } from '@/hooks/use-contenidos'
 import { createClient } from '@/lib/supabase/client'
 import { MediaContenido } from '@/components/contenidos/reels'
 import { toast } from '@/stores/toast-store'
+import { pedirMotivoDescarte } from '@/lib/contenidos/motivo-descarte'
 import { formatDate } from '@/lib/utils/date-helpers'
 import { cn } from '@/lib/utils'
 
@@ -183,7 +184,7 @@ function Tarjeta({ c, onAbrir }: { c: Contenido; onAbrir: (c: Contenido) => void
     })
   }
   const descartar = () => actualizar.mutate({ id: c.id, estado: 'archivado' }, {
-    onSuccess: () => toast.info('Descartada: queda archivada'),
+    onSuccess: () => pedirMotivoDescarte('contenidos', c.id, 'Descartada: queda archivada'),
   })
   return (
     <li className="app-card flex flex-col p-3">
@@ -228,7 +229,7 @@ function TarjetaLinkedin({ c, onAbrir }: { c: Contenido; onAbrir: (c: Contenido)
       setAprobando(false)
     }
   }
-  const descartar = () => actualizar.mutate({ id: c.id, estado: 'archivado' }, { onSuccess: () => toast.info('Descartado: queda archivado') })
+  const descartar = () => actualizar.mutate({ id: c.id, estado: 'archivado' }, { onSuccess: () => pedirMotivoDescarte('contenidos', c.id, 'Descartado: queda archivado') })
   return (
     <li className="app-card flex flex-col p-3">
       <div className="mb-1 flex items-center gap-1.5">

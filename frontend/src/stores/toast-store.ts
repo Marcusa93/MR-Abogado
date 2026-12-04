@@ -9,6 +9,8 @@ export interface Toast {
   description?: string
   /** Botón dentro del aviso (ej. «Deshacer»). Tocarlo cierra el aviso. */
   action?: { label: string; onClick: () => void }
+  /** Varias respuestas en un toque, debajo del texto (ej. el motivo de un descarte). Tocar una cierra el aviso. */
+  opciones?: { label: string; onClick: () => void }[]
   /** Cuánto dura en pantalla, en milisegundos (por defecto 5000). */
   duration?: number
 }

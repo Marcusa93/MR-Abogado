@@ -1,0 +1,183 @@
+// Auditoría independiente de las piezas (reglas y lectura en auditoria-core.ts): busca las normas que pueden
+// respaldar la pieza en normativa_chunks, le pide la auditoría a un modelo distinto del que la escribió y, si hay
+// problemas críticos o graves, pide una versión corregida (hasta RONDAS_MAX auditorías). Deja el expediente de la
+// producción en contenido_expedientes (constitución audiovisual, arts. 16 y 24).
+//
+// Si la auditoría no se puede hacer (la IA no responde), la pieza sigue con la nota: Marco la revisa igual antes de
+// que se publique. AUDITORIA_CONTENIDOS=no la apaga.
+
+// deno-lint-ignore-file no-explicit-any
+import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { fetchOpenRouter } from './openrouter.ts'
+import { MODELO } from './modelos-ia.ts'
+import {
+  AUDITOR_SYSTEM, leerAuditoria, mensajeAuditoria, pedidoCorreccion,
+  type Auditoria, type TextosAuditables,
+} from './auditoria-core.ts'
+
+type Admin = SupabaseClient<any, any, any>
+
+const OPENROUTER = 'https://openrouter.ai/api/v1'
+/** Auditorías como máximo por pieza: la primera y hasta dos versiones corregidas. */
+export const RONDAS_MAX = 3
+/** El auditor es otro modelo que el redactor (MODELO.equilibrado): segunda opinión. */
+const MODELO_AUDITOR = MODELO.preciso
+
+export const auditoriaActiva = () => Deno.env.get('AUDITORIA_CONTENIDOS') !== 'no'
+
+export interface NormaConsultada {
+  titulo: string
+  articulo: string | null
+  documento_id: string
+}
+
+async function embedding(texto: string, apiKey: string): Promise<number[] | null> {
+  const res = await fetchOpenRouter('auditoria-contenidos', `${OPENROUTER}/embeddings`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, 'X-Title': 'MR Abogado auditoria' },
+    body: JSON.stringify({ model: 'openai/text-embedding-3-small', input: [texto.slice(0, 2000)] }),
+  }).catch(() => null)
+  if (!res?.ok) return null
+  const d = await res.json().catch(() => null) as { data?: { embedding: number[] }[] } | null
+  return d?.data?.[0]?.embedding ?? null
+}
+
+/** Números de ley nombrados («Ley 24.240», «20744»): se buscan también por número. */
+function numerosDeLey(t: string): string[] {
+  const out = new Set<string>()
+  for (const m of t.matchAll(/\b(\d{1,3}(?:\.\d{3})+|\d{4,6})\b/g)) {
+    const limpio = m[1].replace(/\./g, '')
+    if (limpio.length < 4 || /^(19|20)\d{2}$/.test(limpio)) continue
+    out.add(limpio)
+    out.add(limpio.replace(/\B(?=(\d{3})+(?!\d))/g, '.'))
+  }
+  return [...out]
+}
+
+/** Pasajes de la normativa del estudio que pueden respaldar el tema (por número de ley y por significado). */
+export async function normasPara(admin: Admin, tema: string, apiKey: string): Promise<{ texto: string; normas: NormaConsultada[] }> {
+  type Trozo = { id?: number; chunk_id?: number; documento_id: string; contenido: string; metadata: Record<string, unknown> | null; score: number }
+  const trozos: Trozo[] = []
+  try {
+    const numeros = numerosDeLey(tema)
+    if (numeros.length) {
+      const { data } = await admin.from('normativa_chunks').select('id, documento_id, contenido, metadata')
+        .or(numeros.map((n) => `contenido.ilike.%${n}%`).join(',')).limit(10)
+      trozos.push(...((data ?? []) as Trozo[]).map((t) => ({ ...t, score: 2 })))
+    }
+    const emb = await embedding(tema, apiKey)
+    if (emb) {
+      const { data: duenos } = await admin.from('normativa_chunks').select('user_id').limit(1000)
+      for (const u of [...new Set(((duenos ?? []) as { user_id: string }[]).map((d) => d.user_id))]) {
+        const { data } = await admin.rpc('match_normativa_chunks', { query_embedding: emb, filter_user_id: u, match_count: 8 })
+        trozos.push(...((data ?? []) as Trozo[]))
+      }
+    }
+  } catch (e) {
+    console.warn('[auditoria] normas:', e instanceof Error ? e.message : e)
+  }
+  const vistos = new Set<string>()
+  const mejores = trozos.sort((a, b) => b.score - a.score).filter((t) => {
+    const k = String(t.id ?? t.chunk_id ?? t.contenido.slice(0, 80))
+    if (vistos.has(k)) return false
+    vistos.add(k)
+    return true
+  }).slice(0, 10)
+  if (!mejores.length) return { texto: '', normas: [] }
+  const { data: docs } = await admin.from('normativa_documentos').select('id, titulo, jurisdiccion')
+    .in('id', [...new Set(mejores.map((m) => m.documento_id))])
+  const porId = new Map(((docs ?? []) as { id: string; titulo: string; jurisdiccion: string | null }[]).map((d) => [d.id, d]))
+  const normas: NormaConsultada[] = []
+  const texto = mejores.map((m) => {
+    const d = porId.get(m.documento_id)
+    const articulo = m.metadata && typeof m.metadata.articulo === 'string' ? m.metadata.articulo : null
+    normas.push({ titulo: d?.titulo ?? 'Norma', articulo, documento_id: m.documento_id })
+    return `### ${d?.titulo ?? 'Norma'}${d?.jurisdiccion ? ` (${d.jurisdiccion})` : ''}${articulo ? ` — art. ${articulo}` : ''}\n${m.contenido.slice(0, 1400)}`
+  }).join('\n\n')
+  return { texto, normas }
+}
+
+/** Una auditoría (null si la IA no respondió o no devolvió algo que sirva). */
+export async function auditar(apiKey: string, p: TextosAuditables, material: string, normas: string): Promise<Auditoria | null> {
+  const res = await fetchOpenRouter('auditoria-contenidos', `${OPENROUTER}/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, 'X-Title': 'MR Abogado auditoria' },
+    body: JSON.stringify({
+      model: MODELO_AUDITOR,
+      messages: [{ role: 'system', content: AUDITOR_SYSTEM }, { role: 'user', content: mensajeAuditoria(p, material, normas) }],
+      max_tokens: 6000,
+      reasoning: { effort: 'medium', exclude: true },
+      response_format: { type: 'json_object' },
+    }),
+  }).catch(() => null)
+  if (!res?.ok) {
+    console.error('[auditoria] IA', res?.status, (await res?.text().catch(() => ''))?.slice(0, 200))
+    return null
+  }
+  const d = await res.json().catch(() => null) as { choices?: { message?: { content?: string } }[] } | null
+  return leerAuditoria(d?.choices?.[0]?.message?.content ?? null)
+}
+
+export interface ResultadoAuditoria<T> {
+  /** La versión que quedó (la original o la última corregida). */
+  pieza: T
+  /** La última auditoría (null si no se pudo hacer). */
+  auditoria: Auditoria | null
+  /** Todas las rondas, para el expediente. */
+  rondas: Auditoria[]
+  normas: NormaConsultada[]
+}
+
+/**
+ * Audita la pieza y, mientras haya críticos o graves, pide una versión corregida (`reescribir` recibe el pedido de
+ * corrección y devuelve la pieza nueva, o null si no pudo). Devuelve la última versión y su auditoría.
+ */
+export async function auditarConCorreccion<T>(
+  admin: Admin, apiKey: string, inicial: T, opciones: {
+    material: string
+    textos: (pieza: T) => TextosAuditables
+    reescribir: (pedido: string) => Promise<T | null>
+  },
+): Promise<ResultadoAuditoria<T>> {
+  let pieza = inicial
+  const primera = opciones.textos(pieza)
+  const tema = [primera.titulo, ...primera.textos.map((t) => t.texto)].join('\n').slice(0, 2000)
+  const { texto: normas, normas: consultadas } = await normasPara(admin, tema, apiKey)
+  const rondas: Auditoria[] = []
+  for (let i = 0; i < RONDAS_MAX; i++) {
+    const a = await auditar(apiKey, opciones.textos(pieza), opciones.material, normas)
+    if (!a) break
+    rondas.push(a)
+    if (a.veredicto === 'aprobada' || i === RONDAS_MAX - 1) break
+    const nueva = await opciones.reescribir(pedidoCorreccion(a))
+    if (!nueva) break
+    pieza = nueva
+  }
+  // Si la última ronda auditó una versión anterior a la que quedó (porque reescribir falló), la auditoría vale igual:
+  // la pieza que quedó es la de esa ronda.
+  return { pieza, auditoria: rondas[rondas.length - 1] ?? null, rondas, normas: consultadas }
+}
+
+/** Guarda (o completa) el expediente de la producción. No frena la pieza si la tabla falla. */
+export async function guardarExpediente(admin: Admin, fila: {
+  contenido_id?: string | null
+  propuesta_id?: string | null
+  formato: string
+  material: string
+  resultado: ResultadoAuditoria<unknown>
+  textos_finales: TextosAuditables
+}) {
+  const a = fila.resultado.auditoria
+  const { error } = await admin.from('contenido_expedientes').insert({
+    contenido_id: fila.contenido_id ?? null,
+    propuesta_id: fila.propuesta_id ?? null,
+    formato: fila.formato,
+    material: fila.material.slice(0, 10000),
+    frase_central: a?.frase_central || null,
+    normas: fila.resultado.normas,
+    textos: fila.textos_finales,
+    auditorias: fila.resultado.rondas,
+    veredicto: a ? a.veredicto : 'sin_auditar',
+  })
+  if (error) console.warn('[auditoria] expediente:', error.message)
+}

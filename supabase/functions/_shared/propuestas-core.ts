@@ -62,6 +62,54 @@ export interface FuentesPropuestas {
   recientes: string[]
   /** Cómo les fue a las publicaciones de Instagram (vista redes_resultados), para inclinar los temas. */
   resultados?: ResultadoPublicacion[]
+  /** Lo que Marco descartó en los últimos 30 días con su motivo (contenido_propuestas / contenidos.motivo_descarte). */
+  descartes?: { titulo: string; motivo: string }[]
+}
+
+/**
+ * Formas de arrancar una pieza (el gancho de los primeros segundos o de la portada). Hasta diciembre de 2026 casi todo
+ * abría con una pregunta («¿Te despidieron?»): el lote reparte estas formas y no repite ninguna en el feed salvo que
+ * haya más piezas que formas; la pregunta, como mucho una vez por lote.
+ */
+export const GANCHOS: Record<string, string> = {
+  dato: 'un dato concreto que sorprende, dicho en afirmativo (solo si el dato está en la fuente)',
+  error: 'el error común que hace perder plata o un derecho',
+  mito: 'mito y realidad: lo que cree la mayoría y lo que pasa de verdad',
+  caso: 'una situación típica contada en tercera persona, sin nombres ni datos de nadie',
+  lista: 'una cantidad concreta de cosas: «3 cosas que…», «2 papeles que…»',
+  primero: 'qué hacer primero, en orden, cuando pasa algo',
+  contraste: 'antes y después, o lo que conviene y lo que no',
+  aviso: 'un aviso con fecha o urgencia, sin alarmar',
+  pregunta: 'una pregunta directa a quien le pasa (como mucho una por lote)',
+}
+export type Gancho = keyof typeof GANCHOS
+
+/** Motivos de descarte y qué hacer con cada uno en el lote siguiente. */
+const LECTURA_MOTIVO: Record<string, string> = {
+  tema: 'no quiso el tema: no lo propongas',
+  repetido: 'le pareció repetido: no vuelvas sobre ese tema',
+  texto: 'el tema servía pero no el texto: si lo retomás, con otro enfoque y otro arranque',
+  imagen: 'no le gustó la imagen (no es por el tema)',
+  momento: 'no era el momento (el tema puede volver más adelante)',
+  otro: 'lo descartó',
+}
+
+const VACIAS = new Set(('a al ante con de del el en es la las lo los mas mi no o para por que se si sin su sus te tu un una y ya ' +
+  'vos tenes tengo como cuando cual qué cómo cuándo esto eso este esta tus').split(' '))
+
+/** Raíces (6 letras) de las palabras con peso de un título, sin acentos, signos ni palabras vacías: despido y despidieron cuentan igual. */
+export function palabrasTema(t: string): Set<string> {
+  return new Set(t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9ñ ]+/g, ' ')
+    .split(/\s+/).filter((w) => w.length > 2 && !VACIAS.has(w)).map((w) => w.slice(0, 6)))
+}
+
+/** Dos títulos hablan de lo mismo si comparten la mitad o más de sus palabras con peso (al menos dos). */
+export function mismoTema(a: string, b: string): boolean {
+  const x = palabrasTema(a), y = palabrasTema(b)
+  if (x.size === 0 || y.size === 0) return false
+  let comunes = 0
+  for (const w of x) if (y.has(w)) comunes++
+  return comunes >= 2 && comunes / Math.min(x.size, y.size) >= 0.5
 }
 
 /** Una publicación con sus números (los que haya: sin el permiso de métricas, solo me gusta y comentarios). */
@@ -115,6 +163,9 @@ export interface PropuestaIA {
   publicar_hora: string
   busqueda: string
   busqueda_en: string
+  /** Cómo arranca la pieza (GANCHOS) y la frase de arranque sugerida; van al final del material. */
+  gancho: Gancho | null
+  arranque: string
 }
 
 const NOMBRES_DIA = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb']
@@ -206,7 +257,9 @@ Este lote lleva: ${lista}.
 
 Reglas:
 - Los datos concretos (plazos, montos, porcentajes, artículos, requisitos) salen SOLO de los artículos aprobados y de las notas de la web que vienen en el mensaje: copialos tal cual en "material". Si una propuesta sale de los temas de las consultas, de una idea del equipo sin respaldo o de una fecha, no pongas cifras, plazos ni artículos: que sea de orientación (qué hacer, qué juntar, cuándo consultar) o de servicio del estudio.
-- No repitas temas de la lista de publicaciones recientes ni entre las propuestas del lote. Variá las áreas a lo largo de la semana.
+- No repitas temas de la lista de publicaciones recientes ni entre las propuestas del lote, ni con otras palabras: si el tema es el mismo (despido sin causa, indemnización por despido), es repetido. Variá las áreas a lo largo de la semana.
+- Si el mensaje trae lo que Marco descartó, hacé lo que dice cada motivo.
+- Cada propuesta arranca de una forma distinta (campo "gancho"). Formas: ${Object.entries(GANCHOS).map(([k, v]) => `${k} (${v})`).join('; ')}. En el feed no repitas una forma mientras queden otras sin usar; "pregunta", como mucho una vez en todo el lote. En "arranque" escribí la primera frase de la pieza con esa forma (hasta 10 palabras), que no repita el título.
 - Los reels y los carruseles son los que llegan a gente nueva: que den ganas de mandárselos a alguien ("esto le sirve a quien lo despidieron"). Las historias acompañan a quien ya sigue la cuenta: avisos cortos, recordatorios, un dato útil, servicio del estudio, detrás de escena o una pregunta para la caja de preguntas. Las de la mañana, más informativas; las de la tarde, más cercanas (pregunta, recordatorio, servicio).
 - Nada de casos de clientes ni datos de personas. Tono claro, cercano y profesional, en castellano argentino (vos).
 - Usá el calendario argentino cuando venga al caso (aguinaldo, vacaciones, feria judicial de enero, fin de año, aumentos de jubilaciones), sin inventar fechas exactas que no estén en el material.
@@ -222,7 +275,9 @@ Devolvé SOLO un JSON: {"propuestas": [{
   "con_voz": true | false,
   "publicar_hora": "HH:MM entre 09:00 y 20:00 (el día lo reparte el sistema)",
   "busqueda": "2 a 4 palabras en español para el fondo de stock: algo visual y neutro, sin personas reconocibles ni marcas",
-  "busqueda_en": "la misma búsqueda en inglés"
+  "busqueda_en": "la misma búsqueda en inglés",
+  "gancho": "${Object.keys(GANCHOS).join('" | "')}",
+  "arranque": "la primera frase de la pieza, hasta 10 palabras"
 }]}`
 }
 
@@ -243,7 +298,14 @@ export function propuestasMensaje(f: FuentesPropuestas, dias?: string[]): string
       : 'Temas de las consultas: (sin datos)',
     f.recientes.length ? `Publicado o propuesto hace poco (no repetir):\n- ${f.recientes.join('\n- ')}` : '',
     bloqueResultados(f.resultados ?? []),
+    bloqueDescartes(f.descartes ?? []),
   ].filter(Boolean).join('\n\n')
+}
+
+function bloqueDescartes(ds: { titulo: string; motivo: string }[]): string {
+  if (!ds.length) return ''
+  return `Lo que Marco descartó en los últimos 30 días:\n- ${ds.slice(0, 25)
+    .map((d) => `«${d.titulo.slice(0, 100)}»: ${LECTURA_MOTIVO[d.motivo] ?? LECTURA_MOTIVO.otro}`).join('\n- ')}`
 }
 
 function bloqueResultados(rs: ResultadoPublicacion[]): string {
@@ -267,6 +329,8 @@ function sinEmojis(s: string): string {
  */
 export function validarPropuestas(
   crudo: string | null, hoy: string, plan: PlanLote = planLote(proximosDias(hoy, DIAS_LOTE)),
+  /** Títulos publicados o propuestos hace poco, y descartados por tema o repetidos: lo que hable de lo mismo se saca. */
+  evitar: string[] = [],
 ): { ok: true; propuestas: PropuestaIA[] } | { ok: false; motivo: string } {
   const mezcla = mezclaDePlan(plan)
   if (!crudo) return { ok: false, motivo: 'La IA no respondió' }
@@ -291,7 +355,11 @@ export function validarPropuestas(
     if (!titulo || material.length < 40) continue
     const clave = titulo.toLowerCase()
     if (titulos.has(clave)) continue
+    if ([...titulos, ...evitar].some((t) => mismoTema(titulo, t))) continue
     titulos.add(clave)
+    const ganchoCrudo = String(o.gancho ?? '').toLowerCase().trim()
+    const gancho = (ganchoCrudo in GANCHOS ? ganchoCrudo : null) as Gancho | null
+    const arranque = sinEmojis(String(o.arranque ?? '')).replace(/\s+/g, ' ').slice(0, 120)
     const horaCruda = String(o.publicar_hora ?? '').slice(0, 5)
     const hora = /^([01]\d|2[0-3]):[0-5]\d$/.test(horaCruda) && horaCruda >= '09:00' && horaCruda <= '20:00'
       ? horaCruda
@@ -306,6 +374,8 @@ export function validarPropuestas(
       publicar_hora: hora,
       busqueda: sinEmojis(String(o.busqueda ?? '')).slice(0, 60) || 'oficina documentos',
       busqueda_en: sinEmojis(String(o.busqueda_en ?? '')).slice(0, 60) || 'office documents',
+      gancho,
+      arranque,
     })
   }
   if (!feed.length && !historias.length) return { ok: false, motivo: 'La IA no devolvió propuestas que sirvan' }

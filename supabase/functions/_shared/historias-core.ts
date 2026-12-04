@@ -56,16 +56,17 @@ El material que te paso puede ser:
 const REGLAS = `Reglas:
 - No inventes plazos, montos, artículos, leyes, especialidades ni datos que el material no diga. Si el material no alcanza para una pieza concreta y correcta, devolvé {"error": "motivo breve"}.
 - Voseo rioplatense (tenés, podés, consultá), claro y directo. Sin emojis, sin signos de exclamación de más.
-- Nada que identifique a un cliente ni a un caso concreto del estudio.`
+- Nada que identifique a un cliente ni a un caso concreto del estudio.
+- El gancho (título, portada, primera línea) no abre con una pregunta por costumbre: preferí un dato, el error común, mito y realidad, una cantidad («3 cosas que…») o qué hacer primero. Si el material trae una línea «Arranque:», usala como gancho (podés acortarla) y no la repitas como texto.`
 
 const CAMPOS = {
   eyebrow: '"eyebrow": "área o rótulo, 1 a 3 palabras (ej. Derecho laboral, Previsional, Honorarios, El estudio)"',
-  titulo: '"titulo": "pregunta o frase gancho, hasta 6 palabras (ej. ¿Te despidieron?)"',
+  titulo: '"titulo": "frase gancho, hasta 6 palabras (ej. El despido también tiene plazo); pregunta solo si el arranque lo es"',
   cuerpo: '"cuerpo": "el dato o el aviso en una frase de hasta 16 palabras; la cifra, plazo o palabra clave va entre [corchetes], una sola vez"',
   fuente: '"fuente": "norma y artículo, SOLO si están en el material (ej. Art. 256, Ley de Contrato de Trabajo); si no, cadena vacía"',
   cierre: '"cierre": "Primera consulta gratis · 20 min, salvo que la pieza hable de honorarios, precios o costos de consultas: entonces Pedí tu turno"',
   locucion: '"locucion": "lo que dice la voz: 20 a 40 palabras, natural, como lo diría una persona del estudio; los números y montos en palabras (cuatrocientos mil pesos, diez días); termina invitando a la primera consulta, gratis y de veinte minutos, en marcorossi punto com punto ar"',
-  caption: '"caption": "el texto de la publicación: 350 a 1000 caracteres. La primera línea engancha (una pregunta o una frase corta); después explicás el dato o el aviso en 2 o 3 párrafos cortos separados por una línea en blanco; termina invitando a la primera consulta, gratis y de 20 minutos (por mensaje o en marcorossi.com.ar). Sin hashtags adentro"',
+  caption: '"caption": "el texto de la publicación: 350 a 1000 caracteres. La primera línea engancha (una frase corta y concreta; pregunta solo si el arranque lo es); después explicás el dato o el aviso en 2 o 3 párrafos cortos separados por una línea en blanco; termina invitando a la primera consulta, gratis y de 20 minutos (por mensaje o en marcorossi.com.ar). Sin hashtags adentro"',
   hashtags: '"hashtags": "5 a 8 hashtags en español separados por espacios, del tema y de Tucumán (ej. #DerechoLaboral #Tucumán #Abogados)"',
   busqueda: '"busqueda": "2 a 4 palabras en español para buscar el fondo en un banco de stock: algo visual y neutro que acompañe el tema (oficina, documentos, ciudad, manos firmando, personas mayores, calculadora); sin personas reconocibles ni marcas"',
   busqueda_en: '"busqueda_en": "la misma búsqueda en inglés, 2 a 4 palabras (ej. office documents, hands signing contract, elderly couple)"',
@@ -85,7 +86,7 @@ function forma(f: FormatoPieza): string {
   if (f === 'carrusel') {
     return [
       c.eyebrow,
-      '"titulo": "título de la portada: pregunta o frase gancho, hasta 7 palabras"',
+      '"titulo": "título de la portada: frase gancho, hasta 7 palabras (ej. 3 papeles que no tenés que firmar)"',
       '"bajada": "bajada de la portada: hasta 14 palabras; puede llevar una palabra clave entre [corchetes]"',
       '"puntos": [{ "titulo": "hasta 5 palabras", "texto": "hasta 24 palabras; la cifra, plazo o palabra clave entre [corchetes], una sola vez" }]   (de 2 a 5)',
       c.fuente,

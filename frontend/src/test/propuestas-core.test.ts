@@ -229,3 +229,33 @@ describe('propuestas a pedido', () => {
     expect(v.ok && v.propuestas[0].publicar_hora).toBe('08:30')
   })
 })
+
+// Ganchos variados y temas que no se repiten (04/12/2026).
+import { GANCHOS, mismoTema, validarPropuestas as validar2 } from '../../../supabase/functions/_shared/propuestas-core.ts'
+
+describe('mismoTema', () => {
+  it('reconoce el mismo tema con otras palabras', () => {
+    expect(mismoTema('¿Te despidieron sin causa?', 'Despido sin causa: qué te deben')).toBe(true)
+    expect(mismoTema('Aguinaldo de diciembre', 'Vacaciones: cuántos días')).toBe(false)
+    expect(mismoTema('', 'algo')).toBe(false)
+  })
+})
+
+describe('validarPropuestas con ganchos y temas a evitar', () => {
+  const crudo = JSON.stringify({ propuestas: [
+    { formato: 'reel', titulo: 'Despido sin causa y plazos', material: 'x'.repeat(60), gancho: 'error', arranque: 'El error que más plata cuesta' },
+    { formato: 'carrusel', titulo: 'Aguinaldo: cómo se calcula', material: 'y'.repeat(60), gancho: 'inventado' },
+  ] })
+  it('saca lo que repite un tema reciente y lee el gancho', () => {
+    const v = validar2(crudo, '2026-12-05', undefined, ['¿Te despidieron sin causa?'])
+    expect(v.ok).toBe(true)
+    if (!v.ok) return
+    expect(v.propuestas.map((p) => p.titulo)).toEqual(['Aguinaldo: cómo se calcula'])
+    expect(v.propuestas[0].gancho).toBeNull()
+  })
+  it('sin temas a evitar quedan las dos, con su gancho', () => {
+    const v = validar2(crudo, '2026-12-05')
+    expect(v.ok && v.propuestas.find((p) => p.formato === 'reel')?.gancho).toBe('error')
+    expect(Object.keys(GANCHOS)).toContain('pregunta')
+  })
+})
