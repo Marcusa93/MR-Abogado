@@ -9,10 +9,78 @@
   "background_color": "#1c2633",
   "theme_color": "#1c2633",
   "lang": "es-AR",
-  "categories": ["business", "productivity"],
+  "categories": [
+    "business",
+    "productivity"
+  ],
   "icons": [
-    { "src": "/logo/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "/logo/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "/logo/mr-monograma-azul.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+    {
+      "src": "/logo/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/logo/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/logo/mr-monograma-azul.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Nueva consulta",
+      "short_name": "Consulta",
+      "url": "/consultas?nueva=1",
+      "icons": [
+        {
+          "src": "/logo/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Agenda",
+      "short_name": "Agenda",
+      "url": "/agenda",
+      "icons": [
+        {
+          "src": "/logo/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Novedades",
+      "short_name": "Novedades",
+      "url": "/notificaciones",
+      "icons": [
+        {
+          "src": "/logo/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Nueva tarea",
+      "short_name": "Tarea",
+      "url": "/tareas?nueva=1",
+      "icons": [
+        {
+          "src": "/logo/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
   ]
 }

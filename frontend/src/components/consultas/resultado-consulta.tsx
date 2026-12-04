@@ -15,6 +15,7 @@ import { DictarBoton } from '@/components/shared/dictar-boton'
 import { toast } from '@/stores/toast-store'
 import { formatDate, timeAgo } from '@/lib/utils/date-helpers'
 import { cn } from '@/lib/utils'
+import { enlaceLlamar, enlaceWhatsApp } from '@/lib/utils/telefono'
 
 export interface ConsultaResultado {
   id: string
@@ -210,9 +211,8 @@ export function ResolverEnSerie({ consultas, onClose }: { consultas: ConsultaRes
   const [hechas, setHechas] = useState(0)
   const c = lista[i]
   const siguiente = () => setI((n) => n + 1)
-  const tel = c?.telefono?.replace(/[^\d+]/g, '')
-  const digitos = tel?.replace(/\D/g, '') ?? ''
-  const wa = digitos ? `https://wa.me/${digitos.startsWith('54') ? digitos : `549${digitos.replace(/^0/, '')}`}` : null
+  const tel = c?.telefono?.trim() || null
+  const wa = tel ? enlaceWhatsApp(tel) : null
   const dias = c ? Math.floor((Date.now() - new Date(c.estado_changed_at ?? c.created_at).getTime()) / 86_400_000) : 0
 
   return (
@@ -254,7 +254,7 @@ export function ResolverEnSerie({ consultas, onClose }: { consultas: ConsultaRes
                 )}
                 {tel && (
                   <div className="flex flex-wrap gap-2 pt-1">
-                    <a href={`tel:${tel}`} className="btn btn-ghost btn-sm"><Phone className="h-3.5 w-3.5" /> Llamar</a>
+                    <a href={enlaceLlamar(tel)} className="btn btn-ghost btn-sm"><Phone className="h-3.5 w-3.5" /> Llamar</a>
                     {wa && <a href={wa} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm"><MessageCircle className="h-3.5 w-3.5" /> WhatsApp</a>}
                     <a href={`/consultas/${c.id}`} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">Abrir la consulta</a>
                   </div>

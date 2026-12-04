@@ -98,6 +98,8 @@ export function iniciarCacheLocal(queryClient: QueryClient): void {
       clearTimeout(pendiente)
       pendiente = undefined
       void borrarCacheLocal()
+      // Sin sesión, el ícono no muestra novedades de nadie.
+      ;(navigator as Navigator & { clearAppBadge?: () => Promise<void> }).clearAppBadge?.().catch(() => {})
     }
   })
 }

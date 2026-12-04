@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { X, Send, Copy, Check, MessageCircle } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { toast } from '@/stores/toast-store'
+import { numeroWhatsApp } from '@/lib/utils/telefono'
 
 // ---------------------------------------------------------------------------
 // Tipos de mensaje
@@ -21,12 +22,6 @@ const TIPOS: { id: TipoMensaje; label: string; descripcion: string }[] = [
 // ---------------------------------------------------------------------------
 // Generación de mensaje
 // ---------------------------------------------------------------------------
-
-function formatWhatsAppNumber(phone: string): string {
-  let clean = phone.replace(/[\s\-()+]/g, '')
-  if (clean.startsWith('0')) clean = '54' + clean.slice(1)
-  return clean.replace(/^\+/, '')
-}
 
 function buildMensaje(
   tipo: TipoMensaje,
@@ -109,7 +104,7 @@ export function NotificarClienteModal({
   }, [open, clienteTelefono])
 
   function handleWhatsApp() {
-    const numero = formatWhatsAppNumber(telefonoSeleccionado)
+    const numero = numeroWhatsApp(telefonoSeleccionado)
     const url = `https://wa.me/${numero}?text=${encodeURIComponent(mensaje)}`
     window.open(url, '_blank', 'noopener,noreferrer')
   }

@@ -18,6 +18,7 @@ import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { toast } from '@/stores/toast-store'
 import { formatDate } from '@/lib/utils/date-helpers'
 import { cn } from '@/lib/utils'
+import { BotonesContacto } from '@/components/shared/botones-contacto'
 
 const TIPO_LABEL: Record<string, string> = Object.fromEntries(TIPOS_CONTACTO.map(t => [t.value, t.label]))
 const TIPO_COLOR: Record<TipoContacto, string> = {
@@ -341,6 +342,7 @@ function DetalleDialog({ contactoId, onClose }: { contactoId: string; onClose: (
                   {data.contacto.telefono_alt && <InfoRow icon={Phone} label="Alt." value={data.contacto.telefono_alt} />}
                   {data.contacto.email && <InfoRow icon={Mail} label="Email" value={data.contacto.email} />}
                   {data.contacto.especialidad && <InfoRow icon={Briefcase} label="Especialidad" value={data.contacto.especialidad} />}
+                  <BotonesContacto telefono={data.contacto.telefono} email={data.contacto.email} className="pt-1.5" />
                   {data.contacto.observaciones && (
                     <p className="mt-1 border-t border-zinc-200 pt-1.5 text-[12px] italic text-zinc-600 dark:border-white/[0.06] dark:text-zinc-400">{data.contacto.observaciones}</p>
                   )}

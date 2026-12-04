@@ -1,15 +1,10 @@
 import { MessageCircle } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { numeroWhatsApp } from '@/lib/utils/telefono'
 
-/**
- * Formats a phone number for WhatsApp API.
- * Handles Argentine numbers: removes spaces/dashes, replaces leading 0 with 54.
- */
+/** Número para wa.me: 549 + característica + número, sin 0 ni 15 (ver lib/utils/telefono). */
 export function formatWhatsAppNumber(phone: string): string {
-  let clean = phone.replace(/[\s\-()]/g, '')
-  if (clean.startsWith('0')) clean = '54' + clean.slice(1)
-  if (!clean.startsWith('+')) clean = '+' + clean
-  return clean.replace('+', '')
+  return numeroWhatsApp(phone)
 }
 
 // ---------------------------------------------------------------------------

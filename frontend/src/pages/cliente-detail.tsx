@@ -9,6 +9,7 @@ import { Breadcrumb } from '@/components/shared/breadcrumb'
 import { DetailSkeleton } from '@/components/shared/loading-skeleton'
 import { EmptyState } from '@/components/shared/empty-state'
 import { WhatsAppButtons } from '@/components/shared/whatsapp-button'
+import { enlaceLlamar } from '@/lib/utils/telefono'
 import { EditarClienteDialog } from '@/components/clientes/editar-cliente-dialog'
 import { useCliente, useDeleteCliente } from '@/hooks/use-clientes'
 import { useAuth } from '@/hooks/use-auth'
@@ -40,18 +41,22 @@ import {
 // ─── Helpers ──────────────────────────────────────────────────────────────
 
 function InfoItem({
-  icon: Icon, label, value,
+  icon: Icon, label, value, href,
 }: {
   icon: React.ComponentType<{ className?: string }>
   label: string
   value: React.ReactNode
+  /** tel: o mailto: — en el celular, un toque llama o abre el mail. */
+  href?: string
 }) {
   return (
     <div className="flex items-start gap-2.5">
       <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-500 dark:text-zinc-400" />
       <div className="min-w-0">
         <p className="text-[11px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">{label}</p>
-        <p className="mt-0.5 text-sm text-zinc-900 dark:text-zinc-100 break-words">{value ?? '-'}</p>
+        <p className="mt-0.5 text-sm text-zinc-900 dark:text-zinc-100 break-words">
+          {href && value ? <a href={href} className="underline decoration-zinc-400/50 underline-offset-2 hover:text-[var(--brand-accent)]">{value}</a> : (value ?? '-')}
+        </p>
       </div>
     </div>
   )
@@ -375,9 +380,9 @@ function ContactoTab({ cliente }: { cliente: any }) {
         <h3 className="eyebrow mb-2">
           Teléfonos y email
         </h3>
-        <InfoItem icon={Phone} label="Teléfono" value={cliente.telefono} />
-        <InfoItem icon={Phone} label="Teléfono alternativo" value={cliente.telefono_alt} />
-        <InfoItem icon={Mail} label="Email" value={cliente.email} />
+        <InfoItem icon={Phone} label="Teléfono" value={cliente.telefono} href={cliente.telefono ? enlaceLlamar(cliente.telefono) : undefined} />
+        <InfoItem icon={Phone} label="Teléfono alternativo" value={cliente.telefono_alt} href={cliente.telefono_alt ? enlaceLlamar(cliente.telefono_alt) : undefined} />
+        <InfoItem icon={Mail} label="Email" value={cliente.email} href={cliente.email ? `mailto:${cliente.email}` : undefined} />
         <WhatsAppButtons
           telefono={cliente.telefono}
           telefonoAlt={cliente.telefono_alt}

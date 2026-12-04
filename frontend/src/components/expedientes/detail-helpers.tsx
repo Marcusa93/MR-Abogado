@@ -20,6 +20,7 @@ export function InfoItem({
   value,
   className,
   copyable = false,
+  href,
 }: {
   icon: React.ComponentType<{ className?: string }>
   label: string
@@ -27,6 +28,8 @@ export function InfoItem({
   className?: string
   /** Show a copy button next to the value */
   copyable?: boolean
+  /** Enlace del valor (tel:, mailto:): en el celular, un toque llama o abre el mail. */
+  href?: string
 }) {
   const [copied, setCopied] = useState(false)
 
@@ -50,7 +53,9 @@ export function InfoItem({
         </p>
         <div className="mt-0.5 flex items-center gap-1.5">
           <p className="text-sm font-medium text-zinc-900 dark:text-zinc-50 break-words">
-            {value ?? '-'}
+            {href && value ? (
+              <a href={href} className="underline decoration-zinc-400/50 underline-offset-2 hover:text-[var(--brand-accent)]">{value}</a>
+            ) : (value ?? '-')}
           </p>
           {showCopy && (
             <button

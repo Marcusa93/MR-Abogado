@@ -11,6 +11,7 @@ import {
   ChevronDown, ChevronUp, Briefcase, MessageSquare, UsersRound, Clock,
 } from 'lucide-react'
 import { WhatsAppButtons } from '@/components/shared/whatsapp-button'
+import { enlaceLlamar } from '@/lib/utils/telefono'
 import { cn } from '@/lib/utils'
 
 interface TabGeneralProps {
@@ -112,13 +113,13 @@ export function TabGeneral({ expediente }: TabGeneralProps) {
                 <InfoItem icon={User} label="Nombre" value={`${cliente.apellido}, ${cliente.nombre}`} copyable />
                 <InfoItem icon={CreditCard} label="DNI" value={cliente.dni} copyable />
                 <InfoItem icon={CreditCard} label="CUIL" value={cliente.cuil} copyable />
-                <InfoItem icon={Phone} label="Teléfono" value={cliente.telefono} copyable />
+                <InfoItem icon={Phone} label="Teléfono" value={cliente.telefono} href={cliente.telefono ? enlaceLlamar(cliente.telefono) : undefined} copyable />
                 {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
                 {(cliente as any).telefono_alt && (
                   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                  <InfoItem icon={Phone} label="Tel. alt." value={(cliente as any).telefono_alt} copyable />
+                  <InfoItem icon={Phone} label="Tel. alt." value={(cliente as any).telefono_alt} href={enlaceLlamar((cliente as any).telefono_alt)} copyable />
                 )}
-                <InfoItem icon={Mail} label="Email" value={cliente.email} copyable />
+                <InfoItem icon={Mail} label="Email" value={cliente.email} href={cliente.email ? `mailto:${cliente.email}` : undefined} copyable />
               </div>
 
               <WhatsAppButtons

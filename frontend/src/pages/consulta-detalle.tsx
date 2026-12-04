@@ -40,6 +40,7 @@ import {
   Pencil, Trash2, Plus, X, ListTodo, Check, ExternalLink, Eye, EyeOff, Printer, Globe, Star,
 } from 'lucide-react'
 import { timeAgo } from '@/lib/utils/date-helpers'
+import { BotonesContacto } from '@/components/shared/botones-contacto'
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -1403,6 +1404,7 @@ export default function ConsultaDetallePage() {
                 {consulta.telefono && <><span className="text-zinc-400 dark:text-zinc-600" aria-hidden>·</span><span className="flex items-center gap-1 tabular-nums"><Phone className="h-3.5 w-3.5" />{consulta.telefono}</span></>}
                 {consulta.email && <><span className="text-zinc-400 dark:text-zinc-600" aria-hidden>·</span><span className="flex min-w-0 items-center gap-1 break-all"><Mail className="h-3.5 w-3.5 shrink-0" />{consulta.email}</span></>}
               </div>
+              <BotonesContacto telefono={consulta.telefono} email={consulta.email} className="mt-2.5" />
               {origenWeb && consulta.origen_web && (
                 <div className="mt-2 flex min-w-0">
                   <span className="tag-mono max-w-full" title={detalleOrigenWeb(consulta.origen_web) || undefined}>

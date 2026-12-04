@@ -7,6 +7,7 @@ import { MenuMas } from './menu-mas'
 import { TirarParaActualizar, useRestaurarScroll } from './desplazamiento'
 import { useAlertasRealtime, requestNotificationPermission } from '@/hooks/use-alertas'
 import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts'
+import { useNumeroEnIcono } from '@/hooks/use-numero-en-icono'
 import { useOnboardingStore } from '@/stores/onboarding-store'
 import { useVistaInmersiva } from '@/stores/vista-inmersiva-store'
 import { cn } from '@/lib/utils'
@@ -21,6 +22,7 @@ const CommandPalette = lazy(() => import('@/components/shared/command-palette').
 export function DashboardLayout() {
   const realtimeStatus = useAlertasRealtime()
   useKeyboardShortcuts()
+  useNumeroEnIcono()
   const [isCollapsed, setIsCollapsed] = useState(() => localStorage.getItem('sidebar-collapsed') === 'true')
   const [isMobileOpen, setIsMobileOpen] = useState(false)
   const cerrarMenu = useCallback(() => setIsMobileOpen(false), [])
