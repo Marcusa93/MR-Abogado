@@ -63,12 +63,15 @@ Deno.serve(async (req) => {
     const token = authHeader.replace(/^Bearer\s+/i, '').trim()
     const dispatchSecret = Deno.env.get('DISPATCH_SECRET')
     const isServiceRole = token === serviceRoleKey || (!!dispatchSecret && token === dispatchSecret)
+    // Desde la app (token de usuario) solo se puede mandar a uno mismo: el botón «Probar» de los avisos.
+    let soloUsuario: string | null = null
     if (!isServiceRole) {
       const supabaseCaller = createClient(supabaseUrl, Deno.env.get('SUPABASE_ANON_KEY')!, {
         global: { headers: { Authorization: authHeader } },
       })
       const { data: { user } } = await supabaseCaller.auth.getUser()
       if (!user) return json({ error: 'Token inválido' }, 401)
+      soloUsuario = user.id
     }
 
     const body = (await req.json()) as Body
@@ -79,7 +82,10 @@ Deno.serve(async (req) => {
     const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey)
 
     let query = supabaseAdmin.from('push_subscriptions').select('*')
-    if (body.endpoint) {
+    if (soloUsuario) {
+      query = query.eq('user_id', soloUsuario)
+      if (body.endpoint) query = query.eq('endpoint', body.endpoint)
+    } else if (body.endpoint) {
       query = query.eq('endpoint', body.endpoint)
     } else if (body.user_ids?.length) {
       query = query.in('user_id', body.user_ids)
@@ -95,6 +101,7 @@ Deno.serve(async (req) => {
     const toRemove: string[] = []
     const errors: { endpoint: string; statusCode?: number; reason: string }[] = []
     let sent = 0
+    const okEndpoints: string[] = []
 
     await Promise.all(
       subs.map(async (s) => {
@@ -105,6 +112,7 @@ Deno.serve(async (req) => {
         try {
           await webpush.sendNotification(subscription, payloadStr)
           sent++
+          okEndpoints.push(s.endpoint)
         } catch (err: unknown) {
           const statusCode = (err as { statusCode?: number })?.statusCode
           const message = (err as { body?: string; message?: string })?.body
@@ -122,6 +130,11 @@ Deno.serve(async (req) => {
         }
       })
     )
+
+    // Último aviso que llegó a cada teléfono: así se ve qué suscripciones siguen vivas.
+    if (okEndpoints.length) {
+      await supabaseAdmin.from('push_subscriptions').update({ last_used_at: new Date().toISOString() }).in('endpoint', okEndpoints)
+    }
 
     if (toRemove.length) {
       const { error: delErr } = await supabaseAdmin

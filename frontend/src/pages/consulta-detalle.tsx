@@ -41,6 +41,7 @@ import {
 } from 'lucide-react'
 import { timeAgo } from '@/lib/utils/date-helpers'
 import { BotonesContacto } from '@/components/shared/botones-contacto'
+import { useRegistrarReciente } from '@/lib/recientes'
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -975,6 +976,7 @@ export default function ConsultaDetallePage() {
 
   const qc = useQueryClient()
   const { data: consulta, isLoading, error } = useConsulta(id)
+  useRegistrarReciente('consulta', id, [consulta?.apellido, consulta?.nombre].filter(Boolean).join(', ') || consulta?.nombre, 'Consulta')
   const { data: presupuestos = [] } = usePresupuestos(id)
   const update = useUpdateConsulta()
   const deleteConsulta = useDeleteConsulta()

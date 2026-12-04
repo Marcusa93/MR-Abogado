@@ -49,12 +49,28 @@ export function usePushNotifications(): UsePushNotificationsReturn {
       const reg = await getRegistration()
       if (!reg || cancelled) return
       const sub = await reg.pushManager.getSubscription()
-      if (!cancelled) setIsSubscribed(!!sub)
+      if (cancelled) return
+      setIsSubscribed(!!sub)
+      // El teléfono puede renovar la suscripción, o el servidor borrarla si venció: se vuelve a guardar al abrir.
+      const keys = sub?.toJSON().keys
+      if (sub && userId && keys?.p256dh && keys.auth) {
+        await supabase.from('push_subscriptions').upsert(
+          {
+            user_id: userId,
+            endpoint: sub.endpoint,
+            p256dh_key: keys.p256dh,
+            auth_key: keys.auth,
+            user_agent: navigator.userAgent,
+            platform: capabilities.platform,
+          },
+          { onConflict: 'endpoint' },
+        )
+      }
     })()
     return () => {
       cancelled = true
     }
-  }, [capabilities.supported])
+  }, [capabilities.supported, capabilities.platform, userId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const subscribe = useCallback(async (): Promise<boolean> => {
     setError(null)

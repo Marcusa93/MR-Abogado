@@ -4,13 +4,14 @@ import { useNavigate } from 'react-router-dom'
 import {
   Search, X, FolderOpen, Calculator, CalendarDays,
   ClipboardList, CheckSquare, Plus, Users,
-  ArrowRight,
+  ArrowRight, History, MessageSquare,
 } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
 import { useUIStore } from '@/stores/ui-store'
 import { useAuthStore } from '@/stores/auth-store'
 import { cn } from '@/lib/utils'
+import { leerRecientes, type Reciente } from '@/lib/recientes'
 
 // ---------------------------------------------------------------------------
 // Quick actions
@@ -54,6 +55,7 @@ interface ClienteResult {
 }
 
 type Item =
+  | { kind: 'reciente'; data: Reciente }
   | { kind: 'accion'; data: QuickAction }
   | { kind: 'expediente'; data: ExpedienteResult }
   | { kind: 'cliente'; data: ClienteResult }
@@ -110,6 +112,9 @@ export function CommandPalette() {
   const closeCommandPalette = useUIStore(s => s.closeCommandPalette)
   const navigate = useNavigate()
   const profile = useAuthStore(s => s.profile)
+  const userId = useAuthStore(s => s.user?.id)
+  // Se leen al abrir: lo último que se abrió en este dispositivo.
+  const [recientes, setRecientes] = useState<Reciente[]>([])
 
   const [query, setQuery] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
@@ -128,9 +133,10 @@ export function CommandPalette() {
       setQuery('')
       setDebouncedQuery('')
       setSelectedIndex(0)
+      setRecientes(leerRecientes(userId))
       setTimeout(() => inputRef.current?.focus(), 50)
     }
-  }, [open])
+  }, [open, userId])
 
   const { data: expedientes = [] } = useExpedientesSearch(debouncedQuery)
   const { data: clientes = [] } = useClientesSearch(debouncedQuery)
@@ -139,9 +145,12 @@ export function CommandPalette() {
 
   // Construir lista de items
   const items: Item[] = query.length < 2
-    ? ACCIONES_RAPIDAS
-        .filter(a => !a.roles || a.roles.includes(profile?.rol ?? ''))
-        .map(a => ({ kind: 'accion' as const, data: a }))
+    ? [
+        ...recientes.map(r => ({ kind: 'reciente' as const, data: r })),
+        ...ACCIONES_RAPIDAS
+          .filter(a => !a.roles || a.roles.includes(profile?.rol ?? ''))
+          .map(a => ({ kind: 'accion' as const, data: a })),
+      ]
     : [
         ...ACCIONES_RAPIDAS
           .filter(a => a.label.toLowerCase().includes(query.toLowerCase()))
@@ -153,7 +162,9 @@ export function CommandPalette() {
   const clampedIndex = Math.min(selectedIndex, Math.max(0, items.length - 1))
 
   const selectItem = useCallback((item: Item) => {
-    if (item.kind === 'accion' && item.data.href) {
+    if (item.kind === 'reciente') {
+      navigate(`/${item.data.tipo === 'expediente' ? 'expedientes' : item.data.tipo === 'cliente' ? 'clientes' : 'consultas'}/${item.data.id}`)
+    } else if (item.kind === 'accion' && item.data.href) {
       navigate(item.data.href)
     } else if (item.kind === 'expediente') {
       navigate(`/expedientes/${item.data.id}`)
@@ -194,12 +205,13 @@ export function CommandPalette() {
 
   if (!open) return null
 
+  const listaRecientes = items.filter(i => i.kind === 'reciente').map(i => i.data as Reciente)
   const showAcciones = items.some(i => i.kind === 'accion')
   const showExpedientes = items.some(i => i.kind === 'expediente')
   const showClientes = items.some(i => i.kind === 'cliente')
-  let accionOffset = 0
-  let expOffset = items.filter(i => i.kind === 'accion').length
-  let clienteOffset = expOffset + items.filter(i => i.kind === 'expediente').length
+  const accionOffset = listaRecientes.length
+  const expOffset = accionOffset + items.filter(i => i.kind === 'accion').length
+  const clienteOffset = expOffset + items.filter(i => i.kind === 'expediente').length
 
   return createPortal(
     <div className="fixed inset-0 z-[100] flex items-start justify-center pt-[15vh] px-4">
@@ -237,6 +249,41 @@ export function CommandPalette() {
 
         {/* Results */}
         <div className="max-h-[360px] overflow-y-auto py-2">
+
+          {/* Recientes: lo último que se abrió en este dispositivo */}
+          {listaRecientes.length > 0 && (
+            <div>
+              <p className="eyebrow px-4 py-1.5">Abiertos hace poco</p>
+              {listaRecientes.map((r, idx) => {
+                const isSelected = idx === clampedIndex
+                const Icon = r.tipo === 'expediente' ? FolderOpen : r.tipo === 'cliente' ? Users : MessageSquare
+                return (
+                  <button
+                    key={`${r.tipo}-${r.id}`}
+                    type="button"
+                    onClick={() => selectItem({ kind: 'reciente', data: r })}
+                    onMouseEnter={() => setSelectedIndex(idx)}
+                    className={cn(
+                      'w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors',
+                      isSelected ? 'bg-cyan-500/10' : 'hover:bg-zinc-50 dark:hover:bg-white/5'
+                    )}
+                  >
+                    <div className={cn(
+                      'flex h-7 w-7 shrink-0 items-center justify-center rounded-lg',
+                      isSelected ? 'bg-cyan-500/20' : 'bg-zinc-100 dark:bg-white/10'
+                    )}>
+                      <Icon className={cn('h-3.5 w-3.5', isSelected ? 'text-cyan-700 dark:text-cyan-300' : 'text-zinc-500 dark:text-zinc-400')} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className={cn('truncate text-sm font-medium', isSelected ? 'text-zinc-900 dark:text-white' : 'text-zinc-700 dark:text-zinc-300')}>{r.titulo}</p>
+                      {r.detalle && <p className="truncate text-xs tabular-nums text-zinc-400 dark:text-zinc-500">{r.detalle}</p>}
+                    </div>
+                    {isSelected ? <ArrowRight className="ml-auto h-3.5 w-3.5 shrink-0 text-cyan-400" /> : <History className="ml-auto h-3.5 w-3.5 shrink-0 text-zinc-300 dark:text-zinc-600" />}
+                  </button>
+                )
+              })}
+            </div>
+          )}
 
           {/* Acciones rápidas */}
           {showAcciones && (

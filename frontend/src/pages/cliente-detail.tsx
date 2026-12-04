@@ -37,6 +37,7 @@ import {
   StickyNote,
   Wallet,
 } from 'lucide-react'
+import { useRegistrarReciente } from '@/lib/recientes'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────
 
@@ -131,6 +132,8 @@ export default function ClienteDetailPage() {
   const deleteCliente = useDeleteCliente()
 
   const { data: cliente, isLoading, isError } = useCliente(id)
+  const cliReciente = cliente as { razon_social?: string | null; nombre?: string | null; apellido?: string | null; dni?: string | null } | null | undefined
+  useRegistrarReciente('cliente', id, cliReciente?.razon_social || [cliReciente?.apellido, cliReciente?.nombre].filter(Boolean).join(', '), cliReciente?.dni ? `DNI ${cliReciente.dni}` : null)
 
   if (isLoading) {
     return (

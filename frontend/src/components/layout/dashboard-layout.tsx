@@ -5,6 +5,7 @@ import { Header } from './header'
 import { MobileNav } from './mobile-nav'
 import { MenuMas } from './menu-mas'
 import { TirarParaActualizar, useRestaurarScroll } from './desplazamiento'
+import { InvitacionAvisos } from './invitacion-avisos'
 import { useAlertasRealtime, requestNotificationPermission } from '@/hooks/use-alertas'
 import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts'
 import { useNumeroEnIcono } from '@/hooks/use-numero-en-icono'
@@ -18,6 +19,9 @@ const BogaBotChat = lazy(() => import('@/components/chat/bogabot-chat').then((m)
 const OnboardingTour = lazy(() => import('@/components/shared/onboarding-tour').then((m) => ({ default: m.OnboardingTour })))
 const InstallPwaPrompt = lazy(() => import('@/components/shared/install-pwa-prompt').then((m) => ({ default: m.InstallPwaPrompt })))
 const CommandPalette = lazy(() => import('@/components/shared/command-palette').then((m) => ({ default: m.CommandPalette })))
+
+/** Pantallas de entrada donde se invita a activar los avisos del teléfono. */
+const RUTAS_INVITACION = new Set(['/', '/dashboard', '/hoy', '/notificaciones'])
 
 export function DashboardLayout() {
   const realtimeStatus = useAlertasRealtime()
@@ -131,6 +135,7 @@ export function DashboardLayout() {
             : 'overflow-y-auto p-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] sm:p-6 sm:pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-8',
         )}>
           <div className={cn('animate-fade-in', inmersiva ? 'h-full' : 'mx-auto min-h-full max-w-[1440px]')}>
+            {!inmersiva && RUTAS_INVITACION.has(pathname) && <InvitacionAvisos />}
             <Outlet />
           </div>
         </main>

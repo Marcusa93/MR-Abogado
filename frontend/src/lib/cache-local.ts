@@ -5,6 +5,7 @@
 // - Al cerrar sesión se borra. Vence a los 3 días.
 import { dehydrate, hydrate, type DehydratedState, type QueryClient } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
+import { borrarRecientes } from '@/lib/recientes'
 
 const DB = 'mr-cache'
 const STORE = 'kv'
@@ -98,6 +99,7 @@ export function iniciarCacheLocal(queryClient: QueryClient): void {
       clearTimeout(pendiente)
       pendiente = undefined
       void borrarCacheLocal()
+      borrarRecientes()
       // Sin sesión, el ícono no muestra novedades de nadie.
       ;(navigator as Navigator & { clearAppBadge?: () => Promise<void> }).clearAppBadge?.().catch(() => {})
     }

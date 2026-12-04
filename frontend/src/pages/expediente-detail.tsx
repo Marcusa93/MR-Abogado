@@ -69,6 +69,7 @@ import { NovedadesPanel } from '@/components/expedientes/novedades-panel'
 import { NotificarClienteModal } from '@/components/expedientes/notificar-cliente-modal'
 import { useToggleSeguimientoActivo } from '@/hooks/use-expediente-seguimiento'
 import { ExpedienteLm, ExpedienteLmCargando } from '@/components/expediente-lm/expediente-lm'
+import { useRegistrarReciente } from '@/lib/recientes'
 
 // ---------------------------------------------------------------------------
 // Tabs
@@ -122,6 +123,8 @@ export default function ExpedienteDetailPage() {
   // se entra con ?vista=lm (botón o enlace de una notificación, ?nid=) y "atrás" vuelve a la clásica.
   const elegida = params.get('vista') === 'lm' || (params.get('nid') && params.get('vista') !== 'clasica') ? 'lm' : 'clasica'
   const { data: expediente, isLoading, isError } = useExpediente(id!)
+  const expReciente = expediente as { caratula?: string | null; numero?: string | null } | null | undefined
+  useRegistrarReciente('expediente', id, expReciente?.caratula || expReciente?.numero, expReciente?.caratula ? expReciente.numero : null)
 
   const abrirLm = () => {
     const p = new URLSearchParams(location.search)
