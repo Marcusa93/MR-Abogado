@@ -1,3 +1,4 @@
+import { confirmar } from '@/lib/confirmar'
 // Franja con lo cargado sin señal que espera enviarse (lib/cola-envios): cuántas cargas hay, «Enviar ahora» y,
 // si el servidor rechazó alguna, el motivo con «Descartar».
 import { useEffect, useState } from 'react'
@@ -58,7 +59,7 @@ export function PendientesEnvio() {
               </div>
               <button
                 type="button"
-                onClick={() => { if (window.confirm(`¿Descartar «${e.etiqueta}»? No se va a enviar.`)) void descartarEnvio(e.id) }}
+                onClick={() => { void confirmar({ titulo: `¿Descartar «${e.etiqueta}»?`, descripcion: 'No se va a enviar.', confirmar: 'Descartar' }).then((ok) => { if (ok) void descartarEnvio(e.id) }) }}
                 aria-label="Descartar"
                 className="shrink-0 rounded p-1 opacity-70 hover:opacity-100"
               >

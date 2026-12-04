@@ -1,3 +1,4 @@
+import { useFiltroUrl } from '@/hooks/use-filtro-url'
 import { useState } from 'react'
 import { useAbrirPorUrl } from '@/hooks/use-abrir-por-url'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -393,13 +394,13 @@ function getVistaInicial(): VistaMode {
 export default function ConsultasPage() {
   const navigate = useNavigate()
   const [params] = useSearchParams()
-  const [search, setSearch] = useState('')
-  const [estado, setEstado] = useState<ConsultaEstado | ''>('')
+  const [search, setSearch] = useFiltroUrl('q', '')
+  const [estado, setEstado] = useFiltroUrl<ConsultaEstado | ''>('estado', '')
   const [showNueva, setShowNueva] = useState(params.get('nueva') === '1')
   useAbrirPorUrl({ '1': () => setShowNueva(true) })
   const [vista, setVista] = useState<VistaMode>(getVistaInicial)
 
-  const { data: consultas, isLoading, error } = useConsultas({ estado, search })
+  const { data: consultas, isLoading, error, refetch } = useConsultas({ estado, search })
   // Todas (sin filtro) para saber cuáles esperan un resultado.
   const { data: todas = [] } = useConsultas({})
   const paraResolver = consultasParaResolver(todas as unknown as ConsultaResultado[])
@@ -488,7 +489,7 @@ export default function ConsultasPage() {
           {isLoading ? (
             <TableSkeleton rows={5} />
           ) : error ? (
-            <ErrorState message="No se pudo cargar la lista de consultas" />
+            <ErrorState message="No se pudo cargar la lista de consultas" onRetry={() => void refetch()} />
           ) : !consultas?.length ? (
             <EmptyState
               icon={Users}

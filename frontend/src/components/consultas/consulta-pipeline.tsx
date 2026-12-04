@@ -1,3 +1,4 @@
+import { avisoConDeshacer } from '@/stores/toast-store'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Loader2, ArrowRight, UserCheck, FileSearch, PenLine, CheckCircle, XCircle, FolderPlus, RotateCcw, Clock, ClipboardList } from 'lucide-react'
@@ -289,15 +290,20 @@ export function ConsultaPipeline({ consulta, profile, onConvertir }: Props) {
     })
   }
 
-  async function handleResuelta() {
-    if (!window.confirm('¿Marcar la consulta como resuelta?')) return
-    await transition({ nuevoEstado: 'resuelta', assignedTo: null })
+  // Sin «¿Seguro?»: se cierra en el acto y el aviso trae «Deshacer», que la devuelve al estado y al responsable de antes.
+  async function cerrarConDeshacer(nuevoEstado: 'resuelta' | 'descartada') {
+    const antes = { estado, assignedTo: consulta.assigned_to ?? null }
+    try {
+      await cambiar.mutateAsync({ consultaId: consulta.id, estado: nuevoEstado, assignedTo: null })
+      avisoConDeshacer(`Consulta ${ESTADO_LABEL[nuevoEstado].toLowerCase()}`, () =>
+        cambiar.mutateAsync({ consultaId: consulta.id, estado: antes.estado, assignedTo: antes.assignedTo }))
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'No se pudo actualizar')
+    }
   }
 
-  async function handleDescartar() {
-    if (!window.confirm('¿Descartar esta consulta?')) return
-    await transition({ nuevoEstado: 'descartada', assignedTo: null })
-  }
+  const handleResuelta = () => cerrarConDeshacer('resuelta')
+  const handleDescartar = () => cerrarConDeshacer('descartada')
 
   async function handleAsignarTarea(destinatarioId: string, titulo: string, descripcion: string) {
     try {

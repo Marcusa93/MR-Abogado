@@ -36,7 +36,7 @@ export function ToastContainer() {
     <div
       aria-live="polite"
       aria-label="Notificaciones"
-      className="fixed bottom-[calc(1rem+var(--bottom-nav-h,0px))] right-4 z-50 flex flex-col gap-2"
+      className="fixed bottom-[calc(1rem+var(--bottom-nav-h,0px))] left-4 right-4 z-[60] flex flex-col items-end gap-2 pointer-events-none sm:left-auto"
     >
       {toasts.map((t) => {
         const Icon = ICONS[t.type]
@@ -44,7 +44,7 @@ export function ToastContainer() {
           <div
             key={t.id}
             role="alert"
-            className={`flex w-80 items-start gap-3 rounded-lg border p-3 shadow-lg animate-slide-in backdrop-blur-sm ${STYLES[t.type]}`}
+            className={`pointer-events-auto flex w-full max-w-80 items-start gap-3 rounded-lg border p-3 shadow-lg animate-slide-in backdrop-blur-sm ${STYLES[t.type]}`}
           >
             <Icon className={`mt-0.5 h-5 w-5 shrink-0 ${ICON_STYLES[t.type]}`} />
 
@@ -54,6 +54,16 @@ export function ToastContainer() {
                 <p className="mt-0.5 text-xs opacity-80">{t.description}</p>
               )}
             </div>
+
+            {t.action && (
+              <button
+                type="button"
+                onClick={() => { removeToast(t.id); t.action!.onClick() }}
+                className="-my-1 shrink-0 self-center rounded-md border border-current/30 px-2.5 py-1.5 text-xs font-bold hover:bg-white/10"
+              >
+                {t.action.label}
+              </button>
+            )}
 
             <button
               type="button"

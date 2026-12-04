@@ -1,3 +1,4 @@
+import { confirmar } from '@/lib/confirmar'
 import { useState, useRef, useCallback, useEffect } from 'react'
 import { Mic, Pause, Play, Square, CheckCircle2, AlertCircle, Loader2, RotateCcw, Trash2, WifiOff, Users, Star, User, Download } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
@@ -519,7 +520,7 @@ export function ConsultaGrabadora({ consultaId, onTranscript }: Props) {
   }
 
   const descartar = useCallback(async () => {
-    if (!window.confirm('¿Descartar la entrevista? Se borra el texto y también el audio de respaldo guardado en este dispositivo. No se puede deshacer.')) return
+    if (!(await confirmar({ titulo: '¿Descartar la entrevista?', descripcion: 'Se borra el texto y también el audio de respaldo guardado en este dispositivo. No se puede deshacer.', confirmar: 'Descartar' }))) return
     liberar()
     await borrarEntrevista(consultaId)
     reiniciar(); setRecuperable(null); setErrorMsg(null)

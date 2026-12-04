@@ -7,6 +7,7 @@ import {
 } from '@/hooks/use-sae-notificaciones'
 import { useActuacionesRecientes } from '@/hooks/use-sae-dashboard'
 import { cn } from '@/lib/utils'
+import { toast } from '@/stores/toast-store'
 
 const GRUPOS_VISIBLES = 6
 
@@ -170,6 +171,7 @@ export function NovedadesSae() {
   const { data: notifs = [], isLoading } = useSaeNotificaciones({ unreadOnly: true, limit: 100 })
   const { data: total = 0 } = useSaeNotifUnreadCount()
   const markAll = useMarkAllSaeNotifAsRead()
+  const marcarTodo = () => markAll.mutate(undefined, { onError: (e) => toast.error('No se pudo marcar', e.message) })
   const [todos, setTodos] = useState(false)
 
   const grupos = useMemo(() => agrupar(notifs), [notifs])
@@ -187,7 +189,7 @@ export function NovedadesSae() {
           {total > 0 && (
             <button
               type="button"
-              onClick={() => { if (window.confirm(`¿Marcar las ${total} novedades como leídas?`)) markAll.mutate() }}
+              onClick={marcarTodo}
               disabled={markAll.isPending}
               className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 disabled:opacity-50 dark:text-zinc-400 dark:hover:bg-white/5 dark:hover:text-zinc-100"
             >

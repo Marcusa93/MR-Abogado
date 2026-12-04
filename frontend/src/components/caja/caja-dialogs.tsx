@@ -1,3 +1,4 @@
+import { ListSkeleton } from '@/components/shared/loading-skeleton'
 import { useState, useEffect } from 'react'
 import { SelectorExpediente, SelectorCliente, useExpedienteOpcion, useClienteOpcion, type ExpedienteOpcion, type ClienteOpcion } from '@/components/caja/selectores'
 import { X, Loader2, Plus, AlertTriangle } from 'lucide-react'
@@ -1009,8 +1010,6 @@ export function DialogCambioMoneda({ onClose }: { onClose: () => void }) {
 
 export function Loader() {
   return (
-    <div className="flex items-center justify-center py-12">
-      <Loader2 className="h-5 w-5 animate-spin text-zinc-500" />
-    </div>
+    <ListSkeleton items={4} />
   )
 }

@@ -1,3 +1,4 @@
+import { FallaDeCarga } from './falla-de-carga'
 import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 import { Sidebar } from './sidebar'
@@ -130,6 +131,7 @@ export function DashboardLayout() {
         )}
 
         <PendientesEnvio />
+        <FallaDeCarga />
 
         <main ref={mainRef} className={cn(
           'dashboard-shell mesh-gradient-bg flex-1',

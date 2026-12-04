@@ -1,3 +1,5 @@
+import { ListSkeleton } from '@/components/shared/loading-skeleton'
+import { useFiltroUrl } from '@/hooks/use-filtro-url'
 import { useState, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import {
@@ -40,8 +42,8 @@ function iniciales(nombre: string): string {
 }
 
 export default function ContactosProfesionalesPage() {
-  const [filterTipo, setFilterTipo] = useState<TipoContacto | 'all'>('all')
-  const [busqueda, setBusqueda] = useState('')
+  const [filterTipo, setFilterTipo] = useFiltroUrl<TipoContacto | 'all'>('tipo', 'all')
+  const [busqueda, setBusqueda] = useFiltroUrl('q', '')
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<ContactoProfesional | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
@@ -130,9 +132,7 @@ export default function ContactosProfesionalesPage() {
 
       {/* Lista */}
       {isLoading ? (
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-5 w-5 animate-spin text-zinc-500" />
-        </div>
+        <ListSkeleton items={5} />
       ) : filtrados.length === 0 ? (
         <EmptyState
           icon={Users}

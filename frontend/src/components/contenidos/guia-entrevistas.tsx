@@ -1,3 +1,4 @@
+import { confirmar } from '@/lib/confirmar'
 // Entrevista antes de escribir una guía: la IA le hace a Marco de 3 a 5 preguntas para que la guía salga con su mirada
 // (las mismas le llegan por Telegram; lo que conteste primero, ahí o acá, es lo que vale). Con las respuestas, o sin
 // ellas, web-notas la escribe con el modelo más fuerte y la manda a dibujar.
@@ -20,8 +21,8 @@ function Tarjeta({ e }: { e: EntrevistaGuia }) {
       onError: (err) => toast.error(err instanceof Error ? err.message : 'No se pudo'),
     })
   }
-  const cancelar = () => {
-    if (!window.confirm(`¿Cancelar la guía sobre «${e.tema.slice(0, 80)}»?`)) return
+  const cancelar = async () => {
+    if (!(await confirmar({ descripcion: `¿Cancelar la guía sobre «${e.tema.slice(0, 80)}»?`, confirmar: 'Cancelar la guía', cancelar: 'Volver' }))) return
     ia.mutate({ modo: 'guia_cancelar', entrevista_id: e.id }, {
       onSuccess: () => toast.success('Cancelada'),
       onError: (err) => toast.error(err instanceof Error ? err.message : 'No se pudo'),

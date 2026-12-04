@@ -1,3 +1,5 @@
+import { ListSkeleton } from '@/components/shared/loading-skeleton'
+import { useFiltroUrl } from '@/hooks/use-filtro-url'
 import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Link } from 'react-router-dom'
@@ -354,9 +356,9 @@ export default function NotificacionesPage() {
     setParams(p, { replace: true })
     setSelected(new Set())
   }
-  const [soloSinLeer, setSoloSinLeer] = useState(true)
-  const [tab, setTab] = useState<TabKey>('todas')
-  const [search, setSearch] = useState('')
+  const [soloSinLeer, setSoloSinLeer] = useFiltroUrl('sinleer', true)
+  const [tab, setTab] = useFiltroUrl<TabKey>('tab', 'todas')
+  const [search, setSearch] = useFiltroUrl('q', '')
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [constanciaId, setConstanciaId] = useState<string | null>(null)
 
@@ -552,9 +554,7 @@ export default function NotificacionesPage() {
       {/* List */}
       <div className="space-y-2">
         {isLoading ? (
-          <div className="flex items-center justify-center py-12">
-            <Loader2 className="h-5 w-5 animate-spin text-zinc-500 dark:text-zinc-400" />
-          </div>
+          <ListSkeleton items={5} className="p-3" />
         ) : items.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-12 text-center">
             <BellOff className="h-10 w-10 text-zinc-600 dark:text-zinc-300 mb-3" />

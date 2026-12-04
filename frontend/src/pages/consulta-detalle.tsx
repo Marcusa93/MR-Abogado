@@ -1,3 +1,5 @@
+import { confirmar } from '@/lib/confirmar'
+import { avisoConDeshacer } from '@/stores/toast-store'
 import { useState, useRef, useCallback, useEffect } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
@@ -550,9 +552,19 @@ function ModuloDiagnostico({
   const alternarIncluir = () => guardarModulos(
     diagModulos.map((m, i) => (i === idx ? { ...m, incluir: !incluido } : m)),
     incluido ? 'El área no va a figurar en el documento' : 'El área vuelve a figurar en el documento')
-  const quitarModulo = () => {
-    if (!window.confirm(`¿Quitar ${areaLabel} del diagnóstico? Se borra su análisis. Si solo querés que no figure en el documento, usá el ojo.`)) return
-    void guardarModulos(diagModulos.filter((_, i) => i !== idx), `${areaLabel} quitada del diagnóstico`)
+  // Sin «¿Seguro?»: se quita en el acto y «Deshacer» la vuelve a poner con su análisis.
+  const quitarModulo = async () => {
+    const antes = diagModulos
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await update.mutateAsync({ id: consultaId, diagnostico_ia: { modulos: diagModulos.filter((_, i) => i !== idx) } } as any)
+      avisoConDeshacer(`${areaLabel} quitada del diagnóstico`, () =>
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        update.mutateAsync({ id: consultaId, diagnostico_ia: { modulos: antes } } as any),
+        'Si solo querés que no figure en el documento, usá el ojo.')
+    } catch {
+      toast.error('No se pudo actualizar el diagnóstico')
+    }
   }
 
   async function handleAgregarChecklistAlSeguimiento() {
@@ -1060,7 +1072,7 @@ export default function ConsultaDetallePage() {
   const handleDelete = useCallback(async () => {
     if (!id) return
     const nombre = consulta ? [consulta.apellido, consulta.nombre].filter(Boolean).join(', ') : 'este consultante'
-    if (!window.confirm(`¿Eliminar la consulta de ${nombre}? Esta acción no se puede deshacer.`)) return
+    if (!(await confirmar({ titulo: '¿Eliminar la consulta?', descripcion: `La de ${nombre}. No se puede deshacer.`, confirmar: 'Eliminar' }))) return
     try {
       await deleteConsulta.mutateAsync(id)
       toast.success('Consulta eliminada')
@@ -1258,7 +1270,7 @@ export default function ConsultaDetallePage() {
 
   const handlePedirResena = useCallback(async () => {
     if (!consulta?.email) return
-    if (!window.confirm(`Se le va a mandar a ${consulta.email} un mail pidiéndole una reseña en Google. ¿Seguir?`)) return
+    if (!(await confirmar({ titulo: '¿Pedir la reseña?', descripcion: `Se le manda a ${consulta.email} un mail pidiéndole una reseña en Google.`, confirmar: 'Mandar', variante: 'warning' }))) return
     try {
       await pedirResena.mutateAsync(consulta.id)
       toast.success('Pedido de reseña enviado')

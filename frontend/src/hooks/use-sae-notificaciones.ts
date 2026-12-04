@@ -1,3 +1,4 @@
+import { avisoConDeshacer } from '@/stores/toast-store'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
 
@@ -178,18 +179,33 @@ export function useMarkSaeNotifAsRead() {
 
 export function useMarkAllSaeNotifAsRead() {
   const qc = useQueryClient()
-  return useMutation<void, Error, void>({
+  const refrescar = () => {
+    qc.invalidateQueries({ queryKey: ['sae-notificaciones'] })
+    qc.invalidateQueries({ queryKey: ['sae-notificaciones-unread-count'] })
+    qc.invalidateQueries({ queryKey: ['sidebar-badges'] })
+  }
+  return useMutation<string[], Error, void>({
     mutationFn: async () => {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('sae_notificaciones' as never)
         .update({ leida: true, leida_at: new Date().toISOString() } as never)
         .eq('leida', false)
+        .select('id')
       if (error) throw error
+      return ((data ?? []) as { id: string }[]).map((r) => r.id)
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['sae-notificaciones'] })
-      qc.invalidateQueries({ queryKey: ['sae-notificaciones-unread-count'] })
-      qc.invalidateQueries({ queryKey: ['sidebar-badges'] })
+    // Sin «¿Seguro?»: se marcan en el acto y el aviso trae «Deshacer», que las vuelve a dejar sin leer.
+    onSuccess: (ids) => {
+      refrescar()
+      if (!ids.length) return
+      avisoConDeshacer(ids.length === 1 ? '1 novedad marcada como leída' : `${ids.length} novedades marcadas como leídas`, async () => {
+        const { error } = await supabase
+          .from('sae_notificaciones' as never)
+          .update({ leida: false, leida_at: null } as never)
+          .in('id', ids)
+        if (error) throw error
+        refrescar()
+      })
     },
   })
 }

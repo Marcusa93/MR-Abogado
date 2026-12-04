@@ -1,3 +1,4 @@
+import { confirmar } from '@/lib/confirmar'
 // Guías para descargar: «comentá DIGITAL y te la mando». Se piden acá o por el bot (/guia …); antes de escribir, la IA
 // le hace a Marco unas preguntas (guia-entrevistas.tsx); después las redacta con su criterio y la normativa de la base,
 // la fábrica dibuja las páginas con el diseño del estudio y llegan a Marco por Telegram.
@@ -147,7 +148,7 @@ export function GuiasPanel() {
                     )}
                     {(g.estado !== 'publicada' || esMarco) && (
                       <button
-                        onClick={() => { if (window.confirm(`¿Descartar «${g.titulo}»?${g.estado === 'publicada' ? ' Sale de la web.' : ''}`)) accion(g, 'guia_descartar', 'Descartada') }}
+                        onClick={() => { void confirmar({ titulo: `¿Descartar «${g.titulo}»?`, descripcion: g.estado === 'publicada' ? 'Sale de la web.' : 'No se va a publicar.', confirmar: 'Descartar' }).then((ok) => { if (ok) accion(g, 'guia_descartar', 'Descartada') }) }}
                         disabled={ia.isPending} className="btn btn-ghost btn-sm text-red-600"
                       >
                         <Trash2 className="h-3.5 w-3.5" /> Descartar

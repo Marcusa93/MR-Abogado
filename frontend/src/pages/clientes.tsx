@@ -1,3 +1,4 @@
+import { useFiltroUrl } from '@/hooks/use-filtro-url'
 import { useState, useCallback, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { EmptyState } from '@/components/shared/empty-state'
@@ -109,11 +110,12 @@ function ClienteCard({
 
 export default function ClientesPage() {
   const navigate = useNavigate()
-  const [filters, setFilters] = useState<ClientesFilters>({
+  const [searchInput, setSearchInput] = useFiltroUrl('q', '')
+  const [filters, setFilters] = useState<ClientesFilters>(() => ({
     page: 1,
     pageSize: DEFAULT_PAGE_SIZE,
-  })
-  const [searchInput, setSearchInput] = useState('')
+    search: searchInput || null,
+  }))
 
   const { data, isLoading, isError, error, refetch } = useClientes(filters)
 

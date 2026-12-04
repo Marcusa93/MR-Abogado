@@ -1,3 +1,4 @@
+import { confirmar } from '@/lib/confirmar'
 import { useState, useEffect } from 'react'
 import { Loader2, RefreshCw, ChevronDown, ChevronUp, Pencil, Check, X, Plus, Trash2 } from 'lucide-react'
 import { useOrdenarHechos, useUpdateConsulta } from '@/hooks/use-consultas'
@@ -38,7 +39,7 @@ export function ConsultaHechosOrdenados({
   const dirty = hechosModificado || preguntasModificadas
 
   async function handleReordenar() {
-    if (!window.confirm('¿Re-ordenar los hechos? Esto reemplazará el análisis actual.')) return
+    if (!(await confirmar({ titulo: '¿Reordenar los hechos?', descripcion: 'Se reemplaza el análisis actual.', confirmar: 'Reordenar', variante: 'warning' }))) return
     try {
       await ordenar.mutateAsync(consultaId)
       toast.success('Hechos re-ordenados')

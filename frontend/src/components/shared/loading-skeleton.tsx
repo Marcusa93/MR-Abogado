@@ -53,12 +53,12 @@ export function ListSkeleton({
           className="glass-card rounded-lg p-4"
         >
           <div className="flex items-center gap-3">
-            <div className="h-8 w-8 rounded-full bg-white/10 shrink-0" />
+            <div className="h-8 w-8 shrink-0 rounded-full bg-zinc-200/80 dark:bg-white/10" />
             <div className="flex-1 space-y-2">
-              <div className={cn('h-3 rounded bg-white/10', WIDTHS[i % WIDTHS.length])} />
-              <div className="h-2.5 w-1/3 rounded bg-white/5" />
+              <div className={cn('h-3 rounded bg-zinc-200/80 dark:bg-white/10', WIDTHS[i % WIDTHS.length])} />
+              <div className="h-2.5 w-1/3 rounded bg-zinc-200/50 dark:bg-white/5" />
             </div>
-            <div className="h-5 w-16 rounded-full bg-white/5 shrink-0" />
+            <div className="h-5 w-16 shrink-0 rounded-full bg-zinc-200/50 dark:bg-white/5" />
           </div>
         </div>
       ))}

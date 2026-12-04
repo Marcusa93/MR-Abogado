@@ -1,3 +1,5 @@
+import { ListSkeleton } from '@/components/shared/loading-skeleton'
+import { useFiltroUrl } from '@/hooks/use-filtro-url'
 // Notificaciones SAE — bandeja del casillero electrónico.
 //
 // Arriba, el estado del rastreador (sae_notif_corridas): si el último control falló o es viejo,
@@ -338,8 +340,8 @@ function Notificacion({ n, abierta, onAlternar }: { n: SaeNotificacion; abierta:
 const PRIO: Record<string, number> = { urgente: 0, normal: 1, info: 2 }
 
 export default function NotificacionesSaePage() {
-  const [filtro, setFiltro] = useState<'unread' | 'all'>('unread')
-  const [busqueda, setBusqueda] = useState('')
+  const [filtro, setFiltro] = useFiltroUrl<'unread' | 'all'>('ver', 'unread')
+  const [busqueda, setBusqueda] = useFiltroUrl('q', '')
   const [abierta, setAbierta] = useState<string | null>(null)
   const { data: notifs = [], isLoading } = useSaeNotificaciones({ unreadOnly: filtro === 'unread', limit: filtro === 'all' ? 300 : 100 })
   const { data: prefs } = useSaeNotifPreferences()
@@ -448,7 +450,7 @@ export default function NotificacionesSaePage() {
           </div>
           <button
             type="button"
-            onClick={() => marcarTodo.mutate(undefined, { onSuccess: () => toast.success('Todas marcadas como leídas'), onError: (e) => toast.error(e.message) })}
+            onClick={() => marcarTodo.mutate(undefined, { onError: (e) => toast.error(e.message) })}
             disabled={marcarTodo.isPending || !notifs.some((n) => !n.leida)}
             className="btn btn-ghost btn-sm"
           >
@@ -459,7 +461,7 @@ export default function NotificacionesSaePage() {
       </div>
 
       {isLoading ? (
-        <div className="flex justify-center py-16"><Loader2 className="h-5 w-5 animate-spin text-zinc-400" /></div>
+        <ListSkeleton items={5} />
       ) : notifs.length === 0 ? (
         <EmptyState
           icon={CheckCheck}

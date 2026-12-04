@@ -7,11 +7,15 @@ export interface Toast {
   type: ToastType
   title: string
   description?: string
+  /** Botón dentro del aviso (ej. «Deshacer»). Tocarlo cierra el aviso. */
+  action?: { label: string; onClick: () => void }
+  /** Cuánto dura en pantalla, en milisegundos (por defecto 5000). */
+  duration?: number
 }
 
 interface ToastState {
   toasts: Toast[]
-  addToast: (toast: Omit<Toast, 'id'>) => void
+  addToast: (toast: Omit<Toast, 'id'>) => string
   removeToast: (id: string) => void
 }
 
@@ -26,12 +30,12 @@ export const useToastStore = create<ToastState>()((set) => ({
       toasts: [...state.toasts, { ...toast, id }],
     }))
 
-    // Auto-dismiss despues de 5 segundos
     setTimeout(() => {
       set((state) => ({
         toasts: state.toasts.filter((t) => t.id !== id),
       }))
-    }, 5000)
+    }, toast.duration ?? 5000)
+    return id
   },
 
   removeToast: (id) =>
@@ -56,4 +60,26 @@ export const toast = {
 
   warning: (title: string, description?: string) =>
     useToastStore.getState().addToast({ type: 'warning', title, description }),
+}
+
+/**
+ * Hecho, con «Deshacer»: la acción ya se hizo; el aviso dura 8 segundos y, si lo tocan, corre `deshacer`.
+ * Reemplaza al «¿Estás seguro?» en lo que se puede revertir.
+ */
+export function avisoConDeshacer(title: string, deshacer: () => Promise<unknown> | unknown, description?: string) {
+  useToastStore.getState().addToast({
+    type: 'success',
+    title,
+    description,
+    duration: 8000,
+    action: {
+      label: 'Deshacer',
+      onClick: () => {
+        void Promise.resolve()
+          .then(deshacer)
+          .then(() => toast.info('Listo, quedó como estaba'))
+          .catch((e) => toast.error('No se pudo deshacer', e instanceof Error ? e.message : undefined))
+      },
+    },
+  })
 }

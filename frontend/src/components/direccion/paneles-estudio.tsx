@@ -1,3 +1,4 @@
+import { confirmar } from '@/lib/confirmar'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -72,7 +73,7 @@ export function RutinasEquipo() {
   }
 
   async function handleBorrar(id: string) {
-    if (!window.confirm('¿Eliminar esta tarea recurrente?')) return
+    if (!(await confirmar({ descripcion: '¿Eliminar esta tarea recurrente?', confirmar: 'Eliminar' }))) return
     try {
       await borrar.mutateAsync(id)
     } catch {

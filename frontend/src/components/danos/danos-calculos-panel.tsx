@@ -1,3 +1,4 @@
+import { confirmar } from '@/lib/confirmar'
 import { Link } from 'react-router-dom'
 import { Scale, Plus, Trash2, Loader2 } from 'lucide-react'
 import { useDanos, useDeleteDano } from '@/hooks/use-danos'
@@ -34,7 +35,7 @@ export function DanosCalculosPanel({
     : `/calculadora-danos?expediente_id=${expedienteId}`
 
   async function handleDelete(id: string, titulo: string) {
-    if (!window.confirm(`¿Eliminar el cálculo "${titulo}"?`)) return
+    if (!(await confirmar({ descripcion: `¿Eliminar el cálculo «${titulo}»?`, confirmar: 'Eliminar' }))) return
     try {
       await del.mutateAsync(id)
       toast.success('Cálculo eliminado')

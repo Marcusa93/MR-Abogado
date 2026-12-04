@@ -1,3 +1,4 @@
+import { confirmar } from '@/lib/confirmar'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
@@ -168,7 +169,7 @@ function ListaExpedientes({ tipo, lista }: { tipo: ItemAtencion['tipo']; lista: 
 
   const pendientes = lista.filter((x) => !hechos.has(x.id))
   const pasarTodos = async () => {
-    if (!window.confirm(`¿Pasar los ${pendientes.length} expedientes a "en trámite"?`)) return
+    if (!(await confirmar({ descripcion: `¿Pasar los ${pendientes.length} expedientes a «en trámite»?`, confirmar: 'Pasar', variante: 'warning' }))) return
     for (const x of pendientes) await pasarATramite(x.id)
   }
 

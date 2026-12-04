@@ -1,3 +1,4 @@
+import { avisoConDeshacer } from '@/stores/toast-store'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Eye, EyeOff, Layers, Loader2, Pencil, Plus, Save, Split, Trash2, Wallet, X } from 'lucide-react'
 import {
@@ -253,9 +254,10 @@ function ProcesoFila({ p, onEditar }: { p: Presupuesto; onEditar: () => void }) 
   }
 
   async function borrar() {
-    if (!window.confirm(`¿Quitar "${p.proceso || 'este proceso'}" de los honorarios?`)) return
     try {
       await del.mutateAsync({ id: p.id, consulta_id: p.consulta_id! })
+      avisoConDeshacer(`Se quitó «${p.proceso || 'el proceso'}» de los honorarios`, () =>
+        upsert.mutateAsync({ ...aInput(p), id: undefined }))
     } catch {
       toast.error('No se pudo quitar')
     }

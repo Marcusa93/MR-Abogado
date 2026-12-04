@@ -1,3 +1,4 @@
+import { confirmar } from '@/lib/confirmar'
 import { useEffect, useRef, useState } from 'react'
 import {
   Sparkles, Plus, Loader2, Pencil, Mic, Square, X, ChevronDown, ChevronUp, MoreHorizontal, HelpCircle, Check, RefreshCw, ArrowRight,
@@ -105,7 +106,8 @@ export function FichaCaso({ expedienteId, etapa, tieneSae }: { expedienteId: str
                   <button type="button" disabled={armar.isPending}
                     onClick={() => {
                       setMenu(false)
-                      if (window.confirm('Se arma una ficha nueva desde cero con lo que hay en el SAE, los escritos y las notas, y reemplaza la actual. ¿Seguir?')) armarConIa()
+                      void confirmar({ titulo: '¿Armar la ficha de nuevo?', descripcion: 'Se arma una ficha nueva desde cero con lo que hay en el SAE, los escritos y las notas, y reemplaza la actual.', confirmar: 'Armar de nuevo', variante: 'warning' })
+                        .then((ok) => { if (ok) armarConIa() })
                     }}
                     className="flex w-full items-start gap-2 px-3 py-2 text-left text-sm text-zinc-700 hover:bg-zinc-50 dark:text-zinc-300 dark:hover:bg-white/5">
                     <RefreshCw className="mt-0.5 h-4 w-4 shrink-0" />

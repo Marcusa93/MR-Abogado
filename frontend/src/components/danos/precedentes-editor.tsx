@@ -1,3 +1,4 @@
+import { confirmar } from '@/lib/confirmar'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { X, Plus, Trash2, Pencil, Loader2, Save, BookMarked } from 'lucide-react'
@@ -40,7 +41,7 @@ export function PrecedentesEditor({ onClose, valores }: { onClose: () => void; v
     }
   }
   async function eliminar(id: string, caratula: string) {
-    if (!window.confirm(`¿Dar de baja el precedente "${caratula}"?`)) return
+    if (!(await confirmar({ descripcion: `¿Dar de baja el precedente «${caratula}»?`, confirmar: 'Dar de baja' }))) return
     try { await del.mutateAsync(id); toast.success('Precedente dado de baja') }
     catch { toast.error('No se pudo eliminar') }
   }

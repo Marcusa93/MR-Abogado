@@ -1,3 +1,4 @@
+import { confirmar } from '@/lib/confirmar'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ProcuracionPanel } from '@/components/expedientes/procuracion-panel'
 import { useModalHistory } from '@/hooks/use-modal-history'
@@ -888,8 +889,8 @@ export function TabActuaciones({ expedienteId, numeroSae, ultimaSincronizacion, 
   const deleteManual = useDeleteManualActuacion()
   const [analyzingIds, setAnalyzingIds] = useState<Set<string>>(new Set())
 
-  const handleDeleteManual = (movement: SaeMovement) => {
-    if (!window.confirm(`¿Eliminar la actuación "${movement.titulo}"? Esta acción no se puede deshacer.`)) return
+  const handleDeleteManual = async (movement: SaeMovement) => {
+    if (!(await confirmar({ titulo: '¿Eliminar la actuación?', descripcion: `«${movement.titulo}». No se puede deshacer.`, confirmar: 'Eliminar' }))) return
     deleteManual.mutate(
       { movementId: movement.id, expedienteId },
       {
@@ -1106,13 +1107,13 @@ export function TabActuaciones({ expedienteId, numeroSae, ultimaSincronizacion, 
     }
   }
 
-  const handleAnalyzeIds = (ids: string[], confirmIfMany = true) => {
+  const handleAnalyzeIds = async (ids: string[], confirmIfMany = true) => {
     if (ids.length === 0) {
       toast.info('No hay actuaciones pendientes de análisis.')
       return
     }
     if (confirmIfMany && ids.length > 5) {
-      const ok = window.confirm(`Vas a analizar ${ids.length} actuaciones con IA. Costo aproximado: ${(ids.length * 0.015).toFixed(2)} USD. ¿Continuar?`)
+      const ok = await confirmar({ titulo: `¿Analizar ${ids.length} actuaciones con IA?`, descripcion: `Costo aproximado: ${(ids.length * 0.015).toFixed(2)} USD.`, confirmar: 'Analizar', variante: 'warning' })
       if (!ok) return
     }
     setAnalyzingIds((prev) => {

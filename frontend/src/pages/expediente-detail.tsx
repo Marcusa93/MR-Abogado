@@ -27,6 +27,7 @@ import { TabVisionIa } from '@/components/expedientes/tab-vision-ia'
 import { DescargarExpedienteDialog } from '@/components/expedientes/descargar-expediente-dialog'
 import ComentariosPanel from '@/components/expedientes/comentarios-panel'
 import { ResumenExpediente } from '@/components/expedientes/resumen-expediente'
+import { AhoraExpediente } from '@/components/expedientes/ahora-expediente'
 import { fichaKeys } from '@/hooks/use-ficha'
 import { useQueryClient } from '@tanstack/react-query'
 import { TabCaja } from '@/components/expedientes/tab-caja'
@@ -515,6 +516,8 @@ function ExpedienteClasico({ onExpedienteLm }: { onExpedienteLm: () => void }) {
           </div>
         </div>
       </div>
+
+      {activeTab !== 'resumen' && <AhoraExpediente expediente={expediente} onIrA={irA} />}
 
       {/* Tabs */}
       <div className="relative border-b border-zinc-200 dark:border-white/10 sticky top-0 z-10 bg-[var(--layout-bg)]/95 backdrop-blur-sm -mx-4 px-4 sm:-mx-6 sm:px-6">

@@ -1,3 +1,4 @@
+import { confirmar } from '@/lib/confirmar'
 import { useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Archive, CalendarCheck, CalendarRange, CheckCircle2, Edit2, Loader2 } from 'lucide-react'
@@ -283,7 +284,7 @@ function ProgramarTodas({ listas }: { listas: Contenido[] }) {
         return { c, dia, hora }
       })
       const ultimo = plan.reduce((m, p) => (p.dia > m ? p.dia : m), plan[0]?.dia ?? hoyAR())
-      if (!window.confirm(`Se programan ${plan.length} piezas (una del feed por día y dos historias por día) hasta el ${formatDate(ultimo)}. ¿Seguimos?`)) return
+      if (!(await confirmar({ titulo: `¿Programar ${plan.length} piezas?`, descripcion: `Una del feed y dos historias por día, hasta el ${formatDate(ultimo)}.`, confirmar: 'Programar', variante: 'warning' }))) return
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const db = createClient() as any
       let ok = 0

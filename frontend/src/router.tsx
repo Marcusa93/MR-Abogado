@@ -1,7 +1,7 @@
+import { ListSkeleton } from '@/components/shared/loading-skeleton'
 import { createBrowserRouter, Navigate } from 'react-router-dom'
 import { AuthGuard } from '@/components/auth/auth-guard'
 import { DashboardLayout } from '@/components/layout/dashboard-layout'
-import { AppSplash } from '@/components/shared/app-splash'
 import { ErrorBoundary } from '@/components/shared/error-boundary'
 
 // Una sola pantalla de inicio para todos los roles (los bloques cambian según el rol).
@@ -77,8 +77,17 @@ const McpAutorizarPage = lazyWithRetry(() => import('@/pages/mcp-autorizar'))
 const ForcePasswordChangePage = lazyWithRetry(() => import('@/pages/force-password-change'))
 const NotFoundPage = lazyWithRetry(() => import('@/pages/not-found'))
 
+// Mientras baja la pantalla: la silueta de una página (título y lista), no una rueda.
 function PageLoader() {
-  return <AppSplash fullscreen={false} message="Cargando módulo" />
+  return (
+    <div role="status" aria-label="Cargando" className="space-y-5">
+      <div className="flex items-center gap-3 animate-pulse">
+        <div className="h-7 w-44 rounded-lg bg-zinc-200/80 dark:bg-white/10" />
+        <div className="ml-auto h-9 w-28 rounded-lg bg-zinc-200/60 dark:bg-white/5" />
+      </div>
+      <ListSkeleton items={6} />
+    </div>
+  )
 }
 
 function SuspenseWrapper({ children }: { children: React.ReactNode }) {

@@ -1,3 +1,4 @@
+import { confirmar } from '@/lib/confirmar'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
@@ -144,7 +145,7 @@ function SolicitudDocItem({ doc, consultaId }: { doc: SolicitudDoc; consultaId: 
   }
 
   async function eliminar() {
-    if (!window.confirm('¿Eliminar esta solicitud?')) return
+    if (!(await confirmar({ descripcion: '¿Eliminar esta solicitud?', confirmar: 'Eliminar' }))) return
     try {
       await remove.mutateAsync({ id: doc.id, consulta_id: consultaId })
     } catch { toast.error('No se pudo eliminar') }

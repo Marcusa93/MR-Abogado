@@ -1,3 +1,4 @@
+import { useFiltroUrl } from '@/hooks/use-filtro-url'
 import { useState, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import {
@@ -1083,8 +1084,8 @@ function TabGastos({ onEdit }: { onEdit: (g: Gasto) => void }) {
   const [modo, setModo] = useState<ModoPeriodo>('mes')
   const [mes, setMes] = useState<Mes>({ year: now.getFullYear(), month: now.getMonth() + 1 })
   const [anioNav, setAnioNav] = useState(now.getFullYear())
-  const [search, setSearch] = useState('')
-  const [categoriaFiltro, setCategoriaFiltro] = useState('')
+  const [search, setSearch] = useFiltroUrl('q', '')
+  const [categoriaFiltro, setCategoriaFiltro] = useFiltroUrl('categoria', '')
   const { data: personas = [] } = usePersonasEstudio()
   const persona = (id: string | null) => (id ? personas.find(p => p.id === id)?.nombre ?? null : null)
   const deleteGasto = useDeleteGasto()

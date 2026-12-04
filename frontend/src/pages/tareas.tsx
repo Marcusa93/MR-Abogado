@@ -1,3 +1,4 @@
+import { useFiltroUrl } from '@/hooks/use-filtro-url'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -697,13 +698,13 @@ export default function TareasPage() {
   const updateTarea = useUpdateTarea()
   const completarTarea = useCompletarTarea()
 
-  const [vista, setVista] = useState<Vista>('tablero')
+  const [vista, setVista] = useFiltroUrl<Vista>('vista', 'tablero')
   const [showNueva, setShowNueva] = useState(false)
   useAbrirPorUrl({ '1': () => setShowNueva(true) })
   const [editTarea, setEditTarea] = useState<TareaWithRelations | null>(null)
-  const [misTareas, setMisTareas] = useState(true)
-  const [filtroAsignado, setFiltroAsignado] = useState('')
-  const [filtroTipo, setFiltroTipo] = useState<TipoFiltro>('todas')
+  const [misTareas, setMisTareas] = useFiltroUrl('mias', true)
+  const [filtroAsignado, setFiltroAsignado] = useFiltroUrl('asignado', '')
+  const [filtroTipo, setFiltroTipo] = useFiltroUrl<TipoFiltro>('tipo', 'todas')
 
   const asignadoFilter = misTareas ? (profile?.id ?? null) : (filtroAsignado || null)
   const tipoFiltro = filtroTipo === 'todas' ? null : filtroTipo as 'libre' | 'expediente'
