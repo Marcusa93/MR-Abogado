@@ -34,7 +34,7 @@ export const MOVIMIENTOS_3D = ['acercar', 'alejar', 'lateral', 'subir', 'orbitar
 
 /** Distancia, altura de la cámara, altura a la que mira y lente de cada plano (sujeto de 1,9 m). */
 const PLANO: Record<typeof PLANOS_3D[number], { dist: number; alto: number; mira: number; lente: number }> = {
-  general: { dist: 6, alto: 2.1, mira: 1.2, lente: 28 },
+  general: { dist: 4.8, alto: 1.9, mira: 1.15, lente: 28 },
   medio: { dist: 3.1, alto: 1.45, mira: 1.3, lente: 35 },
   primer_plano: { dist: 2.4, alto: 1.6, mira: 1.5, lente: 50 },
   detalle: { dist: 1.5, alto: 1.25, mira: 0.95, lente: 50 },
@@ -346,10 +346,12 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       let planoFinal: typeof PLANOS_3D[number] = plano
       const esPersona = (o?: Objeto3d) => o?.tipo === 'persona' || o?.tipo === 'persona_sentada'
       if (sujeto && !esPersona(sujeto) && sujeto.tipo !== 'edificio' && personas.length &&
-        (i === 0 || objetoAntes || tomasObjeto >= maxObjetos)) {
+        (i === 0 || i === locuciones.length - 1 || objetoAntes || tomasObjeto >= maxObjetos)) {
         // Se cambia por un personaje: el protagonista o, para variar, el que lo acompaña.
-        sujeto = personas[i % 2 === 1 && personas[1] ? 1 : 0]
-        planoFinal = i === 0 ? 'general' : i % 2 ? 'medio' : 'primer_plano'
+        // El cierre es del protagonista (el remate de la historia), en plano medio.
+        const ultima = i === locuciones.length - 1
+        sujeto = personas[!ultima && i % 2 === 1 && personas[1] ? 1 : 0]
+        planoFinal = i === 0 ? 'general' : ultima || i % 2 ? 'medio' : 'primer_plano'
       }
       const deObjeto = !!sujeto && !esPersona(sujeto) && sujeto.tipo !== 'edificio'
       if (deObjeto) tomasObjeto++
