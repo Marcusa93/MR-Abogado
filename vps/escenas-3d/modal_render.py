@@ -92,7 +92,7 @@ def toma(script: bytes, mundo: bytes, k: int, variables: dict[str, str]) -> dict
              "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-pix_fmt", "yuv420p", str(clip)],
             check=True,
         )
-        return {"ok": True, "segundos": seg, "cuadros": len(list(carpeta.glob("*.png"))), "mp4": clip.read_bytes(), "log": log[-1500:]}
+        return {"ok": True, "segundos": seg, "cuadros": len(list(carpeta.glob("*.png"))), "mp4": clip.read_bytes(), "log": log[-4000:]}
 
 
 @app.local_entrypoint()

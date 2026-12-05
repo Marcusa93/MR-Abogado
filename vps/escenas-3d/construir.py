@@ -24,6 +24,7 @@ import sys
 from pathlib import Path
 
 import bpy
+from mathutils import Vector
 
 args = sys.argv[sys.argv.index("--") + 1:]
 spec = json.loads(Path(args[0]).read_text())
@@ -503,11 +504,35 @@ else:
     # Cuatro paredes más altas que el cuarto (sin techo: con techo, la sombra de Workbench oscurece todo) para que
     # la cámara nunca vea el cielo por arriba ni por detrás.
     alto_p = ALTO + 6
-    parte(cuarto, (0, LARGO / 2, alto_p / 2), (ANCHO, 0.15, alto_p), pared)
-    parte(cuarto, (0, -LARGO / 2, alto_p / 2), (ANCHO, 0.15, alto_p), pared)
-    parte(cuarto, (-ANCHO / 2, 0, alto_p / 2), (0.15, LARGO, alto_p), pared)
-    parte(cuarto, (ANCHO / 2, 0, alto_p / 2), (0.15, LARGO, alto_p), pared)
-    parte(cuarto, (0, 0, ALTO + 0.05), (ANCHO, LARGO, 0.1), "blanco") if spec.get("techo") else None
+    caja_cuarto = [
+        parte(cuarto, (0, LARGO / 2, alto_p / 2), (ANCHO, 0.15, alto_p), pared),
+        parte(cuarto, (0, -LARGO / 2, alto_p / 2), (ANCHO, 0.15, alto_p), pared),
+        parte(cuarto, (-ANCHO / 2, 0, alto_p / 2), (0.15, LARGO, alto_p), pared),
+        parte(cuarto, (ANCHO / 2, 0, alto_p / 2), (0.15, LARGO, alto_p), pared),
+    ]
+    # Con Eevee el techo va siempre (la luz de techo queda debajo): así un plano bajo nunca ve el fondo gris.
+    if EEVEE or spec.get("techo"):
+        cielo_raso = parte(cuarto, (0, 0, ALTO + 0.05), (ANCHO, LARGO, 0.1), "blanco")
+        caja_cuarto.append(cielo_raso)
+        if EEVEE:
+            # La luz de techo apunta para abajo y el cielorraso quedaba gris: que brille un poco, como uno real.
+            m_ = bpy.data.materials.new("cielorraso")
+            m_.use_nodes = True
+            b_ = m_.node_tree.nodes.get("Principled BSDF")
+            if b_:
+                b_.inputs["Base Color"].default_value = (0.9, 0.88, 0.84, 1)
+                for nombre_ in ("Emission Color", "Emission"):
+                    if nombre_ in b_.inputs:
+                        b_.inputs[nombre_].default_value = (0.95, 0.93, 0.9, 1)
+                        break
+                if "Emission Strength" in b_.inputs:
+                    b_.inputs["Emission Strength"].default_value = 1.6
+            cielo_raso.data.materials.clear()
+            cielo_raso.data.materials.append(m_)
+    if EEVEE:
+        # Casa de muñecas: paredes y techo no hacen sombra, así el sol entra al cuarto y nada queda gris.
+        for o_ in caja_cuarto:
+            o_.visible_shadow = False
     parte(cuarto, (0, LARGO / 2 - 0.09, 0.06), (ANCHO, 0.04, 0.12), "madera_oscura")
 
 PAREDES = {
@@ -562,7 +587,7 @@ if EEVEE:
     # Foco en lo que se mira: el fondo se desenfoca como en la referencia.
     camara.data.dof.use_dof = True
     camara.data.dof.focus_object = mira
-    camara.data.dof.aperture_fstop = float(os.environ.get("DIAFRAGMA_3D", "2.8"))
+    camara.data.dof.aperture_fstop = float(os.environ.get("DIAFRAGMA_3D", "4"))
 
 
 def clave(obj, ruta, cuadro, valor=None):
@@ -648,6 +673,51 @@ def accion(a, inicio):
 
 
 # ── Tomas ────────────────────────────────────────────────────────────────────
+def libre(desde, hacia):
+    """Cámara sin nada en el medio, como en los videojuegos: si entre lo que mira y la cámara hay una pared, una
+    columna o un mueble, la acerca hasta antes del choque. Adentro, además, nunca por encima del techo."""
+    cam = Vector(tuple(float(v) for v in desde))
+    obj = Vector(tuple(float(v) for v in hacia))
+    if not afuera:
+        # En un cuarto de 3 m, la cámara a la altura de los ojos (más arriba roza el techo y lo desenfoca encima).
+        cam.z = min(cam.z, max(1.5, ALTO - 0.75))
+    rayo = cam - obj
+    largo = rayo.length
+    if largo < 0.6:
+        return tuple(cam), tuple(obj)
+    rayo.normalize()
+    capa = bpy.context.evaluated_depsgraph_get()
+    # Arranca a 0,45 m del punto mirado (si no, choca con el mismo personaje o el objeto que mira).
+    inicio_ = obj + rayo * 0.45
+    for _ in range(3):
+        golpe, punto_, _n, _i, ob, _m = esc.ray_cast(capa, inicio_, rayo, distance=max(0.0, (cam - inicio_).length))
+        if not golpe:
+            break
+        raiz = ob
+        while raiz is not None and raiz.parent is not None:
+            raiz = raiz.parent
+        if raiz is not None and any(k.type == "TRACK_TO" for k in raiz.constraints):  # una etiqueta flotante
+            inicio_ = punto_ + rayo * 0.05
+            continue
+        cerca = max(0.8, (punto_ - obj).length - 0.3)
+        print(f"  cámara acercada de {largo:.1f} a {cerca:.1f} m (choca con {ob.name if ob else '?'})")
+        cam = obj + rayo * cerca
+        break
+    # Nada pegado a la lente (una columna o una pared a 40 cm se ve como un velo gris desenfocado): si algo está
+    # muy cerca, la cámara se corre hacia lo que mira, de a 25 cm.
+    for _ in range(8):
+        cerca_ = False
+        for d_ in (Vector((1, 0, 0)), Vector((-1, 0, 0)), Vector((0, 1, 0)), Vector((0, -1, 0)), Vector((0, 0, 1))):
+            golpe, _p, _n, _i, ob, _m = esc.ray_cast(capa, cam, d_, distance=0.45)
+            if golpe and not (ob is not None and ob.name.startswith("piso")):
+                cerca_ = True
+                break
+        if not cerca_ or (obj - cam).length < 1.0:
+            break
+        cam = cam + (obj - cam).normalized() * 0.25
+    return tuple(cam), tuple(obj)
+
+
 tomas = spec.get("tomas", [])
 cuadro = 1
 rangos = []
@@ -657,10 +727,13 @@ for k, toma in enumerate(tomas):
     c = toma.get("camara", {})
     camara.data.lens = float(c.get("lente", 28))
     camara.data.keyframe_insert(data_path="lens", frame=ini)
-    clave(camara, "location", ini, tuple(c.get("desde", [0, -LARGO / 2 + 1, 1.6])))
-    clave(mira, "location", ini, tuple(c.get("hacia", [0, LARGO / 2, 1.4])))
-    clave(camara, "location", fin, tuple(c.get("hasta", c.get("desde", [0, -LARGO / 2 + 1, 1.6]))))
-    clave(mira, "location", fin, tuple(c.get("hacia_final", c.get("hacia", [0, LARGO / 2, 1.4]))))
+    esc.frame_set(ini)
+    d0, h0 = libre(c.get("desde", [0, -LARGO / 2 + 1, 1.6]), c.get("hacia", [0, LARGO / 2, 1.4]))
+    d1, h1 = libre(c.get("hasta", c.get("desde", [0, -LARGO / 2 + 1, 1.6])), c.get("hacia_final", c.get("hacia", [0, LARGO / 2, 1.4])))
+    clave(camara, "location", ini, d0)
+    clave(mira, "location", ini, h0)
+    clave(camara, "location", fin, d1)
+    clave(mira, "location", fin, h1)
     for a in toma.get("acciones", [])[:8]:
         accion(a, ini)
     for et in toma.get("etiquetas", [])[:3]:
@@ -700,6 +773,59 @@ for fc in curvas(camara.data.animation_data.action if camara.data.animation_data
     for kp in fc.keyframe_points:
         kp.interpolation = "CONSTANT"
 
+def huella(ruta):
+    """Cuadro reducido a 24×42 (lista de r, g, b) para comparar cuadros sin leer la imagen entera."""
+    im = bpy.data.images.load(str(ruta), check_existing=False)
+    im.scale(24, 42)
+    px = list(im.pixels)
+    bpy.data.images.remove(im)
+    return [px[i:i + 3] for i in range(0, len(px), 4)]
+
+
+def saturacion(h):
+    return sum(max(p) - min(p) for p in h) / len(h)
+
+
+def render_con_control(carpeta):
+    """Eevee sin pantalla a veces saca un cuadro antes de terminar de compilar los materiales: sale con un velo gris
+    encima. Cada cuadro se compara con el anterior; si perdió el color de golpe, se vuelve a sacar (hasta 4 veces)."""
+    previo = None
+    n = 0
+    repetidos = 0
+    for f in range(esc.frame_start, esc.frame_end + 1, esc.frame_step):
+        esc.frame_set(f)
+        ruta = carpeta / f"{f:04d}.png"
+        esc.render.filepath = str(ruta)
+        for intento in range(5):
+            bpy.ops.render.render(write_still=True)
+            h = huella(ruta)
+            s_ = saturacion(h)
+            if previo is None:
+                # El primero de la toma: se saca dos veces y vale si las dos tienen el mismo color.
+                if intento == 0:
+                    primero = s_
+                    repetidos -= 1
+                elif abs(s_ - primero) <= 0.1 * max(s_, primero) or intento == 4:
+                    if s_ < primero:  # el anterior era el bueno: se saca otra vez (sale igual)
+                        bpy.ops.render.render(write_still=True)
+                        s_ = primero
+                    break
+                else:
+                    primero = max(primero, s_)
+            elif s_ >= previo * 0.85 or intento == 4:
+                break
+            repetidos += 1
+            if previo is not None or intento > 0:
+                print(f"  velo gris en el cuadro {f} (color {s_:.3f}), lo saco de nuevo")
+        if os.environ.get("VER_COLOR_3D"):
+            print(f"  color {f} {s_:.3f}")
+        previo = s_
+        n += 1
+    if repetidos:
+        print(f"  cuadros repetidos por velo gris: {repetidos}")
+    return n
+
+
 hechos = {}
 solo = spec.get("solo_toma")  # para probar: una sola toma
 for k, ini, fin in rangos:
@@ -708,10 +834,15 @@ for k, ini, fin in rangos:
     esc.frame_start, esc.frame_end = ini, fin
     if os.environ.get("CUADRO_3D") == "medio":  # pruebas: un solo cuadro por toma
         esc.frame_start = esc.frame_end = (ini + fin) // 2
+    elif os.environ.get("CUADRO_3D") == "extremos":  # pruebas: el primero, el del medio y el último
+        esc.frame_step = max(1, (fin - ini) // 2)
     carpeta = salida / f"toma-{k + 1}"
     carpeta.mkdir(exist_ok=True)
-    esc.render.filepath = str(carpeta) + "/"
-    bpy.ops.render.render(animation=True)
-    hechos[k + 1] = fin - ini + 1
+    if EEVEE:
+        hechos[k + 1] = render_con_control(carpeta)
+    else:
+        esc.render.filepath = str(carpeta) + "/"
+        bpy.ops.render.render(animation=True)
+        hechos[k + 1] = fin - ini + 1
 
 print("ESCENARIO_LISTO", json.dumps({"fps": FPS, "tomas": hechos}))

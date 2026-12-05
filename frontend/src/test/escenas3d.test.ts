@@ -89,7 +89,7 @@ describe('planos', () => {
     const m = validarMundo3d({ ...base, tomas }, locuciones)!
     expect(m.tomas[0].camara.hacia).toEqual([-1.5, 4.6, 1.3])
     expect(m.tomas[0].camara.lente).toBe(35)
-    expect(m.tomas[1].camara.hacia[2]).toBe(0.95)
+    expect(m.tomas[1].camara.hacia[2]).toBe(0.75) // detalle de la balanza: a su altura
   })
 })
 

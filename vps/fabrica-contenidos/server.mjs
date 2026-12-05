@@ -750,6 +750,7 @@ async function hacerEscenario(pieza, dirTrabajo) {
   };
   const spec = join(dir, 'mundo.json');
   writeFileSync(spec, JSON.stringify(mundo));
+  try { writeFileSync(join(DIR, 'ultimo-mundo.json'), JSON.stringify(mundo)); } catch { /* solo para revisar */ }
   const cuadros = join(dir, 'cuadros');
   const t3d = Date.now();
   const clips = [];

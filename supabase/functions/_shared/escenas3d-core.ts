@@ -45,13 +45,14 @@ const PLANO: Record<typeof PLANOS_3D[number], { dist: number; alto: number; mira
  * movimiento. El frente de cada objeto mira a -y; con "rot" (grados) gira en el sentido de las agujas al revés.
  */
 export function camaraDePlano(
-  sujeto: { x: number; y: number; rot?: number; tipo?: string; z?: number },
+  sujeto: { x: number; y: number; rot?: number; tipo?: string; z?: number; escala?: number },
   plano: typeof PLANOS_3D[number], lado: typeof LADOS_3D[number], mov: typeof MOVIMIENTOS_3D[number],
   factor = 1,
 ): Camara3d {
   const p = { ...PLANO[plano] }
   // Si no entra en el cuarto: más cerca y con un lente más abierto, para que el encuadre sea parecido.
-  p.dist *= factor
+  // Un objeto grande (balanza de escala 1,4) se toma de proporcionalmente más lejos.
+  p.dist *= factor * Math.max(1, Math.min(2, sujeto.escala ?? 1))
   p.lente = Math.max(18, Math.round(p.lente * factor))
   if (sujeto.z != null) { p.mira = sujeto.z; p.alto = Math.max(p.alto, sujeto.z - 0.1) }
   if (sujeto.tipo === 'edificio') { p.dist *= 2.6; p.alto += 1.5; p.mira += 3 }
@@ -69,6 +70,30 @@ export function camaraDePlano(
   return {
     desde: punto(a0, d0, h0), hacia: mira, hasta: punto(a1, d1, h1),
     hacia_final: [mira[0], mira[1], mira[2] + (mov === 'subir' ? 0.25 : 0)], lente: p.lente,
+  }
+}
+
+/**
+ * A qué altura mirar un objeto en un plano (el centro de lo que se ve, como lo arma construir.py): los papeles, las
+ * monedas y el martillo van sobre la mesa (0,79 m), el documento es un cartel parado y la balanza crece con la escala.
+ * Personas y edificios: sin altura (la pone el plano).
+ */
+export function alturaMira(o: { tipo: string; z?: number; escala?: number }): number | undefined {
+  const e = o.escala ?? 1
+  switch (o.tipo) {
+    case 'papeles': case 'moneda': case 'martillo': return (o.z ?? 0.79) + 0.06
+    case 'documento': return (o.z ?? 0) + 0.55 * e
+    case 'balanza': return 0.75 * e
+    case 'caja': return 0.3 * e
+    case 'lampara': return (o.z ?? 0.79) + 0.3
+    case 'mesa': case 'escritorio': case 'estrado': return 0.85
+    case 'silla': case 'banco': return 0.6
+    case 'planta': return 0.6 * e
+    case 'auto': return 1
+    case 'arbol': return 2
+    case 'cartel': return 2.2
+    case 'grua': return 6
+    default: return undefined
   }
 }
 
@@ -239,7 +264,7 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
   const limMira = { x: ancho, y: largo, zMin: 0, zMax: afuera ? 60 : alto }
   // Dónde está de verdad cada objeto (los de pared se cuelgan: "x" es la posición sobre la pared) y hacia dónde mira.
   const ubicar = (o: Objeto3d) => {
-    if (!o.pared || afuera) return { x: o.x, y: o.y, rot: o.rot ?? 0, tipo: o.tipo, z: undefined as number | undefined }
+    if (!o.pared || afuera) return { x: o.x, y: o.y, rot: o.rot ?? 0, tipo: o.tipo, z: alturaMira(o), escala: o.escala }
     const z = o.z ?? (o.tipo === 'puerta' ? 1.1 : 1.5)
     if (o.pared === 'oeste') return { x: -ancho / 2 + 0.08, y: o.x, rot: 90, tipo: o.tipo, z }
     if (o.pared === 'este') return { x: ancho / 2 - 0.08, y: o.x, rot: -90, tipo: o.tipo, z }
@@ -249,6 +274,10 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
   /** El plano pedido; si la cámara queda fuera del cuarto, prueba los otros lados y después la acerca. */
   const encuadrar = (o: Objeto3d, plano: typeof PLANOS_3D[number], lado: typeof LADOS_3D[number], mov: typeof MOVIMIENTOS_3D[number]) => {
     const suj = ubicar(o)
+    // Un primer plano es de una cara: para un objeto es un detalle (si no, la cámara mira la pared de atrás).
+    if (plano === 'primer_plano' && suj.z != null) plano = 'detalle'
+    // Lo de la pared (carteles, cuadros, estantes) se ve entero: de cerca solo se leían letras cortadas.
+    if (o.pared && (plano === 'detalle' || plano === 'primer_plano')) plano = 'medio'
     const lados = [lado, ...LADOS_3D.filter((l) => l !== lado)]
     for (const factor of [1, 0.8, 0.65, 0.5]) {
       for (const l of lados) {
