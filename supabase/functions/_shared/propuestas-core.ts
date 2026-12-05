@@ -213,7 +213,7 @@ function sumarDias(fecha: string, dias: number): string {
   return d.toISOString().slice(0, 10)
 }
 
-function diaSemana(fecha: string): number {
+export function diaSemana(fecha: string): number {
   return new Date(`${fecha}T12:00:00Z`).getUTCDay()
 }
 

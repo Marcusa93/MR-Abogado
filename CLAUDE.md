@@ -141,7 +141,13 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   nítido con banda oscura y título abajo, logo arriba y la etiqueta «LOS CASOS DE MARTÍN · CAP. N» (`capituloMartin`)
   o «MARCO ROSSI · ABOGADO»; publicación y portada del carrusel, placa crema con la foto 3D recortada arriba, título navy,
   logo azul y «GUARDALO · 1/N →» (clase `crema` de `vps/plantillas-video/placa`; el resto de las láminas sigue navy).
-  Con la semana tipo, los capítulos caen siempre en la columna del medio del perfil. Invitaciones (`sumarInvitacion` en `reels-core.ts`): los capítulos invitan a seguir la
+  Con la semana tipo, los capítulos caen siempre en la columna del medio del perfil. **Control de la grilla**
+  (`_shared/grilla-feed.ts`, 05/12/2026): `instagram-programados` a las 18:00 AR avisa por Telegram lo que la corre hoy
+  o mañana (una pieza de más, en domingo, un capítulo fuera de martes y viernes, algo subido desde el celular, que
+  `redes_publicaciones` trae sin `contenido_id`), con «No publicar» (`pz_borr`); los domingos, la semana que viene
+  entera (las propuestas sin aprobar ocupan su día). A mano: `{ "grilla": "semana" | "dia", "sin_enviar": true }`. El
+  reel que graba Marco lleva portada versión B (`hacerPortadaReel` en `vps/fabrica-reels`: cuadro limpio de la fuente,
+  banda, título, «MARCO ROSSI · ABOGADO» y logo). Invitaciones (`sumarInvitacion` en `reels-core.ts`): los capítulos invitan a seguir la
   cuenta y los carruseles a guardar y compartir; si la palabra `CASO` está activa (creada apagada, link a WhatsApp),
   suman «Comentá CASO». **Historias aparte (02/12/2026):** dos por día, a las 10:00 y
   18:00 (`TURNOS_HISTORIA`, `turnoHistoria`), con su propio lote (`proponer` con `tipo: 'historias'`, cron

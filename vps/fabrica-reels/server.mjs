@@ -41,6 +41,7 @@ import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -212,6 +213,55 @@ async function descargar(url, destino) {
   if (statSync(destino).size > MAX_FUENTE) throw new Error('el video supera el tamaño máximo');
 }
 
+// Portada versión B (05/12/2026, la misma cara que los videos por escenas de la fábrica de contenidos): un cuadro
+// limpio del video de Marco (de la fuente, sin subtítulos), nítido, con una banda oscura abajo con el título, arriba
+// «MARCO ROSSI · ABOGADO» en una píldora mostaza y el logo blanco a la derecha. La grilla del perfil muestra el centro
+// 3:4 (y de 240 a 1680): todo va adentro. Sin título o con PORTADA_TITULO=no, el cuadro solo, como antes.
+const LOGO_PORTADA = process.env.LOGO_PORTADA || '/opt/fabrica-contenidos/plantillas/placa/assets/mr-logo-blanco.svg';
+let logoBlanco = null;
+async function logoParaPortada() {
+  if (logoBlanco && existsSync(logoBlanco)) return logoBlanco;
+  const png = join(tmpdir(), 'mr-logo-blanco-portada-reels.png');
+  if (!existsSync(LOGO_PORTADA)) return null;
+  await correr('ffmpeg', ['-y', '-loglevel', 'error', '-width', '330', '-i', LOGO_PORTADA, '-frames:v', '1', png]).catch(() => null);
+  logoBlanco = existsSync(png) ? png : null;
+  return logoBlanco;
+}
+const limpiarAss = (t) => String(t ?? '').replace(/[{}\\]/g, '').replace(/\s+/g, ' ').trim();
+
+async function hacerPortadaReel({ fuente, seg, encuadre, titulo, salida, dirTrabajo, id }) {
+  const limpio = limpiarAss(titulo);
+  const cuadro = `${encuadre},setsar=1`;
+  if (!limpio || process.env.PORTADA_TITULO === 'no') {
+    await correr('ffmpeg', ['-y', '-loglevel', 'error', '-ss', seg.toFixed(2), '-i', fuente, '-frames:v', '1', '-vf', cuadro, '-q:v', '3', salida]);
+    return;
+  }
+  const navy = '&H0029190A';
+  const mostaza = '&H0044B5F2';
+  const blanco = '&H00FFFFFF';
+  const a = join(dirTrabajo, `${id}-portada.ass`);
+  writeFileSync(a, [
+    '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 1080', 'PlayResY: 1920', 'WrapStyle: 0', '',
+    '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    `Style: Pill,Montserrat ExtraBold,36,${navy},${navy},${mostaza},${mostaza},-1,0,0,0,100,100,4,0,3,16,0,7,70,70,0,1`,
+    `Style: Banda,Montserrat ExtraBold,${limpio.length > 46 ? 76 : 88},${blanco},${blanco},&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,0,4,1,80,80,0,1`,
+    '',
+    '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    'Dialogue: 0,0:00:00.00,0:00:05.00,Pill,,0,0,0,,{\\an7\\pos(70,300)}MARCO ROSSI · ABOGADO',
+    `Dialogue: 1,0:00:00.00,0:00:05.00,Banda,,0,0,0,,{\\an1\\pos(80,1600)}${limpio}`,
+  ].join('\n'));
+  const logo = await logoParaPortada();
+  const base = `[0:v]${cuadro},eq=contrast=1.06:saturation=1.08,vignette=PI/6,`
+    + 'drawbox=y=1180:w=iw:h=740:color=black@0.45:t=fill,'
+    + `ass=${a}:fontsdir=${FUENTES}`;
+  const grafo = logo ? `${base}[b];[1:v]format=rgba[l];[b][l]overlay=x=W-w-80:y=290` : base;
+  await correr('ffmpeg', [
+    '-y', '-loglevel', 'error', '-ss', seg.toFixed(2), '-i', fuente, ...(logo ? ['-i', logo] : []), '-frames:v', '1',
+    '-filter_complex', grafo, '-q:v', '3', salida,
+  ]);
+}
+
 async function subir(url, ruta, tipo) {
   const r = await fetch(url, { method: 'PUT', headers: { 'Content-Type': tipo, 'x-upsert': 'true' }, body: readFileSync(ruta) });
   if (!r.ok) throw new Error(`no pude subir el clip (${r.status}): ${(await r.text()).slice(0, 200)}`);
@@ -281,7 +331,14 @@ async function hacerClip(fuente, info, clip, dirTrabajo, cierre) {
   await subir(clip.subir_video_a, salida, 'video/mp4');
   if (clip.subir_portada_a) {
     const portada = join(dirTrabajo, `${clip.id}.jpg`);
-    await correr('ffmpeg', ['-y', '-loglevel', 'error', '-ss', Math.min(1, duracion / 2).toFixed(2), '-i', salida, '-frames:v', '1', '-q:v', '3', portada]);
+    try {
+      await hacerPortadaReel({
+        fuente, seg: inicio + Math.min(1.5, duracion / 2), encuadre, titulo: clip.titulo, salida: portada, dirTrabajo, id: clip.id,
+      });
+    } catch (e) {
+      console.warn(`[reels] portada de ${clip.id}: ${String(e.message || e).slice(0, 160)}; va el cuadro del clip`);
+      await correr('ffmpeg', ['-y', '-loglevel', 'error', '-ss', Math.min(1, duracion / 2).toFixed(2), '-i', salida, '-frames:v', '1', '-q:v', '3', portada]);
+    }
     await subir(clip.subir_portada_a, portada, 'image/jpeg');
   }
   return { duracion: Number(duracion.toFixed(1)) };

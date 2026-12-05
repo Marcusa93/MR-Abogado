@@ -33,6 +33,7 @@ import {
 } from '../_shared/instagram-contenidos.ts'
 import { publicarOtrasRedes, type ResultadoRed } from '../_shared/redes-contenidos.ts'
 import { avisoDiaVacio } from '../_shared/ritmo-contenidos.ts'
+import { avisoGrilla } from '../_shared/grilla-feed.ts'
 import { AVISO_ERROR_PROGRAMADO_MENSAJE, AVISO_ERROR_PROGRAMADO_TITULO, completar } from '../_shared/instagram-textos.ts'
 
 const FN = 'instagram-programados'
@@ -67,13 +68,23 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders(req) })
   if (!secretoIgual(req.headers.get('x-cron-secret'), CRON_SECRET)) return json(req, { error: 'No autorizado' }, 401)
 
-  const body = await req.json().catch(() => ({})) as { dry_run?: boolean }
+  const body = await req.json().catch(() => ({})) as { dry_run?: boolean; grilla?: 'dia' | 'semana'; sin_enviar?: boolean }
   const activo = Deno.env.get('INSTAGRAM_PROGRAMADOS_ACTIVO') === 'true'
   const enSeco = !activo || body?.dry_run === true
   const motivoSeco = !activo ? 'INSTAGRAM_PROGRAMADOS_ACTIVO no es true' : 'dry_run'
   const inicio = Date.now()
   const ahora = new Date()
   const admin: Admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false } })
+
+  // Control de la grilla a mano (no publica nada).
+  if (body?.grilla === 'dia' || body?.grilla === 'semana') {
+    try {
+      return json(req, { ok: true, grilla: await avisoGrilla(admin, ahora, { modo: body.grilla, sinEnviar: body.sin_enviar === true }) })
+    } catch (e) {
+      console.error(`[${FN}] grilla:`, e instanceof Error ? e.message : e)
+      return json(req, { error: 'Error interno' }, 500)
+    }
+  }
 
   try {
     // 1. Videos en proceso
@@ -152,9 +163,18 @@ Deno.serve(async (req) => {
       console.error(`[${FN}] día vacío:`, e instanceof Error ? e.message : e)
     }
 
+    // 5. Control de la grilla (18:00 AR): lo que corre la grilla hoy o mañana; los domingos, la semana que viene
+    // (_shared/grilla-feed.ts).
+    let grilla: unknown = null
+    try {
+      grilla = await avisoGrilla(admin, ahora)
+    } catch (e) {
+      console.error(`[${FN}] grilla:`, e instanceof Error ? e.message : e)
+    }
+
     const cuenta = (e: string) => resultados.filter((r) => r.estado === e).length
     console.log(`[${FN}] ${cuenta('publicado')} publicados, ${cuenta('en_proceso')} en proceso, ${cuenta('error')} con error, ${cuenta('ocupado')} ocupados; otras redes: ${otrasRedes.length}`)
-    return json(req, { ok: true, resultados, otras_redes: otrasRedes, dia_vacio: diaVacio })
+    return json(req, { ok: true, resultados, otras_redes: otrasRedes, dia_vacio: diaVacio, grilla })
   } catch (e) {
     console.error(`[${FN}] error:`, e instanceof Error ? e.message : e)
     return json(req, { error: 'Error interno' }, 500)
