@@ -193,6 +193,14 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   quien tiene LinkedIn conectado; armándose y con problemas: `components/contenidos/para-revisar.tsx`), Crear (con el
   Banco al final), Calendario (calendario y agenda sin archivados; tablero y «Todo» con filtros), Guías y palabras, y
   Resultados. El encabezado solo tiene el título y «Crear».
+- **Circuito y costo por pieza (05/12/2026, pedido de Marco: no entendía dónde aprobar y dónde programar):** «Para
+  revisar» abre con `Circuito` (`para-revisar.tsx`, `pasosDe`): 1 Aprobar ideas (propuestas; «Aprobar y fabricar» no
+  publica), 2 Se fabrica, 3 Para programar (lo terminado sin día: lo hecho a mano), 4 Programado (lista con «No
+  publicar» y la semana). Lo aprobado como idea pasa solo del 1 al 4. Costo de cada pieza: `llm_costos.contenido_id`;
+  `reels-fabrica` corre cada pedido dentro de `conCostoDe` y ata lo gastado con `asignarCostos(id)` al crear el
+  borrador (`_shared/openrouter.ts`, AsyncLocalStorage); la voz (`voz-elevenlabs`) y la placa de Modal (`gpu-modal`,
+  estimada: segundos de Blender que informa la VPS en `gpu` más 90 s de arranque por toma, × US$ 0,00034) llegan en el
+  aviso. RPC `costos_contenidos(ids)`; `CostoBadge` en las tarjetas. Lo que falla antes de crear el borrador no se ata.
 - **Control de Contenidos (02/12/2026):** «Revisar de a una» arriba de Para revisar (`components/contenidos/revision-sabado.tsx`):
   propuestas, piezas listas, LinkedIn y guías en una sola fila, con teclado (A, D, flechas, Esc); aprobar una propuesta
   la deja `en_cola` (`useEncolarPropuesta`; la política UPDATE de `contenido_propuestas` acepta `en_cola`). Calendario

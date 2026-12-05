@@ -53,6 +53,7 @@
 //     'marco' = su voz clonada en ElevenLabs (ELEVENLABS_API_KEY, ELEVENLABS_VOICE_ID, ELEVENLABS_MODELO en el env;
 //     un reintento y, si falla, la pieza da error: nunca mezcla voces). Sin voz_de o sin clave, Daniela (Piper).
 //     El aviso trae por pieza voz: { de, proveedor: 'elevenlabs' | 'piper', modelo, caracteres } para el costo.
+//     y, si renderizó en Modal, gpu: { proveedor: 'modal', tomas, segundos } (segundos de Blender sumados).
 //   Música (historias, reels y escenas), opcional en cualquier pieza de video:
 //     musica: { url: "https://…supabase.co/…", volumen: 0.2 }   // pista del banco del estudio (banco_medios 'musica')
 //     Va en bucle debajo de todo, entra y sale con fundido, baja sola mientras habla la voz (sidechain) y el total
@@ -173,7 +174,7 @@ function correr(cmd, args, opciones = {}, entrada = null) {
     p.stdout.on('data', guardar);
     p.stderr.on('data', guardar);
     p.on('error', reject);
-    p.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`${cmd.split('/').pop()} salió con ${code}: ${log.slice(-600)}`))));
+    p.on('close', (code) => (code === 0 ? resolve(log) : reject(new Error(`${cmd.split('/').pop()} salió con ${code}: ${log.slice(-600)}`))));
     if (entrada !== null) p.stdin.end(entrada);
   });
 }
@@ -982,9 +983,18 @@ async function hacerEscenario(pieza, dirTrabajo) {
     try {
       const porParte = await Promise.all(specs.map(async (spec, k) => {
         const clipsModal = join(dir, `modal-${k + 1}`);
-        await correr(PYTHON_MODAL, [RENDER_MODAL, CONSTRUIR_3D, spec, clipsModal], {
+        const salida = await correr(PYTHON_MODAL, [RENDER_MODAL, CONSTRUIR_3D, spec, clipsModal], {
           env: { ...process.env, HOME: dir }, timeout: 40 * 60_000,
         });
+        // Para el costo: segundos de placa de cada toma (MODAL_LISTO {"tomas": {k: {segundos}}}).
+        const listo = String(salida || '').split('\n').find((l) => l.startsWith('MODAL_LISTO '));
+        if (listo) {
+          try {
+            const r = JSON.parse(listo.slice(12));
+            const seg = Object.values(r.tomas || {}).reduce((t, x) => t + (Number(x.segundos) || 0), 0);
+            pieza._gpu = { proveedor: 'modal', tomas: (pieza._gpu?.tomas || 0) + Object.keys(r.tomas || {}).length, segundos: (pieza._gpu?.segundos || 0) + seg };
+          } catch { /* sin dato de costo */ }
+        }
         return mundos[k].tomas.map((_, j) => join(clipsModal, `toma-${j + 1}.mp4`));
       }));
       clips.push(...porParte.flat());
@@ -1065,6 +1075,7 @@ async function procesar(id, pedido) {
         Object.assign(estado, { estado: 'error', error: String(e.message || e).slice(0, 300) });
       }
       if (pieza?._voz) estado.voz = pieza._voz; // también si falló después: la voz ya se cobró
+      if (pieza?._gpu) estado.gpu = pieza._gpu; // segundos de placa en Modal, para el costo
     }
     trabajo.estado = trabajo.piezas.every((p) => p.estado === 'error') ? 'error' : 'listo';
   } catch (e) {

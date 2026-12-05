@@ -10,6 +10,7 @@
 // La medición nunca rompe la llamada: cualquier error se descarta.
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { AsyncLocalStorage } from 'node:async_hooks'
 
 const MIN_CACHE = 4000 // ~1.000 tokens: por debajo Anthropic no cachea y no conviene marcar
 
@@ -39,20 +40,48 @@ export interface UsoMedido {
   tokens_cache?: number | null
 }
 
+// Costo por pieza de Contenidos: lo que se registra dentro de `conCostoDe` queda con el contenido_id. Si la pieza
+// todavía no existe (el guion se escribe antes del borrador), las filas esperan hasta `asignarCostos(id)`.
+interface ContextoCosto { contenido_id: string | null; pendientes: Promise<number | null>[] }
+const contextoCosto = new AsyncLocalStorage<ContextoCosto>()
+
+export function conCostoDe<T>(contenidoId: string | null, fn: () => Promise<T>): Promise<T> {
+  return contextoCosto.run({ contenido_id: contenidoId, pendientes: [] }, fn)
+}
+
+/** Ata a la pieza lo gastado hasta ahora en este pedido (y lo que venga después). */
+export async function asignarCostos(contenidoId: string): Promise<void> {
+  const ctx = contextoCosto.getStore()
+  if (!ctx) return
+  ctx.contenido_id = contenidoId
+  const ids = (await Promise.all(ctx.pendientes.splice(0))).filter((x): x is number => typeof x === 'number')
+  const c = db()
+  if (c && ids.length) await c.from('llm_costos').update({ contenido_id: contenidoId }).in('id', ids).then(() => undefined, () => undefined)
+}
+
 /** Registra un costo medido (también para servicios fuera de OpenRouter, como Whisper). */
-export function registrarCosto(uso: string, modelo: string | null, m: UsoMedido, ms?: number) {
+export function registrarCosto(uso: string, modelo: string | null, m: UsoMedido, ms?: number, contenidoId?: string | null) {
   const c = db()
   if (!c) return
-  enSegundoPlano(Promise.resolve(
-    c.from('llm_costos').insert({
-      uso, modelo,
-      costo_usd: m.costo_usd ?? null,
-      tokens_entrada: m.tokens_entrada ?? null,
-      tokens_salida: m.tokens_salida ?? null,
-      tokens_cache: m.tokens_cache ?? null,
-      ms: ms ?? null,
-    }).then(() => undefined),
-  ))
+  const ctx = contextoCosto.getStore()
+  const fila = {
+    uso, modelo,
+    costo_usd: m.costo_usd ?? null,
+    tokens_entrada: m.tokens_entrada ?? null,
+    tokens_salida: m.tokens_salida ?? null,
+    tokens_cache: m.tokens_cache ?? null,
+    ms: ms ?? null,
+    contenido_id: contenidoId ?? ctx?.contenido_id ?? null,
+  }
+  if (ctx && !fila.contenido_id) {
+    // Todavía sin pieza: se guarda y se ata en asignarCostos.
+    const id = Promise.resolve(c.from('llm_costos').insert(fila).select('id').single())
+      .then((r) => (r.data as { id?: number } | null)?.id ?? null, () => null)
+    ctx.pendientes.push(id)
+    enSegundoPlano(id)
+    return
+  }
+  enSegundoPlano(Promise.resolve(c.from('llm_costos').insert(fila).then(() => undefined)))
 }
 
 function desdeUsage(u: Any): UsoMedido | null {

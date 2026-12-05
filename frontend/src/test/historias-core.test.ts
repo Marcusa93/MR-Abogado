@@ -123,8 +123,15 @@ describe('auxiliares', () => {
   it('aviso de la fábrica con la cantidad de placas', () => {
     const id = '5efc6b45-0000-4000-8000-000000000000'
     expect(leerAvisoPiezas({ tipo: 'piezas', trabajo: 't', piezas: [{ id, estado: 'listo', segundos: 20, placas: 6 }, { id: 'x' }] }))
-      .toEqual({ trabajo: 't', piezas: [{ id, listo: true, error: null, segundos: 20, placas: 6, voz: null }] })
+      .toEqual({ trabajo: 't', piezas: [{ id, listo: true, error: null, segundos: 20, placas: 6, voz: null, gpu: null }] })
     expect(leerAvisoPiezas({ tipo: 'clips' })).toBeNull()
+  })
+
+  it('aviso con los segundos de placa de Modal (costo del Escenario)', () => {
+    const id = '11111111-2222-3333-4444-555555555555'
+    expect(leerAvisoPiezas({ tipo: 'piezas', trabajo: 't', piezas: [{ id, estado: 'listo', gpu: { proveedor: 'modal', tomas: 8, segundos: 1970.4 } }] })?.piezas[0].gpu)
+      .toEqual({ tomas: 8, segundos: 1970.4 })
+    expect(leerAvisoPiezas({ tipo: 'piezas', trabajo: 't', piezas: [{ id, estado: 'listo', gpu: { segundos: 0 } }] })?.piezas[0].gpu).toBeNull()
   })
 
   it('aviso con la voz de Marco (costo de ElevenLabs)', () => {

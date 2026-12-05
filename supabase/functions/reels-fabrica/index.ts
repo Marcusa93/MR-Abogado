@@ -82,7 +82,7 @@ import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supa
 import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall, estimateBytes } from '../_shared/llm-guard.ts'
 import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
-import { fetchOpenRouter, registrarCosto } from '../_shared/openrouter.ts'
+import { asignarCostos, conCostoDe, fetchOpenRouter, registrarCosto } from '../_shared/openrouter.ts'
 import { APP_URL, tgSendKb, type TgButton } from '../_shared/tareas-telegram.ts'
 import { ahoraEnArgentina } from '../_shared/instagram.ts'
 import { extraerAudio, transcribirConTiempos } from '../_shared/transcripcion-video.ts'
@@ -672,6 +672,7 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
   }).select('id').single()
   if (iErr || !fila) return json(req, { error: `No se pudo crear el borrador: ${iErr?.message}` }, 500)
   const id = (fila as { id: string }).id
+  await asignarCostos(id)
   if (auditoria) {
     await guardarExpediente(admin, {
       contenido_id: id, propuesta_id: body.propuesta_id, formato, material, resultado: auditoria,
@@ -864,7 +865,11 @@ async function avisoPiezas(req: Request, admin: Admin, cuerpo: unknown) {
 
   for (const p of a.piezas) {
     if (p.voz?.proveedor === 'elevenlabs' && p.voz.caracteres > 0) {
-      registrarCosto('voz-elevenlabs', p.voz.modelo, { costo_usd: p.voz.caracteres * USD_POR_CARACTER_ELEVENLABS })
+      registrarCosto('voz-elevenlabs', p.voz.modelo, { costo_usd: p.voz.caracteres * USD_POR_CARACTER_ELEVENLABS }, undefined, p.id)
+    }
+    if (p.gpu && p.gpu.segundos > 0) {
+      const usd = (p.gpu.segundos + p.gpu.tomas * MODAL_ARRANQUE_SEG) * USD_POR_SEGUNDO_MODAL
+      registrarCosto('gpu-modal', 'modal-l4', { costo_usd: Math.round(usd * 10000) / 10000 }, undefined, p.id)
     }
     // Solo las que siguen esperando (si la fábrica repite el aviso, no se duplica nada).
     const { data } = await admin.from('contenidos')
@@ -1079,7 +1084,9 @@ async function borradorVideo(
     titulo, categoria: 'instagram', estado: 'borrador', created_by: autorId, reel_estado: 'procesando',
     instagram_formato: 'reel', publicar_el: fecha, publicar_hora: fecha ? hora : null,
   }).select('id').single()
-  return (data as { id?: string } | null)?.id ?? null
+  const id = (data as { id?: string } | null)?.id ?? null
+  if (id) await asignarCostos(id)
+  return id
 }
 
 /** 'video': reel de 45 a 90 s por escenas a partir de un texto. Queda un borrador (formato reel) y la VPS lo arma. */
@@ -1232,6 +1239,7 @@ async function video(
     if (iErr || !fila) return json(req, { error: `No se pudo crear el borrador: ${iErr?.message}` }, 500)
     id = (fila as { id: string }).id
   }
+  await asignarCostos(id)
   if (auditoria) {
     await guardarExpediente(admin, { contenido_id: id, formato: 'video', material, resultado: auditoria, textos_finales: textosGuion(g) })
   }
@@ -1450,6 +1458,12 @@ function vozVideos(): 'marco' | 'daniela' {
 
 /** ElevenLabs plan Creator: US$ 22 por 131.000 caracteres (04/12/2026). */
 const USD_POR_CARACTER_ELEVENLABS = 22 / 131_000
+/**
+ * Placa de video en Modal (L4 con su CPU y memoria), estimado: cada toma es un contenedor que arranca, renderiza y
+ * queda un rato encendido. Calibrado con la facturación del 05/12/2026 (un video de 8 tomas, unos US$ 1).
+ */
+const USD_POR_SEGUNDO_MODAL = 0.00034
+const MODAL_ARRANQUE_SEG = 90
 
 /** Pedido de un video por escenas para la fábrica de contenidos (pieza tipo 'escenas'). */
 interface PiezaEscenas {
@@ -1502,7 +1516,7 @@ async function animaciones(req: Request, admin: Admin) {
   for (const f of filas) {
     for (const e of f.escenas) {
       if (e.estado !== 'pendiente') continue
-      const st = await estadoAnimacion(e.job, 'animar-escena').catch(() => ({ estado: 'pending' }))
+      const st = await conCostoDe(f.contenido_id, () => estadoAnimacion(e.job, 'animar-escena')).catch(() => ({ estado: 'pending' }))
       if (st.estado === 'completed') {
         const bytes = await bajarAnimacion(e.job)
         const ruta = `piezas/${f.contenido_id}/escena-${e.i + 1}-anim.mp4`
@@ -1974,7 +1988,7 @@ async function cola(req: Request, admin: Admin) {
     }
     const autor = f.decidido_por ?? director
     if (!autor) { out.push({ id: f.id, ok: false, error: 'sin autor' }); continue }
-    const r = await hacerPropuesta(req, admin, autor, { propuesta_id: f.id })
+    const r = await conCostoDe(null, () => hacerPropuesta(req, admin, autor, { propuesta_id: f.id }))
     const j = await r.clone().json().catch(() => ({})) as { error?: string }
     out.push({ id: f.id, ok: r.ok, ...(r.ok ? {} : { error: j.error }) })
   }
@@ -2234,7 +2248,9 @@ async function stock(req: Request, admin: Admin, body: { q?: string; idioma?: st
 
 // ── Handler ─────────────────────────────────────────────────────────────────
 
-Deno.serve(async (req) => {
+Deno.serve((req) => conCostoDe(null, () => atender(req)))
+
+async function atender(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders(req) })
   if (req.method !== 'POST') return json(req, { error: 'Método no permitido' }, 405)
 
@@ -2352,6 +2368,7 @@ Deno.serve(async (req) => {
         const b = body as Record<string, unknown>
         if (esSistema && b._escenario) {
           const e = b._escenario as { id: string; g: GuionVideo; material: string; fuentes: string[]; frase_central?: string }
+          await asignarCostos(e.id)
           const apiKey = Deno.env.get('OPENROUTER_API_KEY') ?? ''
           enSegundoPlano(videoEscenario(req, admin, autor, { ...e, apiKey })
             .catch((x) => console.error(`[${FUNCTION_NAME}] escenario ${e.id}:`, x)))
@@ -2359,6 +2376,7 @@ Deno.serve(async (req) => {
         }
         if (esSistema && b._auditoria && b._contenido) {
           const id = String(b._contenido)
+          await asignarCostos(id)
           enSegundoPlano(video(req, admin, autor, body).then(async (r) => {
             if (r.status >= 400) {
               const d = await r.json().catch(() => ({})) as { error?: string }
@@ -2392,4 +2410,4 @@ Deno.serve(async (req) => {
     console.error(`[${FUNCTION_NAME}]`, err)
     return json(req, { error: err instanceof Error ? err.message : 'Error interno' }, 500)
   }
-})
+}

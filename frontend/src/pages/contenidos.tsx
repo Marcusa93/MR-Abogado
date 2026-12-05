@@ -26,7 +26,7 @@ import { HacerPiezaDialog } from '@/components/contenidos/piezas'
 import { PropuestasPanel } from '@/components/contenidos/propuestas'
 import { BancoEstudioPanel } from '@/components/contenidos/banco-estudio'
 import { OtrasRedesDeContenido } from '@/components/contenidos/otras-redes'
-import { ParaRevisar } from '@/components/contenidos/para-revisar'
+import { Circuito, ParaRevisar } from '@/components/contenidos/para-revisar'
 import { GuiasPanel } from '@/components/contenidos/guias'
 import { EditarConIA } from '@/components/contenidos/editar-con-ia'
 import { PalabrasClavePanel } from '@/components/contenidos/palabras-clave'
@@ -453,9 +453,10 @@ export default function ContenidosPage() {
 
       {pestana === 'revisar' && (
         <div className="space-y-6">
+          <Circuito contenidos={contenidos} />
           <EntradaModoSabado contenidos={contenidos} onAbrir={abrirContenido} />
           <PropuestasPanel />
-          {isLoading ? cargando : <ParaRevisar contenidos={contenidos} onAbrir={abrirContenido} />}
+          {isLoading ? cargando : <ParaRevisar contenidos={contenidos} onAbrir={abrirContenido} onCalendario={() => irA('calendario')} />}
         </div>
       )}
 

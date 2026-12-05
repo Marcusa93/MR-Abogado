@@ -1,10 +1,12 @@
 import { confirmar } from '@/lib/confirmar'
 import { useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, Archive, CalendarCheck, CalendarRange, CheckCircle2, Edit2, Loader2 } from 'lucide-react'
+import { AlertTriangle, Archive, ArrowRight, CalendarCheck, CalendarRange, CheckCircle2, Edit2, Factory, Lightbulb, Loader2, Undo2 } from 'lucide-react'
 import { useUpdateContenido, type Contenido } from '@/hooks/use-contenidos'
 import { createClient } from '@/lib/supabase/client'
 import { MediaContenido } from '@/components/contenidos/reels'
+import { CostoBadge, useCostosContenidos, usd, type CostoPieza } from '@/components/contenidos/costo-pieza'
+import { usePropuestasContenido } from '@/hooks/use-propuestas'
 import { toast } from '@/stores/toast-store'
 import { pedirMotivoDescarte } from '@/lib/contenidos/motivo-descarte'
 import { formatDate } from '@/lib/utils/date-helpers'
@@ -172,7 +174,7 @@ function SemanaVistazo({ contenidos }: { contenidos: Contenido[] }) {
 
 // ── Tarjetas ────────────────────────────────────────────────────────────────
 
-function Tarjeta({ c, onAbrir }: { c: Contenido; onAbrir: (c: Contenido) => void }) {
+function Tarjeta({ c, onAbrir, costo }: { c: Contenido; onAbrir: (c: Contenido) => void; costo?: CostoPieza }) {
   const actualizar = useUpdateContenido()
   const fecha = c.publicar_el && c.publicar_el >= hoyAR() ? c.publicar_el : null
   const programar = async () => {
@@ -196,11 +198,12 @@ function Tarjeta({ c, onAbrir }: { c: Contenido; onAbrir: (c: Contenido) => void
           </span>
         )}
         <span className="text-[11px] text-zinc-500">{fecha ? `Sugerida: ${formatDate(fecha)}` : 'Sin fecha'}</span>
+        <CostoBadge costo={costo} className="ml-auto" />
       </div>
       <h3 className="mb-2 line-clamp-2 text-[13.5px] font-bold leading-snug text-zinc-900 dark:text-white">{c.titulo}</h3>
       <div className="mt-auto flex flex-wrap gap-1.5">
         <button type="button" onClick={programar} disabled={actualizar.isPending} className="btn btn-primary btn-sm">
-          {actualizar.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CalendarCheck className="h-3.5 w-3.5" />} Programar
+          {actualizar.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CalendarCheck className="h-3.5 w-3.5" />} Programar{fecha ? ` el ${formatDate(fecha)}` : ''}
         </button>
         <button type="button" onClick={() => onAbrir(c)} className="btn btn-ghost btn-sm border-transparent">
           <Edit2 className="h-3.5 w-3.5" /> Editar
@@ -252,9 +255,9 @@ function TarjetaLinkedin({ c, onAbrir }: { c: Contenido; onAbrir: (c: Contenido)
   )
 }
 
-function Seccion({ titulo, detalle, accion, children }: { titulo: string; detalle?: string; accion?: React.ReactNode; children: React.ReactNode }) {
+function Seccion({ id, titulo, detalle, accion, children }: { id?: string; titulo: string; detalle?: string; accion?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <section className="space-y-2">
+    <section id={id} className="scroll-mt-20 space-y-2">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
           <h2 className="text-sm font-bold text-zinc-900 dark:text-white">{titulo}</h2>
@@ -308,25 +311,113 @@ function ProgramarTodas({ listas }: { listas: Contenido[] }) {
   )
 }
 
+// ── El circuito: dónde se aprueba y dónde se programa ─────────────────────────
+
+/** En qué paso está cada cosa (la misma cuenta que usan el circuito y las secciones). */
+export function pasosDe(contenidos: Contenido[]) {
+  const hoy = hoyAR()
+  const vivos = contenidos.filter((c) => c.estado !== 'archivado' && c.estado !== 'publicado' && !c.instagram_media_id)
+  return {
+    listas: vivos.filter((c) => c.categoria === 'instagram' && c.reel_estado === 'listo' && (c.estado === 'borrador' || c.estado === 'en_revision')),
+    linkedin: vivos.filter((c) => c.categoria === 'linkedin' && c.estado === 'en_revision')
+      .sort((a, b) => (a.publicar_el ?? '9999').localeCompare(b.publicar_el ?? '9999')),
+    armando: vivos.filter((c) => c.reel_estado === 'procesando'),
+    conError: vivos.filter((c) => c.reel_estado === 'error' || !!c.instagram_error),
+    programados: vivos.filter((c) => c.estado === 'aprobado' && !!c.publicar_el && c.publicar_el.slice(0, 10) >= hoy
+      && (c.categoria === 'instagram' || c.categoria === 'linkedin') && c.reel_estado !== 'procesando' && c.reel_estado !== 'error')
+      .sort((a, b) => `${a.publicar_el}${a.publicar_hora ?? ''}`.localeCompare(`${b.publicar_el}${b.publicar_hora ?? ''}`)),
+  }
+}
+
+const irAPaso = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+
+/**
+ * Arriba de «Para revisar»: los cuatro pasos por los que pasa una publicación, con cuántas hay en cada uno. Tocando
+ * un paso se baja a su sección. Lo aprobado como idea se programa solo al terminar; lo hecho a mano se programa acá.
+ */
+export function Circuito({ contenidos }: { contenidos: Contenido[] }) {
+  const { data: propuestas = [] } = usePropuestasContenido()
+  const p = useMemo(() => pasosDe(contenidos), [contenidos])
+  const ideas = propuestas.filter((x) => x.estado === 'propuesta').length
+  const enCola = propuestas.filter((x) => x.estado === 'en_cola').length
+  const pasos = [
+    { n: 1, id: 'paso-ideas', icono: Lightbulb, titulo: 'Aprobar ideas', cuenta: ideas, que: 'La IA propone; vos aprobás o descartás. Aprobar no publica: manda a fabricar.', alerta: ideas > 0 },
+    { n: 2, id: 'paso-armando', icono: Factory, titulo: 'Se fabrica', cuenta: p.armando.length + enCola, que: 'La fábrica arma el video o la placa. Tarda de 5 a 20 minutos; no hay que hacer nada.', alerta: false },
+    { n: 3, id: 'paso-listas', icono: CalendarCheck, titulo: 'Programar', cuenta: p.listas.length + p.linkedin.length, que: 'Lo terminado que todavía no tiene día. Programar le pone fecha y sale solo.', alerta: p.listas.length + p.linkedin.length > 0 },
+    { n: 4, id: 'paso-programado', icono: CheckCircle2, titulo: 'Programado', cuenta: p.programados.length, que: 'Sale solo en su día y hora. Desde acá podés sacarlo o cambiarle el día.', alerta: false },
+  ]
+  return (
+    <section className="app-card p-4">
+      <h2 className="text-sm font-bold text-zinc-900 dark:text-white">Cómo sale una publicación</h2>
+      <p className="mb-3 text-[12px] text-zinc-600 dark:text-zinc-400">
+        Las ideas que aprobás pasan solas del paso 1 al 4: cuando terminan de fabricarse quedan programadas y te llegan por
+        Telegram con «No publicar». Lo que creás a mano termina en el paso 3 y lo programás vos.
+      </p>
+      <ol className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        {pasos.map((x, i) => {
+          const Icono = x.icono
+          return (
+            <li key={x.n} className="relative">
+              <button type="button" onClick={() => irAPaso(x.id)}
+                className={cn('flex h-full w-full flex-col gap-1 rounded-xl border p-3 text-left transition-colors',
+                  x.alerta ? 'border-cyan-500/40 bg-cyan-500/[0.07] hover:bg-cyan-500/[0.12]' : 'border-zinc-200 hover:bg-zinc-500/[0.05] dark:border-white/10')}>
+                <span className="flex items-center gap-2">
+                  <span className={cn('flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold',
+                    x.alerta ? 'bg-cyan-600 text-white' : 'bg-zinc-200 text-zinc-700 dark:bg-white/10 dark:text-zinc-200')}>{x.n}</span>
+                  <Icono className="h-4 w-4 text-zinc-500" />
+                  <span className="text-[13px] font-bold text-zinc-900 dark:text-white">{x.titulo}</span>
+                  <span className={cn('ml-auto rounded-full px-2 text-[12px] font-bold tabular-nums',
+                    x.alerta ? 'bg-cyan-500/20 text-cyan-800 dark:text-cyan-200' : 'text-zinc-500')}>{x.cuenta}</span>
+                </span>
+                <span className="text-[11.5px] leading-snug text-zinc-600 dark:text-zinc-400">{x.que}</span>
+              </button>
+              {i < pasos.length - 1 && <ArrowRight className="absolute -right-2.5 top-1/2 z-10 hidden h-4 w-4 -translate-y-1/2 text-zinc-400 lg:block" />}
+            </li>
+          )
+        })}
+      </ol>
+    </section>
+  )
+}
+
+// ── Lo programado ───────────────────────────────────────────────────────────
+
+function FilaProgramada({ c, costo, onAbrir }: { c: Contenido; costo?: CostoPieza; onAbrir: (c: Contenido) => void }) {
+  const actualizar = useUpdateContenido()
+  const sacar = async () => {
+    if (!(await confirmar({ titulo: '¿No publicar esta pieza?', descripcion: 'Vuelve al paso 3 («Para programar»); no se borra.', confirmar: 'No publicar', variante: 'warning' }))) return
+    actualizar.mutate({ id: c.id, estado: c.categoria === 'linkedin' ? 'en_revision' : 'borrador' }, {
+      onSuccess: () => toast.success('Sacada de la programación. Queda en el paso 3.'),
+      onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudo sacar'),
+    })
+  }
+  const tipo = c.categoria === 'linkedin' ? 'LinkedIn' : FORMATO[c.instagram_formato ?? ''] ?? 'Instagram'
+  const d = new Date(`${c.publicar_el!.slice(0, 10)}T12:00:00Z`)
+  return (
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-zinc-200 px-3 py-2 dark:border-white/10">
+      <span className="w-24 shrink-0 text-[12px] font-semibold tabular-nums text-zinc-700 dark:text-zinc-200">
+        {DIAS[d.getUTCDay()]} {d.getUTCDate()}/{d.getUTCMonth() + 1} {(c.publicar_hora ?? '').slice(0, 5)}
+      </span>
+      <span className={cn('rounded-full border px-2 text-[10.5px] font-semibold',
+        c.categoria === 'linkedin' ? 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300' : 'border-pink-500/30 bg-pink-500/10 text-pink-700 dark:text-pink-300')}>{tipo}</span>
+      <button type="button" onClick={() => onAbrir(c)} className="min-w-0 flex-1 truncate text-left text-[13px] font-medium text-zinc-900 hover:underline dark:text-white">{c.titulo}</button>
+      <CostoBadge costo={costo} />
+      <button type="button" onClick={sacar} disabled={actualizar.isPending} className="btn btn-ghost btn-sm border-transparent">
+        {actualizar.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Undo2 className="h-3.5 w-3.5" />} No publicar
+      </button>
+    </li>
+  )
+}
+
 // ── La pestaña ──────────────────────────────────────────────────────────────
 
-export function ParaRevisar({ contenidos, onAbrir }: { contenidos: Contenido[]; onAbrir: (c: Contenido) => void }) {
-  const { listas, linkedin, armando, conError } = useMemo(() => {
-    const vivos = contenidos.filter((c) => c.estado !== 'archivado' && c.estado !== 'publicado' && !c.instagram_media_id)
-    return {
-      listas: vivos.filter((c) => c.categoria === 'instagram' && c.reel_estado === 'listo' && (c.estado === 'borrador' || c.estado === 'en_revision')),
-      linkedin: vivos.filter((c) => c.categoria === 'linkedin' && c.estado === 'en_revision')
-        .sort((a, b) => (a.publicar_el ?? '9999').localeCompare(b.publicar_el ?? '9999')),
-      armando: vivos.filter((c) => c.reel_estado === 'procesando'),
-      conError: vivos.filter((c) => c.reel_estado === 'error' || !!c.instagram_error),
-    }
-  }, [contenidos])
+export function ParaRevisar({ contenidos, onAbrir, onCalendario }: { contenidos: Contenido[]; onAbrir: (c: Contenido) => void; onCalendario?: () => void }) {
+  const { listas, linkedin, armando, conError, programados } = useMemo(() => pasosDe(contenidos), [contenidos])
+  const { data: costos = {} } = useCostosContenidos([...listas, ...armando, ...programados].map((c) => c.id))
+  const gastoProgramado = programados.reduce((t, c) => t + (costos[c.id]?.total ?? 0), 0)
 
-  const nada = !listas.length && !linkedin.length && !armando.length && !conError.length
   return (
     <div className="space-y-6">
-      <SemanaVistazo contenidos={contenidos} />
-
       {conError.length > 0 && (
         <Seccion titulo={`Con problemas (${conError.length})`} detalle="No se pudieron armar o publicar. Abrilas para ver qué pasó.">
           <ul className="space-y-1.5">
@@ -348,43 +439,53 @@ export function ParaRevisar({ contenidos, onAbrir }: { contenidos: Contenido[]; 
         </Seccion>
       )}
 
-      {listas.length > 0 && (
-        <Seccion
-          titulo={`Listas para revisar (${listas.length})`}
-          detalle="Miralas y programalas de a una, o todas juntas: cada una va a su día libre y se publica sola."
-          accion={listas.length > 1 ? <ProgramarTodas listas={listas} /> : undefined}
-        >
-          <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {listas.map((c) => <Tarjeta key={c.id} c={c} onAbrir={onAbrir} />)}
-          </ul>
-        </Seccion>
-      )}
-
-      {linkedin.length > 0 && (
-        <Seccion titulo={`LinkedIn para aprobar (${linkedin.length})`} detalle="Los mismos que te llegan por Telegram. Aprobado, sale a las 9:00 de su día.">
-          <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {linkedin.map((c) => <TarjetaLinkedin key={c.id} c={c} onAbrir={onAbrir} />)}
-          </ul>
-        </Seccion>
-      )}
-
-      {armando.length > 0 && (
-        <Seccion titulo={`Armándose (${armando.length})`} detalle="La fábrica las está haciendo; aparecen arriba cuando estén.">
+      <Seccion id="paso-armando" titulo={`Paso 2 · Se fabrica (${armando.length})`}
+        detalle="La fábrica las está haciendo. Cuando terminan, las ideas aprobadas pasan al paso 4 y lo hecho a mano al paso 3.">
+        {armando.length > 0 ? (
           <ul className="flex flex-wrap gap-2">
             {armando.map((c) => (
               <li key={c.id} className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 px-3 py-1 text-[12px] text-zinc-600 dark:border-white/10 dark:text-zinc-300">
                 <Loader2 className="h-3 w-3 animate-spin" /> {c.titulo}
+                {costos[c.id] && <span className="text-[10.5px] tabular-nums text-zinc-500">· {usd(costos[c.id].total)} hasta ahora</span>}
               </li>
             ))}
           </ul>
-        </Seccion>
-      )}
+        ) : <p className="text-[12px] text-zinc-500">Nada fabricándose ahora.</p>}
+      </Seccion>
 
-      {nada && (
-        <p className="flex items-center gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.05] px-4 py-3 text-[13px] text-emerald-800 dark:text-emerald-200">
-          <CheckCircle2 className="h-4 w-4" /> No hay piezas esperando revisión.
-        </p>
-      )}
+      <Seccion id="paso-listas" titulo={`Paso 3 · Para programar (${listas.length + linkedin.length})`}
+        detalle="Terminadas y sin día. «Programar» les pone la fecha sugerida (o el primer día libre) y salen solas. «Editar» abre el texto."
+        accion={listas.length > 1 ? <ProgramarTodas listas={listas} /> : undefined}>
+        {listas.length > 0 && (
+          <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {listas.map((c) => <Tarjeta key={c.id} c={c} onAbrir={onAbrir} costo={costos[c.id]} />)}
+          </ul>
+        )}
+        {linkedin.length > 0 && (
+          <>
+            <p className="pt-2 text-[12px] font-semibold text-zinc-700 dark:text-zinc-300">LinkedIn: aprobado, sale a las 9:00 de su día.</p>
+            <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {linkedin.map((c) => <TarjetaLinkedin key={c.id} c={c} onAbrir={onAbrir} />)}
+            </ul>
+          </>
+        )}
+        {!listas.length && !linkedin.length && (
+          <p className="flex items-center gap-2 text-[12px] text-zinc-500"><CheckCircle2 className="h-4 w-4 text-emerald-600" /> Nada para programar.</p>
+        )}
+      </Seccion>
+
+      <Seccion id="paso-programado" titulo={`Paso 4 · Programado (${programados.length})`}
+        detalle={`Sale solo en su día y hora.${gastoProgramado > 0 ? ` Costo de lo programado: ${usd(gastoProgramado)}.` : ''}`}
+        accion={onCalendario ? (
+          <button type="button" onClick={onCalendario} className="btn btn-ghost btn-sm"><CalendarRange className="h-3.5 w-3.5" /> Cambiar días en el calendario</button>
+        ) : undefined}>
+        <SemanaVistazo contenidos={contenidos} />
+        {programados.length > 0 ? (
+          <ul className="space-y-1.5">
+            {programados.map((c) => <FilaProgramada key={c.id} c={c} costo={costos[c.id]} onAbrir={onAbrir} />)}
+          </ul>
+        ) : <p className="text-[12px] text-zinc-500">No hay nada programado desde hoy.</p>}
+      </Seccion>
     </div>
   )
 }

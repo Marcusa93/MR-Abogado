@@ -176,7 +176,7 @@ export function TarjetaPropuesta({ p, sabado = false, onDecidida, registrar }: {
         )}
         <button type="button" onClick={confirmar} disabled={busy} className="btn btn-primary btn-sm">
           {hacer.isPending || encolar.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
-          {p.estado === 'error' ? 'Reintentar' : sabado ? 'Aprobar' : 'Hacer'}
+          {p.estado === 'error' ? 'Reintentar' : 'Aprobar y fabricar'}
         </button>
       </div>}
     </li>
@@ -280,12 +280,12 @@ export function PropuestasPanel() {
   const historias = propuestas.filter((p) => p.formato === 'historia')
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-cyan-500/25 bg-cyan-500/[0.03]">
+    <section id="paso-ideas" className="scroll-mt-20 overflow-hidden rounded-2xl border border-cyan-500/25 bg-cyan-500/[0.03]">
       <div className="flex flex-wrap items-center gap-2 px-4 py-3">
         <button type="button" onClick={() => setOpen((o) => !o)} className="flex items-center gap-2 text-left">
           {open ? <ChevronDown className="h-4 w-4 text-cyan-700 dark:text-cyan-300" /> : <ChevronRight className="h-4 w-4 text-cyan-700 dark:text-cyan-300" />}
           <Sparkles className="h-4 w-4 text-cyan-700 dark:text-cyan-300" />
-          <span className="text-sm font-bold text-zinc-900 dark:text-white">Propuestas para Instagram</span>
+          <span className="text-sm font-bold text-zinc-900 dark:text-white">Paso 1 · Ideas para aprobar (Instagram)</span>
           {pendientes > 0 && (
             <span className="rounded-full bg-cyan-500/20 px-1.5 text-[10px] font-bold text-cyan-800 dark:text-cyan-200">{pendientes}</span>
           )}
@@ -295,8 +295,9 @@ export function PropuestasPanel() {
         <div className="space-y-6 px-4 pb-4">
           <p className="text-[11.5px] text-zinc-600 dark:text-zinc-400">
             Los sábados llegan dos lotes para la semana que viene, también por Telegram: el feed (una pieza por día) y las
-            historias (dos por día). Nada se arma hasta que tocás «Hacer» o «Aprobar»; antes podés cambiar el texto, la
-            fecha, la voz o el fondo. Lo que confirmás se programa solo y te llega por Telegram antes de salir.
+            historias (dos por día). Nada se arma hasta que tocás «Aprobar y fabricar»; antes podés cambiar el texto, la
+            fecha, la voz o el fondo. Aprobar no publica: manda a fabricar (paso 2) y, cuando termina, queda programada
+            para su día (paso 4) y te llega por Telegram con «No publicar».
           </p>
           {isLoading ? (
             <p className="flex items-center gap-2 text-xs text-zinc-500"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Cargando…</p>

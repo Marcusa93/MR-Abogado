@@ -65,8 +65,8 @@ const CAMPOS = {
   cuerpo: '"cuerpo": "el dato o el aviso en una frase de hasta 16 palabras; la cifra, plazo o palabra clave va entre [corchetes], una sola vez"',
   fuente: '"fuente": "norma y artículo, SOLO si están en el material (ej. Art. 256, Ley de Contrato de Trabajo); si no, cadena vacía"',
   cierre: '"cierre": "Primera consulta virtual sin cargo, salvo que la pieza hable de honorarios, precios o costos de consultas: entonces Pedí tu turno"',
-  locucion: '"locucion": "lo que dice la voz: 20 a 40 palabras, natural, como lo diría una persona del estudio; los números y montos en palabras (cuatrocientos mil pesos, diez días); termina invitando a la primera consulta, gratis y de veinte minutos, en marcorossi punto com punto ar"',
-  caption: '"caption": "el texto de la publicación: 350 a 1000 caracteres. La primera línea engancha (una frase corta y concreta; pregunta solo si el arranque lo es); después explicás el dato o el aviso en 2 o 3 párrafos cortos separados por una línea en blanco; termina invitando a la primera consulta, gratis y de 20 minutos (por mensaje o en marcorossi.com.ar). Sin hashtags adentro"',
+  locucion: '"locucion": "lo que dice la voz: 20 a 40 palabras, natural, como lo diría una persona del estudio; los números y montos en palabras (cuatrocientos mil pesos, diez días); termina invitando a la primera consulta virtual sin cargo, con un diagnóstico del caso, en marcorossi punto com punto ar"',
+  caption: '"caption": "el texto de la publicación: 350 a 1000 caracteres. La primera línea engancha (una frase corta y concreta; pregunta solo si el arranque lo es); después explicás el dato o el aviso en 2 o 3 párrafos cortos separados por una línea en blanco; termina invitando a la primera consulta, virtual y sin cargo, con un diagnóstico del caso (por mensaje o en marcorossi.com.ar). Sin hashtags adentro"',
   hashtags: '"hashtags": "5 a 8 hashtags en español separados por espacios, del tema y de Tucumán (ej. #DerechoLaboral #Tucumán #Abogados)"',
   busqueda: '"busqueda": "2 a 4 palabras en español para buscar el fondo en un banco de stock: algo visual y neutro que acompañe el tema (oficina, documentos, ciudad, manos firmando, personas mayores, calculadora); sin personas reconocibles ni marcas"',
   busqueda_en: '"busqueda_en": "la misma búsqueda en inglés, 2 a 4 palabras (ej. office documents, hands signing contract, elderly couple)"',
@@ -289,6 +289,8 @@ export interface PiezaAviso {
   placas: number | null
   /** Quién leyó y cuánto (para el costo de ElevenLabs). */
   voz: { proveedor: string; modelo: string | null; caracteres: number } | null
+  /** Segundos de placa de video en Modal (para el costo del Escenario). */
+  gpu: { tomas: number; segundos: number } | null
 }
 
 /** Lee el aviso de la fábrica de contenidos ({ tipo: 'piezas', trabajo, estado, piezas }). */
@@ -311,6 +313,12 @@ export function leerAvisoPiezas(body: unknown): { trabajo: string; piezas: Pieza
           proveedor: String((p.voz as Record<string, unknown>).proveedor ?? ''),
           modelo: typeof (p.voz as Record<string, unknown>).modelo === 'string' ? String((p.voz as Record<string, unknown>).modelo) : null,
           caracteres: num((p.voz as Record<string, unknown>).caracteres) ?? 0,
+        }
+        : null,
+      gpu: p.gpu && typeof p.gpu === 'object' && (num((p.gpu as Record<string, unknown>).segundos) ?? 0) > 0
+        ? {
+          tomas: Math.max(0, Math.min(200, num((p.gpu as Record<string, unknown>).tomas) ?? 0)),
+          segundos: Math.min(100_000, num((p.gpu as Record<string, unknown>).segundos) ?? 0),
         }
         : null,
     }))
