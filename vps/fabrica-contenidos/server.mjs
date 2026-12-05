@@ -883,27 +883,37 @@ async function hacerEscenario(pieza, dirTrabajo) {
     const ruta = join(dir, `voz-${i}.wav`);
     voces.push({ ruta, seg: await locucion(e.texto, dir, ruta, pieza) });
   }
-  // 2. Blender: el mundo entero, una toma por escena (lo que manda MR System ya viene validado; construir.py solo
-  //    lee claves conocidas).
-  const mundo = {
-    ...pieza.mundo,
-    tomas: pieza.mundo.tomas.map((t, i) => ({ ...t, segundos: Math.max(2.5, voces[i].seg + 0.35) })),
-  };
-  const spec = join(dir, 'mundo.json');
-  writeFileSync(spec, JSON.stringify(mundo));
-  try { writeFileSync(join(DIR, 'ultimo-mundo.json'), JSON.stringify(mundo)); } catch { /* solo para revisar */ }
-  const cuadros = join(dir, 'cuadros');
+  // 2. Blender: una toma por escena. Con varios lugares (mundo.partes: la empresa, el estudio…), cada lugar es un mundo
+  //    aparte con sus tomas, en orden (lo que manda MR System ya viene validado; construir.py solo lee claves conocidas).
+  const partes = Array.isArray(pieza.mundo.partes) && pieza.mundo.partes.length > 1 ? pieza.mundo.partes : [pieza.mundo];
+  let desde = 0;
+  const mundos = partes.map((p) => {
+    const m = { ...p, tomas: p.tomas.map((t, j) => ({ ...t, segundos: Math.max(2.5, (voces[desde + j]?.seg ?? 3) + 0.35) })) };
+    delete m.partes;
+    desde += p.tomas.length;
+    return m;
+  });
+  if (desde !== pieza.escenas.length) throw new Error(`los lugares tienen ${desde} tomas y hay ${pieza.escenas.length} escenas`);
+  const specs = mundos.map((m, k) => {
+    const ruta = join(dir, `mundo-${k + 1}.json`);
+    writeFileSync(ruta, JSON.stringify(m));
+    return ruta;
+  });
+  try { writeFileSync(join(DIR, 'ultimo-mundo.json'), JSON.stringify(mundos.length > 1 ? { partes: mundos } : mundos[0])); } catch { /* solo para revisar */ }
   const t3d = Date.now();
   const clips = [];
   let motor = 'workbench';
   if (USAR_MODAL) {
     // 2a. Modal: cada toma en paralelo en una placa de video; vuelven los clips toma-N.mp4 ya armados.
-    const clipsModal = join(dir, 'modal');
     try {
-      await correr(PYTHON_MODAL, [RENDER_MODAL, CONSTRUIR_3D, spec, clipsModal], {
-        env: { ...process.env, HOME: dir }, timeout: 40 * 60_000,
-      });
-      for (let k = 1; k <= pieza.escenas.length; k++) clips.push(join(clipsModal, `toma-${k}.mp4`));
+      const porParte = await Promise.all(specs.map(async (spec, k) => {
+        const clipsModal = join(dir, `modal-${k + 1}`);
+        await correr(PYTHON_MODAL, [RENDER_MODAL, CONSTRUIR_3D, spec, clipsModal], {
+          env: { ...process.env, HOME: dir }, timeout: 40 * 60_000,
+        });
+        return mundos[k].tomas.map((_, j) => join(clipsModal, `toma-${j + 1}.mp4`));
+      }));
+      clips.push(...porParte.flat());
       if (!clips.every((c) => existsSync(c))) throw new Error('Modal no devolvió todas las tomas');
       motor = 'eevee';
     } catch (e) {
@@ -911,24 +921,26 @@ async function hacerEscenario(pieza, dirTrabajo) {
       clips.length = 0;
     }
   }
-  if (!clips.length) {
-    await correr(BLENDER, ['-b', '--factory-startup', '-noaudio', '-t', '2', '-P', CONSTRUIR_3D, '--', spec, cuadros], {
+  // 3. Workbench en la VPS: cada lugar a cuadros y cada toma a un clip (24 cuadros por segundo; el armado lo pasa a 30).
+  for (let k = 0; k < specs.length && motor === 'workbench'; k++) {
+    const cuadros = join(dir, `cuadros-${k + 1}`);
+    await correr(BLENDER, ['-b', '--factory-startup', '-noaudio', '-t', '2', '-P', CONSTRUIR_3D, '--', specs[k], cuadros], {
       env: { ...process.env, HOME: dir }, timeout: 45 * 60_000,
     });
+    for (let j = 1; j <= mundos[k].tomas.length; j++) {
+      const carpeta = join(cuadros, `toma-${j}`);
+      if (!existsSync(carpeta)) throw new Error(`Blender no sacó la toma ${j} del lugar ${k + 1}`);
+      const clip = join(dir, `toma-${k + 1}-${j}.mp4`);
+      await correr('ffmpeg', [
+        '-y', '-hide_banner', '-loglevel', 'error', '-framerate', '24', '-pattern_type', 'glob', '-i', join(carpeta, '*.png'),
+        ...X264, clip,
+      ]);
+      rmSync(carpeta, { recursive: true, force: true });
+      clips.push(clip);
+    }
   }
   const segundos3d = Math.round((Date.now() - t3d) / 1000);
-  // 3. Cada toma a un clip (24 cuadros por segundo; el armado lo pasa a 30).
-  for (let k = 1; k <= pieza.escenas.length && motor === 'workbench'; k++) {
-    const carpeta = join(cuadros, `toma-${k}`);
-    if (!existsSync(carpeta)) throw new Error(`Blender no sacó la toma ${k}`);
-    const clip = join(dir, `toma-${k}.mp4`);
-    await correr('ffmpeg', [
-      '-y', '-hide_banner', '-loglevel', 'error', '-framerate', '24', '-pattern_type', 'glob', '-i', join(carpeta, '*.png'),
-      ...X264, clip,
-    ]);
-    rmSync(carpeta, { recursive: true, force: true });
-    clips.push(clip);
-  }
+  const tomasTodas = mundos.flatMap((m) => m.tomas);
   // 4. Armado de siempre, con las voces ya hechas y los clips de Blender como fondo.
   const hecho = await hacerEscenas({
     ...pieza,
@@ -938,7 +950,7 @@ async function hacerEscenario(pieza, dirTrabajo) {
       texto: e.texto, voz_lista: voces[i], visual: { tipo: 'video', ruta: clips[i], sostener: true }, grafico: graficoSeguro(e.grafico),
       etiquetas: (Array.isArray(e.etiquetas) ? e.etiquetas : []).filter((x) => typeof x?.texto === 'string' && x.texto.trim())
         .slice(0, 2).map((x) => ({ texto: x.texto.trim().slice(0, 26), en: Math.max(0, Math.min(30, Number(x.en) || 0)) })),
-      cortes: (pieza.mundo.tomas[i]?.camara?.cortes || []).map((c) => Number(c.en)).filter((x) => Number.isFinite(x)),
+      cortes: (tomasTodas[i]?.camara?.cortes || []).map((c) => Number(c.en)).filter((x) => Number.isFinite(x)),
       globos: (Array.isArray(e.globos) ? e.globos : []).filter((x) => typeof x?.texto === 'string' && x.texto.trim())
         .slice(0, 1).map((x) => ({ texto: x.texto.trim().slice(0, 30), en: Math.max(0, Math.min(30, Number(x.en) || 0)) })),
     })),
@@ -1001,6 +1013,13 @@ async function siguiente() {
   }
 }
 
+function partesValidas(partes, escenas) {
+  return Array.isArray(partes) && partes.length <= 4
+    && partes.every((pt) => pt && typeof pt.lugar === 'string' && Array.isArray(pt.objetos) && pt.objetos.length <= MAX_OBJETOS_3D
+      && Array.isArray(pt.tomas) && pt.tomas.length > 0)
+    && partes.reduce((n, pt) => n + pt.tomas.length, 0) === escenas;
+}
+
 function validar(p) {
   if (!Array.isArray(p?.piezas) || !p.piezas.length) return 'faltan piezas';
   if (p.piezas.length > MAX_PIEZAS) return `máximo ${MAX_PIEZAS} piezas por trabajo`;
@@ -1013,7 +1032,8 @@ function validar(p) {
       }
       const m = x.mundo;
       if (!m || typeof m !== 'object' || Array.isArray(m) || typeof m.lugar !== 'string' || !Array.isArray(m.objetos)
-        || m.objetos.length > MAX_OBJETOS_3D || !Array.isArray(m.tomas) || m.tomas.length !== x.escenas.length) {
+        || m.objetos.length > MAX_OBJETOS_3D || !Array.isArray(m.tomas) || m.tomas.length !== x.escenas.length
+        || (m.partes != null && !partesValidas(m.partes, x.escenas.length))) {
         return `el mundo 3D de ${x.id} no es válido (una toma por escena)`;
       }
       if (!/^https:\/\//.test(x.subir_video_a || '')) return `a la pieza ${x.id} le falta subir_video_a`;

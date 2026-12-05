@@ -276,6 +276,7 @@ ANIM = {}  # id → {arm, acts, huesos, seg: [(desde, hasta, clip, modo)], gesto
 PIEL = {"clara": (0.80, 0.58, 0.45, 1), "oscura": (0.42, 0.27, 0.18, 1)}
 PELO_RGB = {"gris": (0.42, 0.42, 0.44, 1), "rubio": (0.78, 0.6, 0.3, 1), "castano": (0.25, 0.15, 0.08, 1), "negro": (0.04, 0.035, 0.03, 1)}
 HUESOS_GESTO = {"cadera": "Torso", "cuello": "Neck", "hd": "UpperArm.L", "hi": "UpperArm.R"}
+ANTEBRAZOS = {"hd": "LowerArm.L", "hi": "LowerArm.R"}  # con el brazo levantado, el antebrazo se estira (si no, colgaba)
 
 
 def rgba(nombre):
@@ -381,6 +382,7 @@ def preparar_gestos(A):
         if h in arm.pose.bones:
             pose[h] = arm.pose.bones[h].matrix.copy()
     A["idle"] = pose
+    A["idle_ante"] = {h: arm.pose.bones[h].rotation_quaternion.copy() for h in ANTEBRAZOS.values() if h in arm.pose.bones}
     poner_accion(arm, None)
 
 
@@ -423,6 +425,17 @@ def pose_modelo(A, f, pose):
         for i_ in range(4):
             fc = curva_de(acc, arm, ruta, i_)
             fc.keyframe_points.insert(f, q[i_], options={"FAST"})
+    from mathutils import Quaternion
+    for k, h in ANTEBRAZOS.items():
+        base_q = A.get("idle_ante", {}).get(h)
+        if base_q is None:
+            continue
+        # Cuánto se levanta el brazo (0 colgando, 1 horizontal o más): de la curva del reposo a casi recto.
+        sube = min(1.0, max(0.0, -pose.get(k, (0, 0, 0))[0] / 70))
+        q = base_q.slerp(Quaternion(), 0.85 * sube)
+        ruta = f'pose.bones["{h}"].rotation_quaternion'
+        for i_ in range(4):
+            curva_de(acc, arm, ruta, i_).keyframe_points.insert(f, q[i_], options={"FAST"})
 
 
 def curva_de(acc, arm, ruta, indice):
@@ -600,6 +613,68 @@ def pivote(g, ident, pos):
     return piv
 
 
+# ── Muebles de Polyfork (solo Eevee) ─────────────────────────────────────────
+# Modelos low-poly de uso libre (polyfork.dev, licencia Polyfork: comercial, sin atribución), en metros, apoyados en el
+# piso y centrados. Reemplazan a los de bloques para que cada lugar se reconozca (una oficina con escritorios y
+# computadoras, un estudio con biblioteca). Si falta el archivo, el de bloques.
+MUEBLES_DIR = Path(os.environ.get("MUEBLES_3D", "/opt/escenas-3d/polyfork"))
+USAR_MUEBLES = EEVEE and MUEBLES_DIR.exists() and os.environ.get("MUEBLES_3D_USAR", "") != "no"
+MUEBLES = {  # tipo → (modelo, altura que se suma arriba, alto del objeto)
+    "escritorio": ("office-desk-021eb3", 0, 1.2),
+    "mesa": ("dining-table-7af83a", 0, 0.8),
+    "silla": ("office-chair-7c9874", 0, 0.9),
+    "estante": ("alcove-bookcase-83894d", 0, 2.2),
+    "planta": ("floor-houseplant-8fad17", 0, 1.5),
+    "caja": ("cardboard-delivery-box-59cc68", 0, 0.45),
+    "computadora": ("desk-monitor-32cfce", 0.75, 1.2),
+    "impresora": ("multifunction-printer-3aa70b", 0, 1.1),
+    "archivero": ("filing-cabinet-f8a251", 0, 0.7),
+    "sofa": ("sofa-9c0e7e", 0, 0.96),
+    "pizarra": ("flipchart-easel-6d1844", 0, 1.75),
+    "mostrador": ("reception-counter-module-7a9c01", 0, 1.17),
+}
+
+
+def importar_glb(g, archivo, z=0.0):
+    antes = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=str(archivo))
+    nuevos = [x for x in bpy.data.objects if x not in antes]
+    for ob in nuevos:
+        if ob.parent is None:
+            ob.parent = g
+            ob.location = (ob.location.x, ob.location.y, ob.location.z + z)
+    return nuevos
+
+
+def mueble(g, t, o):
+    """Pone el modelo de Polyfork del tipo; devuelve su alto o None si no hay modelo."""
+    if not USAR_MUEBLES or t not in MUEBLES:
+        return None
+    nombre, z, alto = MUEBLES[t]
+    archivo = MUEBLES_DIR / f"{nombre}.glb"
+    if not archivo.exists():
+        return None
+    try:
+        if t == "computadora":
+            z = float(o.get("z", z))
+        importar_glb(g, archivo, z)
+        if t == "escritorio" and o.get("computadora", True):
+            mon = MUEBLES_DIR / "desk-monitor-32cfce.glb"
+            if mon.exists():
+                for ob in importar_glb(g, mon, 0.75):
+                    if ob.parent is g:
+                        ob.location.y += 0.12  # contra el fondo del escritorio, mirando a quien se sienta
+            pila = MUEBLES_DIR / "paper-stack-713359.glb"
+            if pila.exists():
+                for ob in importar_glb(g, pila, 0.75):
+                    if ob.parent is g:
+                        ob.location.x -= 0.45
+        return alto
+    except Exception as e_:
+        print(f"  mueble {t} con error ({e_}); uso el de bloques")
+        return None
+
+
 def objeto(o):
     t = o.get("tipo")
     ident = o.get("id") or t
@@ -612,6 +687,10 @@ def objeto(o):
         x, y = pos(float(o.get("x", 0)))
     g = grupo(ident, (x, y, 0), rot, e)
     alto = 1.0
+    alto_mueble = mueble(g, t, o)
+    if alto_mueble is not None:
+        ALTURAS[ident] = alto_mueble * e
+        return g
     if t in ("persona", "persona_sentada"):
         alto = persona(g, o)
         if t == "persona_sentada":
@@ -770,6 +849,36 @@ def objeto(o):
         parte(g, (0, 0, 0.2), (0.4, 0.4, 0.4), "madera_oscura", "cil")
         parte(g, (0, 0, 0.7), (0.7, 0.7, 0.8), "verde", "bola")
         alto = 1.1
+    elif t == "computadora":
+        z = float(o.get("z", 0.75))
+        parte(g, (0, 0, z + 0.25), (0.6, 0.04, 0.36), "negro")
+        parte(g, (0, 0.03, z + 0.05), (0.08, 0.08, 0.1), "negro")
+        alto = z + 0.45
+    elif t == "impresora":
+        parte(g, (0, 0, 0.5), (0.7, 0.7, 1.0), "gris_claro")
+        parte(g, (0, -0.1, 1.03), (0.5, 0.4, 0.06), "gris")
+        alto = 1.1
+    elif t == "archivero":
+        parte(g, (0, 0, 0.35), (0.45, 0.6, 0.7), "gris")
+        for k in range(2):
+            parte(g, (0, -0.305, 0.18 + k * 0.33), (0.3, 0.01, 0.04), "negro")
+        alto = 0.7
+    elif t == "sofa":
+        c = color_de(o, "azul")
+        parte(g, (0, 0, 0.22), (2.0, 0.9, 0.44), c)
+        parte(g, (0, 0.38, 0.6), (2.0, 0.2, 0.7), c)
+        for lado in (-0.95, 0.95):
+            parte(g, (lado, 0, 0.45), (0.15, 0.9, 0.5), c)
+        alto = 0.96
+    elif t == "pizarra":
+        parte(g, (0, 0, 1.2), (0.8, 0.04, 1.0), "blanco")
+        for lado in (-0.35, 0.35):
+            parte(g, (lado, 0.05, 0.6), (0.04, 0.04, 1.2), "gris")
+        alto = 1.75
+    elif t == "mostrador":
+        parte(g, (0, 0, 0.55), (1.6, 0.8, 1.1), color_de(o, "madera"))
+        parte(g, (0, 0, 1.12), (1.7, 0.9, 0.05), "blanco")
+        alto = 1.17
     ALTURAS[ident] = alto * e
     return g
 
@@ -986,7 +1095,7 @@ G = {
 }
 PIVOTES_CUERPO = ("cadera", "cuello", "hd", "hi")
 # Con los personajes con esqueleto, estos gestos usan el movimiento del modelo en lugar de la pose armada.
-CLIP_GESTO = {"celebrar": ("Victory", "loop"), "cabizbajo": ("Defeat", "una")}
+CLIP_GESTO = {"celebrar": ("Victory", "loop")}  # Defeat abre los brazos: cabizbajo va con la pose de G
 LLEVA = {}  # id del personaje → grupo que lleva en brazos
 LLEVA_FIN = []  # (id, cuadro): al terminar la toma deja lo que lleva en el piso, al lado (si no, quedaba flotando)
 

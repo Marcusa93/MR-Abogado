@@ -1271,6 +1271,22 @@ async function escribirMundo3d(apiKey: string, g: GuionVideo, material: string, 
   return await pedir(mensaje) ?? await pedir(`${mensaje}\n\nLa respuesta anterior no se pudo leer: devolvé SOLO el JSON pedido.`)
 }
 
+/** Las etiquetas van como gráfico en pantalla (en el 3D flotaban y quedaban cortadas en el borde del cuadro). */
+function sinEtiquetas(m: Mundo3d): Mundo3d {
+  const { partes: _p, ...resto } = m
+  return { ...resto, tomas: m.tomas.map((t) => ({ ...t, etiquetas: [] })) }
+}
+
+/** En qué lugar pasa la toma i (con varios lugares, el de su parte). */
+function lugarDeToma(m: Mundo3d, i: number): string {
+  let desde = 0
+  for (const p of m.partes ?? []) {
+    if (i < desde + p.tomas.length) return p.lugar
+    desde += p.tomas.length
+  }
+  return m.lugar
+}
+
 /**
  * Video del universo Escenario: la IA escribe el mundo y las tomas y la VPS lo hace entero (voz, Blender, armado).
  * Llega por el mismo aviso que cualquier video por escenas.
@@ -1306,7 +1322,10 @@ async function videoEscenario(
         // Lo que dice un personaje en el momento fuerte (gritar, hablar…): globo en pantalla.
         globos: (mundo.tomas[i]?.acciones ?? []).filter((x) => x.dice).slice(0, 1).map((x) => ({ texto: x.dice, en: x.en })),
       })),
-      mundo: { ...mundo, tomas: mundo.tomas.map((t) => ({ ...t, etiquetas: [] })) }, musica, voz_de: vozVideos(),
+      mundo: {
+        ...sinEtiquetas(mundo),
+        ...(mundo.partes ? { partes: mundo.partes.map(sinEtiquetas) } : {}),
+      }, musica, voz_de: vozVideos(),
       subir_video_a: subirVideo, subir_portada_a: subirPortada,
     }
     await guardarManifiesto(admin, {
@@ -1314,7 +1333,7 @@ async function videoEscenario(
       manifiesto: manifiestoEscenas(g, {
         universo: 'escenario', frase_central: o.auditoria?.auditoria?.frase_central,
         pista_id: (musica as { id?: string } | undefined)?.id ?? null,
-        fondos: mundo.tomas.map((t, i) => `${mundo.lugar}, toma ${i + 1}: ${t.historia ? `${t.historia}. ` : ''}${t.acciones.map((a) => `${a.id} ${a.accion}`).join(', ') || 'cámara'}${
+        fondos: mundo.tomas.map((t, i) => `${lugarDeToma(mundo, i)}, toma ${i + 1}: ${t.historia ? `${t.historia}. ` : ''}${t.acciones.map((a) => `${a.id} ${a.accion}`).join(', ') || 'cámara'}${
           t.etiquetas.length ? `; etiquetas: ${t.etiquetas.map((e) => e.texto).join(', ')}` : ''}`),
         fuentes: o.auditoria?.normas.map((n) => `${n.titulo}${n.articulo ? ` art. ${n.articulo}` : ''}`),
       }),
@@ -1322,7 +1341,7 @@ async function videoEscenario(
     const r = await mandarEscenas(pieza as unknown as PiezaEscenas)
     const { data: c } = await admin.from('contenidos').select('notas_internas').eq('id', id).maybeSingle()
     await admin.from('contenidos').update({
-      notas_internas: `${(c as { notas_internas?: string } | null)?.notas_internas ?? ''}\n\nMundo 3D (Blender, low-poly): ${mundo.lugar}, ${
+      notas_internas: `${(c as { notas_internas?: string } | null)?.notas_internas ?? ''}\n\nMundo 3D (Blender, low-poly): ${(mundo.partes ?? [mundo]).map((x) => x.lugar).join(' → ')}, ${
         mundo.objetos.length} objetos, ${mundo.tomas.length} tomas.`.trim().slice(0, 5000),
     }).eq('id', id)
     console.log(`[${FUNCTION_NAME}] video ${id}: escenario ${mundo.lugar} (${mundo.objetos.length} objetos), trabajo ${r.trabajo}`)

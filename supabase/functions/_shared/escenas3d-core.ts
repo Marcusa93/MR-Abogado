@@ -14,7 +14,7 @@ const AFUERA: Lugar3d[] = ['calle', 'obra']
 
 const OBJETOS_ADENTRO = [
   'mesa', 'escritorio', 'silla', 'banco', 'estrado', 'estante', 'cuadro', 'ventana', 'puerta', 'cartel_pared', 'columna',
-  'lampara', 'planta',
+  'lampara', 'planta', 'computadora', 'impresora', 'archivero', 'sofa', 'pizarra', 'mostrador',
 ] as const
 const OBJETOS_AFUERA = ['calle', 'edificio', 'grua', 'auto', 'arbol', 'cartel'] as const
 const OBJETOS_TODOS = ['persona', 'persona_sentada', 'papeles', 'documento', 'balanza', 'moneda', 'martillo', 'caja'] as const
@@ -47,7 +47,8 @@ export const MOVIMIENTOS_3D = ['acercar', 'alejar', 'lateral', 'subir', 'orbitar
 const PLANO: Record<typeof PLANOS_3D[number], { dist: number; alto: number; mira: number; lente: number }> = {
   general: { dist: 4.8, alto: 1.9, mira: 1.15, lente: 28 },
   medio: { dist: 3.1, alto: 1.45, mira: 1.3, lente: 35 },
-  primer_plano: { dist: 2.4, alto: 1.6, mira: 1.5, lente: 50 },
+  // Los personajes tienen la cabeza grande: el primer plano deja ver hombros y manos (si no, una cara sin gesto).
+  primer_plano: { dist: 2.7, alto: 1.6, mira: 1.45, lente: 40 },
   detalle: { dist: 1.5, alto: 1.25, mira: 0.95, lente: 50 },
 }
 
@@ -100,6 +101,10 @@ export function alturaMira(o: { tipo: string; z?: number; escala?: number }): nu
     case 'mesa': case 'escritorio': case 'estrado': return 0.85
     case 'silla': case 'banco': return 0.6
     case 'planta': return 0.6 * e
+    case 'computadora': return (o.z ?? 0.75) + 0.22
+    case 'impresora': case 'mostrador': return 0.9 * e
+    case 'archivero': case 'sofa': return 0.5 * e
+    case 'pizarra': return 1.2 * e
     case 'auto': return 1
     case 'arbol': return 2
     case 'cartel': return 2.2
@@ -184,6 +189,9 @@ export interface Mundo3d {
   color?: string
   objetos: Objeto3d[]
   tomas: Toma3d[]
+  /** Varios lugares (la empresa, el estudio…): cada uno es un mundo con sus tomas, en orden. Arriba quedan el primero y
+   *  todas las tomas juntas (una por escena). */
+  partes?: Mundo3d[]
 }
 
 const MEDIDAS: Record<Lugar3d, [number, number, number]> = {
@@ -291,7 +299,7 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       // En las paredes laterales, "x" es la posición en profundidad.
       obj.x = num(r.x, 0, pared === 'norte' ? -limX : -limY, pared === 'norte' ? limX : limY)
     }
-    if (r.z != null && ['cuadro', 'papeles', 'lampara', 'documento', 'cartel_pared'].includes(tipo)) obj.z = num(r.z, 1, 0, alto - 0.3)
+    if (r.z != null && ['cuadro', 'papeles', 'lampara', 'documento', 'cartel_pared', 'computadora'].includes(tipo)) obj.z = num(r.z, 1, 0, alto - 0.3)
     if (CON_TEXTO.includes(tipo)) { const t = textoSeguro(r.texto); if (t) obj.texto = t }
     if (tipo === 'edificio') { obj.pisos = num(r.pisos, 4, 1, 12); obj.frente = num(r.frente, 8, 4, 20) }
     if (tipo === 'calle') obj.largo = num(r.largo, 60, 10, 120)
@@ -340,7 +348,8 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
    */
   const RADIO: Record<string, number> = {
     mesa: 1, escritorio: 1, estrado: 1.4, banco: 0.9, silla: 0.45, lampara: 0.45, planta: 0.5, balanza: 0.9, columna: 0.45,
-    caja: 0.45, persona: 0.55, persona_sentada: 0.6, auto: 2.2, arbol: 1,
+    caja: 0.45, persona: 0.55, persona_sentada: 0.6, auto: 2.2, arbol: 1, impresora: 0.5, archivero: 0.4, sofa: 1.1,
+    pizarra: 0.5, mostrador: 0.9,
   }
   const ALTOS = ['lampara', 'planta', 'balanza', 'columna', 'arbol', 'persona', 'persona_sentada']
   const despejada = (cam: Camara3d, sujeto: Objeto3d, suj: { x: number; y: number }) => {
@@ -415,6 +424,33 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     return { desde, hacia: punto(c.hacia, [0, 0, 1.4], limMira), hasta: punto(c.hasta, desde, limCam), hacia_final: punto(c.hacia_final, c.hacia, limMira), lente: num(c.lente, 35, 16, 85) }
   }
   /**
+   * Un sujeto virtual entre dos personas que interactúan en la toma, girado para que la cámara las vea de costado y con
+   * la escala justa para que entren las dos (ancho visible de un 35 mm en vertical: 0,58 × distancia).
+   */
+  const companero = (sujeto: Objeto3d, pedido: string, crudas: unknown[]): Objeto3d | undefined => {
+    let otroId = pedido && pedido !== sujeto.id && posiciones.has(pedido) ? pedido : ''
+    if (!otroId) {
+      for (const a of crudas.map((x) => (x ?? {}) as Record<string, unknown>)) {
+        if (!ES_GESTO(String(a.accion)) || a.accion === 'llevar') continue
+        const de_ = String(a.id ?? '').toLowerCase(), a_ = String(a.a ?? '').toLowerCase()
+        if (de_ === sujeto.id && posiciones.has(a_) && a_ !== de_) { otroId = a_; break }
+        if (a_ === sujeto.id && posiciones.has(de_) && a_ !== de_) { otroId = de_; break }
+      }
+    }
+    const p0 = posiciones.get(sujeto.id ?? ''), p1 = posiciones.get(otroId)
+    if (!otroId || !p0 || !p1) return undefined
+    const dx = p1[0] - p0[0], dy = p1[1] - p0[1]
+    const sep = Math.hypot(dx, dy)
+    if (sep < 0.4 || sep > 4.5) return undefined
+    // La cámara se para del lado sur de la línea que los une (de frente a la entrada del cuarto).
+    let nx = -dy / sep, ny = dx / sep
+    if (ny > 0) { nx = -nx; ny = -ny }
+    return {
+      tipo: 'persona', x: (p0[0] + p1[0]) / 2, y: (p0[1] + p1[1]) / 2,
+      rot: Math.round((Math.atan2(nx, -ny) * 180) / Math.PI), escala: Math.min(2, Math.max(1, (sep + 1.4) / 0.58 / PLANO.medio.dist)),
+    }
+  }
+  /**
    * Cortes dentro de una toma larga, como un video profesional: un plano cada 2 o 3 segundos. Si alguien hace un
    * gesto, se corta a él cuando lo hace y después a la reacción de a quién se dirige; si no, al otro personaje
    * (reacción) o a otro ángulo del mismo.
@@ -439,7 +475,7 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       planes.push({ en: corte1, suj: actor, plano: actor === sujeto ? alterno(plano) : 'primer_plano', lado: 'izquierda' })
       const destino = gesto.a ? objetos.find((o) => o.id === gesto.a) : undefined
       const corte2 = corte1 + Math.max(1.5, (segs - corte1) / 2)
-      if (destino && segs - corte2 >= 1.4) planes.push({ en: corte2, suj: destino, plano: 'primer_plano', lado: 'derecha' })
+      if (destino && segs - corte2 >= 1.4) planes.push({ en: corte2, suj: destino, plano: 'medio', lado: 'derecha' })
     } else {
       // Si el sujeto camina, la cámara se queda con él (otro ángulo); si no, la reacción de quien está cerca.
       const reaccion = camina ? undefined : esPersonaO(sujeto) ? otro(sujeto) : personas[0]
@@ -483,7 +519,13 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       const deObjeto = !!sujeto && !esPersona(sujeto) && sujeto.tipo !== 'edificio'
       if (deObjeto) tomasObjeto++
       objetoAntes = deObjeto
-      if (sujeto) {
+      // Plano de dos: si el sujeto le habla, grita o entrega algo a otro (o la IA pide "con"), en plano medio o general
+      // se ven los dos de costado, como en una película; si no, se veía a uno solo hablando y no se entendía con quién.
+      const pareja = sujeto && esPersona(sujeto) && planoFinal !== 'primer_plano' && planoFinal !== 'detalle'
+        ? companero(sujeto, String(c.con ?? '').toLowerCase(), Array.isArray(t.acciones) ? t.acciones : []) : undefined
+      if (sujeto && pareja) {
+        c = { ...encuadrar(pareja, 'medio', de(LADOS_3D, c.lado) ?? 'frente', 'acercar') }
+      } else if (sujeto) {
         c = { ...encuadrar(sujeto, planoFinal, de(LADOS_3D, c.lado) ?? 'frente', de(MOVIMIENTOS_3D, c.movimiento) ?? 'acercar') }
         // Si el sujeto camina en esta toma, la cámara lo acompaña hasta donde llega (si no, se iba del cuadro).
         const camina = (Array.isArray(t.acciones) ? t.acciones : []).map((a) => (a ?? {}) as Record<string, unknown>)
@@ -583,21 +625,70 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
   return mundo
 }
 
+/**
+ * El video en varios lugares, como una historia: el despido en la oficina, la consulta en el estudio. Cada lugar se
+ * valida como un mundo aparte con sus escenas; las tomas se reparten en orden hasta cubrir todas las escenas. Los
+ * personajes que vuelven mantienen la ropa, el pelo y la piel del primer lugar donde aparecen.
+ */
+export function validarEscenario3d(crudo: unknown, locuciones: string[], fuentes: string[] = []): Mundo3d | null {
+  if (!crudo || typeof crudo !== 'object') return null
+  const m = crudo as Record<string, unknown>
+  const crudas = (Array.isArray(m.partes) ? m.partes : []).filter((x) => x && typeof x === 'object').slice(0, 4) as Record<string, unknown>[]
+  if (crudas.length < 2) return validarMundo3d(crudas[0] ?? m, locuciones, fuentes)
+  const partesCrudas = crudas.slice(0, Math.max(1, locuciones.length))
+  const cuantas = partesCrudas.map((x) => Math.max(1, Array.isArray(x.tomas) ? x.tomas.length : 1))
+  // Las tomas tienen que sumar las escenas: se recorta del lugar con más tomas o se suma al último.
+  while (cuantas.reduce((a, b) => a + b, 0) > locuciones.length) {
+    const i = cuantas.indexOf(Math.max(...cuantas))
+    cuantas[i]--
+  }
+  cuantas[cuantas.length - 1] += locuciones.length - cuantas.reduce((a, b) => a + b, 0)
+  const aspecto = new Map<string, Pick<Objeto3d, 'color' | 'pelo' | 'piel'>>()
+  const partes: Mundo3d[] = []
+  let desde = 0
+  for (const [i, x] of partesCrudas.entries()) {
+    const objetos = (Array.isArray(x.objetos) ? x.objetos : []).map((o) => {
+      const r = (o ?? {}) as Record<string, unknown>
+      const previo = aspecto.get(String(r.id ?? '').toLowerCase())
+      return previo && (r.tipo === 'persona' || r.tipo === 'persona_sentada') ? { ...r, ...previo } : r
+    })
+    const tomas = (Array.isArray(x.tomas) ? x.tomas : []).slice(0, cuantas[i])
+    const parte = validarMundo3d({ ...x, objetos, tomas }, locuciones.slice(desde, desde + cuantas[i]), fuentes)
+    if (!parte) return null
+    for (const o of parte.objetos) {
+      if (o.id && (o.tipo === 'persona' || o.tipo === 'persona_sentada') && !aspecto.has(o.id)) {
+        aspecto.set(o.id, { color: o.color, pelo: o.pelo, piel: o.piel })
+      }
+    }
+    partes.push(parte)
+    desde += cuantas[i]
+  }
+  return { ...partes[0], tomas: partes.flatMap((x) => x.tomas), partes }
+}
+
 /** La respuesta entera de la IA (JSON con el mundo). */
 export function leerMundo3d(crudo: string | null, locuciones: string[], fuentes: string[] = []): Mundo3d | null {
   if (!crudo) return null
   try {
     const j = JSON.parse(crudo.replace(/^```(?:json)?\s*|\s*```$/g, ''))
-    return validarMundo3d((j as { mundo?: unknown })?.mundo ?? j, locuciones, fuentes)
+    return validarEscenario3d((j as { mundo?: unknown })?.mundo ?? j, locuciones, fuentes)
   } catch {
     return null
   }
 }
 
-export const ESCENARIO_SYSTEM = `Sos director de animación. Para un video corto de un estudio jurídico armás UN mundo 3D
-low-poly (bloques simples, colores planos, como una maqueta animada) donde pasa todo el video, y una toma por escena del
-guion. El mundo es continuo: lo que cambia en una toma (algo que aparece, sube o se parte) queda así en las siguientes.
-Cada toma tiene que MOSTRAR lo que dice la voz: objetos que hacen algo, no solo un lugar.
+export const ESCENARIO_SYSTEM = `Sos director de animación. Para un video corto de un estudio jurídico armás el mundo 3D
+low-poly (como una maqueta animada, con personajes y muebles simples) y una toma por escena del guion. El video tiene que
+entenderse SIN SONIDO: quien mira tiene que saber dónde están, quién es quién y qué le pasa al protagonista.
+
+LUGARES. La historia cambia de lugar cuando cambia el momento: dos o tres lugares, en el orden del guion (ej. "oficina"
+para el despido, "estudio" para la consulta, la "oficina" otra vez o la "calle" para el final). Cada lugar es una
+parte con sus objetos y sus tomas; las tomas de todas las partes suman una por escena, en orden. Los personajes que
+vuelven usan el mismo "id" y la misma ropa en cada parte (el protagonista está en todas). Dentro de un lugar el mundo es
+continuo: lo que cambia en una toma queda así en las siguientes. Cada lugar se tiene que reconocer en el primer plano
+general: la oficina con escritorios, computadoras y cajas; el estudio con el escritorio del abogado, estantes con libros
+y el cartel ESTUDIO JURÍDICO; el tribunal con estrado y bancos.
+Cada toma tiene que MOSTRAR lo que dice la voz: alguien hace algo, no solo un lugar.
 
 HISTORIA ANTES QUE NADA. Pensá el video como una escena de película con un elenco fijo: la persona del caso (el
 protagonista: quien fue despedido, la clienta, el inquilino) y, si hace falta, quien la ayuda (el abogado) o la otra
@@ -631,7 +722,8 @@ frente a la cámara que está en el sur).
 Lugares: tribunal, oficina, estudio, biblioteca, sala, espera (adentro, con paredes norte, oeste y este) o calle, obra
 (afuera, con cielo).
 Objetos adentro: mesa, escritorio, silla, banco, estrado, estante, cuadro, ventana, puerta, cartel_pared (con "texto"),
-columna, lampara, planta. Los de pared llevan "pared": norte | oeste | este; en la pared norte "x" es la posición a lo
+columna, lampara, planta, computadora (va sobre un escritorio o una mesa: las mismas x e y; el escritorio ya trae
+una pantalla y papeles), impresora, archivero, sofa, pizarra (rotafolio), mostrador (atención al público). Los de pared llevan "pared": norte | oeste | este; en la pared norte "x" es la posición a lo
 largo; en oeste y este "x" es la posición en profundidad.
 Objetos afuera: calle (rot 90 la pone de izquierda a derecha), edificio ("pisos", "frente" y un "texto" corto en el
 cartel de la planta baja), grua, auto, arbol, cartel (con "texto").
@@ -642,8 +734,9 @@ arena, madera, madera_oscura, negro, dorado, violeta, rosa. "escala" de 0.4 a 3.
 lo que actúa o lleva etiqueta.
 
 Cada toma: "camara" como un plano de cine: { "plano": general | medio | primer_plano | detalle, "sujeto": id de lo que
-se ve, "lado": frente | izquierda | derecha, "movimiento": acercar | alejar | lateral | subir | orbitar }. El sistema
-calcula la cámara. Dirigí como un video profesional: la primera toma, plano general del lugar con el protagonista
+se ve, "con": id de la otra persona de la charla (opcional), "lado": frente | izquierda | derecha, "movimiento": acercar
+| alejar | lateral | subir | orbitar }. El sistema calcula la cámara; cuando dos personas hablan, gritan o se entregan
+algo, en plano medio o general se ven las dos juntas de costado (plano de dos): preferilo para las charlas. Dirigí como un video profesional: la primera toma, plano general del lugar con el protagonista
 (sujeto: el protagonista o el edificio principal); después, sobre todo planos medios y primeros planos del protagonista
 y de quien habla con él, y detalles de los objetos que importan (la caja, el documento, la balanza, las monedas).
 Nunca dos tomas seguidas con el mismo plano y el mismo lado. Los personajes miran a la cámara si "rot" es 0; para una
@@ -671,7 +764,8 @@ Personajes: siempre al menos un protagonista (persona con id, por ejemplo "traba
 casi todas las tomas y hace lo que cuenta la voz (camina hacia alguien, se sienta, recibe algo); la cámara lo sigue. Sumá uno o dos
 secundarios cuando la historia los pide (empleador, abogado, juez), siempre con la misma ropa de toma a toma.
 
-Respondé SOLO JSON: {"lugar":"calle","ancho":40,"largo":60,"cielo":"celeste","objetos":[{"tipo":"calle","x":0,"y":0,
+Respondé SOLO JSON: {"partes":[ un objeto por lugar, cada uno como este ejemplo, con sus "tomas" ]}. Un lugar:
+{"lugar":"calle","ancho":40,"largo":60,"cielo":"celeste","objetos":[{"tipo":"calle","x":0,"y":0,
 "rot":90},{"id":"tribunales","tipo":"edificio","x":0,"y":9,"pisos":5,"frente":12,"texto":"Tribunales"},{"id":"martin",
 "tipo":"persona","x":-1.5,"y":4.6,"color":"azul"},{"id":"balanza","tipo":"balanza","x":-4,"y":4.5,"escala":1.4}],
 "tomas":[{"historia":"Martín llega a Tribunales con su carta de despido","camara":{"plano":"general","sujeto":"martin","lado":"frente","movimiento":"acercar"},
@@ -683,4 +777,4 @@ Una toma con gráfico: {"camara":{...},"acciones":[],"etiquetas":[],"grafico":{"
 Una toma de despido: {"historia":"El jefe le grita a Martín que está despedido y Martín baja la cabeza","camara":{"plano":
 "medio","sujeto":"jefe","lado":"izquierda","movimiento":"acercar"},"acciones":[{"id":"jefe","accion":"gritar","a":"martin",
 "dice":"¡Estás despedido!","en":0.4,"dura":2.2},{"id":"martin","accion":"cabizbajo","en":1.5,"dura":3}]}.
-Una toma por escena, en el mismo orden.`
+Una toma por escena, en el mismo orden (contando todas las partes).`

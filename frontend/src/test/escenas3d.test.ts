@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   ESCENARIO_SYSTEM, camaraDePlano, etiquetaFiel, leerMundo3d, textoSeguro, validarMundo3d,
-  validarGrafico, accionConSentido,
+  validarGrafico, accionConSentido, validarEscenario3d,
 } from '../../../supabase/functions/_shared/escenas3d-core'
 
 const locuciones = ['Te despidieron sin causa después de 5 años.', 'La ley te da una indemnización.']
@@ -78,10 +78,10 @@ describe('validarMundo3d', () => {
 describe('planos', () => {
   it('primer plano de frente: la cámara queda delante del personaje, a la altura de la cara', () => {
     const c = camaraDePlano({ x: 1, y: 5 }, 'primer_plano', 'frente', 'acercar')
-    expect(c.hacia).toEqual([1, 5, 1.5])
+    expect(c.hacia).toEqual([1, 5, 1.45])
     expect(c.desde[1]).toBeLessThan(5)
     expect(Math.abs(c.desde[0] - 1)).toBeLessThan(0.01)
-    expect(c.lente).toBe(50)
+    expect(c.lente).toBe(40)
     expect(Math.hypot(c.hasta[0] - 1, c.hasta[1] - 5)).toBeLessThan(Math.hypot(c.desde[0] - 1, c.desde[1] - 5))
   })
   it('la IA puede pedir planos y el mundo los convierte en coordenadas', () => {
@@ -234,5 +234,59 @@ describe('cámara despejada', () => {
     const m = validarMundo3d({ lugar: 'estudio', ancho: 14, largo: 14, objetos, tomas }, ['El abogado le explica a Martín qué le corresponde por los años trabajados.'])!
     const camaras = [m.tomas[0].camara, ...(m.tomas[0].camara.cortes ?? [])]
     for (const c of camaras) for (const p of [c.desde, c.hasta]) expect(Math.hypot(p[0], p[1] - 3)).toBeGreaterThan(1.2)
+  })
+})
+
+describe('validarEscenario3d', () => {
+  const tres = ['Martín trabaja hace seis años en una fábrica.', 'Un lunes el jefe le grita que está despedido.', 'Martín va al estudio y el abogado le explica qué le corresponde.']
+  const oficina = {
+    lugar: 'oficina', objetos: [
+      { id: 'martin', tipo: 'persona', x: -0.8, y: 0, color: 'verde', pelo: 'rubio' },
+      { id: 'jefe', tipo: 'persona', x: 0.8, y: 0, color: 'gris' },
+      { tipo: 'escritorio', x: 0, y: 2 },
+    ],
+    tomas: [
+      { camara: { plano: 'general', sujeto: 'martin' } },
+      { camara: { plano: 'medio', sujeto: 'jefe' }, acciones: [{ id: 'jefe', accion: 'gritar', a: 'martin', en: 0.3, dura: 2 }] },
+    ],
+  }
+  const estudio = {
+    lugar: 'estudio', objetos: [
+      { id: 'martin', tipo: 'persona', x: -0.7, y: 0.5, color: 'rojo' },
+      { id: 'abogado', tipo: 'persona', x: 0.7, y: 0.5 },
+    ],
+    tomas: [{ camara: { plano: 'medio', sujeto: 'abogado', con: 'martin' } }],
+  }
+  it('reparte las escenas entre los lugares y junta las tomas en orden', () => {
+    const m = validarEscenario3d({ partes: [oficina, estudio] }, tres)!
+    expect(m.partes!.map((p) => p.lugar)).toEqual(['oficina', 'estudio'])
+    expect(m.partes!.map((p) => p.tomas.length)).toEqual([2, 1])
+    expect(m.tomas).toHaveLength(3)
+    expect(m.lugar).toBe('oficina')
+  })
+  it('el protagonista mantiene la ropa del primer lugar', () => {
+    const m = validarEscenario3d({ partes: [oficina, estudio] }, tres)!
+    const enEstudio = m.partes![1].objetos.find((o) => o.id === 'martin')!
+    expect(enEstudio.color).toBe('verde')
+    expect(enEstudio.pelo).toBe('rubio')
+  })
+  it('ajusta las tomas si no suman las escenas', () => {
+    const m = validarEscenario3d({ partes: [oficina, { ...estudio, tomas: [...estudio.tomas, ...estudio.tomas] }] }, tres)!
+    expect(m.tomas).toHaveLength(3)
+    expect(m.partes!.reduce((n, p) => n + p.tomas.length, 0)).toBe(3)
+  })
+  it('un solo lugar sigue funcionando como antes', () => {
+    const m = validarEscenario3d(oficina, tres.slice(0, 2))!
+    expect(m.partes).toBeUndefined()
+    expect(m.tomas).toHaveLength(2)
+  })
+  it('en una charla la cámara ve a los dos (plano de dos)', () => {
+    const m = validarEscenario3d({ partes: [oficina, estudio] }, tres)!
+    const c = m.partes![1].tomas[0].camara
+    // La cámara mira al punto medio entre los dos y queda del lado de la entrada (sur).
+    expect(Math.abs(c.hacia[0])).toBeLessThan(0.05)
+    expect(c.desde[1]).toBeLessThan(0.5)
+    const grito = m.partes![0].tomas[1].camara
+    expect(Math.abs(grito.hacia[0])).toBeLessThan(0.05)
   })
 })

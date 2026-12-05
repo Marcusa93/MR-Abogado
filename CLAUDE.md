@@ -320,6 +320,14 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   Victory al celebrar, Defeat cabizbajo, RecieveHit a quien le gritan) y una de gestos (tabla `G`, girando torso,
   cuello y brazos con influencia animada). Si el modelo falla, o con Workbench, sale el personaje de bloques;
   `MODELOS_3D=no` lo apaga.
+  **Historia que se entiende sin sonido (05/12/2026):** el guionista del Escenario cuenta la historia de una persona
+  (`UNIVERSOS.escenario.guion`: protagonista con nombre, en presente, el problema, la consulta y el final; reglas tomadas
+  de la biblia de estilo de cartoon-3d-short). El director arma de 2 a 3 lugares (`{ partes: [...] }`,
+  `validarEscenario3d`: reparte las escenas en orden y el protagonista conserva la ropa); la fábrica renderiza cada lugar
+  como un mundo aparte (`mundo.partes`). Cuando dos personas hablan, gritan o se entregan algo, plano de dos
+  (`companero`, o `camara.con`). Muebles low-poly de Polyfork (`/opt/escenas-3d/polyfork`, licencia de uso comercial
+  sin atribución; tabla `MUEBLES` de construir.py, en Modal) reemplazan a los de bloques con Eevee; tipos nuevos:
+  computadora, impresora, archivero, sofa, pizarra, mostrador.
 - **Voz de Marco en los videos (04/12/2026):** historias y reels con voz, videos por escenas y escenario los lee Marco con
   su voz clonada en ElevenLabs (clonación profesional, `voice_id` `31bUNhoYde00h3b5NWzB`, modelo `eleven_v4`, plan
   Creator). `reels-fabrica` manda `voz_de` (`vozVideos()`, secreto `VOZ_VIDEOS=daniela` vuelve a Piper) y la VPS llama a

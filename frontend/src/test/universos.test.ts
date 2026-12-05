@@ -17,7 +17,7 @@ describe('universos', () => {
     const r = reglasGuion('explicativo')
     expect(r).toContain('Norma')
     expect(r).toContain(UNIVERSOS.explicativo.personajes[1].aspecto)
-    expect(reglasGuion('escenario')).toContain('Sin personajes')
+    expect(reglasGuion('escenario')).toContain('CONTALO COMO UNA HISTORIA')
   })
   it('la continuidad suma el aspecto del personaje nombrado y la paleta', () => {
     const p = continuidadImagen('explicativo', 'Norma at the kitchen table reading a letter')

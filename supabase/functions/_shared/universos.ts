@@ -27,6 +27,8 @@ export interface BibliaUniverso {
   /** Cuánto dura cada plano y cuándo se corta. */
   ritmo: string
   personajes: Personaje[]
+  /** Cómo se cuenta (reemplaza las reglas de personajes): el Escenario es la historia de una persona, no una clase. */
+  guion?: string
   /** Lugares que vuelven, en inglés para las imágenes. */
   lugares: string[]
   musica: {
@@ -98,9 +100,18 @@ export const UNIVERSOS: Record<IdUniverso, BibliaUniverso> = {
     para: 'videos por escenas en un mundo 3D low-poly propio, renderizado entero en Blender (sin IA de imagen ni de video)',
     paleta: { fondo: '#10151c', texto: '#ffffff', acento: '#66accc', apoyo: '#f2b544' },
     letra: 'subtítulos grandes de 1 a 3 palabras (Montserrat); el título entra con la primera toma; etiquetas blancas en el espacio 3D',
-    camara: 'un solo mundo continuo; un movimiento lento por toma (acercarse, pasar al costado, subir); corte seco entre tomas',
-    ritmo: 'una toma por idea, lo que dura la voz; los objetos hacen lo que se dice (aparecen, se parten, la balanza se inclina)',
+    camara: 'planos amplios que muestran a quién le pasa y qué hace; casi siempre quieta o con un acercamiento lento; la escena cambia de lugar cuando cambia la historia',
+    ritmo: 'una escena por momento de la historia, de 4 a 8 segundos; cada frase se ve literalmente en pantalla',
     personajes: [],
+    // Medido en 20 cortos animados que se entienden sin sonido (biblia de estilo de cartoon-3d-short): una persona
+    // con nombre común, en presente; cada frase se ilustra tal cual; la explicación llega como respuesta a su problema.
+    guion: [
+      'CONTALO COMO UNA HISTORIA, NO COMO UNA CLASE. Un protagonista con nombre común (Martín, Laura, Jorge, Carla), en presente, con datos concretos que el material permita (hace seis años que trabaja ahí, cobra su sueldo, un lunes a la mañana).',
+      '1) Primera escena: lo que le pasa, sin introducción («Martín trabaja hace seis años en una fábrica. Un lunes, su jefe lo llama y le grita que está despedido.»). 2) Una o dos escenas del problema: lo que hace o no sabe (le ofrecen firmar un papel, no sabe cuánto le corresponde). 3) Va al estudio: el abogado se lo explica a él, con SU caso como ejemplo (seis años = seis sueldos de indemnización), un concepto por escena. 4) Final: qué pasa con Martín (cobra lo que le corresponde) y la invitación a la primera consulta.',
+      'Cada escena se tiene que poder VER: alguien hace algo (grita, entrega, firma, cuenta, camina, festeja). Nada de enumerar conceptos uno detrás de otro sin que le pasen a alguien.',
+      'De 6 a 9 escenas, de 10 a 24 palabras cada una (una o dos frases cortas). El abogado del estudio habla en primera persona solo si el material lo permite; la voz en off cuenta la historia en tercera persona («Martín…») y puede hablarle a quien mira al final.',
+      'Dos o tres lugares, en orden: donde pasa el problema (la empresa, la casa, la calle), el estudio jurídico y, si hace falta, el cierre (la empresa otra vez, la casa).',
+    ].join('\n'),
     lugares: [
       'calle de Tucumán con tribunales, edificios y una vereda',
       'sala de audiencias con estrado y bancos',
@@ -133,7 +144,7 @@ export function reglasGuion(id: IdUniverso): string {
     `Cámara: ${u.camara}. Ritmo: ${u.ritmo}.`,
     u.personajes.length
       ? `Personajes que vuelven (usá uno solo por video, el que corresponda al tema, y en "prompt_imagen" copiá su descripción tal cual para que se vea igual en todas las escenas):\n${u.personajes.map((p) => `- ${p.quien} → "${p.aspecto}"`).join('\n')}`
-      : 'Sin personajes en primer plano.',
+      : u.guion ?? 'Sin personajes en primer plano.',
     `Lugares que vuelven (preferilos, en inglés en "prompt_imagen"): ${u.lugares.join('; ')}.`,
     `No entra: ${u.prohibido.join(', ')}.`,
   ].join('\n')
