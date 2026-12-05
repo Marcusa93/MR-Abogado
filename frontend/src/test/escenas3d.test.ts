@@ -1,73 +1,81 @@
 import { describe, expect, it } from 'vitest'
 import {
-  ESCENA3D_SYSTEM, pedidoMovimiento, pedidoVestir, validarEscena3d, validarEscenas3d,
+  ESCENARIO_SYSTEM, etiquetaFiel, leerMundo3d, textoSeguro, validarMundo3d,
 } from '../../../supabase/functions/_shared/escenas3d-core'
 
+const locuciones = ['Te despidieron sin causa después de 5 años.', 'La ley te da una indemnización.']
 const base = {
-  lugar: 'tribunal', ancho: 10, largo: 14, alto: 4.5, luz: 'interior',
-  objetos: [{ tipo: 'estrado', x: 0, y: 5.5 }, { tipo: 'banco', x: -2, y: -1 }],
-  camara: { desde: [0, -6, 1.6], hacia: [0, 6, 1.4], hasta: [0, -1, 1.6], hacia_final: [0, 6, 1.5], lente: 28 },
-  movimiento: 'dolly_in', aspecto: 'walnut benches',
+  lugar: 'calle', ancho: 40, largo: 60, cielo: 'celeste',
+  objetos: [
+    { tipo: 'calle', x: 0, y: 0, rot: 90 },
+    { id: 'tribunales', tipo: 'edificio', x: 0, y: 9, pisos: 5, frente: 12, texto: 'Tribunales' },
+    { id: 'martin', tipo: 'persona', x: -1.5, y: 4.6, color: 'azul' },
+    { id: 'balanza', tipo: 'balanza', x: -4, y: 4.5 },
+  ],
+  tomas: [
+    {
+      camara: { desde: [0, -12, 3], hacia: [0, 8, 5], hasta: [0, -4, 2], hacia_final: [0, 6, 3], lente: 28 },
+      acciones: [{ id: 'balanza', accion: 'inclinar', valor: 15, en: 1, dura: 1.2 }],
+      etiquetas: [{ texto: '5 años', id: 'martin', en: 0.5 }],
+    },
+    { camara: { desde: [-6, 0, 1.7], hacia: [-2, 5, 1.4] }, etiquetas: [{ texto: 'US$ 4.000', id: 'martin' }] },
+  ],
 }
 
-describe('validarEscena3d', () => {
-  it('acepta una escena bien escrita', () => {
-    const e = validarEscena3d(base)!
-    expect(e.lugar).toBe('tribunal')
-    expect(e.objetos).toHaveLength(2)
-    expect(e.camara.hasta).toEqual([0, -1, 1.6])
+describe('validarMundo3d', () => {
+  it('acepta un mundo bien escrito, con una toma por escena', () => {
+    const m = validarMundo3d(base, locuciones)!
+    expect(m.lugar).toBe('calle')
+    expect(m.objetos).toHaveLength(4)
+    expect(m.tomas).toHaveLength(2)
+    expect(m.tomas[0].acciones[0].accion).toBe('inclinar')
   })
 
-  it('descarta lugares y objetos desconocidos (nada de código)', () => {
-    expect(validarEscena3d({ ...base, lugar: 'import os' })).toBeNull()
-    const e = validarEscena3d({ ...base, objetos: [...base.objetos, { tipo: '__import__', x: 0, y: 0 }, { tipo: 'grua', x: 0, y: 0 }] })!
-    expect(e.objetos.map((o) => o.tipo)).toEqual(['estrado', 'banco'])
+  it('descarta lo que no está en las listas (nada de código) y lo que no va en el lugar', () => {
+    expect(validarMundo3d({ ...base, lugar: 'import os' }, locuciones)).toBeNull()
+    const m = validarMundo3d({ ...base, objetos: [...base.objetos, { tipo: '__import__' }, { tipo: 'estrado' }, { tipo: 'persona', color: 'chartreuse' }] }, locuciones)!
+    expect(m.objetos.map((o) => o.tipo)).toEqual(['calle', 'edificio', 'persona', 'balanza', 'persona'])
+    expect(m.objetos[4].color).toBeUndefined()
   })
 
-  it('acota posiciones y cámara al tamaño del lugar', () => {
-    const e = validarEscena3d({ ...base, objetos: [{ tipo: 'mesa', x: 99, y: -99 }], camara: { ...base.camara, desde: [0, -50, 30] } })!
-    expect(e.objetos[0].x).toBeLessThanOrEqual(4.7)
-    expect(e.objetos[0].y).toBeGreaterThanOrEqual(-6.7)
-    expect(e.camara.desde[1]).toBeGreaterThanOrEqual(-6.7)
-    expect(e.camara.desde[2]).toBeLessThanOrEqual(4.2)
+  it('las etiquetas no inventan cifras', () => {
+    const m = validarMundo3d(base, locuciones)!
+    expect(m.tomas[0].etiquetas.map((e) => e.texto)).toEqual(['5 años'])
+    expect(m.tomas[1].etiquetas).toHaveLength(0) // US$ 4.000 no lo dice la voz
+    expect(etiquetaFiel('1.500', 'cobrás 1500 pesos')).toBe(true)
   })
 
-  it('en paredes laterales x es la profundidad', () => {
-    const e = validarEscena3d({ ...base, objetos: [{ tipo: 'ventana', pared: 'oeste', x: 6, y: 0 }] })!
-    expect(e.objetos[0].pared).toBe('oeste')
-    expect(e.objetos[0].x).toBe(6)
+  it('acciones solo sobre objetos con id', () => {
+    const tomas = [{ ...base.tomas[0], acciones: [{ id: 'nadie', accion: 'partir' }, { id: 'tribunales', accion: 'volar' }] }, base.tomas[1]]
+    expect(validarMundo3d({ ...base, tomas }, locuciones)!.tomas[0].acciones).toHaveLength(0)
   })
 
-  it('si la cámara no se mueve, le da un acercamiento', () => {
-    const quieta = { ...base.camara, hasta: base.camara.desde, hacia_final: base.camara.hacia }
-    const e = validarEscena3d({ ...base, camara: quieta })!
-    expect(Math.abs(e.camara.hasta[1] - e.camara.desde[1])).toBeGreaterThan(1)
+  it('acota posiciones y cámara; si la cámara no se mueve, le da un acercamiento', () => {
+    const adentro = {
+      lugar: 'tribunal', objetos: [{ tipo: 'mesa', x: 99, y: -99 }, { tipo: 'ventana', pared: 'oeste', x: 6 }],
+      tomas: [{ camara: { desde: [0, -50, 30], hacia: [0, 6, 1.4], hasta: [0, -50, 30], hacia_final: [0, 6, 1.4] } }],
+    }
+    const m = validarMundo3d(adentro, ['Hola.'])!
+    expect(m.objetos[0].x).toBeLessThanOrEqual(4.7)
+    expect(m.objetos[1].x).toBe(6)
+    expect(m.tomas[0].camara.desde[2]).toBeLessThanOrEqual(4.2)
+    expect(Math.abs(m.tomas[0].camara.hasta[1] - m.tomas[0].camara.desde[1])).toBeGreaterThan(1)
   })
 
-  it('sin objetos no sirve', () => {
-    expect(validarEscena3d({ ...base, objetos: [] })).toBeNull()
+  it('sin objetos no sirve; tomas que faltan van con la cámara por defecto', () => {
+    expect(validarMundo3d({ ...base, objetos: [] }, locuciones)).toBeNull()
+    expect(validarMundo3d({ ...base, tomas: [] }, locuciones)!.tomas).toHaveLength(2)
   })
 })
 
-describe('validarEscenas3d', () => {
-  it('una por escena, en orden, y null donde no sirve', () => {
-    const r = validarEscenas3d(JSON.stringify({ escenas: [base, { lugar: 'x' }] }), 3)!
-    expect(r).toHaveLength(3)
-    expect(r[0]?.lugar).toBe('tribunal')
-    expect(r[1]).toBeNull()
-    expect(r[2]).toBeNull()
+describe('textos', () => {
+  it('textoSeguro saca lo que parece código', () => {
+    expect(textoSeguro('Mesa <b>de"; entradas')).toBe('Mesa bde entradas')
+    expect(textoSeguro('x'.repeat(40))).toHaveLength(24)
   })
-  it('JSON roto: null', () => {
-    expect(validarEscenas3d('no', 2)).toBeNull()
-  })
-})
-
-describe('pedidos', () => {
-  it('vestir pide no mover nada y el final se ata al primero', () => {
-    const e = validarEscena3d(base)!
-    expect(pedidoVestir(e, 'cinematic')).toMatch(/same camera angle/)
-    expect(pedidoVestir(e, 'cinematic', true)).toMatch(/second image/)
-    expect(pedidoMovimiento(e, 'Un juicio')).toMatch(/dolly-in/)
-    expect(ESCENA3D_SYSTEM).toMatch(/SOLO JSON/)
+  it('leerMundo3d lee JSON y rechaza lo roto', () => {
+    expect(leerMundo3d(JSON.stringify(base), locuciones)?.lugar).toBe('calle')
+    expect(leerMundo3d('no', locuciones)).toBeNull()
+    expect(ESCENARIO_SYSTEM).toMatch(/SOLO JSON/)
   })
 })

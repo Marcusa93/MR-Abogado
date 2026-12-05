@@ -298,10 +298,10 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   `banco_medios` tipo `musica` (etiquetas = universos; se sube en el Banco); `_shared/musica-banco.ts` elige la pista
   y la VPS la mezcla bajo la voz (`mezclarMusica`: ducking, -14 LUFS; si falla, sale sin música; `MUSICA_PIEZAS=no` la
   apaga). Cada pieza deja su manifiesto plano por plano (`_shared/manifiesto.ts`) en `contenido_expedientes.manifiesto`.
-  Blender (fase 3, piloto): `/opt/blender` en la VPS y `vps/escenas-3d/construir.py` (JSON → cuadros inicial y final; la
-  IA nunca escribe Python). Conectado: `video` con `universo: 'escenario'` → `escenas3d-core.ts` → VPS (pieza
-  `escena3d`) → `video_animaciones` 'modelando' → el cron viste los cuadros (`vestirImagen`) y Veo anima entre el
-  primero y el último → armado de siempre.
+  **Escenario (fase 3):** mundo 3D low-poly renderizado entero en Blender (`/opt/blender` en la VPS, Workbench, sin IA
+  de imagen ni de video). `video` con `universo: 'escenario'` → en segundo plano la IA escribe el mundo y una toma por
+  escena (`_shared/escenas3d-core.ts`: listas cerradas, nunca Python; etiquetas solo con cifras que dice la voz) → VPS
+  pieza `escenario` (voz por escena → `vps/escenas-3d/construir.py` → armado de `hacerEscenas`). Unos 0,75 s por cuadro.
 - **Antes de pushear algo de `frontend/`**, `cd frontend && npm run build` tiene que pasar. **Después**, verificá que la Action quedó en verde: `gh run list --workflow deploy-frontend-cloudflare.yml -L 1`. Si falla, producción sigue con la versión anterior sin avisar a nadie.
 
 ## Comandos útiles

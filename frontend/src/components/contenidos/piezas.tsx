@@ -192,7 +192,7 @@ export function HacerPiezaDialog({ onClose }: { onClose: () => void }) {
                 <button
                   type="button" role="radio" aria-checked={estiloVisual === 'escenario'} disabled={busy}
                   onClick={() => setEstiloVisual('escenario')}
-                  title="Cada escena se arma en 3D (Blender) y la IA la viste y la filma con un movimiento de cámara. Tarda unos 20 minutos."
+                  title="Un mundo 3D low-poly hecho en Blender: la cámara lo recorre y los objetos hacen lo que dice la voz. Tarda unos 20 minutos."
                   className={cn(
                     'flex aspect-[9/16] flex-col items-center justify-center gap-1 rounded-lg border-2 px-1 text-center text-[10px] font-bold transition',
                     estiloVisual === 'escenario' ? 'border-cyan-500 bg-cyan-500/10 text-cyan-800 dark:text-cyan-200' : 'border-zinc-200 text-zinc-600 dark:border-white/10 dark:text-zinc-400',

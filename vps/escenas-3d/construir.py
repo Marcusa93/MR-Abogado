@@ -1,219 +1,607 @@
-# Escena 3D de guía para los videos del universo «Escenario» (docs/contenidos/plan-constitucion.md, fase 3).
+# Mundo low-poly del universo «Escenario» (docs/contenidos/plan-constitucion.md, fase 3).
 #
-# Lee una descripción en JSON (la escribe la IA en MR System: _shared/escenas3d-core.ts, validada) y arma la escena
-# con piezas conocidas: el lugar (paredes, piso, ventanas), objetos simples y la cámara con su recorrido. La IA nunca
-# escribe Python: solo elige piezas y posiciones, así que no puede correr nada en la VPS.
+# Lee un mundo en JSON (lo escribe la IA en MR System: _shared/escenas3d-core.ts, validado) y lo arma con piezas
+# conocidas: un solo lugar que dura todo el video, objetos de bloques con colores de una paleta cerrada, personajes sin
+# rasgos, carteles y etiquetas que miran a la cámara. Cada toma (una por escena del guion) tiene un movimiento de
+# cámara y acciones sobre los objetos (aparecer, subir, partir, inclinar…) que quedan hechas para las tomas siguientes:
+# el mundo es continuo, como en un video de animación.
 #
-# Saca dos cuadros en gris (inicio y final del movimiento de cámara) que después un modelo de imágenes viste con el
-# estilo del universo y un modelo de video anima entre los dos: la escena fija el espacio, el encuadre y el recorrido.
+# La IA nunca escribe Python: elige piezas, colores, posiciones y acciones de listas; los textos van como cuerpo de un
+# objeto de texto de Blender.
 #
-#   /opt/blender/blender -b --factory-startup -noaudio -P construir.py -- escena.json salida/
+#   /opt/blender/blender -b --factory-startup -noaudio -P construir.py -- mundo.json salida/
 #
-# Sin placa de video: Cycles en CPU, pocas muestras y el limpiador de ruido.
+# Render con Workbench y FXAA (sin placa de video: unos 0,75 s por cuadro a 1080x1920, 1 GB de memoria). Saca salida/toma-N/0001.png…
+# y al final imprime ESCENARIO_LISTO con los cuadros de cada toma.
 
 import json
 import math
+import os
 import sys
 from pathlib import Path
 
 import bpy
-from mathutils import Euler, Vector
 
 args = sys.argv[sys.argv.index("--") + 1:]
 spec = json.loads(Path(args[0]).read_text())
 salida = Path(args[1])
 salida.mkdir(parents=True, exist_ok=True)
 
-ANCHO_PX, ALTO_PX = 720, 1280  # 9:16, lo que pide el modelo de video
-MUESTRAS = int(spec.get("muestras", 24))
+FPS = 24
+ANCHO_PX, ALTO_PX = 1080, 1920
+FUENTE = os.environ.get("FUENTE_3D", "/opt/fabrica-reels/fuentes/Montserrat-ExtraBold.ttf")
 
-# ── Escena limpia ────────────────────────────────────────────────────────────
+# ── Escena ───────────────────────────────────────────────────────────────────
 bpy.ops.wm.read_factory_settings(use_empty=True)
-escena = bpy.context.scene
-escena.render.engine = "CYCLES"
-escena.cycles.device = "CPU"
-escena.cycles.samples = MUESTRAS
-escena.cycles.use_denoising = True
-escena.render.resolution_x = ANCHO_PX
-escena.render.resolution_y = ALTO_PX
-escena.render.image_settings.file_format = "PNG"
-escena.view_settings.view_transform = "AgX"
-
-# Materiales: gris arcilla y un acento (lo que el modelo de imágenes después cambia por el estilo).
-def material(nombre, color, rugosidad=0.8, emision=0.0):
-    m = bpy.data.materials.new(nombre)
-    m.use_nodes = True
-    bsdf = m.node_tree.nodes.get("Principled BSDF")
-    bsdf.inputs["Base Color"].default_value = (*color, 1)
-    bsdf.inputs["Roughness"].default_value = rugosidad
-    if emision:
-        bsdf.inputs["Emission Color"].default_value = (*color, 1)
-        bsdf.inputs["Emission Strength"].default_value = emision
-    return m
-
-ARCILLA = material("arcilla", (0.72, 0.71, 0.69))
-OSCURO = material("oscuro", (0.32, 0.31, 0.30))
-MADERA = material("madera", (0.55, 0.42, 0.30))
-ACENTO = material("acento", (0.40, 0.67, 0.80))
-VIDRIO = material("vidrio", (0.85, 0.90, 0.95), 0.05, 1.5)
+esc = bpy.context.scene
+esc.render.engine = "BLENDER_WORKBENCH"
+esc.render.resolution_x = ANCHO_PX
+esc.render.resolution_y = ALTO_PX
+esc.render.fps = FPS
+esc.render.image_settings.file_format = "PNG"
+esc.view_settings.view_transform = "Standard"
+esc.view_settings.exposure = 0.35
 
 
-def caja(nombre, centro, medidas, mat=ARCILLA, rot=0.0):
-    bpy.ops.mesh.primitive_cube_add(size=1, location=centro, rotation=(0, 0, math.radians(rot)))
-    o = bpy.context.object
-    o.name = nombre
-    o.scale = medidas
-    o.data.materials.append(mat)
-    return o
+def poner(objeto, attr, valor):
+    try:
+        setattr(objeto, attr, valor)
+    except (AttributeError, TypeError, ValueError):
+        pass
 
 
-def cilindro(nombre, centro, radio, alto, mat=ARCILLA):
-    bpy.ops.mesh.primitive_cylinder_add(radius=radio, depth=alto, location=centro, vertices=24)
-    o = bpy.context.object
-    o.name = nombre
-    o.data.materials.append(mat)
-    return o
+sh = esc.display.shading
+poner(sh, "light", "STUDIO")
+poner(sh, "color_type", "MATERIAL")
+poner(sh, "show_shadows", True)
+poner(sh, "shadow_intensity", 0.5)
+poner(sh, "show_cavity", True)
+poner(sh, "cavity_type", "BOTH")
+poner(sh, "show_specular_highlight", False)
+poner(esc.display, "light_direction", (0.45, -0.35, 0.82))
+poner(esc.display, "shadow_shift", 0.1)
+poner(esc.display, "shadow_focus", 0.4)
+poner(esc.display, "render_aa", "FXAA")  # 8 muestras cuadruplican el tiempo sin placa de video
 
 
-# ── Lugar ────────────────────────────────────────────────────────────────────
-ancho = float(spec.get("ancho", 8))
-largo = float(spec.get("largo", 10))
-alto = float(spec.get("alto", 3.4))
-lugar = spec.get("lugar", "sala")
+# ── Colores (paleta cerrada: la IA elige por nombre) ─────────────────────────
+def hex_rgb(h):
+    h = h.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
 
-caja("piso", (0, 0, -0.05), (ancho, largo, 0.1), MADERA if lugar in ("tribunal", "oficina", "biblioteca") else ARCILLA)
-if lugar != "obra":
-    caja("pared_norte", (0, largo / 2, alto / 2), (ancho, 0.15, alto))
-    caja("pared_oeste", (-ancho / 2, 0, alto / 2), (0.15, largo, alto))
-    caja("pared_este", (ancho / 2, 0, alto / 2), (0.15, largo, alto))
-    caja("techo", (0, 0, alto + 0.05), (ancho, largo, 0.1), OSCURO)
 
-PAREDES = {
-    "norte": (lambda d: (d, largo / 2 - 0.1), 0),
-    "oeste": (lambda d: (-ancho / 2 + 0.1, d), 90),
-    "este": (lambda d: (ancho / 2 - 0.1, d), -90),
+COLORES = {
+    "navy": "#0a1929", "azul": "#2f5d9e", "celeste": "#66accc", "mostaza": "#f2b544", "naranja": "#e8743b",
+    "rojo": "#c8463d", "bordo": "#7b2d3b", "verde": "#4c9a62", "oliva": "#7d8f4a", "gris": "#8c929b",
+    "gris_claro": "#c9cdd2", "blanco": "#f4f1ea", "crema": "#efe3c8", "arena": "#d9c3a0", "madera": "#a8754a",
+    "madera_oscura": "#6b4a32", "negro": "#26282c", "piel": "#e0a982", "piel_oscura": "#a8714e", "dorado": "#d4a43a",
+    "violeta": "#6f5aa8", "rosa": "#e59aa6",
 }
+_mats = {}
 
 
-def local(x, y, rot, dx, dy):
-    """Punto (dx, dy) del objeto girado rot grados: -y es el frente (lo que mira al cuarto)."""
-    v = Vector((dx, dy, 0))
-    v.rotate(Euler((0, 0, math.radians(rot))))
-    return x + v.x, y + v.y
+def mat(nombre):
+    nombre = nombre if nombre in COLORES else "gris"
+    if nombre not in _mats:
+        m = bpy.data.materials.new(nombre)
+        r, g, b = hex_rgb(COLORES[nombre])
+        m.diffuse_color = (r, g, b, 1)
+        _mats[nombre] = m
+    return _mats[nombre]
 
-# ── Objetos ──────────────────────────────────────────────────────────────────
+
+def color_de(o, defecto):
+    c = o.get("color")
+    return c if c in COLORES else defecto
+
+
+# ── Piezas en coordenadas locales (el frente mira a -y) ─────────────────────
+def grupo(nombre, pos, rot=0.0, escala=1.0):
+    bpy.ops.object.empty_add(location=pos, rotation=(0, 0, math.radians(rot)))
+    g = bpy.context.object
+    g.name = nombre
+    g.scale = (escala, escala, escala)
+    return g
+
+
+def parte(padre, centro, medidas, color, forma="caja", rot=(0, 0, 0)):
+    if forma == "cil":
+        bpy.ops.mesh.primitive_cylinder_add(radius=0.5, depth=1, vertices=12, location=(0, 0, 0))
+    elif forma == "bola":
+        bpy.ops.mesh.primitive_ico_sphere_add(radius=0.5, subdivisions=1, location=(0, 0, 0))
+    else:
+        bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0, 0))
+    o = bpy.context.object
+    o.data.materials.append(mat(color))
+    o.parent = padre
+    o.location = centro
+    o.rotation_euler = [math.radians(a) for a in rot]
+    o.scale = medidas
+    return o
+
+
+_fuente = None
+
+
+def texto(padre, cuerpo, centro, tam, color, plano=False, ancho=None):
+    """Texto de un renglón. plano=False: parado, mirando a -y; plano=True: en el plano XY (etiquetas).
+    ancho: lo que puede ocupar como máximo (achica la letra para que entre)."""
+    global _fuente
+    cuerpo = str(cuerpo)[:28]
+    if ancho and cuerpo:
+        tam = min(tam, ancho / (0.72 * len(cuerpo)))
+    cu = bpy.data.curves.new("texto", type="FONT")
+    cu.body = cuerpo
+    cu.align_x = "CENTER"
+    cu.align_y = "CENTER"
+    cu.size = tam
+    cu.extrude = 0.01
+    if _fuente is None and Path(FUENTE).exists():
+        _fuente = bpy.data.fonts.load(FUENTE)
+    if _fuente:
+        cu.font = _fuente
+    o = bpy.data.objects.new("texto", cu)
+    bpy.context.collection.objects.link(o)
+    o.data.materials.append(mat(color))
+    o.parent = padre
+    o.location = centro
+    if not plano:
+        o.rotation_euler = (math.radians(90), 0, 0)
+    return o
+
+
+ALTURAS = {}  # id → altura del objeto (para poner etiquetas arriba)
+PIVOTES = {}  # id → parte que se inclina (balanza, gancho de la grúa)
+
+
+def persona(g, o):
+    ropa = color_de(o, "azul")
+    piel = "piel_oscura" if o.get("piel") == "oscura" else "piel"
+    pelo = {"gris": "gris_claro", "rubio": "mostaza", "castano": "madera_oscura"}.get(o.get("pelo"), "negro")
+    for lado in (-0.11, 0.11):
+        parte(g, (lado, 0, 0.42), (0.16, 0.18, 0.84), "negro" if ropa != "negro" else "gris")
+        parte(g, (lado, -0.03, 0.04), (0.17, 0.26, 0.08), "negro")
+    parte(g, (0, 0, 1.13), (0.5, 0.28, 0.62), ropa)
+    parte(g, (0, -0.145, 1.27), (0.14, 0.02, 0.3), "blanco")
+    if o.get("corbata", ropa in ("azul", "navy", "gris", "negro")):
+        parte(g, (0, -0.16, 1.22), (0.06, 0.02, 0.24), "celeste")
+    for lado in (-0.32, 0.32):
+        parte(g, (lado, 0, 1.1), (0.13, 0.16, 0.6), ropa)
+        parte(g, (lado, 0, 0.75), (0.11, 0.13, 0.12), piel)
+    parte(g, (0, 0, 1.6), (0.3, 0.3, 0.32), piel)
+    parte(g, (0, 0.02, 1.79), (0.33, 0.33, 0.08), pelo)
+    parte(g, (0, 0.15, 1.68), (0.33, 0.04, 0.2), pelo)
+    for lado in (-0.065, 0.065):  # dos puntos por ojos: nadie reconocible
+        parte(g, (lado, -0.151, 1.63), (0.035, 0.01, 0.035), "negro")
+    return 1.9
+
+
+def edificio(g, o):
+    pisos = int(min(12, max(1, o.get("pisos", 4))))
+    frente = float(min(20, max(4, o.get("frente", 8))))
+    fondo = 6.0
+    fachada = color_de(o, "crema")
+    for p in range(pisos):
+        z = p * 3.0
+        parte(g, (0, 0, z + 1.5), (frente, fondo, 2.96), fachada)
+        if p == 0:
+            parte(g, (0, -fondo / 2 - 0.05, 2.45), (frente + 0.2, 0.15, 0.7), "naranja" if fachada != "naranja" else "navy")
+            parte(g, (0, -fondo / 2 - 0.02, 1.1), (frente * 0.7, 0.08, 1.9), "celeste")
+            if o.get("texto"):
+                texto(g, str(o["texto"]).upper(), (0, -fondo / 2 - 0.15, 2.45), 0.5, "blanco", ancho=frente * 0.8)
+            continue
+        n = max(2, int(frente // 1.8))
+        for k in range(n):
+            x = -frente / 2 + (k + 0.5) * frente / n
+            parte(g, (x, -fondo / 2 - 0.02, z + 1.55), (0.9, 0.06, 1.3), "celeste")
+            parte(g, (x, -fondo / 2 - 0.06, z + 0.85), (1.0, 0.1, 0.1), "blanco")
+    parte(g, (0, 0, pisos * 3.0 + 0.15), (frente + 0.3, fondo + 0.3, 0.3), "gris")
+    return pisos * 3.0 + 0.5
+
+
+def pivote(g, ident, pos):
+    bpy.ops.object.empty_add(location=(0, 0, 0))
+    piv = bpy.context.object
+    piv.parent = g
+    piv.location = pos
+    PIVOTES[ident] = piv
+    return piv
+
+
 def objeto(o):
     t = o.get("tipo")
+    ident = o.get("id") or t
     x, y = float(o.get("x", 0)), float(o.get("y", 0))
     rot = float(o.get("rot", 0))
     e = float(o.get("escala", 1))
-    if t in ("cuadro", "ventana", "puerta", "estante") and o.get("pared") in PAREDES:
-        pos, rot_pared = PAREDES[o["pared"]]
+    pared = o.get("pared")
+    if pared in PAREDES and t in ("cuadro", "ventana", "puerta", "estante", "cartel_pared"):
+        pos, rot = PAREDES[pared]
         x, y = pos(float(o.get("x", 0)))
-        rot = rot_pared
-    if t == "mesa":
-        caja("mesa", (x, y, 0.75 * e), (1.8 * e, 0.9 * e, 0.06), MADERA, rot)
+    g = grupo(ident, (x, y, 0), rot, e)
+    alto = 1.0
+    if t in ("persona", "persona_sentada"):
+        alto = persona(g, o)
+        if t == "persona_sentada":
+            g.location.z = -0.35
+            alto -= 0.35
+    elif t == "mesa":
+        c = color_de(o, "madera")
+        parte(g, (0, 0, 0.75), (1.8, 0.9, 0.07), c)
         for dx in (-0.8, 0.8):
             for dy in (-0.38, 0.38):
-                v = Vector((dx * e, dy * e, 0)); v.rotate(Euler((0, 0, math.radians(rot))))
-                caja("pata", (x + v.x, y + v.y, 0.37 * e), (0.06, 0.06, 0.74 * e), MADERA)
+                parte(g, (dx, dy, 0.37), (0.07, 0.07, 0.74), c)
+        alto = 0.8
+    elif t == "escritorio":
+        c = color_de(o, "madera")
+        parte(g, (0, 0, 0.75), (1.6, 0.8, 0.07), c)
+        parte(g, (-0.6, 0, 0.37), (0.4, 0.75, 0.74), c)
+        parte(g, (0.75, 0, 0.37), (0.06, 0.75, 0.74), c)
+        parte(g, (0.2, 0.15, 0.98), (0.5, 0.04, 0.32), "negro")
+        parte(g, (0.2, 0.18, 0.8), (0.08, 0.08, 0.1), "negro")
+        alto = 1.2
     elif t == "silla":
-        caja("asiento", (x, y, 0.45 * e), (0.45 * e, 0.45 * e, 0.05), MADERA, rot)
-        caja("respaldo", (*local(x, y, rot, 0, 0.21 * e), 0.75 * e), (0.45 * e, 0.04, 0.6 * e), MADERA, rot)
+        c = color_de(o, "madera")
+        parte(g, (0, 0, 0.45), (0.45, 0.45, 0.06), c)
+        parte(g, (0, 0.21, 0.75), (0.45, 0.04, 0.6), c)
         for dx in (-0.19, 0.19):
             for dy in (-0.19, 0.19):
-                caja("pata", (*local(x, y, rot, dx * e, dy * e), 0.215 * e), (0.04, 0.04, 0.43 * e), MADERA, rot)
-    elif t == "banco":  # banco largo de tribunal o de espera
-        caja("banco", (x, y, 0.45), (2.6 * e, 0.5, 0.08), MADERA, rot)
-        caja("banco_resp", (*local(x, y, rot, 0, 0.25), 0.8), (2.6 * e, 0.06, 0.6), MADERA, rot)
-        for lado in (-1.25, 1.25):  # laterales hasta el piso: si no, el banco parece flotar
-            v = Vector((lado * e, 0, 0)); v.rotate(Euler((0, 0, math.radians(rot))))
-            caja("banco_lado", (x + v.x, y + v.y, 0.4), (0.06, 0.5, 0.8), MADERA, rot)
+                parte(g, (dx, dy, 0.215), (0.04, 0.04, 0.43), c)
+        alto = 1.05
+    elif t == "banco":
+        c = color_de(o, "madera")
+        parte(g, (0, 0, 0.45), (2.6, 0.5, 0.08), c)
+        parte(g, (0, 0.25, 0.8), (2.6, 0.06, 0.6), c)
+        for lado in (-1.25, 1.25):
+            parte(g, (lado, 0, 0.4), (0.06, 0.5, 0.8), c)
+        alto = 1.1
     elif t == "estrado":
-        caja("estrado", (x, y, 0.55), (3.2 * e, 1.2, 1.1), MADERA, rot)
-    elif t == "estante":  # abierto al frente: fondo, laterales, cuatro tablas y libros de alturas distintas
-        ancho_e, alto_e = 1.6 * e, 2.2 * e
-        caja("estante_fondo", (*local(x, y, rot, 0, 0.17), alto_e / 2), (ancho_e, 0.06, alto_e), MADERA, rot)
+        c = color_de(o, "madera_oscura")
+        parte(g, (0, 0, 0.25), (4.0, 2.0, 0.5), c)
+        parte(g, (0, -0.3, 0.95), (3.4, 0.9, 1.0), c)
+        parte(g, (0, -0.76, 0.95), (3.4, 0.04, 0.7), "madera")
+        alto = 1.5
+    elif t == "estante":
+        c = color_de(o, "madera")
+        ancho_e, alto_e = 1.6, 2.2
+        parte(g, (0, 0.17, alto_e / 2), (ancho_e, 0.06, alto_e), c)
         for lado in (-1, 1):
-            caja("estante_lado", (*local(x, y, rot, lado * ancho_e / 2, 0), alto_e / 2), (0.05, 0.4, alto_e), MADERA, rot)
+            parte(g, (lado * ancho_e / 2, 0, alto_e / 2), (0.05, 0.4, alto_e), c)
         paso = (alto_e - 0.1) / 4
-        colores = (OSCURO, ACENTO, MADERA, OSCURO, ARCILLA)
+        libros = ("bordo", "navy", "verde", "mostaza", "celeste")
         for k in range(5):
-            caja("estante_tabla", (*local(x, y, rot, 0, 0), 0.03 + k * paso), (ancho_e, 0.4, 0.03), MADERA, rot)
+            parte(g, (0, 0, 0.03 + k * paso), (ancho_e, 0.4, 0.03), c)
             if k == 4:
                 continue
-            tramos = 5
-            for j in range(tramos):
+            for j in range(5):
                 alto_l = paso * (0.55 + 0.08 * ((j * 7 + k * 3) % 4))
-                dx = -ancho_e / 2 + 0.05 + (j + 0.5) * (ancho_e - 0.1) / tramos
-                caja("libros", (*local(x, y, rot, dx, 0.02), 0.045 + k * paso + alto_l / 2),
-                     ((ancho_e - 0.1) / tramos * 0.92, 0.28, alto_l), colores[(j + k) % 5], rot)
+                dx = -ancho_e / 2 + 0.05 + (j + 0.5) * (ancho_e - 0.1) / 5
+                parte(g, (dx, 0.02, 0.045 + k * paso + alto_l / 2), ((ancho_e - 0.1) / 5 * 0.92, 0.28, alto_l), libros[(j + k) % 5])
+        alto = alto_e
     elif t == "cuadro":
-        caja("marco", (x, y, float(o.get("z", 1.8))), (1.0 * e, 0.06, 1.3 * e), MADERA, rot)
-        caja("lienzo", (x, y - 0.03 if rot == 0 else y, float(o.get("z", 1.8))), (0.85 * e, 0.07, 1.1 * e), ACENTO, rot)
+        zc = float(o.get("z", 1.9))
+        parte(g, (0, 0, zc), (1.0, 0.06, 1.3), "madera_oscura")
+        parte(g, (0, -0.04, zc), (0.85, 0.02, 1.1), color_de(o, "celeste"))
     elif t == "ventana":
-        caja("ventana", (x, y, 1.7), (1.4 * e, 0.2, 1.9 * e), VIDRIO, rot)
+        parte(g, (0, 0, 1.7), (1.5, 0.12, 2.0), "blanco")
+        parte(g, (0, -0.04, 1.7), (1.3, 0.1, 1.8), "celeste")
+        parte(g, (0, -0.1, 1.7), (0.05, 0.04, 1.8), "blanco")
     elif t == "puerta":
-        caja("puerta", (x, y, 1.05), (1.0 * e, 0.2, 2.1), OSCURO, rot)
+        parte(g, (0, 0, 1.08), (1.1, 0.12, 2.16), "blanco")
+        parte(g, (0, -0.04, 1.05), (0.95, 0.1, 2.1), color_de(o, "madera_oscura"))
+        parte(g, (0.35, -0.11, 1.05), (0.08, 0.04, 0.08), "dorado")
+    elif t == "cartel_pared":
+        zc = float(o.get("z", 2.2))
+        parte(g, (0, -0.03, zc), (2.4, 0.06, 0.6), color_de(o, "navy"))
+        texto(g, str(o.get("texto", "")).upper(), (0, -0.07, zc), 0.3, "blanco", ancho=2.2)
     elif t == "columna":
-        cilindro("columna", (x, y, alto / 2), 0.25 * e, alto)
+        parte(g, (0, 0, ALTO / 2), (0.5, 0.5, ALTO), color_de(o, "blanco"), "cil")
+        alto = ALTO
     elif t == "papeles":
         for k in range(int(o.get("cantidad", 3))):
-            caja("papel", (x + k * 0.05, y + k * 0.03, float(o.get("z", 0.79)) + k * 0.004), (0.21, 0.297, 0.004), ARCILLA, rot + k * 7)
+            parte(g, (k * 0.05, k * 0.03, float(o.get("z", 0.79)) + k * 0.006), (0.21, 0.297, 0.006), "blanco", rot=(0, 0, k * 7))
+    elif t == "documento":
+        zc = float(o.get("z", 0.0))
+        parte(g, (0, 0, zc + 0.5), (0.6, 0.03, 0.85), "blanco")
+        for k in range(5):
+            parte(g, (0, -0.02, zc + 0.75 - k * 0.12), (0.42 if k else 0.3, 0.01, 0.03), "gris")
+        alto = zc + 0.95
     elif t == "lampara":
-        cilindro("lampara", (x, y, float(o.get("z", 0.95))), 0.12, 0.3, ACENTO)
-    elif t == "persona":  # maniquí sin cara: marca dónde va alguien y su altura
-        cilindro("cuerpo", (x, y, 0.9 * e), 0.2 * e, 1.1 * e, OSCURO)
-        bpy.ops.mesh.primitive_uv_sphere_add(radius=0.13 * e, location=(x, y, 1.6 * e))
-        bpy.context.object.data.materials.append(OSCURO)
-    elif t == "grua":
-        caja("torre", (x, y, 9), (0.6, 0.6, 18), OSCURO)
-        caja("pluma", (x + 5, y, 17.6), (12, 0.4, 0.4), OSCURO)
+        zc = float(o.get("z", 0.79))
+        parte(g, (0, 0, zc + 0.2), (0.04, 0.04, 0.4), "negro", "cil")
+        parte(g, (0, 0, zc + 0.42), (0.3, 0.3, 0.18), color_de(o, "mostaza"), "cil")
+    elif t == "arbol":
+        parte(g, (0, 0, 0.7), (0.24, 0.24, 1.4), "madera_oscura", "cil")
+        parte(g, (0, 0, 2.1), (1.8, 1.8, 1.8), color_de(o, "verde"), "bola")
+        alto = 3.0
+    elif t == "auto":
+        c = color_de(o, "rojo")
+        parte(g, (0, 0, 0.55), (1.8, 4.0, 0.6), c)
+        parte(g, (0, 0.2, 1.08), (1.6, 2.0, 0.5), c)
+        parte(g, (0, -0.82, 1.08), (1.5, 0.05, 0.42), "celeste")
+        for dx in (-0.9, 0.9):
+            for dy in (-1.3, 1.3):
+                parte(g, (dx, dy, 0.35), (0.7, 0.7, 0.3), "negro", "cil", rot=(0, 90, 0))
+        alto = 1.4
+    elif t == "calle":
+        largo_c = float(o.get("largo", 60))
+        parte(g, (0, 0, 0.01), (7, largo_c, 0.02), "gris")
+        for k in range(int(largo_c // 4)):
+            parte(g, (0, -largo_c / 2 + 2 + k * 4, 0.025), (0.15, 1.6, 0.01), "blanco")
+        for lado in (-4.5, 4.5):
+            parte(g, (lado, 0, 0.08), (2.0, largo_c, 0.16), "gris_claro")
+        alto = 0.2
     elif t == "edificio":
-        caja("edificio", (x, y, float(o.get("pisos", 4)) * 1.6), (float(o.get("frente", 8)), 6, float(o.get("pisos", 4)) * 3.2), ARCILLA, rot)
+        alto = edificio(g, o)
+    elif t == "cartel":
+        c = color_de(o, "navy")
+        for lado in (-0.7, 0.7):
+            parte(g, (lado, 0, 1.0), (0.08, 0.08, 2.0), "negro")
+        parte(g, (0, 0, 2.2), (2.0, 0.1, 0.7), c)
+        texto(g, str(o.get("texto", "")).upper(), (0, -0.07, 2.2), 0.36, "blanco", ancho=1.85)
+        alto = 2.6
+    elif t == "balanza":
+        c = color_de(o, "dorado")
+        parte(g, (0, 0, 0.05), (0.9, 0.9, 0.1), c, "cil")
+        parte(g, (0, 0, 0.85), (0.1, 0.1, 1.6), c, "cil")
+        piv = pivote(g, ident, (0, 0, 1.65))
+        parte(piv, (0, 0, 0), (2.0, 0.08, 0.08), c)
+        for lado in (-0.95, 0.95):
+            parte(piv, (lado, 0, -0.35), (0.02, 0.02, 0.7), "negro")
+            parte(piv, (lado, 0, -0.72), (0.6, 0.6, 0.06), c, "cil")
+        alto = 1.9
+    elif t == "grua":
+        c = color_de(o, "mostaza")
+        altura = float(o.get("altura", 16))
+        parte(g, (0, 0, altura / 2), (0.7, 0.7, altura), c)
+        parte(g, (4, 0, altura + 0.3), (12, 0.5, 0.5), c)
+        parte(g, (-2.5, 0, altura + 0.3), (3, 0.5, 0.5), c)
+        parte(g, (-3.5, 0, altura - 0.3), (1.0, 0.9, 1.0), "gris")
+        parte(g, (0, 0, altura + 1.4), (0.5, 0.5, 2.2), c)
+        piv = pivote(g, ident, (8, 0, altura))
+        parte(piv, (0, 0, -3), (0.04, 0.04, 6), "negro")
+        parte(piv, (0, 0, -6.1), (0.4, 0.4, 0.3), "rojo")
+        alto = altura + 2.5
+    elif t == "moneda":
+        parte(g, (0, 0, 0.35), (0.6, 0.6, 0.08), "dorado", "cil", rot=(90, 0, 0))
+        texto(g, "$", (0, -0.05, 0.35), 0.35, "madera_oscura")
+        alto = 0.7
+    elif t == "martillo":
+        parte(g, (0, 0, 0.82), (0.05, 0.05, 0.45), "madera_oscura", "cil", rot=(0, 90, 0))
+        parte(g, (-0.22, 0, 0.82), (0.16, 0.16, 0.3), "madera_oscura", "cil")
+        alto = 1.0
     elif t == "caja":
-        caja("caja", (x, y, 0.25 * e), (0.5 * e, 0.5 * e, 0.5 * e), ARCILLA, rot)
+        parte(g, (0, 0, 0.3), (0.6, 0.6, 0.6), color_de(o, "arena"))
+        parte(g, (0, -0.31, 0.45), (0.6, 0.02, 0.08), "madera_oscura")
+        alto = 0.6
+    elif t == "planta":
+        parte(g, (0, 0, 0.2), (0.4, 0.4, 0.4), "madera_oscura", "cil")
+        parte(g, (0, 0, 0.7), (0.7, 0.7, 0.8), "verde", "bola")
+        alto = 1.1
+    ALTURAS[ident] = alto * e
+    return g
 
 
-for o in spec.get("objetos", [])[:40]:
-    objeto(o)
+# ── Lugar ────────────────────────────────────────────────────────────────────
+lugar = spec.get("lugar", "sala")
+afuera = lugar in ("calle", "obra")
+ANCHO = float(spec.get("ancho", 8))
+LARGO = float(spec.get("largo", 10))
+ALTO = float(spec.get("alto", 3.4))
 
-# ── Luz ──────────────────────────────────────────────────────────────────────
 mundo = bpy.data.worlds.new("mundo")
-escena.world = mundo
-mundo.use_nodes = True
-fondo = mundo.node_tree.nodes["Background"]
-luz = spec.get("luz", "interior")
-fondo.inputs["Color"].default_value = {"dia": (0.75, 0.82, 0.95, 1), "tarde": (0.95, 0.65, 0.45, 1)}.get(luz, (0.6, 0.6, 0.62, 1))
-fondo.inputs["Strength"].default_value = 1.0 if lugar == "obra" else 0.35
-bpy.ops.object.light_add(type="SUN", rotation=(math.radians(50), 0, math.radians(35 if luz != "tarde" else 75)))
-bpy.context.object.data.energy = 3.0 if luz != "interior" else 1.5
-if lugar != "obra":
-    bpy.ops.object.light_add(type="AREA", location=(0, 0, alto - 0.2))
-    bpy.context.object.data.energy = 400
-    bpy.context.object.data.size = max(ancho, largo) * 0.6
+esc.world = mundo
+mundo.color = hex_rgb(COLORES.get(spec.get("cielo"), "#b9d6e8") if afuera else "#e9e2d4")
+poner(sh, "background_type", "WORLD")
 
-# ── Cámara y recorrido ───────────────────────────────────────────────────────
-cam = spec.get("camara", {})
+if afuera:
+    piso = grupo("suelo", (0, 0, 0))
+    parte(piso, (0, 0, -0.05), (max(ANCHO, 80), max(LARGO, 120), 0.1), "arena" if lugar == "obra" else "gris_claro")
+else:
+    cuarto = grupo("cuarto", (0, 0, 0))
+    pisos = {"tribunal": "madera", "oficina": "madera", "biblioteca": "madera_oscura", "estudio": "madera"}
+    parte(cuarto, (0, 0, -0.05), (ANCHO, LARGO, 0.1), pisos.get(lugar, "arena"))
+    pared = color_de(spec, "crema")
+    parte(cuarto, (0, LARGO / 2, ALTO / 2), (ANCHO, 0.15, ALTO), pared)
+    parte(cuarto, (-ANCHO / 2, 0, ALTO / 2), (0.15, LARGO, ALTO), pared)
+    parte(cuarto, (ANCHO / 2, 0, ALTO / 2), (0.15, LARGO, ALTO), pared)
+    parte(cuarto, (0, LARGO / 2 - 0.09, 0.06), (ANCHO, 0.04, 0.12), "madera_oscura")
+
+PAREDES = {
+    "norte": (lambda d: (d, LARGO / 2 - 0.08), 0),
+    "oeste": (lambda d: (-ANCHO / 2 + 0.08, d), 90),
+    "este": (lambda d: (ANCHO / 2 - 0.08, d), -90),
+}
+
+GRUPOS = {}
+for o in spec.get("objetos", [])[:60]:
+    g = objeto(o)
+    if o.get("id"):
+        GRUPOS[o["id"]] = g
+
+
+def unir(padre):
+    """Junta las piezas de un objeto en una sola malla (Workbench va mucho más rápido y usa menos memoria)."""
+    textos = [h for h in padre.children if h.type == "FONT"]
+    for tx in textos:
+        with bpy.context.temp_override(active_object=tx, selected_objects=[tx], selected_editable_objects=[tx], object=tx):
+            bpy.ops.object.convert(target="MESH")
+    piezas = [h for h in padre.children if h.type == "MESH"]
+    if len(piezas) < 2:
+        return
+    with bpy.context.temp_override(active_object=piezas[0], selected_objects=piezas, selected_editable_objects=piezas, object=piezas[0]):
+        bpy.ops.object.join()
+
+
+# Lo que se parte en la animación conserva sus piezas; el resto se une.
+partidos = {a.get("id") for t in spec.get("tomas", []) for a in t.get("acciones", []) if a.get("accion") == "partir"}
+for ob in [o for o in bpy.data.objects if o.type == "EMPTY" and o.parent is None]:
+    if ob.name in partidos:
+        continue
+    unir(ob)
+    for h in list(ob.children):
+        if h.type == "EMPTY":
+            unir(h)
+
+# ── Cámara (mira a un punto que también se mueve) ────────────────────────────
+bpy.ops.object.empty_add(location=(0, 0, 1.4))
+mira = bpy.context.object
+mira.name = "mira"
 bpy.ops.object.camera_add()
 camara = bpy.context.object
-escena.camera = camara
-camara.data.lens = float(cam.get("lente", 28))
+esc.camera = camara
 camara.data.sensor_width = 36
+seguir = camara.constraints.new("TRACK_TO")
+seguir.target = mira
+seguir.track_axis = "TRACK_NEGATIVE_Z"
+seguir.up_axis = "UP_Y"
 
 
-def apuntar(desde, hacia):
-    camara.location = Vector(desde)
-    camara.rotation_euler = (Vector(hacia) - Vector(desde)).to_track_quat("-Z", "Y").to_euler()
+def clave(obj, ruta, cuadro, valor=None):
+    if valor is not None:
+        setattr(obj, ruta, valor)
+    obj.keyframe_insert(data_path=ruta, frame=cuadro)
 
 
-cuadros = {
-    "inicio": (cam.get("desde", [0, -largo / 2 + 1, 1.6]), cam.get("hacia", [0, largo / 2, 1.4])),
-    "final": (cam.get("hasta", cam.get("desde", [0, -largo / 2 + 1, 1.6])), cam.get("hacia_final", cam.get("hacia", [0, largo / 2, 1.4]))),
-}
-for nombre, (desde, hacia) in cuadros.items():
-    apuntar(desde, hacia)
-    escena.render.filepath = str(salida / f"{nombre}.png")
-    bpy.ops.render.render(write_still=True)
+# ── Etiquetas (píldora blanca con texto que mira a la cámara) ────────────────
+def etiqueta(txt, pos, desde, hasta):
+    txt = str(txt)[:26].upper()
+    bpy.ops.object.empty_add(location=pos)
+    e = bpy.context.object
+    mirar = e.constraints.new("TRACK_TO")
+    mirar.target = camara
+    mirar.track_axis = "TRACK_Z"
+    mirar.up_axis = "UP_Y"
+    largo_t = 0.17 * len(txt) + 0.2
+    parte(e, (0, 0, -0.03), (largo_t, 0.44, 0.04), "blanco")
+    for lado in (-largo_t / 2, largo_t / 2):
+        parte(e, (lado, 0, -0.03), (0.44, 0.44, 0.04), "blanco", "cil", rot=(0, 0, 0))
+    texto(e, txt, (0, -0.01, 0.0), 0.24, "navy", plano=True)
+    unir(e)
+    # Aparece con un saltito y se va al terminar la toma.
+    clave(e, "scale", 1, (0.0, 0.0, 0.0))
+    clave(e, "scale", max(1, desde), (0.0, 0.0, 0.0))
+    clave(e, "scale", desde + 5, (1.12, 1.12, 1.12))
+    clave(e, "scale", desde + 8, (1.0, 1.0, 1.0))
+    clave(e, "scale", max(desde + 9, hasta - 4), (1.0, 1.0, 1.0))
+    clave(e, "scale", hasta, (0.0, 0.0, 0.0))
 
-print("ESCENA_LISTA", json.dumps({k: str(salida / f"{k}.png") for k in cuadros}))
+
+# ── Acciones sobre los objetos (quedan hechas para las tomas siguientes) ─────
+def accion(a, inicio):
+    g = GRUPOS.get(a.get("id"))
+    if not g:
+        return
+    t0 = inicio + int(float(a.get("en", 0)) * FPS)
+    t1 = t0 + max(4, int(float(a.get("dura", 1.0)) * FPS))
+    tipo = a.get("accion")
+    v = a.get("valor")
+    if tipo == "aparecer":
+        final = tuple(g.scale)
+        clave(g, "scale", 1, (0.0, 0.0, 0.0))
+        clave(g, "scale", t0, (0.0, 0.0, 0.0))
+        clave(g, "scale", t1, final)
+    elif tipo == "desaparecer":
+        clave(g, "scale", t0)
+        clave(g, "scale", t1, (0.0, 0.0, 0.0))
+    elif tipo in ("subir", "bajar"):
+        d = float(v or 1.5) * (1 if tipo == "subir" else -1)
+        clave(g, "location", t0)
+        clave(g, "location", t1, (g.location.x, g.location.y, g.location.z + d))
+    elif tipo == "mover":
+        hasta = a.get("hasta") or [g.location.x, g.location.y]
+        clave(g, "location", t0)
+        clave(g, "location", t1, (float(hasta[0]), float(hasta[1]), g.location.z))
+    elif tipo == "girar":
+        clave(g, "rotation_euler", t0)
+        r = g.rotation_euler.copy()
+        r.z += math.radians(float(v or 360))
+        clave(g, "rotation_euler", t1, r)
+    elif tipo == "saltar":
+        z = g.location.z
+        clave(g, "location", t0)
+        clave(g, "location", (t0 + t1) // 2, (g.location.x, g.location.y, z + float(v or 0.5)))
+        clave(g, "location", t1, (g.location.x, g.location.y, z))
+    elif tipo == "inclinar":
+        piv = PIVOTES.get(a.get("id"), g)
+        clave(piv, "rotation_euler", t0)
+        r = piv.rotation_euler.copy()
+        if piv is g:
+            r.x += math.radians(float(v or 12))
+        else:
+            r.y += math.radians(float(v or 12))
+        clave(piv, "rotation_euler", t1, r)
+    elif tipo == "partir":
+        f = float(v or 0.6)
+        for h in [h for h in g.children if h.type == "MESH"]:
+            clave(h, "location", t0)
+            p = h.location.copy()
+            clave(h, "location", t1, (p.x * (1 + f), p.y * (1 + f), p.z * (1 + f) + f * 0.6))
+
+
+# ── Tomas ────────────────────────────────────────────────────────────────────
+tomas = spec.get("tomas", [])
+cuadro = 1
+rangos = []
+for k, toma in enumerate(tomas):
+    n = max(FPS, int(math.ceil(float(toma.get("segundos", 5)) * FPS)))
+    ini, fin = cuadro, cuadro + n - 1
+    c = toma.get("camara", {})
+    camara.data.lens = float(c.get("lente", 28))
+    camara.data.keyframe_insert(data_path="lens", frame=ini)
+    clave(camara, "location", ini, tuple(c.get("desde", [0, -LARGO / 2 + 1, 1.6])))
+    clave(mira, "location", ini, tuple(c.get("hacia", [0, LARGO / 2, 1.4])))
+    clave(camara, "location", fin, tuple(c.get("hasta", c.get("desde", [0, -LARGO / 2 + 1, 1.6]))))
+    clave(mira, "location", fin, tuple(c.get("hacia_final", c.get("hacia", [0, LARGO / 2, 1.4]))))
+    for a in toma.get("acciones", [])[:8]:
+        accion(a, ini)
+    for et in toma.get("etiquetas", [])[:3]:
+        if et.get("id") in GRUPOS:
+            g = GRUPOS[et["id"]]
+            pos = (g.location.x, g.location.y, g.location.z + ALTURAS.get(et["id"], 1.0) + 0.5)
+        else:
+            pos = tuple(et.get("pos", [0, 0, 2]))
+        etiqueta(et.get("texto", ""), pos, ini + int(float(et.get("en", 0.4)) * FPS), fin)
+    rangos.append((k, ini, fin))
+    cuadro = fin + 1
+
+
+# Cada movimiento arranca y frena suave, sin mirar al anterior ni al siguiente (entre tomas hay corte seco).
+def curvas(accion_):
+    if accion_ is None:
+        return []
+    if hasattr(accion_, "fcurves"):
+        try:
+            return list(accion_.fcurves)
+        except (AttributeError, TypeError):
+            pass
+    lista = []
+    for capa in getattr(accion_, "layers", []):
+        for tira in capa.strips:
+            for bolsa in getattr(tira, "channelbags", []):
+                lista.extend(bolsa.fcurves)
+    return lista
+
+
+for obj in bpy.data.objects:
+    for fc in curvas(obj.animation_data.action if obj.animation_data else None):
+        for kp in fc.keyframe_points:
+            kp.interpolation = "SINE"
+            kp.easing = "EASE_IN_OUT"
+for fc in curvas(camara.data.animation_data.action if camara.data.animation_data else None):
+    for kp in fc.keyframe_points:
+        kp.interpolation = "CONSTANT"
+
+hechos = {}
+solo = spec.get("solo_toma")  # para probar: una sola toma
+for k, ini, fin in rangos:
+    if solo and k + 1 != int(solo):
+        continue
+    esc.frame_start, esc.frame_end = ini, fin
+    carpeta = salida / f"toma-{k + 1}"
+    carpeta.mkdir(exist_ok=True)
+    esc.render.filepath = str(carpeta) + "/"
+    bpy.ops.render.render(animation=True)
+    hechos[k + 1] = fin - ini + 1
+
+print("ESCENARIO_LISTO", json.dumps({"fps": FPS, "tomas": hechos}))

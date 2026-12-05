@@ -91,13 +91,11 @@ import {
   type TipoFondo,
 } from '../_shared/stock-videos.ts'
 import {
-  cloudflareConfigurado, cuentaCloudflare, generarImagenIA, iaImagenesDisponible, probarCloudflare, tipoImagen, vestirImagen,
+  cloudflareConfigurado, cuentaCloudflare, generarImagenIA, iaImagenesDisponible, probarCloudflare, tipoImagen,
 } from '../_shared/ia-imagenes.ts'
-import {
-  ESCENA3D_SYSTEM, pedidoMovimiento, pedidoVestir, validarEscenas3d, type Escena3d,
-} from '../_shared/escenas3d-core.ts'
+import { ESCENARIO_SYSTEM, leerMundo3d, type Mundo3d } from '../_shared/escenas3d-core.ts'
 import { bajarAnimacion, estadoAnimacion, iniciarAnimacion } from '../_shared/ia-video.ts'
-import { elegirEstilo, esEstiloVisual, ESTILOS_VISUALES, IDS_ESTILOS, type IdEstiloVisual } from '../_shared/estilos-visuales.ts'
+import { elegirEstilo, ESTILOS_VISUALES, IDS_ESTILOS, type IdEstiloVisual } from '../_shared/estilos-visuales.ts'
 import {
   BANCO_BUCKET, BANCO_CARPETA, BANCO_ETIQUETAR_SYSTEM, BANCO_STOCK_SYSTEM, leerEtiquetasBanco, leerRevisionStock, marcarUso,
   urlParaFabrica,
@@ -1152,8 +1150,17 @@ async function video(
   }
 
   if (escenario) {
-    return await videoEscenario(req, admin, autorId, {
-      id, g, material, apiKey, auditoria, estiloVestir: body.estilo_visual,
+    // El mundo 3D lo escribe la IA en segundo plano (puede tardar un par de minutos); el borrador ya está creado y el
+    // video llega por el aviso de la fábrica, como cualquier otro.
+    const tarea = videoEscenario(req, admin, autorId, { id, g, material, apiKey, auditoria })
+      .catch((e) => console.error(`[${FUNCTION_NAME}] escenario ${id}:`, e))
+    const er = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime
+    if (er?.waitUntil) er.waitUntil(tarea)
+    else await tarea
+    return json(req, {
+      contenido: id, trabajo: null, formato: 'reel', armando: true,
+      textos: { titulo: g.titulo, escenas: g.escenas.length, caption: g.caption },
+      fondos: { escenas: g.escenas.length, estilo: 'escenario' },
     })
   }
 
@@ -1227,190 +1234,92 @@ async function video(
   }
 }
 
-// ── Universo «Escenario»: Blender como guía (constitución audiovisual art. 4, fase 3) ─────────────────────────────
+// ── Universo «Escenario»: mundo low-poly renderizado entero en Blender (constitución audiovisual art. 4, fase 3) ──
 
-/** Cómo se visten los cuadros si no se pide un estilo de dibujo: cine, realista y cálido. */
-const VESTIR_CINE = 'cinematic photorealistic film still, 35mm lens, soft warm natural light, realistic materials, gentle film grain'
-
-/** Entrada de video_animaciones.escenas en el universo Escenario (después sigue como las animaciones de siempre). */
-interface EscenaAnim {
-  i: number; estado: string; duracion: number; job?: string; ruta?: string
-  trabajo3d?: string; spec?: Escena3d; texto?: string
-}
-
-const ruta3d = (contenidoId: string, i: number, cuadro: 'gris-inicio' | 'gris-final' | 'final') =>
-  `piezas/${contenidoId}/escena-${i + 1}-${cuadro}.png`
-
-/** La IA describe el espacio 3D de cada escena (JSON validado; nunca código). */
-async function escribirEscenas3d(apiKey: string, g: GuionVideo): Promise<(Escena3d | null)[] | null> {
+/** La IA describe el mundo 3D y una toma por escena (JSON validado; nunca código). */
+async function escribirMundo3d(apiKey: string, g: GuionVideo, material: string): Promise<Mundo3d | null> {
   const u = UNIVERSOS.escenario
   const mensaje = [
-    `Video: «${g.titulo}». Lugares del universo (preferilos): ${u.lugares.join('; ')}. No entra: ${u.prohibido.join(', ')}.`,
-    ...g.escenas.map((e, i) => `Escena ${i + 1}: dice «${e.locucion}». Se ve: ${e.prompt_imagen || e.busqueda_en || e.busqueda}`),
+    `Video: «${g.titulo}». Lugares que vuelven en este universo (preferilos): ${u.lugares.join('; ')}. No entra: ${u.prohibido.join(', ')}.`,
+    `Material (para entender el tema, no para copiar cifras): ${material.slice(0, 1500)}`,
+    ...g.escenas.map((e, i) => `Escena ${i + 1} (${Math.round(e.locucion.split(/\s+/).length / 2.4)} s): dice «${e.locucion}». Idea visual: ${e.prompt_imagen || e.busqueda_en || e.busqueda}`),
   ].join('\n')
-  const res = await fetchOpenRouter(`${FUNCTION_NAME}-escena3d`, OPENROUTER_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`,
-      'HTTP-Referer': 'https://app.marcorossi.com.ar', 'X-Title': 'MR Abogado Contenidos',
-    },
-    body: JSON.stringify({
-      model: MODELO.equilibrado,
-      messages: [{ role: 'system', content: ESCENA3D_SYSTEM }, { role: 'user', content: mensaje }],
-      max_tokens: 12000, response_format: { type: 'json_object' },
-    }),
-    signal: AbortSignal.timeout(120_000),
-  }).catch(() => null)
-  if (!res?.ok) return null
-  const d = await res.json() as { choices?: { message?: { content?: string } }[] }
-  return validarEscenas3d(d.choices?.[0]?.message?.content ?? null, g.escenas.length)
+  const pedir = async (texto: string) => {
+    const res = await fetchOpenRouter(`${FUNCTION_NAME}-escenario`, OPENROUTER_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`,
+        'HTTP-Referer': 'https://app.marcorossi.com.ar', 'X-Title': 'MR Abogado Contenidos',
+      },
+      body: JSON.stringify({
+        model: MODELO.equilibrado,
+        messages: [{ role: 'system', content: ESCENARIO_SYSTEM }, { role: 'user', content: texto }],
+        max_tokens: 16000, reasoning: RAZONAMIENTO_BAJO, response_format: { type: 'json_object' },
+      }),
+      signal: AbortSignal.timeout(150_000),
+    }).catch(() => null)
+    if (!res?.ok) return null
+    const d = await res.json() as { choices?: { message?: { content?: string } }[] }
+    return leerMundo3d(d.choices?.[0]?.message?.content ?? null, g.escenas.map((e) => e.locucion))
+  }
+  return await pedir(mensaje) ?? await pedir(`${mensaje}\n\nLa respuesta anterior no se pudo leer: devolvé SOLO el JSON pedido.`)
 }
 
 /**
- * Video del universo Escenario: escribe las escenas 3D, se las pide a la VPS (Blender, en gris) y deja el video en
- * video_animaciones 'modelando'. El cron video-animaciones sigue: viste los cuadros, los anima y arma el video.
+ * Video del universo Escenario: la IA escribe el mundo y las tomas y la VPS lo hace entero (voz, Blender, armado).
+ * Llega por el mismo aviso que cualquier video por escenas.
  */
 async function videoEscenario(
   req: Request, admin: Admin, autorId: string,
-  o: { id: string; g: GuionVideo; material: string; apiKey: string; auditoria: ResultadoAuditoria<GuionVideo> | null; estiloVestir?: string },
+  o: { id: string; g: GuionVideo; material: string; apiKey: string; auditoria: ResultadoAuditoria<GuionVideo> | null },
 ) {
   const { id, g } = o
   const fallar = async (motivo: string) => {
     await admin.from('contenidos').update({ reel_estado: 'error' }).eq('id', id)
     return json(req, { error: `${motivo} El guion quedó como borrador.`, contenido: id }, 502)
   }
-  const specs = await escribirEscenas3d(o.apiKey, g)
-  logLlmCall(admin, autorId, FUNCTION_NAME, estimateBytes(ESCENA3D_SYSTEM))
-  if (!specs) return await fallar('La IA no pudo describir las escenas 3D.')
-
-  const rutas = rutasPieza(id)
-  const subida = async (ruta: string) => {
-    const { data, error } = await admin.storage.from(HISTORIAS_BUCKET).createSignedUploadUrl(ruta, { upsert: true })
-    if (error || !data?.signedUrl) throw new Error(`no se pudo preparar la subida (${error?.message ?? 'sin link'})`)
-    return data.signedUrl
-  }
+  const mundo = await escribirMundo3d(o.apiKey, g, o.material)
+  logLlmCall(admin, autorId, FUNCTION_NAME, estimateBytes(ESCENARIO_SYSTEM + o.material.slice(0, 1500)))
+  if (!mundo) return await fallar('La IA no pudo describir el mundo 3D.')
   try {
+    const rutas = rutasPieza(id)
+    const subida = async (ruta: string) => {
+      const { data, error } = await admin.storage.from(HISTORIAS_BUCKET).createSignedUploadUrl(ruta, { upsert: true })
+      if (error || !data?.signedUrl) throw new Error(`no se pudo preparar la subida (${error?.message ?? 'sin link'})`)
+      return data.signedUrl
+    }
     const [subirVideo, subirPortada] = await Promise.all([subida(rutas.video), subida(rutas.portada)])
-    const pieza: PiezaEscenas = {
-      id, tipo: 'escenas', titulo: g.titulo, subtitulos: 'grandes',
-      escenas: g.escenas.map((e) => ({ texto: e.locucion })),
-      musica: await elegirMusica(admin, 'escenario').catch(() => null) ?? undefined,
+    const musica = await elegirMusica(admin, 'escenario').catch(() => null) ?? undefined
+    const pieza = {
+      id, tipo: 'escenario' as const, titulo: g.titulo, subtitulos: 'grandes' as const,
+      escenas: g.escenas.map((e) => ({ texto: e.locucion })), mundo, musica,
       subir_video_a: subirVideo, subir_portada_a: subirPortada,
     }
-    // A la VPS, de a 6 por trabajo (su tope); Blender va de a una escena.
-    const conSpec = specs.map((spec, i) => ({ spec, i })).filter((x): x is { spec: Escena3d; i: number } => !!x.spec)
-    const escenas: EscenaAnim[] = []
-    for (let k = 0; k < conSpec.length; k += 6) {
-      const tanda = conSpec.slice(k, k + 6)
-      const piezas = await Promise.all(tanda.map(async ({ spec, i }) => ({
-        id: `e${i + 1}`, tipo: 'escena3d', escena: spec,
-        subir_inicio_a: await subida(ruta3d(id, i, 'gris-inicio')), subir_final_a: await subida(ruta3d(id, i, 'gris-final')),
-      })))
-      const r = await fetch(`${(Deno.env.get('FABRICA_CONTENIDOS_URL') || CONTENIDOS_DEFAULT).replace(/\/$/, '')}/piezas`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${Deno.env.get('FABRICA_REELS_TOKEN') ?? ''}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ piezas }),
-        signal: AbortSignal.timeout(20_000),
-      })
-      const j = await r.json().catch(() => ({})) as { trabajo?: string; error?: string }
-      if (r.status !== 202 || !j.trabajo) throw new Error(`la VPS rechazó las escenas 3D (${r.status}${j.error ? `: ${j.error}` : ''})`)
-      for (const { spec, i } of tanda) {
-        escenas.push({ i, estado: 'modelando', trabajo3d: j.trabajo, spec, texto: g.escenas[i].locucion, duracion: duracionAnimacion(g.escenas[i].locucion) })
-      }
-    }
-    const estilo = esEstiloVisual(o.estiloVestir) ? ESTILOS_VISUALES[o.estiloVestir].imagen : VESTIR_CINE
     await guardarManifiesto(admin, {
       contenido_id: id, formato: 'video', universo: 'escenario', material: o.material,
       manifiesto: manifiestoEscenas(g, {
         universo: 'escenario', frase_central: o.auditoria?.auditoria?.frase_central,
-        pista_id: (pieza.musica as { id?: string } | undefined)?.id ?? null,
-        fondos: g.escenas.map((_, i) => specs[i] ? `escena 3D: ${specs[i]!.lugar}, ${specs[i]!.movimiento}` : 'fondo de la marca'),
+        pista_id: (musica as { id?: string } | undefined)?.id ?? null,
+        fondos: mundo.tomas.map((t, i) => `${mundo.lugar}, toma ${i + 1}: ${t.acciones.map((a) => `${a.id} ${a.accion}`).join(', ') || 'cámara'}${
+          t.etiquetas.length ? `; etiquetas: ${t.etiquetas.map((e) => e.texto).join(', ')}` : ''}`),
         fuentes: o.auditoria?.normas.map((n) => `${n.titulo}${n.articulo ? ` art. ${n.articulo}` : ''}`),
       }),
     }).catch(() => {})
-    const { error } = await admin.from('video_animaciones').insert({
-      contenido_id: id, pieza: { ...pieza, vestir: estilo }, escenas, estado: 'modelando',
-    })
-    if (error) throw new Error(`no se guardó el pedido (${error.message})`)
+    const r = await mandarEscenas(pieza as unknown as PiezaEscenas)
     const { data: c } = await admin.from('contenidos').select('notas_internas').eq('id', id).maybeSingle()
     await admin.from('contenidos').update({
-      notas_internas: `${(c as { notas_internas?: string } | null)?.notas_internas ?? ''}\n\nEscenas 3D (Blender): ${escenas.length} de ${g.escenas.length}. ${
-        specs.map((s, i) => s ? `${i + 1}. ${s.lugar}, ${s.movimiento}` : `${i + 1}. sin escena`).join('; ')}.`.trim().slice(0, 5000),
+      notas_internas: `${(c as { notas_internas?: string } | null)?.notas_internas ?? ''}\n\nMundo 3D (Blender, low-poly): ${mundo.lugar}, ${
+        mundo.objetos.length} objetos, ${mundo.tomas.length} tomas.`.trim().slice(0, 5000),
     }).eq('id', id)
-    console.log(`[${FUNCTION_NAME}] video ${id}: ${escenas.length}/${g.escenas.length} escenas 3D modelándose`)
+    console.log(`[${FUNCTION_NAME}] video ${id}: escenario ${mundo.lugar} (${mundo.objetos.length} objetos), trabajo ${r.trabajo}`)
     return json(req, {
-      contenido: id, trabajo: null, formato: 'reel', modelando: escenas.length,
+      contenido: id, trabajo: r.trabajo, formato: 'reel',
       textos: { titulo: g.titulo, escenas: g.escenas.length, caption: g.caption },
-      fondos: { escenas: g.escenas.length, escenas_3d: escenas.length, estilo: 'escenario' },
+      fondos: { escenas: g.escenas.length, estilo: 'escenario', lugar: mundo.lugar, objetos: mundo.objetos.length },
     })
   } catch (e) {
-    return await fallar(`No se pudo pedir las escenas 3D: ${e instanceof Error ? e.message : String(e)}.`)
+    return await fallar(`No se pudo pedir el video a la fábrica: ${e instanceof Error ? e.message : String(e)}.`)
   }
-}
-
-/**
- * Paso del cron para los videos del Escenario: cuando la VPS terminó los cuadros grises, los viste (el inicio y el
- * final, atado al inicio para que coincidan) y pide la animación entre los dos. Deja la fila 'animando'.
- */
-async function avanzarEscenario(admin: Admin, f: { contenido_id: string; pieza: PiezaEscenas & { vestir?: string }; escenas: EscenaAnim[]; created_at: string }) {
-  const base = (Deno.env.get('FABRICA_CONTENIDOS_URL') || CONTENIDOS_DEFAULT).replace(/\/$/, '')
-  const trabajos = new Map<string, { piezas?: { id: string; estado: string; error?: string }[]; estado?: string } | null>()
-  for (const t of new Set(f.escenas.map((e) => e.trabajo3d).filter(Boolean) as string[])) {
-    const r = await fetch(`${base}/trabajos/${t}`, {
-      headers: { Authorization: `Bearer ${Deno.env.get('FABRICA_REELS_TOKEN') ?? ''}` }, signal: AbortSignal.timeout(15_000),
-    }).catch(() => null)
-    trabajos.set(t, r?.ok ? await r.json().catch(() => null) : r?.status === 404 ? { estado: 'perdido' } : null)
-  }
-  for (const e of f.escenas) {
-    if (e.estado !== 'modelando' || !e.trabajo3d) continue
-    const t = trabajos.get(e.trabajo3d)
-    if (t?.estado === 'perdido') { e.estado = 'fallo'; continue }
-    const p = t?.piezas?.find((x) => x.id === `e${e.i + 1}`)
-    if (p?.estado === 'listo') e.estado = 'gris'
-    else if (p?.estado === 'error') e.estado = 'fallo'
-  }
-  const vencido = Date.now() - new Date(f.created_at).getTime() > 25 * 60_000
-  if (f.escenas.some((e) => e.estado === 'modelando') && !vencido) {
-    await admin.from('video_animaciones').update({ escenas: f.escenas, updated_at: new Date().toISOString() }).eq('contenido_id', f.contenido_id)
-    return `modelando ${f.escenas.filter((e) => e.estado === 'modelando').length}`
-  }
-  // Que otra vuelta del cron no vista lo mismo dos veces.
-  const { data: tomada } = await admin.from('video_animaciones').update({ estado: 'vistiendo', escenas: f.escenas, updated_at: new Date().toISOString() })
-    .eq('contenido_id', f.contenido_id).eq('estado', 'modelando').select('contenido_id')
-  if (!tomada?.length) return 'ya la tomó otra vuelta'
-
-  const firmar = async (ruta: string) => (await admin.storage.from(HISTORIAS_BUCKET).createSignedUrl(ruta, 3600)).data?.signedUrl ?? null
-  const estilo = f.pieza.vestir || VESTIR_CINE
-  await Promise.all(f.escenas.map(async (e) => {
-    if (e.estado !== 'gris' || !e.spec) { if (e.estado === 'modelando') e.estado = 'fallo'; return }
-    const [grisInicio, grisFinal] = await Promise.all([firmar(ruta3d(f.contenido_id, e.i, 'gris-inicio')), firmar(ruta3d(f.contenido_id, e.i, 'gris-final'))])
-    if (!grisInicio) { e.estado = 'fallo'; return }
-    const inicio = await vestirImagen([grisInicio], pedidoVestir(e.spec, estilo)).catch(() => null)
-    if (!inicio) { e.estado = 'fallo'; return }
-    const { mime, ext } = tipoImagen(inicio)
-    const rutaInicio = `piezas/${f.contenido_id}/escena-${e.i + 1}.${ext}`
-    if ((await admin.storage.from(HISTORIAS_BUCKET).upload(rutaInicio, inicio, { contentType: mime, upsert: true })).error) { e.estado = 'fallo'; return }
-    const urlInicio = await firmar(rutaInicio)
-    if (!urlInicio) { e.estado = 'fallo'; return }
-    f.pieza.escenas[e.i].visual = { tipo: 'imagen', url: urlInicio }
-    // El final, atado al inicio ya vestido (mismos materiales y luz). Si no sale, Veo anima solo desde el inicio.
-    let urlFinal: string | null = null
-    if (grisFinal) {
-      const fin = await vestirImagen([grisFinal, urlInicio], pedidoVestir(e.spec, estilo, true)).catch(() => null)
-      if (fin && !(await admin.storage.from(HISTORIAS_BUCKET).upload(ruta3d(f.contenido_id, e.i, 'final'), fin, { contentType: tipoImagen(fin).mime, upsert: true })).error) {
-        urlFinal = await firmar(ruta3d(f.contenido_id, e.i, 'final'))
-      }
-    }
-    const r = await iniciarAnimacion(urlInicio, e.texto ?? '', {
-      duracion: e.duracion, ultimaImagen: urlFinal ?? undefined, prompt: pedidoMovimiento(e.spec, e.texto ?? ''),
-    }).catch(() => null)
-    if (r && 'id' in r) { e.estado = 'pendiente'; e.job = r.id } else e.estado = 'fallo'
-  }))
-  const vestidas = f.escenas.filter((e) => e.estado === 'pendiente').length
-  await admin.from('video_animaciones').update({
-    estado: 'animando', escenas: f.escenas, pieza: f.pieza, updated_at: new Date().toISOString(),
-  }).eq('contenido_id', f.contenido_id)
-  return `vestidas ${vestidas}/${f.escenas.length}, animándose`
 }
 
 /** Pedido de un video por escenas para la fábrica de contenidos (pieza tipo 'escenas'). */
@@ -1453,18 +1362,14 @@ const ANIMACION_ESPERA_MAX_MIN = 15
  * cuando están todas (o pasó ANIMACION_ESPERA_MAX_MIN), manda el video a la VPS con los clips animados.
  */
 async function animaciones(req: Request, admin: Admin) {
-  const { data } = await admin.from('video_animaciones').select('contenido_id, pieza, escenas, created_at, estado')
-    .in('estado', ['modelando', 'animando']).order('created_at', { ascending: true }).limit(4)
+  const { data } = await admin.from('video_animaciones').select('contenido_id, pieza, escenas, created_at')
+    .eq('estado', 'animando').order('created_at', { ascending: true }).limit(4)
   const filas = (data ?? []) as {
-    contenido_id: string; pieza: PiezaEscenas; created_at: string; estado: string
-    escenas: (EscenaAnim & { job: string })[]
+    contenido_id: string; pieza: PiezaEscenas; created_at: string
+    escenas: { i: number; job: string; estado: string; ruta?: string; duracion: number }[]
   }[]
   const resultado: Record<string, string> = {}
   for (const f of filas) {
-    if (f.estado === 'modelando') {
-      resultado[f.contenido_id] = await avanzarEscenario(admin, f).catch((e) => `error: ${e instanceof Error ? e.message : e}`)
-      continue
-    }
     for (const e of f.escenas) {
       if (e.estado !== 'pendiente') continue
       const st = await estadoAnimacion(e.job, 'animar-escena').catch(() => ({ estado: 'pending' }))
@@ -1476,9 +1381,7 @@ async function animaciones(req: Request, admin: Admin) {
       } else if (['failed', 'cancelled', 'expired'].includes(st.estado)) e.estado = 'fallo'
     }
     const pendientes = f.escenas.filter((e) => e.estado === 'pendiente').length
-    // El Escenario espera más: antes de animar pasó por Blender y por el vestido.
-    const espera = f.escenas.some((e) => e.spec) ? ANIMACION_ESPERA_MAX_MIN + 25 : ANIMACION_ESPERA_MAX_MIN
-    const vencido = Date.now() - new Date(f.created_at).getTime() > espera * 60_000
+    const vencido = Date.now() - new Date(f.created_at).getTime() > ANIMACION_ESPERA_MAX_MIN * 60_000
     if (pendientes && !vencido) {
       await admin.from('video_animaciones').update({ escenas: f.escenas, updated_at: new Date().toISOString() }).eq('contenido_id', f.contenido_id)
       resultado[f.contenido_id] = `esperando ${pendientes}`

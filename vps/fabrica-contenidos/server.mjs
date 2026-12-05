@@ -54,10 +54,12 @@
 //     Va en bucle debajo de todo, entra y sale con fundido, baja sola mientras habla la voz (sidechain) y el total
 //     queda a -14 LUFS (lo que piden Instagram y TikTok). Si la mezcla falla, el video sale sin música.
 //   Aviso: { tipo: 'piezas', trabajo, estado, error?, piezas: [{ id, estado, error?, duracion, segundos, placas }] }
-//   Escena 3D de guía (universo «Escenario»), con tipo: 'escena3d':
-//     { id, tipo: 'escena3d', escena: { …Escena3d de _shared/escenas3d-core.ts }, subir_inicio_a, subir_final_a }
-//     Blender (vps/escenas-3d/construir.py, Cycles en CPU) arma el espacio y saca el cuadro inicial y el final del
-//     movimiento de cámara en gris (PNG 720x1280). MR System los viste y los anima; acá no se usa IA.
+//   Video en un mundo 3D low-poly (universo «Escenario»), con tipo: 'escenario':
+//     { id, tipo: 'escenario', titulo, escenas: [{ texto }], mundo: { …Mundo3d de _shared/escenas3d-core.ts, con una
+//       toma por escena }, musica?, subir_video_a, subir_portada_a? }
+//     Primero la voz de cada escena (así cada toma dura lo que se dice); después Blender (vps/escenas-3d/construir.py,
+//     Workbench) renderiza el mundo toma por toma y se arma como un video por escenas: subtítulos, música y cierre.
+//     Sin IA: el video sale entero de Blender.
 // POST /miniatura  { url, tipo: 'video'|'foto', subir_a } → { ancho, alto, duracion }  (banco del estudio; sin cola)
 // GET /trabajos/<id>  → estado del trabajo
 // GET /health         → 200 ok
@@ -97,7 +99,7 @@ const FUENTES = process.env.DIR_FUENTES || '/opt/fabrica-reels/fuentes';
 const MAX_ESCENAS = 10;
 const BLENDER = process.env.BLENDER_BIN || '/opt/blender/blender';
 const CONSTRUIR_3D = process.env.CONSTRUIR_3D || '/opt/escenas-3d/construir.py';
-const MUESTRAS_3D = Number(process.env.MUESTRAS_3D || 12);
+const MAX_OBJETOS_3D = 60;
 const NAVY = '0x0a1929';
 const CIERRE_ESCENAS = 'Primera consulta gratis · 20 min\\Nmarcorossi.com.ar';
 // Cierre con el logo animado (plantilla vps/plantillas-video/cierre-logo, renderizada una vez). Si no está, cierre de
@@ -504,10 +506,11 @@ async function fondoEscena(visual, dir, i, dur, salida) {
   const navy = () => correr('ffmpeg', [
     '-y', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', `color=c=${NAVY}:s=1080x1920:r=30`, '-t', dur.toFixed(2), ...X264, salida,
   ]);
-  if (!visual?.url) return navy();
-  const original = join(dir, `fondo-${i}-original`);
+  if (!visual?.url && !visual?.ruta) return navy();
+  // ruta: un clip hecho acá mismo (las tomas de Blender del Escenario); nunca viene de afuera (validar).
+  const original = visual.ruta || join(dir, `fondo-${i}-original`);
   try {
-    await descargar(visual.url, original);
+    if (!visual.ruta) await descargar(visual.url, original);
     if (visual.tipo === 'video' && visual.sostener) {
       // Clip animado con IA: se ve una vez y, si la voz de la escena dura más, queda el último cuadro.
       await correr('ffmpeg', [
@@ -544,7 +547,7 @@ async function fondoEscena(visual, dir, i, dur, salida) {
     console.warn(`[contenidos] escena ${i}: sin fondo (${String(e.message || e).slice(0, 160)})`);
     await navy();
   } finally {
-    rmSync(original, { force: true });
+    if (!visual.ruta) rmSync(original, { force: true });
   }
 }
 
@@ -570,8 +573,9 @@ async function hacerEscenas(pieza, dirTrabajo) {
   const subtitulos = [];
   let t = 0;
   for (const [i, e] of pieza.escenas.entries()) {
-    const voz = join(dir, `voz-${i}.wav`);
-    const segVoz = await locucion(e.texto, dir, voz);
+    // Escenario: la voz ya está hecha (con ella se midió cada toma de Blender).
+    const voz = e.voz_lista?.ruta || join(dir, `voz-${i}.wav`);
+    const segVoz = e.voz_lista ? e.voz_lista.seg : await locucion(e.texto, dir, voz);
     const dur = Math.max(2.5, segVoz + 0.35); // un respiro entre escenas
     const conPausa = join(dir, `voz-${i}-p.wav`);
     await correr('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', voz, '-af', 'apad', '-t', dur.toFixed(2), '-ar', '44100', '-ac', '1', conPausa]);
@@ -632,23 +636,51 @@ async function hacerEscenas(pieza, dirTrabajo) {
 // Escena 3D de guía (Blender)
 // ---------------------------------------------------------------------------
 
-async function hacerEscena3d(pieza, dirTrabajo) {
+async function hacerEscenario(pieza, dirTrabajo) {
   const inicio = Date.now();
   const dir = join(dirTrabajo, pieza.id);
   mkdirSync(dir, { recursive: true });
-  // Lo que manda MR System ya viene validado (escenas3d-core.ts); construir.py solo lee claves conocidas.
-  const escena = { ...pieza.escena, muestras: MUESTRAS_3D };
-  const spec = join(dir, 'escena.json');
-  writeFileSync(spec, JSON.stringify(escena));
-  await correr(BLENDER, ['-b', '--factory-startup', '-noaudio', '-t', '2', '-P', CONSTRUIR_3D, '--', spec, join(dir, 'salida')], {
-    env: { ...process.env, HOME: dir }, timeout: 6 * 60_000,
-  });
-  for (const [cuadro, destino] of [['inicio', pieza.subir_inicio_a], ['final', pieza.subir_final_a]]) {
-    const ruta = join(dir, 'salida', `${cuadro}.png`);
-    if (!existsSync(ruta)) throw new Error(`Blender no sacó el cuadro ${cuadro}`);
-    await subir(destino, ruta, 'image/png');
+  // 1. La voz de cada escena: cada toma dura lo que se dice en ella (más un respiro, como en hacerEscenas).
+  const voces = [];
+  for (const [i, e] of pieza.escenas.entries()) {
+    const ruta = join(dir, `voz-${i}.wav`);
+    voces.push({ ruta, seg: await locucion(e.texto, dir, ruta) });
   }
-  return { segundos: Math.round((Date.now() - inicio) / 1000) };
+  // 2. Blender: el mundo entero, una toma por escena (lo que manda MR System ya viene validado; construir.py solo
+  //    lee claves conocidas).
+  const mundo = {
+    ...pieza.mundo,
+    tomas: pieza.mundo.tomas.map((t, i) => ({ ...t, segundos: Math.max(2.5, voces[i].seg + 0.35) })),
+  };
+  const spec = join(dir, 'mundo.json');
+  writeFileSync(spec, JSON.stringify(mundo));
+  const cuadros = join(dir, 'cuadros');
+  const t3d = Date.now();
+  await correr(BLENDER, ['-b', '--factory-startup', '-noaudio', '-t', '2', '-P', CONSTRUIR_3D, '--', spec, cuadros], {
+    env: { ...process.env, HOME: dir }, timeout: 45 * 60_000,
+  });
+  const segundos3d = Math.round((Date.now() - t3d) / 1000);
+  // 3. Cada toma a un clip (24 cuadros por segundo; el armado lo pasa a 30).
+  const clips = [];
+  for (let k = 1; k <= pieza.escenas.length; k++) {
+    const carpeta = join(cuadros, `toma-${k}`);
+    if (!existsSync(carpeta)) throw new Error(`Blender no sacó la toma ${k}`);
+    const clip = join(dir, `toma-${k}.mp4`);
+    await correr('ffmpeg', [
+      '-y', '-hide_banner', '-loglevel', 'error', '-framerate', '24', '-pattern_type', 'glob', '-i', join(carpeta, '*.png'),
+      ...X264, clip,
+    ]);
+    rmSync(carpeta, { recursive: true, force: true });
+    clips.push(clip);
+  }
+  // 4. Armado de siempre, con las voces ya hechas y los clips de Blender como fondo.
+  const hecho = await hacerEscenas({
+    ...pieza,
+    tipo: 'escenas',
+    subtitulos: pieza.subtitulos || 'grandes',
+    escenas: pieza.escenas.map((e, i) => ({ texto: e.texto, voz_lista: voces[i], visual: { tipo: 'video', ruta: clips[i], sostener: true } })),
+  }, dirTrabajo);
+  return { ...hecho, segundos: Math.round((Date.now() - inicio) / 1000), segundos_3d: segundos3d };
 }
 
 async function procesar(id, pedido) {
@@ -661,7 +693,7 @@ async function procesar(id, pedido) {
       const pieza = pedido.piezas.find((p) => String(p.id) === estado.id);
       estado.estado = 'procesando';
       try {
-        const hecho = pieza.tipo === 'escena3d' ? await hacerEscena3d(pieza, dirTrabajo)
+        const hecho = pieza.tipo === 'escenario' ? await hacerEscenario(pieza, dirTrabajo)
           : pieza.tipo === 'imagenes' ? await hacerImagenes(pieza, dirTrabajo)
           : pieza.tipo === 'escenas' ? await hacerEscenas(pieza, dirTrabajo)
             : await hacerPieza(pieza, dirTrabajo);
@@ -710,19 +742,26 @@ function validar(p) {
   if (p.piezas.length > MAX_PIEZAS) return `máximo ${MAX_PIEZAS} piezas por trabajo`;
   for (const x of p.piezas) {
     if (!x?.id || !/^[\w-]{1,64}$/.test(String(x.id))) return 'cada pieza necesita un id simple';
-    if (x.tipo === 'escena3d') {
-      const e = x.escena;
-      if (!e || typeof e !== 'object' || Array.isArray(e) || !Array.isArray(e.objetos) || e.objetos.length > 40 || typeof e.lugar !== 'string') {
-        return `la escena 3D de ${x.id} no es válida`;
+    if (x.tipo === 'escenario') {
+      if (!Array.isArray(x.escenas) || x.escenas.length < 2 || x.escenas.length > MAX_ESCENAS) return `la pieza ${x.id} necesita de 2 a ${MAX_ESCENAS} escenas`;
+      if (x.escenas.some((e) => !e || typeof e.texto !== 'string' || !e.texto.trim() || e.texto.length > 400 || e.visual || e.voz_lista)) {
+        return `cada escena de ${x.id} necesita solo un texto de hasta 400 caracteres`;
       }
-      if (!/^https:\/\//.test(x.subir_inicio_a || '') || !/^https:\/\//.test(x.subir_final_a || '')) return `a la escena 3D de ${x.id} le faltan las subidas`;
+      const m = x.mundo;
+      if (!m || typeof m !== 'object' || Array.isArray(m) || typeof m.lugar !== 'string' || !Array.isArray(m.objetos)
+        || m.objetos.length > MAX_OBJETOS_3D || !Array.isArray(m.tomas) || m.tomas.length !== x.escenas.length) {
+        return `el mundo 3D de ${x.id} no es válido (una toma por escena)`;
+      }
+      if (!/^https:\/\//.test(x.subir_video_a || '')) return `a la pieza ${x.id} le falta subir_video_a`;
+      if (x.musica && !hostPermitido(x.musica.url || '')) return `la música de ${x.id} no viene del banco`;
       continue;
     }
     if (x.tipo === 'escenas') {
       if (!Array.isArray(x.escenas) || x.escenas.length < 2 || x.escenas.length > MAX_ESCENAS) return `la pieza ${x.id} necesita de 2 a ${MAX_ESCENAS} escenas`;
       for (const e of x.escenas) {
         if (!e || typeof e.texto !== 'string' || !e.texto.trim() || e.texto.length > 400) return `una escena de ${x.id} necesita un texto de hasta 400 caracteres`;
-        if (e.visual && (!['video', 'imagen'].includes(e.visual.tipo) || !hostPermitido(e.visual.url || ''))) return `el fondo de una escena de ${x.id} no viene de un banco permitido`;
+        if (e.visual && (!['video', 'imagen'].includes(e.visual.tipo) || !hostPermitido(e.visual.url || '') || e.visual.ruta)) return `el fondo de una escena de ${x.id} no viene de un banco permitido`;
+        if (e.voz_lista) return `la voz de una escena de ${x.id} la hace la fábrica`;
       }
       if (!/^https:\/\//.test(x.subir_video_a || '')) return `a la pieza ${x.id} le falta subir_video_a`;
       if (x.musica && !hostPermitido(x.musica.url || '')) return `la música de ${x.id} no viene del banco`;

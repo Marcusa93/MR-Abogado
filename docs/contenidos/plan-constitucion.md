@@ -58,7 +58,14 @@ actual en costo, coherencia entre tomas y resultado); registro de motores; Pytho
 *Avance (04/12/2026):* Blender 5.3 en la VPS (`/opt/blender`, Cycles en CPU) y `vps/escenas-3d/construir.py`: arma la
 escena desde un JSON (lugar, objetos conocidos, luz, recorrido de cámara) y saca el cuadro inicial y el final. La IA
 solo escribe el JSON, nunca Python. Una sala de tribunal a 8 muestras tarda unos 64 s (2 cuadros).
-Conectado (04/12/2026): `video` con `universo: 'escenario'` (en Crear, «Escena 3D») → `_shared/escenas3d-core.ts`
-(la IA describe cada escena; validación con listas cerradas) → la VPS la modela (pieza `escena3d`, unos 90 s por escena)
-→ el cron `video-animaciones` viste el cuadro inicial y el final (`vestirImagen`, el final atado al inicio) y Veo anima
-entre los dos (`last_frame`) → armado de siempre. Costo estimado de un video de 4 escenas: US$ 0,7 a 1.
+**Cambio de rumbo (04/12/2026, segundo ejemplo de Marco):** el reel de referencia es un solo mundo 3D low-poly
+renderizado tal cual, sin IA de imagen ni de video: la cámara lo recorre, los objetos hacen lo que se dice (el edificio se
+parte, la grúa levanta, la balanza se inclina), etiquetas blancas en el espacio, notas con la fuente de cada cifra y
+cierre con «Comentá PALABRA». Marco eligió ese camino: el Escenario se hace **entero en Blender** con Workbench (unos
+0,75 s por cuadro a 1080x1920 en la VPS, 1 GB; un video de 60 s, unos 20 minutos; costo cero salvo el texto de la IA).
+Flujo: `video` con `universo: 'escenario'` (en Crear, «Escena 3D») → guion y auditoría de siempre → en segundo plano la
+IA escribe el mundo y una toma por escena (`_shared/escenas3d-core.ts`, `ESCENARIO_SYSTEM`; validación con listas
+cerradas y etiquetas que solo muestran cifras dichas en la escena) → la VPS (pieza `escenario`) hace la voz de cada
+escena, renderiza las tomas con la duración de la voz y arma con subtítulos, música y cierre → aviso de siempre.
+El intento anterior (cuadros grises vestidos con IA y animados con Veo) quedó descartado; queda en `ia-video.ts` el
+soporte de `last_frame`.
