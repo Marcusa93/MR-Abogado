@@ -176,7 +176,14 @@ const tituloDe = (c: Candidata) =>
 export async function proponerAnuncios(admin: Admin, opciones: { cantidad?: number; manual?: boolean } = {}): Promise<Record<string, unknown>> {
   const cfg = await leerConfig(admin)
   if (!opciones.manual) {
-    if (!adsConfig()) return { ok: true, propuestas: 0, motivo: 'Todavía no está la cuenta publicitaria.' }
+    if (!adsConfig()) {
+      // Hasta que se conecte, cada sábado le recuerda a Marco lo que falta (pedido suyo del 05/12/2026).
+      await avisar('Anuncios de Instagram: todavía falta conectar la cuenta de Meta Ads, así que esta semana no hay ' +
+        'propuestas. Pasos y prompt para el agente en docs/redes/prompt-meta-ads.md: crear la cuenta publicitaria en ' +
+        'pesos con tarjeta, conectarle el Instagram, generar el token del usuario del sistema, cargarlo como ' +
+        'META_ADS_TOKEN y pasarle a Claude el número act_… de la cuenta.')
+      return { ok: true, propuestas: 0, motivo: 'Todavía no está la cuenta publicitaria (se avisó a Marco).' }
+    }
     if (cfg.tope_mes <= 0) return { ok: true, propuestas: 0, motivo: 'El tope del mes está en cero.' }
   }
   const cantidad = Math.max(0, Math.min(opciones.cantidad ?? cfg.propuestas_semana, 7))

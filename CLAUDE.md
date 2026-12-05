@@ -209,7 +209,8 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   `instagram-token-refresh` `{ anuncios }`; la app usa `instagram-publish` `{ anuncio: { accion, id } }` (aprobar,
   pausar y reanudar solo Marco); Telegram `an_ok`, `an_mit`, `an_no`. Panel en Contenidos › Resultados.
   Credenciales aparte del token de Instagram (ese no tiene permisos de anuncios): `META_ADS_TOKEN` (usuario del
-  sistema, lo carga Marco) y `META_AD_ACCOUNT_ID`. Pasos y prompt en `docs/redes/prompt-meta-ads.md`.
+  sistema, lo carga Marco) y `META_AD_ACCOUNT_ID`. Pasos y prompt en `docs/redes/prompt-meta-ads.md`. Mientras
+  falten, el cron de los sábados le recuerda a Marco por Telegram que conecte la cuenta.
 - **Control de Contenidos (02/12/2026):** «Revisar de a una» arriba de Para revisar (`components/contenidos/revision-sabado.tsx`):
   propuestas, piezas listas, LinkedIn y guías en una sola fila, con teclado (A, D, flechas, Esc); aprobar una propuesta
   la deja `en_cola` (`useEncolarPropuesta`; la política UPDATE de `contenido_propuestas` acepta `en_cola`). Calendario
