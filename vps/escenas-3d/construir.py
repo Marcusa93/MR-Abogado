@@ -201,9 +201,10 @@ def persona(g, o):
     piel = "piel_oscura" if o.get("piel") == "oscura" else "piel"
     pelo = {"gris": "gris_claro", "rubio": "mostaza", "castano": "madera_oscura"}.get(o.get("pelo"), "negro")
     pantalon = "negro" if ropa not in ("negro", "navy") else "gris"
+    piernas = []
     for lado in (-0.11, 0.11):
-        parte(g, (lado, 0, 0.42), (0.16, 0.18, 0.74), pantalon)
-        parte(g, (lado, -0.04, 0.05), (0.17, 0.28, 0.1), "negro")
+        piernas.append(parte(g, (lado, 0, 0.42), (0.16, 0.18, 0.74), pantalon))
+        piernas.append(parte(g, (lado, -0.04, 0.05), (0.17, 0.28, 0.1), "negro"))
     parte(g, (0, 0, 1.1), (0.52, 0.3, 0.66), ropa)
     parte(g, (0, -0.151, 1.22), (0.16, 0.01, 0.4), "blanco")
     if o.get("corbata", ropa in ("azul", "navy", "gris", "negro", "bordo")):
@@ -218,17 +219,31 @@ def persona(g, o):
         bola(g, (0, 0.03, 1.79), 0.205, pelo, 2, (1.03, 1.0, 0.62)),
         parte(g, (0, 0.1, 1.7), (0.4, 0.18, 0.2), pelo),
     ]
+    cejas = []
     for lado in (-1, 1):
         cabeza.append(bola(g, (0.07 * lado, -0.185, 1.7), 0.022, "negro", 1))
-        cabeza.append(parte(g, (0.07 * lado, -0.19, 1.76), (0.07, 0.01, 0.015), pelo))
-    cabeza.append(parte(g, (0, -0.195, 1.61), (0.08, 0.01, 0.014), "bordo"))
+        cejas.append(parte(g, (0.07 * lado, -0.19, 1.76), (0.07, 0.01, 0.015), pelo))
+    cabeza += cejas
+    boca = parte(g, (0, -0.195, 1.61), (0.08, 0.01, 0.014), "bordo")
+    cabeza.append(boca)
     if EEVEE:
-        # Vida: la cabeza y el brazo derecho cuelgan de un pivote (cuello y hombro) para moverse mientras hablan.
-        cuello = articulacion(g, (0, 0, 1.5), cabeza)
-        brazo = [o_ for o_ in g.children if o_.type == "MESH" and abs(o_.location.x - 0.33) < 0.01]
-        hombro = articulacion(g, (0.33, 0, 1.36), brazo)
-        VIDAS.append((cuello, hombro, str(o.get("id") or len(VIDAS))))
+        # Cuerpo articulado: cadera (se inclina), cuello, los dos hombros y la cara (cejas y boca), para los gestos
+        # que se reconocen sin audio (gritar, bajar la cabeza, entregar, celebrar…) y la vida mientras hablan.
+        torso = [o_ for o_ in g.children if o_.type == "MESH" and o_ not in piernas]
+        cadera = articulacion(g, (0, 0, 0.85), torso)
+        cuello = articulacion(cadera, (0, 0, 0.65), cabeza)
+        brazos = {}
+        for lado in (-1, 1):
+            brazo = [o_ for o_ in cadera.children if o_.type == "MESH" and abs(o_.location.x - 0.33 * lado) < 0.01]
+            brazos[lado] = articulacion(cadera, (0.33 * lado, 0, 0.51), brazo)
+        VIDAS.append((cuello, brazos[1], str(o.get("id") or len(VIDAS))))
+        if o.get("id"):
+            PERSONAS[o["id"]] = {"cadera": cadera, "cuello": cuello, "hd": brazos[1], "hi": brazos[-1], "boca": boca, "cejas": cejas}
     return 1.95
+
+
+PERSONAS = {}  # id → pivotes del cuerpo y partes de la cara (solo Eevee)
+OCUPADO = {}   # pivote → [(desde, hasta)] cuadros con un gesto (la vida no los pisa)
 
 
 VIDAS = []  # (cuello, hombro, semilla) de cada personaje
@@ -249,14 +264,22 @@ def dar_vida(total):
     """Movimientos chicos y continuos, como alguien que habla: la cabeza asiente y gira un poco, y cada tanto el brazo
     acompaña con un gesto. Siempre los mismos para el mismo personaje (semilla fija)."""
     import random
+
+    def libre_(piv, desde, hasta):
+        return all(hasta < a - 6 or desde > b + 6 for a, b in OCUPADO.get(piv.name, []))
+
     for cuello, hombro, semilla in VIDAS:
         r = random.Random(semilla)
         f = 1
         while f <= total:
-            clave(cuello, "rotation_euler", f, (math.radians(r.uniform(-5, 4)), 0, math.radians(r.uniform(-9, 9))))
+            if libre_(cuello, f, f):
+                clave(cuello, "rotation_euler", f, (math.radians(r.uniform(-5, 4)), 0, math.radians(r.uniform(-9, 9))))
             f += r.randint(16, 30)
         f = 1
         while f <= total:
+            if not libre_(hombro, f, f + 32):
+                f += 8
+                continue
             clave(hombro, "rotation_euler", f, (0, 0, 0))
             if r.random() < 0.45 and f + 30 <= total:
                 gesto = (math.radians(r.uniform(-45, -25)), math.radians(r.uniform(-15, 5)), 0)
@@ -664,8 +687,134 @@ def etiqueta(txt, pos, desde, hasta):
     clave(e, "scale", hasta, (0.0, 0.0, 0.0))
 
 
+# ── Gestos de cuerpo (Eevee): poses de cadera, cuello y brazos, en grados (x adelante/atrás, y de costado, z giro) ──
+# Brazo: x negativo lo levanta hacia adelante (-90 = horizontal, -170 = arriba). Cadera y cuello: x positivo, inclinarse.
+G = {
+    "gritar": [(6, {"cadera": (10, 0, 0), "cuello": (-8, 0, 0), "hd": (-88, 0, 0), "hi": (-10, 18, 0)}),
+               "temblar", ("cara", "enojo")],
+    "senalar": [(6, {"cadera": (4, 0, 0), "hd": (-90, 0, 0)}), ("cara", "serio")],
+    "cabizbajo": [(12, {"cadera": (8, 0, 0), "cuello": (30, 0, 0), "hd": (-6, 0, -4), "hi": (-6, 0, 4)}), ("cara", "triste")],
+    "entregar": [(8, {"cadera": (8, 0, 0), "cuello": (6, 0, 0), "hd": (-78, 0, 0)})],
+    "dar_la_mano": [(8, {"cadera": (6, 0, 0), "hd": (-58, 0, -6)}), "estrechar", ("cara", "alegre")],
+    "celebrar": [(6, {"cuello": (-12, 0, 0), "hd": (-165, -18, 0), "hi": (-165, 18, 0)}), "rebotar", ("cara", "alegre")],
+    "golpear_mesa": [(6, {"cadera": (-4, 0, 0), "hd": (-120, 0, 0)}), (11, {"cadera": (14, 0, 0), "hd": (-40, 0, 0)}),
+                     (17, {"cadera": (2, 0, 0), "hd": (-115, 0, 0)}), (22, {"cadera": (14, 0, 0), "hd": (-40, 0, 0)}), ("cara", "enojo")],
+    "pensar": [(10, {"cuello": (6, 0, -10), "hd": (-138, 28, 0), "hi": (-40, 0, -20)}), ("cara", "serio")],
+    "firmar": [(8, {"cadera": (20, 0, 0), "cuello": (20, 0, 0), "hd": (-55, 0, 0)}), "escribir"],
+    "negar": [(4, {"cuello": (0, 0, 0)}), "no", ("cara", "serio")],
+    "asentir": [(4, {"cuello": (0, 0, 0)}), "si", ("cara", "alegre")],
+    "hablar": [(6, {"hd": (-50, 0, 8), "cuello": (-3, 0, 0)}), "explicar"],
+    "llevar": [(6, {"cadera": (3, 0, 0), "hd": (-62, 0, 8), "hi": (-62, 0, -8)})],
+}
+PIVOTES_CUERPO = ("cadera", "cuello", "hd", "hi")
+LLEVA = {}  # id del personaje → grupo que lleva en brazos
+LLEVA_FIN = []  # (id, cuadro): al terminar la toma deja lo que lleva en el piso, al lado (si no, quedaba flotando)
+
+
+def dejar_lo_que_lleva():
+    for ident, f in LLEVA_FIN:
+        g, cosa = GRUPOS.get(ident), LLEVA.get(ident)
+        if g is None or cosa is None:
+            continue
+        esc.frame_set(f)
+        lado = (math.cos(g.rotation_euler.z) * 0.55, math.sin(g.rotation_euler.z) * 0.55)
+        clave(cosa, "location", max(1, f - 6), tuple(cosa.matrix_world.translation))
+        clave(cosa, "location", f, (g.matrix_world.translation.x + lado[0], g.matrix_world.translation.y + lado[1], 0))
+
+
+def poner_pose(P, f, pose):
+    for k in PIVOTES_CUERPO:
+        x, y, z = pose.get(k, (0, 0, 0))
+        clave(P[k], "rotation_euler", f, (math.radians(x), math.radians(y), math.radians(z)))
+
+
+def cara(P, t0, t1, tipo):
+    """Cejas y boca: enojo (cejas en V, boca grande), triste (cejas caídas hacia afuera), alegre (boca ancha), serio."""
+    boca, cejas = P["boca"], P["cejas"]
+    base_boca = tuple(boca.scale)
+    giro = {"enojo": 24, "triste": -22, "serio": 10, "alegre": -6}.get(tipo, 0)
+    boca_f = {"enojo": (1.3, 1, 4.5), "alegre": (1.6, 1, 1.6), "triste": (0.8, 1, 1), "serio": (1, 1, 1)}.get(tipo, (1, 1, 1))
+    for f, activo in ((t0, False), (t0 + 5, True), (max(t0 + 6, t1 - 5), True), (t1, False)):
+        clave(boca, "scale", f, tuple(b * (k if activo else 1) for b, k in zip(base_boca, boca_f)))
+        for c in cejas:
+            lado = 1 if c.location.x < 0 else -1
+            clave(c, "rotation_euler", f, (0, math.radians(giro * lado if activo else 0), 0))
+
+
+def gesto(a, g, t0, t1, fin_toma):
+    P = PERSONAS.get(a.get("id"))
+    tipo = a.get("accion")
+    if not P or tipo not in G:
+        return
+    # Se gira hacia a quien le habla (el giro más corto).
+    otro = GRUPOS.get(a.get("a"))
+    if otro is not None:
+        ang = math.atan2(otro.location.x - g.location.x, -(otro.location.y - g.location.y))
+        actual = g.rotation_euler.z
+        while ang - actual > math.pi:
+            ang -= 2 * math.pi
+        while ang - actual < -math.pi:
+            ang += 2 * math.pi
+        clave(g, "rotation_euler", max(1, t0 - 2))
+        r = g.rotation_euler.copy()
+        r.z = ang
+        clave(g, "rotation_euler", t0 + 6, r)
+    if tipo == "llevar":
+        t1 = fin_toma
+        caja = GRUPOS.get(a.get("objeto"))
+        if caja is not None:
+            LLEVA[a.get("id")] = caja
+            frente = (math.sin(g.rotation_euler.z) * 0.45, -math.cos(g.rotation_euler.z) * 0.45)
+            clave(caja, "location", max(1, t0 - 1))
+            clave(caja, "location", t0 + 6, (g.location.x + frente[0], g.location.y + frente[1], 0.75))
+    for piv in PIVOTES_CUERPO:
+        OCUPADO.setdefault(P[piv].name, []).append((t0, t1))
+    poner_pose(P, t0, {})
+    pose = {}
+    ultimo = t0
+    for paso in G[tipo]:
+        if isinstance(paso, tuple) and paso[0] == "cara":
+            cara(P, t0, t1, paso[1])
+        elif isinstance(paso, tuple):
+            f, pose = paso
+            ultimo = min(t1 - 2, t0 + f)
+            poner_pose(P, ultimo, pose)
+        else:
+            # Movimiento que se repite mientras dura el gesto.
+            f = ultimo + 4
+            k = 0
+            while f < t1 - 6:
+                p2 = {kk: tuple(v) for kk, v in pose.items()}
+                sig = 1 if k % 2 else -1
+                if paso == "temblar":
+                    p2["hd"] = (pose["hd"][0] + 12 * sig, 0, 0)
+                    p2["cadera"] = (pose["cadera"][0] + 3 * sig, 0, 0)
+                elif paso == "estrechar":
+                    p2["hd"] = (pose["hd"][0] + 8 * sig, 0, pose["hd"][2])
+                elif paso == "escribir":
+                    p2["hd"] = (pose["hd"][0], 0, 8 * sig)
+                elif paso == "no":
+                    p2["cuello"] = (0, 0, 20 * sig)
+                elif paso == "si":
+                    p2["cuello"] = (12 if sig > 0 else -4, 0, 0)
+                elif paso == "explicar":
+                    p2["hd"] = (pose["hd"][0] + 14 * sig, 0, pose["hd"][2] + 6 * sig)
+                elif paso == "rebotar":
+                    clave(g, "location", f, (g.location.x, g.location.y, 0.12 if sig > 0 else 0))
+                poner_pose(P, f, p2)
+                f += 5 if paso in ("temblar", "no", "si") else 6
+                k += 1
+            if paso == "rebotar":
+                clave(g, "location", f, (g.location.x, g.location.y, 0))
+            poner_pose(P, max(ultimo + 1, t1 - 6), pose)
+    poner_pose(P, max(ultimo + 2, t1 - 6), pose)
+    poner_pose(P, t1, {})
+    if tipo == "llevar":
+        LLEVA_FIN.append((a.get("id"), t1))
+
+
 # ── Acciones sobre los objetos (quedan hechas para las tomas siguientes) ─────
-def accion(a, inicio):
+def accion(a, inicio, fin_toma=None):
     g = GRUPOS.get(a.get("id"))
     if not g:
         return
@@ -673,6 +822,9 @@ def accion(a, inicio):
     t1 = t0 + max(4, int(float(a.get("dura", 1.0)) * FPS))
     tipo = a.get("accion")
     v = a.get("valor")
+    if tipo in G:
+        gesto(a, g, t0, t1, fin_toma or t1)
+        return
     if tipo == "aparecer":
         final = tuple(g.scale)
         clave(g, "scale", 1, (0.0, 0.0, 0.0))
@@ -687,8 +839,13 @@ def accion(a, inicio):
         clave(g, "location", t1, (g.location.x, g.location.y, g.location.z + d))
     elif tipo == "mover":
         hasta = a.get("hasta") or [g.location.x, g.location.y]
+        dx, dy = float(hasta[0]) - g.location.x, float(hasta[1]) - g.location.y
         clave(g, "location", t0)
         clave(g, "location", t1, (float(hasta[0]), float(hasta[1]), g.location.z))
+        lleva = LLEVA.get(a.get("id"))
+        if lleva is not None:
+            clave(lleva, "location", t0)
+            clave(lleva, "location", t1, (lleva.location.x + dx, lleva.location.y + dy, lleva.location.z))
     elif tipo == "girar":
         clave(g, "rotation_euler", t0)
         r = g.rotation_euler.copy()
@@ -769,17 +926,26 @@ for k, toma in enumerate(tomas):
     n = max(FPS, int(math.ceil(float(toma.get("segundos", 5)) * FPS)))
     ini, fin = cuadro, cuadro + n - 1
     c = toma.get("camara", {})
-    camara.data.lens = float(c.get("lente", 28))
-    camara.data.keyframe_insert(data_path="lens", frame=ini)
-    esc.frame_set(ini)
-    d0, h0 = libre(c.get("desde", [0, -LARGO / 2 + 1, 1.6]), c.get("hacia", [0, LARGO / 2, 1.4]))
-    d1, h1 = libre(c.get("hasta", c.get("desde", [0, -LARGO / 2 + 1, 1.6])), c.get("hacia_final", c.get("hacia", [0, LARGO / 2, 1.4])))
-    clave(camara, "location", ini, d0)
-    clave(mira, "location", ini, h0)
-    clave(camara, "location", fin, d1)
-    clave(mira, "location", fin, h1)
     for a in toma.get("acciones", [])[:8]:
-        accion(a, ini)
+        accion(a, ini, fin)
+    # Planos de la toma: el principal y los cortes (cada uno con su recorrido; entre uno y otro, corte seco).
+    planos_ = [(ini, c)]
+    for corte in (c.get("cortes") or [])[:3]:
+        f = ini + int(float(corte.get("en", 0)) * FPS)
+        if planos_[-1][0] + FPS <= f <= fin - FPS:
+            planos_.append((f, corte))
+    for j, (f0, cam) in enumerate(planos_):
+        f1 = planos_[j + 1][0] - 1 if j + 1 < len(planos_) else fin
+        camara.data.lens = float(cam.get("lente", 28))
+        camara.data.keyframe_insert(data_path="lens", frame=f0)
+        esc.frame_set(f0)
+        d0, h0 = libre(cam.get("desde", [0, -LARGO / 2 + 1, 1.6]), cam.get("hacia", [0, LARGO / 2, 1.4]))
+        esc.frame_set(f1)
+        d1, h1 = libre(cam.get("hasta", cam.get("desde", [0, -LARGO / 2 + 1, 1.6])), cam.get("hacia_final", cam.get("hacia", [0, LARGO / 2, 1.4])))
+        clave(camara, "location", f0, d0)
+        clave(mira, "location", f0, h0)
+        clave(camara, "location", f1, d1)
+        clave(mira, "location", f1, h1)
     for et in toma.get("etiquetas", [])[:3]:
         if et.get("id") in GRUPOS:
             g = GRUPOS[et["id"]]
@@ -791,6 +957,7 @@ for k, toma in enumerate(tomas):
     cuadro = fin + 1
 
 
+dejar_lo_que_lleva()
 dar_vida(cuadro)
 
 
@@ -887,6 +1054,8 @@ for k, ini, fin in rangos:
         esc.frame_start = esc.frame_end = (ini + fin) // 2
     elif os.environ.get("CUADRO_3D") == "extremos":  # pruebas: el primero, el del medio y el último
         esc.frame_step = max(1, (fin - ini) // 2)
+    elif os.environ.get("CUADRO_3D", "").startswith("cada"):  # pruebas: un cuadro cada N (cada12)
+        esc.frame_step = max(1, int(os.environ["CUADRO_3D"][4:] or 12))
     carpeta = salida / f"toma-{k + 1}"
     carpeta.mkdir(exist_ok=True)
     if EEVEE:

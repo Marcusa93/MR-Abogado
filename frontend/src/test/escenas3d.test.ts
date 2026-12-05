@@ -177,3 +177,48 @@ describe('personajes sin encimarse', () => {
     expect(Math.hypot(h[0], h[1])).toBeGreaterThanOrEqual(1)
   })
 })
+
+describe('gestos, cifras que se ven y cortes', () => {
+  const objetos = [
+    { id: 'jefe', tipo: 'persona', x: -0.8, y: 0, rot: 35 },
+    { id: 'martin', tipo: 'persona', x: 0.8, y: 0, rot: -35 },
+    { id: 'caja', tipo: 'caja', x: 1.5, y: 0.5 },
+    { id: 'abogado', tipo: 'persona', x: 2, y: 2, color: 'rojo', pelo: 'rubio' },
+  ]
+  const voz = 'Un día tu jefe te dice que estás despedido y te tenés que ir con tus cosas.'
+  it('el jefe grita, se gira hacia el empleado y el globo queda; un gesto en un objeto no', () => {
+    const tomas = [{ camara: { plano: 'medio', sujeto: 'jefe' }, acciones: [
+      { id: 'jefe', accion: 'gritar', a: 'martin', dice: '¡Estás despedido!', en: 0.4, dura: 2 },
+      { id: 'caja', accion: 'gritar' },
+    ] }]
+    const m = validarMundo3d({ lugar: 'oficina', objetos, tomas }, [voz])!
+    expect(m.tomas[0].acciones).toHaveLength(1)
+    expect(m.tomas[0].acciones[0]).toMatchObject({ accion: 'gritar', a: 'martin', dice: '¡Estás despedido!' })
+  })
+  it('cortes: al que grita y a quien recibe el grito', () => {
+    const tomas = [{ camara: { plano: 'general', sujeto: 'martin' }, acciones: [{ id: 'jefe', accion: 'gritar', a: 'martin', en: 1.5, dura: 2 }] }]
+    const m = validarMundo3d({ lugar: 'oficina', objetos, tomas }, [voz])!
+    const cortes = m.tomas[0].camara.cortes!
+    expect(cortes.length).toBeGreaterThanOrEqual(1)
+    expect(cortes[0].en).toBe(1.5)
+    expect(cortes[0].hacia[0]).toBeCloseTo(-0.8, 1) // mira al jefe
+  })
+  it('llevar: solo una caja, documento o papeles, y dura lo que camina', () => {
+    const tomas = [{ camara: { plano: 'medio', sujeto: 'martin' }, acciones: [
+      { id: 'martin', accion: 'mover', hasta: [0.8, -2], en: 1, dura: 2.5 },
+      { id: 'martin', accion: 'llevar', objeto: 'caja', en: 0.5, dura: 1 },
+    ] }]
+    const m = validarMundo3d({ lugar: 'oficina', objetos, tomas }, [voz])!
+    expect(m.tomas[0].acciones[0].accion).toBe('llevar') // los gestos primero
+    expect(m.tomas[0].acciones[0].dura).toBeGreaterThanOrEqual(3)
+  })
+  it('el abogado del estudio es siempre el mismo', () => {
+    const m = validarMundo3d({ lugar: 'oficina', objetos }, [voz])!
+    expect(m.objetos.find((o) => o.id === 'abogado')).toMatchObject({ color: 'navy', pelo: 'gris' })
+  })
+  it('billetes: tantos como dice la voz', () => {
+    const v = 'Te corresponde un sueldo por cada año: con 5 años, 5 sueldos.'
+    expect(validarGrafico({ cifra: '5 sueldos', visual: 'billetes', cantidad: 5 }, v)).toMatchObject({ visual: 'billetes', cantidad: 5 })
+    expect(validarGrafico({ cifra: '5 sueldos', visual: 'billetes', cantidad: 9 }, v)).toEqual({ cifra: '5 sueldos' })
+  })
+})

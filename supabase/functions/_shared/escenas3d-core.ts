@@ -26,7 +26,18 @@ export const COLORES_3D = [
   'navy', 'azul', 'celeste', 'mostaza', 'naranja', 'rojo', 'bordo', 'verde', 'oliva', 'gris', 'gris_claro', 'blanco',
   'crema', 'arena', 'madera', 'madera_oscura', 'negro', 'dorado', 'violeta', 'rosa',
 ] as const
-export const ACCIONES_3D = ['aparecer', 'desaparecer', 'subir', 'bajar', 'mover', 'girar', 'saltar', 'inclinar', 'partir'] as const
+/**
+ * Gestos de cuerpo de los personajes (construir.py los arma con cadera, cuello, brazos y cara): lo que se reconoce sin
+ * audio. "a" es a quién se dirige (se gira hacia él), "dice" un globo corto de diálogo y "objeto" lo que lleva en brazos.
+ */
+export const GESTOS_3D = [
+  'gritar', 'senalar', 'cabizbajo', 'entregar', 'dar_la_mano', 'celebrar', 'golpear_mesa', 'pensar', 'firmar', 'negar',
+  'asentir', 'llevar', 'hablar',
+] as const
+export const ACCIONES_3D = ['aparecer', 'desaparecer', 'subir', 'bajar', 'mover', 'girar', 'saltar', 'inclinar', 'partir', ...GESTOS_3D] as const
+/** Qué muestra una cifra además del número: billetes o calendarios que aparecen de a uno, o un contador que sube. */
+export const VISUALES_CIFRA = ['billetes', 'calendarios', 'contador'] as const
+const ES_GESTO = (a: string) => (GESTOS_3D as readonly string[]).includes(a)
 
 export const PLANOS_3D = ['general', 'medio', 'primer_plano', 'detalle'] as const
 export const LADOS_3D = ['frente', 'izquierda', 'derecha'] as const
@@ -105,6 +116,7 @@ export function alturaMira(o: { tipo: string; z?: number; escala?: number }): nu
 export function accionConSentido(accion: typeof ACCIONES_3D[number], tipo: string): boolean {
   if (EN_PARED.includes(tipo) || tipo === 'calle') return false
   const persona = tipo === 'persona' || tipo === 'persona_sentada'
+  if (ES_GESTO(accion)) return persona
   switch (accion) {
     case 'saltar': return persona
     case 'partir': return tipo === 'edificio' || tipo === 'caja'
@@ -139,16 +151,28 @@ export interface Objeto3d {
   piel?: 'clara' | 'oscura'
 }
 
-export interface Camara3d { desde: number[]; hacia: number[]; hasta: number[]; hacia_final: number[]; lente: number }
+export interface Camara3d {
+  desde: number[]; hacia: number[]; hasta: number[]; hacia_final: number[]; lente: number
+  /** Cortes dentro de la toma (como los videos profesionales: un plano cada 2 o 3 segundos). "en": segundo del corte. */
+  cortes?: { en: number; desde: number[]; hacia: number[]; hasta: number[]; hacia_final: number[]; lente: number }[]
+}
 // (en el JSON de la IA, "camara" también puede ser { plano, sujeto, lado, movimiento }: ver camaraDePlano)
-export interface Accion3d { id: string; accion: typeof ACCIONES_3D[number]; en: number; dura: number; valor?: number; hasta?: number[] }
+export interface Accion3d {
+  id: string; accion: typeof ACCIONES_3D[number]; en: number; dura: number; valor?: number; hasta?: number[]
+  /** Gestos: a quién se dirige, qué dice (globo) y qué lleva en brazos. */
+  a?: string; dice?: string; objeto?: string
+}
 export interface Etiqueta3d { texto: string; id?: string; pos?: number[]; en: number }
 /**
  * Gráfico encima de la toma, como los videos explicativos profesionales: titular con una palabra destacada, cifra
  * grande con su aclaración y la fuente abajo. Las cifras salen de lo que dice la voz y la fuente, de las normas que
  * encontró el auditor (nunca inventadas).
  */
-export interface Grafico3d { titular?: string; destacar?: string; cifra?: string; detalle?: string; fuente?: string }
+export interface Grafico3d {
+  titular?: string; destacar?: string; cifra?: string; detalle?: string; fuente?: string
+  /** La cifra se ve: billetes o calendarios que aparecen de a uno (cantidad, de 1 a 12) o un contador que sube. */
+  visual?: typeof VISUALES_CIFRA[number]; cantidad?: number
+}
 export interface Toma3d { camara: Camara3d; acciones: Accion3d[]; etiquetas: Etiqueta3d[]; grafico?: Grafico3d; historia?: string }
 
 export interface Mundo3d {
@@ -177,6 +201,11 @@ const de = <T extends string>(lista: readonly T[], v: unknown): T | undefined =>
 /** Textos de carteles y etiquetas: cortos, solo letras, números y signos comunes (nada que parezca código). */
 export function textoSeguro(v: unknown, max = 24): string {
   return String(v ?? '').replace(/[^A-Za-zÁÉÍÓÚÑÜáéíóúñü0-9 .,:%$°/+-]/g, '').replace(/\s+/g, ' ').trim().slice(0, max)
+}
+
+/** Globo de diálogo: frase corta, con signos de exclamación y pregunta. */
+export function textoGlobo(v: unknown): string {
+  return String(v ?? '').replace(/[^A-Za-zÁÉÍÓÚÑÜáéíóúñü0-9 .,:%$¡!¿?-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 30)
 }
 
 /** Las cifras de un texto, sin separadores (1.500 y 1500 son la misma). */
@@ -212,6 +241,15 @@ export function validarGrafico(crudo: unknown, locucion: string, fuentes: string
     g.cifra = cifra
     const detalle = textoSeguro(r.detalle, 34)
     if (detalle && etiquetaFiel(detalle, locucion)) g.detalle = detalle
+  }
+  const visual = de(VISUALES_CIFRA, r.visual)
+  if (visual && g.cifra) {
+    if (visual === 'contador') g.visual = visual
+    else {
+      // Cuántos billetes o calendarios: lo que dice la voz (por defecto, el número de la cifra), de 1 a 12.
+      const n = Math.round(Number(r.cantidad ?? cifras(g.cifra)[0]))
+      if (Number.isFinite(n) && n >= 1 && n <= 12 && (n === 1 || etiquetaFiel(String(n), locucion))) { g.visual = visual; g.cantidad = n }
+    }
   }
   const pedida = String(r.fuente ?? '').trim().toLowerCase()
   const fuente = pedida ? fuentes.find((f) => f.trim().toLowerCase() === pedida) : undefined
@@ -263,6 +301,8 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       const pelo = de(['oscuro', 'gris', 'castano', 'rubio'] as const, r.pelo)
       if (pelo) obj.pelo = pelo
       if (r.piel === 'oscura') obj.piel = 'oscura'
+      // El abogado del estudio es siempre el mismo (a Marco le gusta porque se le parece): traje navy y pelo gris.
+      if (obj.id === 'abogado') { obj.color = 'navy'; obj.pelo = 'gris'; delete obj.piel }
     }
     objetos.push(obj)
   }
@@ -281,8 +321,13 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
   }
   const limMira = { x: ancho, y: largo, zMin: 0, zMax: afuera ? 60 : alto }
   // Dónde está de verdad cada objeto (los de pared se cuelgan: "x" es la posición sobre la pared) y hacia dónde mira.
+  // Hacia dónde mira cada personaje en cada momento (cambia cuando se gira hacia otro para hablarle o gritarle).
+  const rotaciones = new Map<string, number>()
   const ubicar = (o: Objeto3d) => {
-    if (!o.pared || afuera) return { x: o.x, y: o.y, rot: o.rot ?? 0, tipo: o.tipo, z: alturaMira(o), escala: o.escala }
+    if (!o.pared || afuera) {
+      const q = o.id ? posiciones.get(o.id) : undefined
+      return { x: q?.[0] ?? o.x, y: q?.[1] ?? o.y, rot: (o.id ? rotaciones.get(o.id) : undefined) ?? o.rot ?? 0, tipo: o.tipo, z: alturaMira(o), escala: o.escala }
+    }
     const z = o.z ?? (o.tipo === 'puerta' ? 1.1 : 1.5)
     if (o.pared === 'oeste') return { x: -ancho / 2 + 0.08, y: o.x, rot: 90, tipo: o.tipo, z }
     if (o.pared === 'este') return { x: ancho / 2 - 0.08, y: o.x, rot: -90, tipo: o.tipo, z }
@@ -321,12 +366,55 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       if (otro === id) continue
       let vx = d[0] - q[0], vy = d[1] - q[1]
       const l = Math.hypot(vx, vy)
-      if (l >= 1) continue
+      if (l >= 1.4) continue
       if (l < 0.05) { vx = desde[0] - q[0]; vy = desde[1] - q[1] }
       const n = Math.hypot(vx, vy) || 1
-      d = [num(q[0] + (vx / n) * 1.1, d[0], -limX, limX), num(q[1] + (vy / n) * 1.1, d[1], -limY, limY)]
+      // A metro y medio: más cerca, en los cortes de uno se veía la cabeza del otro pegada.
+      d = [num(q[0] + (vx / n) * 1.5, d[0], -limX, limX), num(q[1] + (vy / n) * 1.5, d[1], -limY, limY)]
     }
     return d
+  }
+  const esPersonaO = (o?: Objeto3d) => o?.tipo === 'persona' || o?.tipo === 'persona_sentada'
+  const camaraAdentro = (c: Camara3d) => {
+    const desde = punto(c.desde, [0, -largo / 2 + 1, 1.6], limCam)
+    return { desde, hacia: punto(c.hacia, [0, 0, 1.4], limMira), hasta: punto(c.hasta, desde, limCam), hacia_final: punto(c.hacia_final, c.hacia, limMira), lente: num(c.lente, 35, 16, 85) }
+  }
+  /**
+   * Cortes dentro de una toma larga, como un video profesional: un plano cada 2 o 3 segundos. Si alguien hace un
+   * gesto, se corta a él cuando lo hace y después a la reacción de a quién se dirige; si no, al otro personaje
+   * (reacción) o a otro ángulo del mismo.
+   */
+  const cortesDeToma = (sujeto: Objeto3d, plano: typeof PLANOS_3D[number], acciones: Accion3d[], segs: number) => {
+    if (segs < 3.6) return []
+    // La reacción es de quien está cerca (a menos de 3,5 m), no de alguien que quedó en otra parte de la historia.
+    const otro = (o: Objeto3d) => {
+      const q0 = posiciones.get(o.id ?? '') ?? [o.x, o.y]
+      return personas.filter((p) => p !== o && p.id).map((p) => {
+        const q = posiciones.get(p.id as string) ?? [p.x, p.y]
+        return { p, d: Math.hypot(q[0] - q0[0], q[1] - q0[1]) }
+      }).filter((x) => x.d < 3.5).sort((a, b) => a.d - b.d)[0]?.p
+    }
+    const camina = acciones.some((a) => a.accion === 'mover' && a.id === sujeto.id)
+    const alterno = (p: typeof PLANOS_3D[number]): typeof PLANOS_3D[number] => (p === 'primer_plano' ? 'medio' : 'primer_plano')
+    const planes: { en: number; suj: Objeto3d; plano: typeof PLANOS_3D[number]; lado: typeof LADOS_3D[number] }[] = []
+    const gesto = acciones.find((a) => ES_GESTO(a.accion) && a.accion !== 'llevar')
+    const actor = gesto ? objetos.find((o) => o.id === gesto.id) : undefined
+    const corte1 = Math.min(segs - 1.5, Math.max(1.4, gesto ? gesto.en : segs / 2))
+    if (actor && gesto) {
+      planes.push({ en: corte1, suj: actor, plano: actor === sujeto ? alterno(plano) : 'primer_plano', lado: 'izquierda' })
+      const destino = gesto.a ? objetos.find((o) => o.id === gesto.a) : undefined
+      const corte2 = corte1 + Math.max(1.5, (segs - corte1) / 2)
+      if (destino && segs - corte2 >= 1.4) planes.push({ en: corte2, suj: destino, plano: 'primer_plano', lado: 'derecha' })
+    } else {
+      // Si el sujeto camina, la cámara se queda con él (otro ángulo); si no, la reacción de quien está cerca.
+      const reaccion = camina ? undefined : esPersonaO(sujeto) ? otro(sujeto) : personas[0]
+      planes.push({ en: corte1, suj: reaccion ?? sujeto, plano: reaccion ? 'primer_plano' : alterno(plano), lado: reaccion ? 'frente' : 'derecha' })
+      const corte2 = corte1 + Math.max(1.6, (segs - corte1) / 2)
+      if (segs >= 6.5 && segs - corte2 >= 1.5) planes.push({ en: corte2, suj: sujeto, plano: alterno(plano), lado: 'izquierda' })
+    }
+    return planes.filter((p) => segs - p.en >= 1.3).map((p) => ({
+      en: Math.round(p.en * 100) / 100, ...camaraAdentro(encuadrar(p.suj, p.plano, p.lado, p.plano === 'primer_plano' ? 'acercar' : 'lateral')),
+    }))
   }
   const tomasCrudas = Array.isArray(m.tomas) ? m.tomas : []
   // Dirección: el video lo cuentan las personas. Hasta un tercio de las tomas sobre un objeto, nunca dos seguidas
@@ -340,6 +428,8 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     let c = (t.camara && typeof t.camara === 'object' ? t.camara : {}) as Record<string, unknown>
     // Planos: la IA elige qué se ve y el sistema calcula dónde va la cámara (más confiable que coordenadas sueltas).
     const plano = de(PLANOS_3D, c.plano)
+    let sujetoToma: Objeto3d | undefined
+    let planoToma: typeof PLANOS_3D[number] = plano ?? 'medio'
     if (plano) {
       const idSujeto = String(c.sujeto ?? '').toLowerCase()
       let sujeto = objetos.find((o) => o.id === idSujeto && idSujeto) ?? personas[0]
@@ -353,6 +443,8 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
         sujeto = personas[!ultima && i % 2 === 1 && personas[1] ? 1 : 0]
         planoFinal = i === 0 ? 'general' : ultima || i % 2 ? 'medio' : 'primer_plano'
       }
+      sujetoToma = sujeto
+      planoToma = planoFinal
       const deObjeto = !!sujeto && !esPersona(sujeto) && sujeto.tipo !== 'edificio'
       if (deObjeto) tomasObjeto++
       objetoAntes = deObjeto
@@ -389,8 +481,24 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       const accion = de(ACCIONES_3D, r.accion)
       const id = String(r.id ?? '').toLowerCase()
       if (!accion || !ids.has(id) || !accionConSentido(accion, tipos.get(id) ?? '')) continue
-      const x: Accion3d = { id, accion, en: num(r.en, 0, 0, Math.max(0, segs - 0.8)), dura: num(r.dura, 1, 0.3, 3) }
-      if (r.valor != null) x.valor = num(r.valor, 1, accion === 'girar' ? -720 : -60, accion === 'girar' ? 720 : 60)
+      const x: Accion3d = { id, accion, en: num(r.en, 0, 0, Math.max(0, segs - 0.8)), dura: num(r.dura, ES_GESTO(accion) ? 1.8 : 1, 0.3, ES_GESTO(accion) ? 6 : 3) }
+      if (r.valor != null && !ES_GESTO(accion)) x.valor = num(r.valor, 1, accion === 'girar' ? -720 : -60, accion === 'girar' ? 720 : 60)
+      if (ES_GESTO(accion)) {
+        x.dura = Math.min(x.dura, Math.max(0.6, segs - x.en))
+        const a = String(r.a ?? '').toLowerCase()
+        if (a !== id && posiciones.has(a)) {
+          x.a = a
+          const p0 = posiciones.get(id), p1 = posiciones.get(a)
+          if (p0 && p1) rotaciones.set(id, Math.round((Math.atan2(p1[0] - p0[0], -(p1[1] - p0[1])) * 180) / Math.PI))
+        }
+        const dice = textoGlobo(r.dice)
+        if (dice && etiquetaFiel(dice, locucion) && ['gritar', 'hablar', 'negar', 'celebrar', 'senalar'].includes(accion)) x.dice = dice
+        const objeto = String(r.objeto ?? '').toLowerCase()
+        if (accion === 'llevar') {
+          if (!['caja', 'documento', 'papeles'].includes(tipos.get(objeto) ?? '')) continue
+          x.objeto = objeto
+        }
+      }
       if (accion === 'mover') {
         if (posiciones.has(id)) {
           x.hasta = destinoLibre(id, r.hasta)
@@ -399,6 +507,16 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       }
       acciones.push(x)
     }
+    // Quien lleva algo en brazos lo lleva mientras camina (se iba con los brazos estirados y la caja quedaba atrás).
+    for (const l of acciones.filter((a) => a.accion === 'llevar')) {
+      const camina = acciones.find((a) => a.accion === 'mover' && a.id === l.id)
+      if (camina) {
+        l.en = Math.min(l.en, camina.en)
+        l.dura = Math.max(l.dura, Math.min(segs - l.en, camina.en + camina.dura - l.en + 0.4))
+      }
+    }
+    // Primero los gestos (giran al personaje y le dan lo que lleva), después lo que se mueve.
+    acciones.sort((p, q) => Number(ES_GESTO(q.accion)) - Number(ES_GESTO(p.accion)))
     const etiquetas: Etiqueta3d[] = []
     for (const e of Array.isArray(t.etiquetas) ? t.etiquetas.slice(0, 4) : []) {
       const r = (e ?? {}) as Record<string, unknown>
@@ -411,6 +529,10 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       etiquetas.push(et)
     }
     const toma: Toma3d = { camara: { desde, hacia, hasta, hacia_final: haciaFinal, lente: num(c.lente, 28, 16, 85) }, acciones, etiquetas }
+    if (sujetoToma && plano) {
+      const cortes = cortesDeToma(sujetoToma, planoToma, acciones, segs)
+      if (cortes.length) toma.camara.cortes = cortes
+    }
     const grafico = validarGrafico(t.grafico, locucion, fuentes)
     if (grafico) toma.grafico = grafico
     const historia = String(t.historia ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
@@ -453,6 +575,20 @@ dividir; inclinar, solo la balanza cuando la voz habla de justicia o de equilibr
 Lo que aparece (monedas, documento, papeles, caja) es lo que nombra la voz, al lado del personaje y a la vista.
 La cámara mira a quien hace la acción de esa toma.
 
+ACCIONES QUE SE RECONOCEN SIN AUDIO. Cada toma con personas lleva al menos un gesto de cuerpo que cuente la escena,
+como en una película muda: gritar (enojado, inclinado y señalando; un despido es el jefe que le grita al empleado),
+senalar, cabizbajo (triste, cabeza baja: quien recibe una mala noticia), entregar (estira el brazo: una carta, un
+recibo, un sobre), dar_la_mano (un acuerdo, recibir a alguien), celebrar (brazos arriba: ganó, cobró), golpear_mesa
+(bronca, reclamo), pensar (mano al mentón: una duda), firmar (inclinado sobre la mesa: un contrato, un telegrama),
+negar y asentir (con la cabeza), hablar, llevar (en brazos una caja, documento o papeles; con "objeto": su id; si en la
+misma toma se mueve, se va cargándolo: el despedido que se va con su caja). Gestos: { "id": quien lo hace, "accion",
+"a": id de a quién se dirige (se gira hacia él), "dice": globo de diálogo de hasta 30 letras solo para gritar, hablar,
+negar, celebrar o senalar (ej. «¡Estás despedido!», «¿Y mi indemnización?»), "en", "dura" (1,5 a 4 s) }. Un globo
+por video o dos, en el momento más fuerte. El sistema corta la cámara: al que hace el gesto y a quien lo recibe.
+
+EL ABOGADO DEL ESTUDIO: cuando la historia llega a la consulta, aparece el abogado del estudio con id "abogado" (siempre
+el mismo: traje navy y pelo gris; no lo cambies). Es quien explica y resuelve; la persona del caso es otra.
+
 Coordenadas en metros: x de izquierda a derecha (0 al centro), y en profundidad (el fondo, "norte", está en y = largo/2;
 la entrada en y = -largo/2), z hacia arriba (0 es el piso). Todo se apoya solo en el piso; "rot" gira en grados (0 = de
 frente a la cámara que está en el sur).
@@ -487,7 +623,10 @@ nada de números, nombres ni marcas que no estén en el guion.
 "grafico" (en 3 a 5 tomas, las más importantes; es lo que da el aspecto profesional): { "titular": frase de hasta 42
 letras que resume la escena, "destacar": la palabra clave del titular (va en color), "cifra": el número que importa,
 de hasta 16 letras ("30 días", "1 mes por año", "50%"), "detalle": aclaración corta de la cifra, "fuente": una de las
-fuentes recibidas, copiada igual, solo si la escena se apoya en ella }. Cifras solo si las dice la voz en esa escena.
+fuentes recibidas, copiada igual, solo si la escena se apoya en ella, "visual": cómo se ve la cifra: billetes (dinero:
+aparecen de a uno, "cantidad" de 1 a 12, ej. un sueldo por año con 5 años = 5) | calendarios (plazos, meses o años: de a
+uno, "cantidad" de 1 a 12) | contador (el número sube hasta la cifra) }. Cada vez que la voz da un número, la toma lleva
+gráfico con su "visual". Cifras y cantidades solo si las dice la voz en esa escena.
 La primera toma lleva titular (es el gancho). Sin fuentes recibidas, sin "fuente".
 
 Reglas: de 10 a 40 objetos, ordenados con sentido (bancos en filas frente al estrado, estantes contra las paredes,
@@ -504,5 +643,9 @@ Respondé SOLO JSON: {"lugar":"calle","ancho":40,"largo":60,"cielo":"celeste","o
 "acciones":[{"id":"balanza","accion":"inclinar","valor":15,"en":1,"dura":1.2}],"etiquetas":[{"texto":"Tribunales",
 "id":"tribunales","en":0.5}]}]}
 Una toma con gráfico: {"camara":{...},"acciones":[],"etiquetas":[],"grafico":{"titular":"Te despidieron sin causa",
-"destacar":"sin causa","cifra":"1 mes por año","detalle":"de indemnización","fuente":"Ley 20.744 art. 245"}}.
+"destacar":"sin causa","cifra":"1 mes por año","detalle":"de indemnización","fuente":"Ley 20.744 art. 245",
+"visual":"billetes","cantidad":5}}.
+Una toma de despido: {"historia":"El jefe le grita a Martín que está despedido y Martín baja la cabeza","camara":{"plano":
+"medio","sujeto":"jefe","lado":"izquierda","movimiento":"acercar"},"acciones":[{"id":"jefe","accion":"gritar","a":"martin",
+"dice":"¡Estás despedido!","en":0.4,"dura":2.2},{"id":"martin","accion":"cabizbajo","en":1.5,"dura":3}]}.
 Una toma por escena, en el mismo orden.`

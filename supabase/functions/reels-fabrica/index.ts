@@ -1303,6 +1303,8 @@ async function videoEscenario(
       escenas: g.escenas.map((e, i) => ({
         texto: e.locucion, grafico: mundo.tomas[i]?.grafico,
         etiquetas: (mundo.tomas[i]?.etiquetas ?? []).map((x) => ({ texto: x.texto, en: x.en })),
+        // Lo que dice un personaje en el momento fuerte (gritar, hablar…): globo en pantalla.
+        globos: (mundo.tomas[i]?.acciones ?? []).filter((x) => x.dice).slice(0, 1).map((x) => ({ texto: x.dice, en: x.en })),
       })),
       mundo: { ...mundo, tomas: mundo.tomas.map((t) => ({ ...t, etiquetas: [] })) }, musica, voz_de: vozVideos(),
       subir_video_a: subirVideo, subir_portada_a: subirPortada,

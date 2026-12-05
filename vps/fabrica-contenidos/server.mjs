@@ -102,6 +102,14 @@ const VOZ_RITMO = Number(process.env.VOZ_RITMO || 1.06); // >1 = más lenta
 const EL_KEY = process.env.ELEVENLABS_API_KEY || '';
 const EL_VOZ = process.env.ELEVENLABS_VOICE_ID || '';
 const EL_MODELO = process.env.ELEVENLABS_MODELO || 'eleven_v4';
+// Ajustes de la voz de Marco (05/12/2026: estabilidad baja y parecido al máximo sacan más su tonada tucumana).
+const numEnv = (k, d) => { const n = Number(process.env[k]); return Number.isFinite(n) && process.env[k] !== '' ? n : d; };
+const EL_AJUSTES = {
+  stability: numEnv('ELEVENLABS_ESTABILIDAD', 0.3),
+  similarity_boost: numEnv('ELEVENLABS_PARECIDO', 1.0),
+  style: numEnv('ELEVENLABS_ESTILO', 0.35),
+  use_speaker_boost: true,
+};
 // Video por escenas: subtítulos con la fuente de la fábrica de reels (Montserrat ExtraBold).
 const FUENTES = process.env.DIR_FUENTES || '/opt/fabrica-reels/fuentes';
 const MAX_ESCENAS = 10;
@@ -210,7 +218,7 @@ async function locucionMarco(texto, dir, salida, pieza) {
       const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${EL_VOZ}?output_format=mp3_44100_128`, {
         method: 'POST',
         headers: { 'xi-api-key': EL_KEY, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
-        body: JSON.stringify({ text: t, model_id: EL_MODELO }),
+        body: JSON.stringify({ text: t, model_id: EL_MODELO, voice_settings: EL_AJUSTES }),
         signal: AbortSignal.timeout(120_000),
       });
       if (!r.ok) throw new Error(`ElevenLabs ${r.status}: ${(await r.text()).slice(0, 200)}`);
@@ -552,6 +560,76 @@ function eventosGrafico(g, inicio, fin) {
     if (g.detalle) linea(3, desde + 0.15, 'Detalle', `{\\pos(540,${y + 185})\\fad(200,150)}${escaparAss(g.detalle)}`);
   }
   if (g.fuente) linea(3, inicio + 0.3, 'Fuente', `{\\fad(250,150)}Fuente: ${escaparAss(g.fuente)}`);
+  if (g.visual === 'contador' && g.cifra) ev.splice(0, ev.length, ...ev.filter((x) => !x.includes(',Cifra,')), ...contador(g, inicio, fin));
+  if ((g.visual === 'billetes' || g.visual === 'calendarios') && g.cantidad) ev.push(...iconosCifra(g.visual, g.cantidad, inicio, fin));
+  return ev;
+}
+
+/** La cifra sube desde 0 hasta su número en un segundo (el resto del texto queda igual: «30 días»). */
+function contador(g, inicio, fin) {
+  const m = g.cifra.match(/\d[\d.]*/);
+  const n = m ? Number(m[0].replace(/\./g, '')) : NaN;
+  const y = g.titular ? 345 : 230;
+  const desde = Math.min(fin - 0.6, inicio + 0.35);
+  if (!Number.isFinite(n) || n < 2) return [`Dialogue: 3,${tiempoAss(desde)},${tiempoAss(fin)},Cifra,,0,0,0,,{\\pos(540,${y})}${escaparAss(g.cifra)}`];
+  const ev = [];
+  const pasos = 14;
+  const conPuntos = (v) => (m[0].includes('.') ? v.toLocaleString('es-AR') : String(v));
+  for (let k = 1; k <= pasos; k++) {
+    const t0 = desde + (k - 1) * 0.07;
+    const t1 = k === pasos ? fin : desde + k * 0.07;
+    const v = Math.round((n * k) / pasos);
+    const texto = g.cifra.replace(m[0], conPuntos(v));
+    const pop = k === pasos ? '\\fscx118\\fscy118\\t(0,160,\\fscx100\\fscy100)' : '';
+    ev.push(`Dialogue: 3,${tiempoAss(t0)},${tiempoAss(t1)},Cifra,,0,0,0,,{\\pos(540,${y})${pop}}${escaparAss(texto)}`);
+  }
+  return ev;
+}
+
+/**
+ * La cifra se ve: billetes o calendarios que aparecen de a uno a la altura del pecho (uno por cada año, mes o sueldo
+ * que dice la voz), hasta 12 en dos filas. Dibujos vectoriales de ASS, sin imágenes.
+ */
+function iconosCifra(visual, cantidad, inicio, fin) {
+  const n = Math.max(1, Math.min(12, Math.round(cantidad)));
+  const porFila = n <= 6 ? n : Math.ceil(n / 2);
+  const filas = Math.ceil(n / porFila);
+  const paso = 150;
+  const ev = [];
+  const desde = Math.min(fin - 0.8, inicio + 0.6);
+  const intervalo = Math.min(0.28, Math.max(0.12, (fin - desde - 0.8) / n));
+  for (let k = 0; k < n; k++) {
+    const fila = Math.floor(k / porFila);
+    const col = k % porFila;
+    const enFila = fila === filas - 1 ? n - fila * porFila : porFila;
+    const x = 540 - ((enFila - 1) * paso) / 2 + col * paso;
+    const y = 1030 - (filas - 1) * 60 + fila * 125;
+    const t = desde + k * intervalo;
+    const pop = `\\fscx40\\fscy40\\t(0,120,\\fscx112\\fscy112)\\t(120,200,\\fscx100\\fscy100)\\fad(60,150)`;
+    if (visual === 'billetes') {
+      // Billete verde con borde oscuro y el signo $ en el medio.
+      ev.push(`Dialogue: 4,${tiempoAss(t)},${tiempoAss(fin)},Icono,,0,0,0,,{\\an5\\pos(${x},${y})${pop}\\1c&H4F9A2E&\\3c&H1E3A12&\\bord5\\p1}m 0 0 l 120 0 120 64 0 64{\\p0}`);
+      ev.push(`Dialogue: 5,${tiempoAss(t)},${tiempoAss(fin)},IconoTexto,,0,0,0,,{\\an5\\pos(${x},${y})${pop}}$`);
+    } else {
+      // Hoja de calendario: blanca con la franja de arriba en rojo y el número de orden.
+      ev.push(`Dialogue: 4,${tiempoAss(t)},${tiempoAss(fin)},Icono,,0,0,0,,{\\an5\\pos(${x},${y})${pop}\\1c&HFFFFFF&\\3c&H0029190A&\\bord5\\p1}m 0 0 l 100 0 100 100 0 100{\\p0}`);
+      ev.push(`Dialogue: 5,${tiempoAss(t)},${tiempoAss(fin)},Icono,,0,0,0,,{\\an5\\pos(${x},${y - 38})${pop}\\1c&H2B2BD8&\\bord0\\p1}m 0 0 l 100 0 100 26 0 26{\\p0}`);
+      ev.push(`Dialogue: 6,${tiempoAss(t)},${tiempoAss(fin)},IconoNumero,,0,0,0,,{\\an5\\pos(${x},${y + 12})${pop}}${k + 1}`);
+    }
+  }
+  return ev;
+}
+
+/** Globo de diálogo (lo que dice un personaje en el momento fuerte): caja blanca con letra navy y su colita. */
+function eventosGlobos(globos, inicio, fin) {
+  const ev = [];
+  for (const gl of (globos || []).slice(0, 1)) {
+    const t0 = Math.min(fin - 0.8, inicio + Math.max(0, Number(gl.en) || 0) + 0.15);
+    const t1 = Math.min(fin, t0 + 2.4);
+    const pop = '\\fscx50\\fscy50\\t(0,110,\\fscx108\\fscy108)\\t(110,190,\\fscx100\\fscy100)\\fad(0,150)';
+    ev.push(`Dialogue: 5,${tiempoAss(t0)},${tiempoAss(t1)},Globo,,0,0,0,,{\\an2\\pos(540,760)${pop}}${escaparAss(gl.texto)}`);
+    ev.push(`Dialogue: 4,${tiempoAss(t0)},${tiempoAss(t1)},Icono,,0,0,0,,{\\an7\\pos(520,778)\\1c&HFFFFFF&\\bord0\\fad(0,150)\\p1}m 0 0 l 46 0 8 54{\\p0}`);
+  }
   return ev;
 }
 
@@ -560,7 +638,8 @@ function eventosEtiquetas(etiquetas, grafico, inicio, fin) {
   const ev = [];
   // A la altura del pecho, encima de los subtítulos: arriba tapaban la cara en los primeros planos. Con una cifra en
   // pantalla, una sola (no se amontona texto).
-  const max = grafico?.cifra ? 1 : 2;
+  // Con billetes o calendarios en pantalla, ninguna: ocupan ese lugar.
+  const max = grafico?.cantidad ? 0 : grafico?.cifra ? 1 : 2;
   let y = 1070;
   for (const et of (etiquetas || []).slice(0, max)) {
     const desde = Math.min(fin - 0.8, inicio + Math.max(0, Number(et.en) || 0));
@@ -572,7 +651,7 @@ function eventosEtiquetas(etiquetas, grafico, inicio, fin) {
 
 function assEscenas({ titulo, subtitulos, duracion, cierre, grandes = false, graficos = [] }) {
   const eventos = [];
-  for (const x of graficos) eventos.push(...eventosGrafico(x.grafico, x.inicio, x.fin), ...eventosEtiquetas(x.etiquetas, x.grafico, x.inicio, x.fin));
+  for (const x of graficos) eventos.push(...eventosGrafico(x.grafico, x.inicio, x.fin), ...eventosEtiquetas(x.etiquetas, x.grafico, x.inicio, x.fin), ...eventosGlobos(x.globos, x.inicio, x.fin));
   if (titulo) eventos.push(`Dialogue: 1,${tiempoAss(0)},${tiempoAss(Math.min(4, duracion))},Titulo,,0,0,0,,${escaparAss(titulo)}`);
   // Grandes: aparecen con un saltito (escala de 70 a 105 y vuelve a 100).
   const efecto = grandes ? '{\\fscx70\\fscy70\\t(0,90,\\fscx105\\fscy105)\\t(90,160,\\fscx100\\fscy100)}' : '';
@@ -592,6 +671,10 @@ function assEscenas({ titulo, subtitulos, duracion, cierre, grandes = false, gra
     'Style: Cifra,Montserrat ExtraBold,170,&H0032B6F2,&H0032B6F2,&H0029190A,&H96000000,-1,0,0,0,100,100,-2,0,1,12,6,8,60,60,0,1',
     'Style: Detalle,Montserrat ExtraBold,66,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H96000000,-1,0,0,0,100,100,0,0,1,7,3,8,80,80,0,1',
     'Style: Pildora,Montserrat ExtraBold,52,&H0029190A,&H0029190A,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,1,0,3,20,0,8,80,80,0,1',
+    'Style: Icono,Montserrat ExtraBold,40,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H00000000,-1,0,0,0,100,100,0,0,1,5,0,5,0,0,0,1',
+    'Style: IconoTexto,Montserrat ExtraBold,54,&H00FFFFFF,&H00FFFFFF,&H001E3A12,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,5,0,0,0,1',
+    'Style: IconoNumero,Montserrat ExtraBold,46,&H0029190A,&H0029190A,&H00FFFFFF,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1',
+    'Style: Globo,Montserrat ExtraBold,62,&H0029190A,&H0029190A,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,3,24,0,2,80,80,0,1',
     'Style: Fuente,Montserrat ExtraBold,32,&H00FFFFFF,&H00FFFFFF,&H00000000,&H8C000000,-1,0,0,0,100,100,0,0,3,12,0,1,60,60,140,1',
     '', '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text', ...eventos, '',
   ].join('\n');
@@ -684,7 +767,7 @@ async function hacerEscenas(pieza, dirTrabajo) {
     await fondoEscena(e.visual, dir, i, dur, seg);
     segmentos.push(seg);
     subtitulos.push(...(pieza.subtitulos === 'grandes' ? trozosGrandes(e.texto, t, t + segVoz) : trozosTexto(e.texto, t, t + segVoz)));
-    if (e.grafico || e.etiquetas?.length) graficos.push({ grafico: e.grafico, etiquetas: e.etiquetas, inicio: t, fin: t + dur });
+    if (e.grafico || e.etiquetas?.length || e.globos?.length) graficos.push({ grafico: e.grafico, etiquetas: e.etiquetas, globos: e.globos, inicio: t, fin: t + dur });
     t += dur;
   }
   // Cierre: el logo animado; si no está, texto sobre el fondo de la marca.
@@ -745,6 +828,11 @@ function graficoSeguro(g) {
   const x = {};
   for (const [k, max] of [['titular', 42], ['destacar', 24], ['cifra', 16], ['detalle', 34], ['fuente', 60]]) {
     if (typeof g[k] === 'string' && g[k].trim()) x[k] = g[k].trim().slice(0, max);
+  }
+  if (x.cifra && ['billetes', 'calendarios', 'contador'].includes(g.visual)) {
+    x.visual = g.visual;
+    const n = Math.round(Number(g.cantidad));
+    if (g.visual !== 'contador') { if (n >= 1 && n <= 12) x.cantidad = n; else delete x.visual; }
   }
   return x.titular || x.cifra ? x : null;
 }
@@ -814,6 +902,8 @@ async function hacerEscenario(pieza, dirTrabajo) {
       texto: e.texto, voz_lista: voces[i], visual: { tipo: 'video', ruta: clips[i], sostener: true }, grafico: graficoSeguro(e.grafico),
       etiquetas: (Array.isArray(e.etiquetas) ? e.etiquetas : []).filter((x) => typeof x?.texto === 'string' && x.texto.trim())
         .slice(0, 2).map((x) => ({ texto: x.texto.trim().slice(0, 26), en: Math.max(0, Math.min(30, Number(x.en) || 0)) })),
+      globos: (Array.isArray(e.globos) ? e.globos : []).filter((x) => typeof x?.texto === 'string' && x.texto.trim())
+        .slice(0, 1).map((x) => ({ texto: x.texto.trim().slice(0, 30), en: Math.max(0, Math.min(30, Number(x.en) || 0)) })),
     })),
   }, dirTrabajo);
   return { ...hecho, segundos: Math.round((Date.now() - inicio) / 1000), segundos_3d: segundos3d, motor_3d: motor };
