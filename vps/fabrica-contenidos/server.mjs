@@ -546,9 +546,10 @@ function eventosGrafico(g, inicio, fin) {
   }
   if (g.cifra) {
     const desde = Math.min(fin - 0.6, inicio + 0.35);
-    const y = g.titular ? 560 : 430;
+    // Arriba, debajo del titular: en el medio tapaba la cara en los primeros planos.
+    const y = g.titular ? 345 : 230;
     linea(3, desde, 'Cifra', `{\\pos(540,${y})\\fad(0,150)\\fscx60\\fscy60\\t(0,140,\\fscx110\\fscy110)\\t(140,240,\\fscx100\\fscy100)}${escaparAss(g.cifra)}`);
-    if (g.detalle) linea(3, desde + 0.15, 'Detalle', `{\\pos(540,${y + 215})\\fad(200,150)}${escaparAss(g.detalle)}`);
+    if (g.detalle) linea(3, desde + 0.15, 'Detalle', `{\\pos(540,${y + 185})\\fad(200,150)}${escaparAss(g.detalle)}`);
   }
   if (g.fuente) linea(3, inicio + 0.3, 'Fuente', `{\\fad(250,150)}Fuente: ${escaparAss(g.fuente)}`);
   return ev;
@@ -573,7 +574,7 @@ function assEscenas({ titulo, subtitulos, duracion, cierre, grandes = false, gra
     'Style: Cierre,Montserrat ExtraBold,76,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H0029190A,-1,0,0,0,100,100,0,0,3,34,0,5,80,80,0,1',
     // Gráficos del Escenario: titular en caja navy, cifra mostaza enorme con borde navy, aclaración y fuente chica.
     'Style: Titular,Montserrat ExtraBold,70,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H0029190A,-1,0,0,0,100,100,0,0,3,26,0,8,90,90,0,1',
-    'Style: Cifra,Montserrat ExtraBold,200,&H0032B6F2,&H0032B6F2,&H0029190A,&H96000000,-1,0,0,0,100,100,-2,0,1,12,6,8,60,60,0,1',
+    'Style: Cifra,Montserrat ExtraBold,170,&H0032B6F2,&H0032B6F2,&H0029190A,&H96000000,-1,0,0,0,100,100,-2,0,1,12,6,8,60,60,0,1',
     'Style: Detalle,Montserrat ExtraBold,66,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H96000000,-1,0,0,0,100,100,0,0,1,7,3,8,80,80,0,1',
     'Style: Fuente,Montserrat ExtraBold,32,&H00FFFFFF,&H00FFFFFF,&H00000000,&H8C000000,-1,0,0,0,100,100,0,0,3,12,0,1,60,60,140,1',
     '', '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text', ...eventos, '',

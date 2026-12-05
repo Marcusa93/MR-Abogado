@@ -78,7 +78,7 @@ describe('validarMundo3d', () => {
 describe('planos', () => {
   it('primer plano de frente: la cámara queda delante del personaje, a la altura de la cara', () => {
     const c = camaraDePlano({ x: 1, y: 5 }, 'primer_plano', 'frente', 'acercar')
-    expect(c.hacia).toEqual([1, 5, 1.62])
+    expect(c.hacia).toEqual([1, 5, 1.5])
     expect(c.desde[1]).toBeLessThan(5)
     expect(Math.abs(c.desde[0] - 1)).toBeLessThan(0.01)
     expect(c.lente).toBe(50)

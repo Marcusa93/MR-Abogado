@@ -34,9 +34,9 @@ export const MOVIMIENTOS_3D = ['acercar', 'alejar', 'lateral', 'subir', 'orbitar
 
 /** Distancia, altura de la cámara, altura a la que mira y lente de cada plano (sujeto de 1,9 m). */
 const PLANO: Record<typeof PLANOS_3D[number], { dist: number; alto: number; mira: number; lente: number }> = {
-  general: { dist: 8.5, alto: 2.6, mira: 1.4, lente: 28 },
+  general: { dist: 6, alto: 2.1, mira: 1.2, lente: 28 },
   medio: { dist: 3.1, alto: 1.45, mira: 1.3, lente: 35 },
-  primer_plano: { dist: 1.7, alto: 1.62, mira: 1.62, lente: 50 },
+  primer_plano: { dist: 2.4, alto: 1.6, mira: 1.5, lente: 50 },
   detalle: { dist: 1.5, alto: 1.25, mira: 0.95, lente: 50 },
 }
 
