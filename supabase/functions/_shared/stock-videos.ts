@@ -190,9 +190,26 @@ export async function candidatosFondo(
     soloPropios?: boolean
     /** Para un video que acepta una foto de fondo (la VPS la mueve): si faltan videos del banco, fotos del banco. */
     conFotos?: boolean
+    /**
+     * Fotos del banco con esta etiqueta primero (las placas y carruseles del feed prefieren los fondos del Escenario 3D,
+     * `escenario-3d`, 05/12/2026: feed parejo y sin fotos de stock). Deja el último lugar para lo que coincide con el tema.
+     */
+    preferirEtiqueta?: string
   },
 ): Promise<FondoStock[]> {
   const usados = p.usados ?? await fondosUsados(admin).catch(() => new Set<string>())
+  if (p.preferirEtiqueta && p.tipo === 'foto') {
+    const cantidad = p.cantidad ?? 4
+    const { preferirEtiqueta, ...resto } = p
+    const propias = (await mediosPropios(admin, 'foto').catch(() => [] as FondoStock[]))
+      .filter((f) => f.etiquetas.split(', ').includes(preferirEtiqueta) && !usados.has(claveFondo(f)))
+    const elegidas = propias.slice(0, cantidad > 1 ? cantidad - 1 : 1)
+    if (elegidas.length >= cantidad) return elegidas
+    const vistos = new Set(elegidas.map(claveFondo))
+    const otras = (await candidatosFondo(admin, { ...resto, usados, cantidad: cantidad + elegidas.length }))
+      .filter((f) => !vistos.has(claveFondo(f)))
+    return [...elegidas, ...otras].slice(0, cantidad)
+  }
   const buscar = async (tipo: TipoFondo): Promise<FondoStock[]> => {
     const pedidos: Promise<FondoStock[]>[] = []
     const q = (s?: string) => (s ?? '').trim()

@@ -1,0 +1,184 @@
+{
+ "lugar": "calle",
+ "ancho": 40,
+ "largo": 60,
+ "alto": 30,
+ "objetos": [
+  {
+   "tipo": "edificio",
+   "x": -6,
+   "y": 9,
+   "pisos": 5,
+   "frente": 12
+  },
+  {
+   "tipo": "edificio",
+   "x": 8,
+   "y": 10,
+   "pisos": 3,
+   "frente": 8
+  },
+  {
+   "tipo": "arbol",
+   "x": 3,
+   "y": 4
+  },
+  {
+   "tipo": "arbol",
+   "x": -3,
+   "y": 3
+  },
+  {
+   "tipo": "arbol",
+   "x": 6,
+   "y": 2
+  },
+  {
+   "tipo": "auto",
+   "x": 4.5,
+   "y": -3
+  },
+  {
+   "tipo": "calle",
+   "x": 0,
+   "y": -3,
+   "largo": 80
+  },
+  {
+   "tipo": "persona",
+   "x": -1,
+   "y": 2,
+   "id": "peaton",
+   "rot": 0,
+   "color": "azul",
+   "pelo": "oscuro"
+  },
+  {
+   "tipo": "persona",
+   "x": 1.5,
+   "y": 5,
+   "id": "abogado",
+   "rot": 0,
+   "color": "navy",
+   "pelo": "rubio"
+  }
+ ],
+ "tomas": [
+  {
+   "camara": {
+    "desde": [
+     0,
+     -9,
+     1.6
+    ],
+    "hacia": [
+     0,
+     6,
+     3
+    ],
+    "hasta": [
+     0,
+     -9,
+     1.6
+    ],
+    "hacia_final": [
+     0,
+     6,
+     3
+    ],
+    "lente": 18
+   },
+   "acciones": [],
+   "etiquetas": [],
+   "historia": "Fondo: peaton",
+   "segundos": 3.266666666666667
+  },
+  {
+   "camara": {
+    "desde": [
+     -3.5,
+     -9,
+     1.7
+    ],
+    "hacia": [
+     1.2249999999999999,
+     6,
+     3
+    ],
+    "hasta": [
+     -3.5,
+     -9,
+     1.7
+    ],
+    "hacia_final": [
+     1.2249999999999999,
+     6,
+     3
+    ],
+    "lente": 18
+   },
+   "acciones": [],
+   "etiquetas": [],
+   "historia": "Fondo: peaton",
+   "segundos": 3.266666666666667
+  },
+  {
+   "camara": {
+    "desde": [
+     3.5,
+     -9,
+     1.7
+    ],
+    "hacia": [
+     -1.2249999999999999,
+     6,
+     3
+    ],
+    "hasta": [
+     3.5,
+     -9,
+     1.7
+    ],
+    "hacia_final": [
+     -1.2249999999999999,
+     6,
+     3
+    ],
+    "lente": 18
+   },
+   "acciones": [],
+   "etiquetas": [],
+   "historia": "Fondo: abogado",
+   "segundos": 3.266666666666667
+  },
+  {
+   "camara": {
+    "desde": [
+     -1.75,
+     -9,
+     1.3
+    ],
+    "hacia": [
+     0.4,
+     6,
+     3
+    ],
+    "hasta": [
+     -1.75,
+     -9,
+     1.3
+    ],
+    "hacia_final": [
+     0.4,
+     6,
+     3
+    ],
+    "lente": 24
+   },
+   "acciones": [],
+   "etiquetas": [],
+   "historia": "Fondo: abogado",
+   "segundos": 3.266666666666667
+  }
+ ]
+}

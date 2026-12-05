@@ -356,6 +356,12 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   (`companero`, o `camara.con`). Muebles low-poly de Polyfork (`/opt/escenas-3d/polyfork`, licencia de uso comercial
   sin atribución; tabla `MUEBLES` de construir.py, en Modal) reemplazan a los de bloques con Eevee; tipos nuevos:
   computadora, impresora, archivero, sofa, pizarra, mostrador.
+  **Martín fijo y fondos 3D del feed (05/12/2026):** en la serie «Los casos de Martín» el protagonista tiene id `martin` y
+  siempre se ve igual (`MARTIN_3D`: camisa celeste, pelo castaño, modelo informal; `esCapituloMartin` avisa al director).
+  Banco de 21 fotos fijas 4:5 del Escenario (estudio, espera, oficina, tribunal, biblioteca, calle) con la etiqueta
+  `escenario-3d`, hechas con `vps/escenas-3d/fondos/fondos.ts` (cámaras a mano desde la entrada del cuarto: las del
+  director quedaban detrás de los muebles con gente sentada) y renderizadas en Modal con `CUADRO_3D=medio`. Las placas y
+  carruseles las usan primero (`candidatosFondo` con `preferirEtiqueta`, `FONDOS_FEED` en `reels-fabrica`).
 - **Fase 2 del Escenario (05/12/2026):** protocolos P01–P06, matriz de repositorios y plan en
   `docs/contenidos/protocolos-escenario.md`. Las mejoras de `construir.py` son módulos con interruptor (art. 33: cambian
   la estética): `LUZ_3D`, `LUGAR_3D`, `CAMARA_3D`, `ACTUAR_3D`. Marco los aprobó el 05/12/2026 y están prendidos en

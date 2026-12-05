@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  esCapituloMartin,
   direccionDeToma,
   ESCENARIO_SYSTEM, camaraDePlano, etiquetaFiel, leerMundo3d, textoSeguro, validarMundo3d,
   validarGrafico, accionConSentido, validarEscenario3d, numerosDichos,
@@ -215,6 +216,15 @@ describe('gestos, cifras que se ven y cortes', () => {
     const m = validarMundo3d({ lugar: 'oficina', objetos }, [voz])!
     expect(m.objetos.find((o) => o.id === 'abogado')).toMatchObject({ color: 'navy', pelo: 'rubio' })
   })
+  it('Martín, el de la serie, se ve igual en todos los capítulos', () => {
+    const conMartin = [{ id: 'martin', tipo: 'persona', x: 0, y: 0, color: 'rojo', pelo: 'gris', piel: 'oscura' }]
+    const m = validarMundo3d({ lugar: 'oficina', objetos: conMartin }, [voz])!
+    const martin = m.objetos.find((o) => o.id === 'martin')!
+    expect(martin).toMatchObject({ color: 'celeste', pelo: 'castano' })
+    expect(martin.piel).toBeUndefined()
+    expect(esCapituloMartin(['Martín llega al estudio con el telegrama.'])).toBe(true)
+    expect(esCapituloMartin(['Laura consulta por su despido.'])).toBe(false)
+  })
   it('plata: la cifra y la cuenta con montos dichos en palabras', () => {
     const v1 = 'Si cobraba un millón de pesos por mes, seis años son seis millones.'
     expect(validarGrafico({ cifra: '$6.000.000', visual: 'plata', cuenta: ['$1.000.000 x 6 años'] }, v1))
@@ -258,21 +268,21 @@ describe('validarEscenario3d', () => {
   const tres = ['Martín trabaja hace seis años en una fábrica.', 'Un lunes el jefe le grita que está despedido.', 'Martín va al estudio y el abogado le explica qué le corresponde.']
   const oficina = {
     lugar: 'oficina', objetos: [
-      { id: 'martin', tipo: 'persona', x: -0.8, y: 0, color: 'verde', pelo: 'rubio' },
+      { id: 'pedro', tipo: 'persona', x: -0.8, y: 0, color: 'verde', pelo: 'rubio' },
       { id: 'jefe', tipo: 'persona', x: 0.8, y: 0, color: 'gris' },
       { tipo: 'escritorio', x: 0, y: 2 },
     ],
     tomas: [
-      { camara: { plano: 'general', sujeto: 'martin' } },
-      { camara: { plano: 'medio', sujeto: 'jefe' }, acciones: [{ id: 'jefe', accion: 'gritar', a: 'martin', en: 0.3, dura: 2 }] },
+      { camara: { plano: 'general', sujeto: 'pedro' } },
+      { camara: { plano: 'medio', sujeto: 'jefe' }, acciones: [{ id: 'jefe', accion: 'gritar', a: 'pedro', en: 0.3, dura: 2 }] },
     ],
   }
   const estudio = {
     lugar: 'estudio', objetos: [
-      { id: 'martin', tipo: 'persona', x: -0.7, y: 0.5, color: 'rojo' },
+      { id: 'pedro', tipo: 'persona', x: -0.7, y: 0.5, color: 'rojo' },
       { id: 'abogado', tipo: 'persona', x: 0.7, y: 0.5 },
     ],
-    tomas: [{ camara: { plano: 'medio', sujeto: 'abogado', con: 'martin' } }],
+    tomas: [{ camara: { plano: 'medio', sujeto: 'abogado', con: 'pedro' } }],
   }
   it('reparte las escenas entre los lugares y junta las tomas en orden', () => {
     const m = validarEscenario3d({ partes: [oficina, estudio] }, tres)!
@@ -283,7 +293,7 @@ describe('validarEscenario3d', () => {
   })
   it('el protagonista mantiene la ropa del primer lugar', () => {
     const m = validarEscenario3d({ partes: [oficina, estudio] }, tres)!
-    const enEstudio = m.partes![1].objetos.find((o) => o.id === 'martin')!
+    const enEstudio = m.partes![1].objetos.find((o) => o.id === 'pedro')!
     expect(enEstudio.color).toBe('verde')
     // Rubio es solo el abogado (como Marco): el resto pasa a castaño.
     expect(enEstudio.pelo).toBe('castano')

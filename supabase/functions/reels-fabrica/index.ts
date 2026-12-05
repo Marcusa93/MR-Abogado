@@ -93,7 +93,7 @@ import {
 import {
   cloudflareConfigurado, cuentaCloudflare, generarImagenIA, iaImagenesDisponible, probarCloudflare, tipoImagen,
 } from '../_shared/ia-imagenes.ts'
-import { direccionDeToma, ESCENARIO_SYSTEM, leerMundo3d, type Mundo3d } from '../_shared/escenas3d-core.ts'
+import { direccionDeToma, esCapituloMartin, ESCENARIO_SYSTEM, leerMundo3d, type Mundo3d } from '../_shared/escenas3d-core.ts'
 import { bajarAnimacion, estadoAnimacion, iniciarAnimacion } from '../_shared/ia-video.ts'
 import { elegirEstilo, ESTILOS_VISUALES, IDS_ESTILOS, type IdEstiloVisual } from '../_shared/estilos-visuales.ts'
 import {
@@ -127,6 +127,8 @@ import {
 } from '../_shared/reels-core.ts'
 
 const FUNCTION_NAME = 'reels-fabrica'
+/** Etiqueta del banco con los fondos del Escenario 3D: las placas y carruseles del feed los usan primero. */
+const FONDOS_FEED = 'escenario-3d'
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
 const ROLES = ['DIRECTOR', 'SECRETARIA']
 const FABRICA_DEFAULT = 'https://vps.marcorossi.com.ar/reels'
@@ -632,7 +634,7 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
     if (!fondo) {
       fondo = (await candidatosFondo(admin, {
         tipo: tipoFondo, busqueda: h.busqueda, busquedaEn: h.busqueda_en, cantidad: 1, minDuracion: esVideo(formato) ? 6 : 3,
-        conFotos: esVideo(formato),
+        conFotos: esVideo(formato), preferirEtiqueta: FONDOS_FEED,
       }))[0] ?? null
     }
   } catch (e) {
@@ -1356,6 +1358,9 @@ async function escribirMundo3d(apiKey: string, g: GuionVideo, material: string, 
     `Video: «${g.titulo}». Lugares que vuelven en este universo (preferilos): ${u.lugares.join('; ')}. No entra: ${u.prohibido.join(', ')}.`,
     `Material (para entender el tema, no para copiar cifras): ${material.slice(0, 1500)}`,
     fuentes.length ? `Fuentes (para "fuente", copiadas igual): ${fuentes.join(' | ')}` : 'Fuentes: ninguna (sin "fuente").',
+    ...(esCapituloMartin([g.titulo, material, ...g.escenas.map((e) => e.locucion)])
+      ? ['Capítulo de «Los casos de Martín»: el protagonista es Martín, con id "martin" en todas las partes y tomas.']
+      : []),
     ...g.escenas.map((e, i) => `Escena ${i + 1} (${Math.round(e.locucion.split(/\s+/).length / 2.4)} s): dice «${e.locucion}». Idea visual: ${e.prompt_imagen || e.busqueda_en || e.busqueda}`),
   ].join('\n')
   const pedir = async (texto: string) => {
@@ -1908,7 +1913,7 @@ async function proponer(req: Request, admin: Admin, autorId: string, origen: 'au
     // Los capítulos de la serie se renderizan en 3D: no llevan fondo.
     const fondos = p.serie ? [] : await candidatosFondo(admin, {
       tipo: esVideo(p.formato) ? 'video' : 'foto', busqueda: p.busqueda, busquedaEn: p.busqueda_en, cantidad: 4, conFotos: true,
-      minDuracion: esVideo(p.formato) ? 6 : 3, usados,
+      minDuracion: esVideo(p.formato) ? 6 : 3, usados, preferirEtiqueta: FONDOS_FEED,
     })
     for (const f of fondos.slice(0, 1)) usados.add(claveFondo(f))
     filas.push({
@@ -2256,7 +2261,7 @@ async function refrescarFondos(req: Request, admin: Admin) {
     const [es, en] = (p.busqueda ?? '').split(' / ')
     const fondos = await candidatosFondo(admin, {
       tipo: esVideo(p.formato) ? 'video' : 'foto', busqueda: es ?? '', busquedaEn: en ?? '', cantidad: 4, conFotos: true,
-      minDuracion: esVideo(p.formato) ? 6 : 3, usados,
+      minDuracion: esVideo(p.formato) ? 6 : 3, usados, preferirEtiqueta: FONDOS_FEED,
     }).catch(() => [])
     if (!fondos.length) continue
     for (const f of fondos.slice(0, 1)) usados.add(claveFondo(f))

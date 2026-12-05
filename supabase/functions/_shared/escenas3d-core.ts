@@ -22,6 +22,17 @@ export const OBJETOS_3D = [...OBJETOS_ADENTRO, ...OBJETOS_AFUERA, ...OBJETOS_TOD
 export type Objeto3dTipo = typeof OBJETOS_3D[number]
 
 /** Los mismos nombres que COLORES en construir.py. */
+/**
+ * Martín, el protagonista de la serie «Los casos de Martín» (05/12/2026): se ve igual en todos los capítulos. Camisa
+ * celeste sin saco ni corbata (modelo informal de Quaternius) y pelo castaño, piel clara. Como el abogado, no se cambia.
+ */
+export const MARTIN_3D = { color: 'celeste', pelo: 'castano' } as const
+
+/** Si el video es un capítulo de la serie (el guion o el material nombran a Martín). */
+export function esCapituloMartin(textos: string[]): boolean {
+  return textos.some((t) => /\bMart[ií]n\b/.test(t))
+}
+
 export const COLORES_3D = [
   'navy', 'azul', 'celeste', 'mostaza', 'naranja', 'rojo', 'bordo', 'verde', 'oliva', 'gris', 'gris_claro', 'blanco',
   'crema', 'arena', 'madera', 'madera_oscura', 'negro', 'dorado', 'violeta', 'rosa',
@@ -365,6 +376,7 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       // El abogado del estudio es siempre el mismo (a Marco le gusta porque se le parece): traje navy y rubio, como
       // Marco (05/12/2026). Nadie más es rubio: el jefe rubio se confundía con él.
       if (obj.id === 'abogado') { obj.color = 'navy'; obj.pelo = 'rubio'; delete obj.piel }
+      else if (obj.id === 'martin') { Object.assign(obj, MARTIN_3D); delete obj.piel }
       else if (obj.pelo === 'rubio') obj.pelo = 'castano'
     }
     objetos.push(obj)
@@ -771,6 +783,9 @@ por video o dos, en el momento más fuerte. El sistema corta la cámara: al que 
 
 EL ABOGADO DEL ESTUDIO: cuando la historia llega a la consulta, aparece el abogado del estudio con id "abogado" (siempre
 el mismo: traje navy y pelo rubio; no lo cambies; nadie más es rubio). Es quien explica y resuelve; la persona del caso es otra.
+
+LA SERIE «LOS CASOS DE MARTÍN»: si el protagonista es Martín, su id es "martin" en todos los lugares y tomas. Siempre
+se ve igual (camisa celeste, pelo castaño): no le pongas "color" ni "pelo", el sistema se los fija.
 
 Coordenadas en metros: x de izquierda a derecha (0 al centro), y en profundidad (el fondo, "norte", está en y = largo/2;
 la entrada en y = -largo/2), z hacia arriba (0 es el piso). Todo se apoya solo en el piso; "rot" gira en grados (0 = de

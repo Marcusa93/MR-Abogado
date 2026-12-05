@@ -1,0 +1,152 @@
+{
+ "lugar": "biblioteca",
+ "ancho": 8,
+ "largo": 12,
+ "alto": 4.2,
+ "objetos": [
+  {
+   "tipo": "estante",
+   "x": -2,
+   "y": 0,
+   "pared": "norte"
+  },
+  {
+   "tipo": "estante",
+   "x": 0,
+   "y": 0,
+   "pared": "norte"
+  },
+  {
+   "tipo": "estante",
+   "x": 2,
+   "y": 0,
+   "pared": "norte"
+  },
+  {
+   "tipo": "estante",
+   "x": 0,
+   "y": 0,
+   "pared": "oeste"
+  },
+  {
+   "tipo": "mesa",
+   "x": 0.4,
+   "y": 0.6
+  },
+  {
+   "tipo": "papeles",
+   "x": 0.4,
+   "y": 0.6,
+   "cantidad": 4
+  },
+  {
+   "tipo": "lampara",
+   "x": 2.4,
+   "y": 1.8
+  },
+  {
+   "tipo": "silla",
+   "x": 0.4,
+   "y": -0.1
+  },
+  {
+   "tipo": "persona",
+   "x": -2.2,
+   "y": 1.2,
+   "id": "lectora",
+   "rot": 0,
+   "color": "crema",
+   "pelo": "castano"
+  }
+ ],
+ "tomas": [
+  {
+   "camara": {
+    "desde": [
+     0,
+     -4.5600000000000005,
+     1.6
+    ],
+    "hacia": [
+     0,
+     3,
+     1
+    ],
+    "hasta": [
+     0,
+     -4.5600000000000005,
+     1.6
+    ],
+    "hacia_final": [
+     0,
+     3,
+     1
+    ],
+    "lente": 18
+   },
+   "acciones": [],
+   "etiquetas": [],
+   "historia": "Fondo: lectora",
+   "segundos": 3.266666666666667
+  },
+  {
+   "camara": {
+    "desde": [
+     -2.7199999999999998,
+     -4.5600000000000005,
+     1.7
+    ],
+    "hacia": [
+     0.9519999999999998,
+     3,
+     1
+    ],
+    "hasta": [
+     -2.7199999999999998,
+     -4.5600000000000005,
+     1.7
+    ],
+    "hacia_final": [
+     0.9519999999999998,
+     3,
+     1
+    ],
+    "lente": 18
+   },
+   "acciones": [],
+   "etiquetas": [],
+   "historia": "Fondo: lectora",
+   "segundos": 3.266666666666667
+  },
+  {
+   "camara": {
+    "desde": [
+     2.7199999999999998,
+     -4.5600000000000005,
+     1.7
+    ],
+    "hacia": [
+     -0.9519999999999998,
+     3,
+     1
+    ],
+    "hasta": [
+     2.7199999999999998,
+     -4.5600000000000005,
+     1.7
+    ],
+    "hacia_final": [
+     -0.9519999999999998,
+     3,
+     1
+    ],
+    "lente": 18
+   },
+   "acciones": [],
+   "etiquetas": [],
+   "historia": "Fondo: lectora",
+   "segundos": 3.266666666666667
+  }
+ ],
+ "color": "madera_oscura"
+}

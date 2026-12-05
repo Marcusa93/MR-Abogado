@@ -1,0 +1,229 @@
+{
+ "lugar": "estudio",
+ "ancho": 6,
+ "largo": 7,
+ "alto": 2.9,
+ "objetos": [
+  {
+   "tipo": "escritorio",
+   "x": 0,
+   "y": 1.8
+  },
+  {
+   "tipo": "silla",
+   "x": 0,
+   "y": 2.5,
+   "rot": 180
+  },
+  {
+   "tipo": "computadora",
+   "x": 0.4,
+   "y": 1.8
+  },
+  {
+   "tipo": "estante",
+   "x": -1.9,
+   "y": 0,
+   "pared": "norte"
+  },
+  {
+   "tipo": "estante",
+   "x": 1.9,
+   "y": 0,
+   "pared": "norte"
+  },
+  {
+   "tipo": "planta",
+   "x": 2.6,
+   "y": 2.8
+  },
+  {
+   "tipo": "ventana",
+   "x": 0.5,
+   "y": 0,
+   "pared": "oeste"
+  },
+  {
+   "tipo": "cuadro",
+   "x": 0.5,
+   "y": 0,
+   "pared": "este"
+  },
+  {
+   "tipo": "papeles",
+   "x": 0.1,
+   "y": 1.7,
+   "cantidad": 3
+  },
+  {
+   "tipo": "lampara",
+   "x": -2.6,
+   "y": 2.6
+  },
+  {
+   "tipo": "persona_sentada",
+   "x": 0,
+   "y": 2.5,
+   "id": "abogado",
+   "rot": 0,
+   "color": "navy",
+   "pelo": "rubio"
+  },
+  {
+   "tipo": "persona",
+   "x": -1.8,
+   "y": -1.6,
+   "id": "clienta",
+   "color": "mostaza",
+   "pelo": "oscuro"
+  }
+ ],
+ "tomas": [
+  {
+   "camara": {
+    "desde": [
+     0,
+     -2.66,
+     1.6
+    ],
+    "hacia": [
+     0,
+     1.75,
+     1
+    ],
+    "hasta": [
+     0,
+     -2.66,
+     1.6
+    ],
+    "hacia_final": [
+     0,
+     1.75,
+     1
+    ],
+    "lente": 18
+   },
+   "acciones": [],
+   "etiquetas": [],
+   "historia": "Fondo: abogado",
+   "segundos": 3.266666666666667
+  },
+  {
+   "camara": {
+    "desde": [
+     -2.04,
+     -2.66,
+     1.7
+    ],
+    "hacia": [
+     0.714,
+     1.75,
+     1
+    ],
+    "hasta": [
+     -2.04,
+     -2.66,
+     1.7
+    ],
+    "hacia_final": [
+     0.714,
+     1.75,
+     1
+    ],
+    "lente": 18
+   },
+   "acciones": [],
+   "etiquetas": [],
+   "historia": "Fondo: abogado",
+   "segundos": 3.266666666666667
+  },
+  {
+   "camara": {
+    "desde": [
+     2.04,
+     -2.66,
+     1.7
+    ],
+    "hacia": [
+     -0.714,
+     1.75,
+     1
+    ],
+    "hasta": [
+     2.04,
+     -2.66,
+     1.7
+    ],
+    "hacia_final": [
+     -0.714,
+     1.75,
+     1
+    ],
+    "lente": 18
+   },
+   "acciones": [],
+   "etiquetas": [],
+   "historia": "Fondo: abogado",
+   "segundos": 3.266666666666667
+  },
+  {
+   "camara": {
+    "desde": [
+     -1.02,
+     -2.66,
+     1.3
+    ],
+    "hacia": [
+     0.4,
+     1.75,
+     1
+    ],
+    "hasta": [
+     -1.02,
+     -2.66,
+     1.3
+    ],
+    "hacia_final": [
+     0.4,
+     1.75,
+     1
+    ],
+    "lente": 24
+   },
+   "acciones": [],
+   "etiquetas": [],
+   "historia": "Fondo: clienta",
+   "segundos": 3.266666666666667
+  },
+  {
+   "camara": {
+    "desde": [
+     1.02,
+     -2.66,
+     2.1
+    ],
+    "hacia": [
+     -0.4,
+     1.75,
+     1
+    ],
+    "hasta": [
+     1.02,
+     -2.66,
+     2.1
+    ],
+    "hacia_final": [
+     -0.4,
+     1.75,
+     1
+    ],
+    "lente": 16
+   },
+   "acciones": [],
+   "etiquetas": [],
+   "historia": "Fondo: abogado",
+   "segundos": 3.266666666666667
+  }
+ ],
+ "color": "arena"
+}
