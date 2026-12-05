@@ -201,6 +201,15 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   borrador (`_shared/openrouter.ts`, AsyncLocalStorage); la voz (`voz-elevenlabs`) y la placa de Modal (`gpu-modal`,
   estimada: segundos de Blender que informa la VPS en `gpu` más 90 s de arranque por toma, × US$ 0,00034) llegan en el
   aviso. RPC `costos_contenidos(ids)`; `CostoBadge` en las tarjetas. Lo que falla antes de crear el borrador no se ata.
+- **Anuncios de Instagram (05/12/2026, Meta Ads):** el sistema propone y Marco aprueba; nada gasta sin su OK ni pasa del
+  tope del mes. `_shared/meta-ads.ts` (Marketing API: una campaña por anuncio, en pausa hasta el final y borrada si
+  algo falla; `source_instagram_media_id`) y `_shared/anuncios.ts` (proponer, aprobar con control de tope, pausar,
+  control diario, verificar). Tablas `anuncios` y `anuncios_config` (tope, presupuesto, días, edades; la edita solo
+  `can_admin_caja`). Crons `anuncios-proponer` (sábados 10:40 AR) y `anuncios-control` (9:30 y 21:30) →
+  `instagram-token-refresh` `{ anuncios }`; la app usa `instagram-publish` `{ anuncio: { accion, id } }` (aprobar,
+  pausar y reanudar solo Marco); Telegram `an_ok`, `an_mit`, `an_no`. Panel en Contenidos › Resultados.
+  Credenciales aparte del token de Instagram (ese no tiene permisos de anuncios): `META_ADS_TOKEN` (usuario del
+  sistema, lo carga Marco) y `META_AD_ACCOUNT_ID`. Pasos y prompt en `docs/redes/prompt-meta-ads.md`.
 - **Control de Contenidos (02/12/2026):** «Revisar de a una» arriba de Para revisar (`components/contenidos/revision-sabado.tsx`):
   propuestas, piezas listas, LinkedIn y guías en una sola fila, con teclado (A, D, flechas, Esc); aprobar una propuesta
   la deja `en_cola` (`useEncolarPropuesta`; la política UPDATE de `contenido_propuestas` acepta `en_cola`). Calendario

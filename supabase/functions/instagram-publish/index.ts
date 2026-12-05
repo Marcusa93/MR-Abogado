@@ -12,6 +12,10 @@
 //   { ok, estado: 'en_proceso', mensaje }       → video que Instagram sigue procesando
 //   { error } (4xx/5xx)                          → también queda en contenidos.instagram_error
 //
+// Con { anuncio: { accion, id?, presupuesto_diario?, dias?, cantidad? } }: anuncios de Meta (_shared/anuncios.ts).
+//   proponer, verificar y descartar: dirección. aprobar, pausar y reanudar gastan plata: solo quien administra la
+//   caja (Marco, can_admin_caja).
+//
 // Secrets: SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
@@ -20,6 +24,9 @@ import {
   COLUMNAS_CONTENIDO, conexionPara, type ContenidoRow, publicarContenido,
 } from '../_shared/instagram-contenidos.ts'
 import { publicarUnoEnRed, type Red, REDES } from '../_shared/redes-contenidos.ts'
+import {
+  aprobarAnuncio, descartarAnuncio, pausarAnuncio, proponerAnuncios, reanudarAnuncio, verificarAnuncios,
+} from '../_shared/anuncios.ts'
 
 const FN = 'instagram-publish'
 const ROLES = ['DIRECTOR', 'SECRETARIA']
@@ -52,7 +59,31 @@ Deno.serve(async (req) => {
       return json(req, { error: 'Solo dirección o secretaría pueden publicar en Instagram' }, 403)
     }
 
-    const { contenido_id, red } = await req.json().catch(() => ({})) as { contenido_id?: string; red?: string }
+    const cuerpo = await req.json().catch(() => ({})) as {
+      contenido_id?: string; red?: string
+      anuncio?: { accion?: string; id?: string; presupuesto_diario?: number; dias?: number; cantidad?: number }
+    }
+    if (cuerpo.anuncio) {
+      const { accion, id } = cuerpo.anuncio
+      if (p.rol !== 'DIRECTOR') return json(req, { error: 'Los anuncios los maneja dirección' }, 403)
+      if (['aprobar', 'pausar', 'reanudar'].includes(accion ?? '')) {
+        const { data: caja } = await admin.from('profiles').select('caja_admin, tiene_acceso_caja').eq('id', user.id).maybeSingle()
+        const c = caja as { caja_admin?: boolean; tiene_acceso_caja?: boolean } | null
+        if (!c?.caja_admin || !c?.tiene_acceso_caja) return json(req, { error: 'Aprobar o mover anuncios es solo de Marco' }, 403)
+      }
+      if (accion === 'proponer') return json(req, await proponerAnuncios(admin, { manual: true, cantidad: cuerpo.anuncio.cantidad }))
+      if (accion === 'verificar') return json(req, await verificarAnuncios(admin))
+      if (!id) return json(req, { error: 'Falta el id del anuncio' }, 400)
+      const r = accion === 'aprobar' ? await aprobarAnuncio(admin, id, { usuario: user.id, presupuesto_diario: cuerpo.anuncio.presupuesto_diario, dias: cuerpo.anuncio.dias })
+        : accion === 'descartar' ? await descartarAnuncio(admin, id)
+        : accion === 'pausar' ? await pausarAnuncio(admin, id)
+        : accion === 'reanudar' ? await reanudarAnuncio(admin, id)
+        : null
+      if (!r) return json(req, { error: 'Acción desconocida' }, 400)
+      console.log(`[${FN}] anuncio ${accion} ${id} por ${user.id}: ${r.ok ? 'ok' : r.error}`)
+      return json(req, r, r.ok ? 200 : 422)
+    }
+    const { contenido_id, red } = cuerpo
     if (!contenido_id) return json(req, { error: 'Falta contenido_id' }, 400)
     if (red !== undefined) {
       if (!(REDES as string[]).includes(red)) return json(req, { error: 'Red desconocida' }, 400)

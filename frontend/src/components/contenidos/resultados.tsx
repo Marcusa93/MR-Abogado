@@ -12,6 +12,7 @@ import { useAuth } from '@/hooks/use-auth'
 import { urlBanco } from '@/hooks/use-banco'
 import { ImagenFirmada } from '@/components/contenidos/reels'
 import { EstadoSistema } from '@/components/contenidos/estado-sistema'
+import { AnunciosPanel } from '@/components/contenidos/anuncios'
 import { SellaTuPrueba } from '@/components/contenidos/sella-tu-prueba'
 import { toast } from '@/stores/toast-store'
 import { cn } from '@/lib/utils'
@@ -224,6 +225,7 @@ export function ResultadosPanel() {
     <div className="space-y-5">
       <EstadoSistema />
       <Conexiones />
+      <AnunciosPanel />
 
       {sinInsights && (
         <p className="flex items-start gap-2 rounded-xl border border-cyan-500/25 bg-cyan-500/[0.05] px-3 py-2 text-[12px] leading-relaxed text-cyan-900 dark:text-cyan-100">

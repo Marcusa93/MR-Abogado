@@ -34,6 +34,7 @@ import { esFormato } from '../_shared/historias-core.ts'
 import { contextoDeGuion, esVideoTelegram, MAX_MB_TELEGRAM, textoVideoGrande } from '../_shared/grabaciones.ts'
 import { callbackLinkedin, mensajeLinkedin } from '../_shared/linkedin-diario.ts'
 import { callbackGuia, mensajeGuia } from '../_shared/guias-bot.ts'
+import { callbackAnuncio } from '../_shared/anuncios.ts'
 
 const TG_API = 'https://api.telegram.org'
 
@@ -408,6 +409,7 @@ async function handleCallback(token: string, apiKey: string, callbackId: string,
   const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
   if (await callbackLinkedin(admin, callbackId, chatId, messageId, accion, id)) return
   if (await callbackGuia(admin, callbackId, chatId, messageId, accion, id)) return
+  if (await callbackAnuncio(admin, callbackId, chatId, messageId, accion, id)) return
 
   const { data: cont } = await admin.from('contenidos')
     .select('id, titulo, cuerpo').eq('id', id).is('deleted_at', null).maybeSingle()

@@ -15,6 +15,8 @@
 // la página asignada y la deja conectada (social_connections provider 'facebook'); informa permisos y vencimiento.
 // Body { "metricas": true }: junta las métricas de las publicaciones y los seguidores (cron redes-metricas,
 // _shared/redes-metricas.ts).
+// Body { "anuncios": "proponer" | "control" | "verificar" }: anuncios de Meta (_shared/anuncios.ts; crons
+// anuncios-proponer y anuncios-control).
 // Auth: header x-cron-secret == CRON_SECRET. Deploy con --no-verify-jwt (registrada en supabase/config.toml).
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
@@ -26,6 +28,7 @@ import { AVISO_RECONECTAR_MENSAJE, AVISO_RECONECTAR_TITULO, completar } from '..
 import { recolectarMetricas } from '../_shared/redes-metricas.ts'
 import { canalYoutube, perfilesUploadPost, uploadPostConfig } from '../_shared/redes-uploadpost.ts'
 import { elegirPagina, fb, paginasAsignadas } from '../_shared/redes-facebook.ts'
+import { controlAnuncios, proponerAnuncios, verificarAnuncios } from '../_shared/anuncios.ts'
 
 const FN = 'instagram-token-refresh'
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? ''
@@ -138,6 +141,7 @@ Deno.serve(async (req) => {
 
   const body = await req.json().catch(() => ({})) as {
     dry_run?: boolean; verificar_app?: boolean; metricas?: boolean; verificar_upload_post?: boolean; conectar_facebook?: boolean
+    anuncios?: 'proponer' | 'control' | 'verificar'
   }
   const enSeco = body?.dry_run === true
 
@@ -185,6 +189,22 @@ Deno.serve(async (req) => {
       return json(req, { ok: true, perfil: up.user, canal_youtube: canal, plan, perfiles, ...pistas })
     } catch (e) {
       return json(req, { ok: false, error: e instanceof Error ? e.message : String(e), ...pistas })
+    }
+  }
+
+  // Anuncios de Meta (_shared/anuncios.ts): cron semanal de propuestas, control diario y verificación de la cuenta.
+  if (body?.anuncios) {
+    const admin: Admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false } })
+    try {
+      const r = body.anuncios === 'proponer' ? await proponerAnuncios(admin)
+        : body.anuncios === 'control' ? await controlAnuncios(admin)
+        : body.anuncios === 'verificar' ? await verificarAnuncios(admin)
+        : { ok: false, error: 'anuncios: proponer, control o verificar' }
+      console.log(`[${FN}] anuncios ${body.anuncios}:`, JSON.stringify(r).slice(0, 400))
+      return json(req, r)
+    } catch (e) {
+      console.error(`[${FN}] anuncios:`, e instanceof Error ? e.message : e)
+      return json(req, { ok: false, error: e instanceof Error ? e.message : String(e) }, 500)
     }
   }
 
