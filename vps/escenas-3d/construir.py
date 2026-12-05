@@ -296,9 +296,8 @@ def elegir_modelo(o):
     if ident.startswith("abogado") and not mujer:
         return "Suit_Male", "navy"
     sufijo = "Female" if mujer else "Male"
-    if o.get("pelo") == "gris":
-        return f"OldClassy_{sufijo}", ropa
-    if ropa in ("navy", "negro", "gris", "azul", "bordo") or o.get("corbata"):
+    # OldClassy trae galera y bigote (parecía un personaje de juego de mesa): las canas van con traje.
+    if ropa in ("navy", "negro", "gris", "bordo") or o.get("corbata") or o.get("pelo") == "gris":
         return f"Suit_{sufijo}", ropa
     return (f"Casual_{sufijo}" if sum(map(ord, ident)) % 2 else f"Casual2_{sufijo}"), ropa
 
@@ -693,7 +692,9 @@ def objeto(o):
         return g
     if t in ("persona", "persona_sentada"):
         alto = persona(g, o)
-        if t == "persona_sentada":
+        if t == "persona_sentada" and (o.get("id") or "") in PERSONAS and "modelo" in PERSONAS[o.get("id")]:
+            ANIM[PERSONAS[o["id"]]["modelo"]]["sentado"] = False  # SitDown lo sentaba en el piso: queda parado
+        elif t == "persona_sentada":
             g.location.z = -0.35
             alto -= 0.35
     elif t == "mesa":
