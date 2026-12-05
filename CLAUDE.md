@@ -129,8 +129,16 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
 - **Propuestas de Instagram (30/11/2026; ritmo semanal desde 01/12/2026):** como Editorial, nada se fabrica sin
   confirmar. Para crecer, una pieza del feed y una historia por día: cron `contenido-propuestas` (sábados 10:00 AR:
   Marco revisa todo junto el fin de semana) → `reels-fabrica` action `proponer` (`_shared/propuestas-core.ts`): el lote
-  de la semana que viene, 4 reels, 2 carruseles y 1 publicación, de lunes a domingo (`inicioLote`,
-  `ORDEN_FEED`; pedido a mano en la semana, desde mañana). **Historias aparte (02/12/2026):** dos por día, a las 10:00 y
+  de la semana que viene según la **plantilla semanal (05/12/2026, `SEMANA_FEED`)**: lunes reel corto con voz, martes y
+  viernes capítulo 3D de «Los casos de Martín» (`serie: 'martin'`, formato `serie3d` para la IA; se fabrica con `video`
+  `universo: 'escenario'` y `CONTEXTO_SERIE_MARTIN`; la cola manda uno por vuelta), miércoles carrusel para guardar,
+  jueves el reel que graba Marco (guiones de los sábados) y sábado reel corto; el domingo no hay feed (`esDiaSinFeed`,
+  que `primerDiaLibre` y `avisoDiaVacio` respetan). `ORDEN_FEED` queda solo para los pedidos a medida (`inicioLote`;
+  pedido a mano en la semana, desde mañana). Columna `contenido_propuestas.serie`. Portada pareja de los reels: la VPS
+  pone el título en una caja navy con «MARCO ROSSI · ABOGADO» sobre un cuadro desenfocado (`hacerPortada`;
+  `PORTADA_TITULO=no` la apaga). Invitaciones (`sumarInvitacion` en `reels-core.ts`): los capítulos invitan a seguir la
+  cuenta y los carruseles a guardar y compartir; si la palabra `CASO` está activa (creada apagada, link a WhatsApp),
+  suman «Comentá CASO». **Historias aparte (02/12/2026):** dos por día, a las 10:00 y
   18:00 (`TURNOS_HISTORIA`, `turnoHistoria`), con su propio lote (`proponer` con `tipo: 'historias'`, cron
   `contenido-historias` sábados 10:20 AR), un solo mensaje de Telegram con «Aprobar las N historias», y el ritmo por turno
   (`primerTurnoLibre`, `turnosConHistoria`); solo Instagram (y Facebook): a TikTok y YouTube van los videos del feed.
@@ -146,7 +154,7 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   hechas a mano siguen con Programar / Descartar (`pz_prog`). A las 18:00 AR, `instagram-programados` avisa si mañana no
   hay nada del feed, con las piezas listas para programar (`pz_vacio`) o «Pedir propuestas» (`cp_pedir`). Fondos:
   `_shared/stock-videos.ts` (fotos verticales para las placas, búsqueda en inglés y castellano, sin repetir 45 días:
-  `contenidos.fondo_stock`). Con 4 reels por semana se pasan los 10 Shorts del plan gratis de Upload-Post.
+  `contenidos.fondo_stock`). Con 4 o 5 reels por semana se pasan los 10 Shorts del plan gratis de Upload-Post.
 - **Fondos del banco, no de Pixabay en vivo (01/12/2026):** la búsqueda en el momento traía paisajes, ríos y hasta autos
   en llamas (el filtro sacaba a las personas y quedaba eso). Ahora el banco se llena con fotos libres por tema:
   `reels-fabrica` action `banco_importar` `{ consulta (inglés), categoria (de Pixabay: business, people, computer…),

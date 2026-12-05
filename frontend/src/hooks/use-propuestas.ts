@@ -31,6 +31,8 @@ export interface PropuestaContenido {
   por_que: string | null
   fuente: string | null
   con_voz: boolean
+  /** Serie del feed: 'martin' es un capítulo 3D de «Los casos de Martín» (video del Escenario, con voz). */
+  serie: string | null
   publicar_el: string | null
   publicar_hora: string | null
   fondos: FondoPropuesta[]
@@ -60,7 +62,7 @@ export function usePropuestasContenido() {
     queryFn: async () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { data, error } = await (supabase.from as any)('contenido_propuestas')
-        .select('id, lote, origen, formato, titulo, material, por_que, fuente, con_voz, publicar_el, publicar_hora, fondos, fondo, estado, contenido_id, error, created_at')
+        .select('id, lote, origen, formato, titulo, material, por_que, fuente, con_voz, serie, publicar_el, publicar_hora, fondos, fondo, estado, contenido_id, error, created_at')
         .in('estado', ['propuesta', 'en_cola', 'en_fabrica', 'error'])
         .order('publicar_el', { ascending: true, nullsFirst: false })
         .order('publicar_hora', { ascending: true, nullsFirst: false })

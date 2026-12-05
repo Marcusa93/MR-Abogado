@@ -166,6 +166,39 @@ async function leerJson(req, max = 512 * 1024) {
   return JSON.parse(Buffer.concat(partes).toString('utf8') || '{}');
 }
 
+// Portada de los reels (05/12/2026): el mismo diseño en todos para que la grilla del perfil se vea prolija. Un cuadro
+// del video (sin subtítulos cuando se puede; si el cuadro ya trae texto, desenfocado), oscurecido, con el título en
+// una caja navy en el centro y «MARCO ROSSI · ABOGADO» en mostaza arriba. Instagram muestra en la grilla el centro
+// 3:4 de la portada 9:16: todo va ahí. Sin título, el cuadro solo (como antes). PORTADA_TITULO=no lo apaga.
+async function hacerPortada(video, dir, seg, titulo, { desenfocar = false } = {}) {
+  const portada = join(dir, 'portada.jpg');
+  const limpio = String(titulo ?? '').replace(/[{}\\]/g, '').replace(/\s+/g, ' ').trim();
+  if (!limpio || process.env.PORTADA_TITULO === 'no') {
+    await correr('ffmpeg', ['-y', '-loglevel', 'error', '-ss', String(seg), '-i', video, '-frames:v', '1', '-q:v', '3', portada]);
+    return portada;
+  }
+  const ass = join(dir, 'portada.ass');
+  const navy = '&H001E1001';
+  writeFileSync(ass, [
+    '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 1080', 'PlayResY: 1920', 'WrapStyle: 0', '',
+    '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    `Style: Titulo,Montserrat ExtraBold,82,&H00FFFFFF,&H00FFFFFF,${navy},${navy},-1,0,0,0,100,100,0,0,3,30,0,5,120,120,0,1`,
+    'Style: Ante,Montserrat ExtraBold,38,&H0044B5F2,&H0044B5F2,&H00000000,&H96000000,-1,0,0,0,100,100,6,0,1,0,3,5,80,80,0,1',
+    '',
+    '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    `Dialogue: 1,0:00:00.00,0:00:05.00,Ante,,0,0,0,,{\\an5\\pos(540,${limpio.length > 48 ? 650 : 720})}MARCO ROSSI · ABOGADO`,
+    `Dialogue: 0,0:00:00.00,0:00:05.00,Titulo,,0,0,0,,{\\an5\\pos(540,960)}${limpio.toUpperCase()}`,
+  ].join('\n'));
+  const base = desenfocar ? 'gblur=sigma=22,eq=brightness=-0.16:saturation=0.85' : 'eq=brightness=-0.07,vignette=PI/5';
+  await correr('ffmpeg', [
+    '-y', '-loglevel', 'error', '-ss', String(seg), '-i', video, '-frames:v', '1',
+    '-vf', `scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,${base},ass=${ass}:fontsdir=${FUENTES}`,
+    '-q:v', '3', portada,
+  ]);
+  return portada;
+}
+
 function correr(cmd, args, opciones = {}, entrada = null) {
   return new Promise((resolve, reject) => {
     const p = spawn(cmd, args, { stdio: [entrada === null ? 'ignore' : 'pipe', 'pipe', 'pipe'], ...opciones });
@@ -424,8 +457,9 @@ async function hacerPieza(pieza, dirTrabajo) {
   const conMusica = await mezclarMusica(salida, pieza.musica, dir);
   await subir(pieza.subir_video_a, salida, 'video/mp4');
   if (pieza.subir_portada_a) {
-    const portada = join(dir, 'portada.jpg');
-    await correr('ffmpeg', ['-y', '-loglevel', 'error', '-ss', '7', '-i', salida, '-frames:v', '1', '-q:v', '3', portada]);
+    // El cuadro del reel ya trae los textos de la plantilla: va desenfocado bajo el título.
+    const portada = await hacerPortada(salida, dir, 7, pieza.variables?.titulo ?? pieza.titulo, { desenfocar: true })
+      .catch(async () => hacerPortada(salida, dir, 7, null));
     await subir(pieza.subir_portada_a, portada, 'image/jpeg');
   }
   return { duracion, segundos: Math.round((Date.now() - inicio) / 1000), musica: conMusica };
@@ -918,8 +952,10 @@ async function hacerEscenas(pieza, dirTrabajo) {
   const conMusica = await mezclarMusica(salida, pieza.musica, dir);
   await subir(pieza.subir_video_a, salida, 'video/mp4');
   if (pieza.subir_portada_a) {
-    const portada = join(dir, 'portada.jpg');
-    await correr('ffmpeg', ['-y', '-loglevel', 'error', '-ss', '1.2', '-i', salida, '-frames:v', '1', '-q:v', '3', portada]);
+    // Del video sin subtítulos (mudo), en la mitad de la primera escena: el 3D o el dibujo, limpio, bajo el título.
+    const seg = Math.max(0.8, Math.min(4, (pieza.escenas?.[0]?.duracion ?? 3) / 2));
+    const portada = await hacerPortada(mudo, dir, seg, pieza.titulo)
+      .catch(async () => hacerPortada(salida, dir, 1.2, null));
     await subir(pieza.subir_portada_a, portada, 'image/jpeg');
   }
   return { duracion: Number(total.toFixed(1)), segundos: Math.round((Date.now() - inicio) / 1000), escenas: pieza.escenas.length, musica: conMusica };

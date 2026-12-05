@@ -465,3 +465,27 @@ export function mensajeReelsListos(listos: number, total: number, titulo: string
   if (!fallidos) return base
   return `${base}\n(${fallidos === 1 ? 'Uno no se pudo cortar' : `${fallidos} no se pudieron cortar`}: el error quedó en las notas del borrador.)`
 }
+
+// ── Invitaciones del feed (05/12/2026, semana tipo) ────────────────────────
+// Antes del cierre de la consulta: los capítulos de «Los casos de Martín» invitan a seguir la cuenta y los carruseles
+// a guardarlos y mandarlos (lo que más premia Instagram). Con una palabra clave del feed activa (CASO), invitan a
+// comentarla: ManyChat responde por privado.
+
+export type TipoInvitacion = 'serie' | 'carrusel'
+
+export function lineasInvitacion(tipo: TipoInvitacion, palabra?: string | null): string[] {
+  const comentar = palabra ? `¿Te pasó algo parecido? Comentá ${palabra.toUpperCase()} y te escribo por privado.` : ''
+  return tipo === 'serie'
+    ? ['Martín vuelve con otro caso cada martes y viernes: seguí la cuenta para no perderte el próximo.', comentar].filter(Boolean)
+    : ['Guardalo para tenerlo a mano y mandáselo a quien le sirva.', comentar].filter(Boolean)
+}
+
+export function sumarInvitacion(caption: string, tipo: TipoInvitacion, palabra?: string | null): string {
+  const lineas = lineasInvitacion(tipo, palabra).filter((l) => !caption.includes(l.slice(0, 30)))
+  if (!lineas.length) return caption
+  const parrafos = caption.trim().split(/\n{2,}/)
+  const cierre = parrafos.length > 1 && parrafos[parrafos.length - 1].includes(SITIO) ? parrafos.pop()! : null
+  const cuerpo = [...parrafos, lineas.join('\n'), ...(cierre ? [cierre] : [])].join('\n\n')
+  // Tope de Instagram: 2200 caracteres (queda margen para los hashtags).
+  return cuerpo.length <= 2000 ? cuerpo : caption
+}

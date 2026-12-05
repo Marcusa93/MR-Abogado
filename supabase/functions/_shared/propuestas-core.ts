@@ -9,10 +9,36 @@
 
 import { esFormato, esVideo, NOMBRE_FORMATO, type FormatoPieza } from './historias-core.ts'
 
+/** Serie del feed: «Los casos de Martín», capítulos en video 3D del Escenario (desde 05/12/2026). */
+export type Serie = 'martin'
+export const SERIE_MARTIN = 'Los casos de Martín'
+/** Lo que va al guionista del video 3D en cada capítulo (reels-fabrica, action 'video' con universo 'escenario'). */
+export const CONTEXTO_SERIE_MARTIN = `Capítulo de la serie «${SERIE_MARTIN}». El protagonista es siempre Martín, un tucumano de unos 40 años, ` +
+  'con trabajo, familia y padres grandes: cada capítulo le pasa algo distinto (trabajo, familia, alquiler, jubilación ' +
+  'de su mamá, un choque). Contalo como un capítulo: arranca con lo que le pasa a Martín, va al estudio y termina ' +
+  'resuelto. El cierre invita a seguir la cuenta para ver el próximo caso.'
+
+/** Un día de la semana tipo: una pieza del feed (y si es de la serie), el reel que graba Marco o nada. */
+export type SlotFeed = { formato: FormatoPieza; serie?: Serie } | 'grabado' | null
 /**
- * Orden del feed en la semana (desde 01/12/2026, para crecer: 7 del feed por semana, una por día, y una historia por
- * día). El día 1 es mañana. Con menos piezas, los días que faltan quedan libres y avisa el control de día vacío.
+ * Semana tipo (05/12/2026, decidida por Marco para crecer con un feed prolijo), por día de la semana (0 = domingo):
+ * lunes reel corto con su voz, martes y viernes un capítulo 3D de «Los casos de Martín», miércoles carrusel para
+ * guardar, jueves el reel que graba Marco con el guion del sábado (no se propone), sábado reel corto y domingo libre.
  */
+export const SEMANA_FEED: Record<number, SlotFeed> = {
+  1: { formato: 'reel' },
+  2: { formato: 'reel', serie: 'martin' },
+  3: { formato: 'carrusel' },
+  4: 'grabado',
+  5: { formato: 'reel', serie: 'martin' },
+  6: { formato: 'reel' },
+  0: null,
+}
+/** Días de la semana sin feed (domingo): no se propone, no se programa solo y no avisa el control de día vacío. */
+export function esDiaSinFeed(fecha: string): boolean {
+  return SEMANA_FEED[diaSemana(fecha.slice(0, 10))] === null
+}
+/** Formatos para las propuestas a pedido que no dicen cuál (en orden). */
 export const ORDEN_FEED: FormatoPieza[] = ['reel', 'carrusel', 'reel', 'publicacion', 'reel', 'carrusel', 'reel']
 /**
  * Historias (desde 02/12/2026): un generador aparte, dos por día en dos turnos (mañana y tarde), con su propio lote
@@ -25,8 +51,8 @@ export function turnoHistoria(hora: string | null | undefined): string {
   return (hora ?? '10:00').slice(0, 5) < '14:00' ? TURNOS_HISTORIA[0] : TURNOS_HISTORIA[1]
 }
 export type TipoLote = 'feed' | 'historias'
-/** Mezcla del lote semanal del feed: una pieza por día. */
-export const MEZCLA_LOTE: FormatoPieza[] = [...ORDEN_FEED]
+/** Mezcla del lote semanal del feed (los días de la semana tipo que llevan propuesta). */
+export const MEZCLA_LOTE: FormatoPieza[] = [1, 2, 3, 5, 6].map((d) => (SEMANA_FEED[d] as { formato: FormatoPieza }).formato)
 /** Mezcla del lote semanal de historias: dos por día. */
 export const MEZCLA_HISTORIAS: FormatoPieza[] = Array<FormatoPieza>(7 * TURNOS_HISTORIA.length).fill('historia')
 /** Días que cubre un lote: 7 seguidos, fines de semana incluidos (el del sábado, de lunes a domingo). */
@@ -159,6 +185,8 @@ export interface PropuestaIA {
   por_que: string
   fuente: string
   con_voz: boolean
+  /** Capítulo de la serie (formato reel, se fabrica como video 3D del Escenario). */
+  serie: Serie | null
   publicar_el: string
   publicar_hora: string
   busqueda: string
@@ -214,7 +242,7 @@ export function diasDelLote(hoy: string, semanaQueViene: boolean): string[] {
 /** Qué va en el lote: una pieza del feed por día (con el formato que le toca en ORDEN_FEED) o dos historias por día. */
 export interface PlanLote {
   /** `hora`: cuando Marco la pidió (propuestas a pedido); si no, la que proponga la IA o la del formato. */
-  feed: { fecha: string; formato: FormatoPieza; hora?: string }[]
+  feed: { fecha: string; formato: FormatoPieza; hora?: string; serie?: Serie }[]
   historias: { fecha: string; hora: string }[]
 }
 
@@ -226,10 +254,18 @@ export function planLote(
   dias: string[], ocupadosFeed: Set<string> = new Set(), ocupadosHistorias: Set<string> = new Set(), tipo: TipoLote = 'feed',
 ): PlanLote {
   return {
-    feed: tipo !== 'feed' ? [] : dias.map((fecha, i) => ({ fecha, formato: ORDEN_FEED[i % ORDEN_FEED.length] })).filter((x) => !ocupadosFeed.has(x.fecha)),
+    feed: tipo !== 'feed' ? [] : dias.flatMap((fecha) => {
+      const slot = SEMANA_FEED[diaSemana(fecha)]
+      return slot && slot !== 'grabado' && !ocupadosFeed.has(fecha) ? [{ fecha, ...slot }] : []
+    }),
     historias: tipo !== 'historias' ? [] : dias.flatMap((fecha) => TURNOS_HISTORIA.map((hora) => ({ fecha, hora })))
       .filter((x) => !ocupadosHistorias.has(`${x.fecha} ${x.hora}`)),
   }
+}
+
+/** Cuántos capítulos de la serie lleva el plan. */
+export function capitulosDePlan(plan: PlanLote): number {
+  return plan.feed.filter((x) => x.serie).length
 }
 
 export function mezclaDePlan(plan: PlanLote): FormatoPieza[] {
@@ -243,8 +279,11 @@ export function diaCorto(fecha: string | null | undefined, hora?: string | null)
   return `${NOMBRES_DIA[diaSemana(fecha.slice(0, 10))]} ${d}/${m}${hora ? ` ${hora.slice(0, 5)}` : ''}`
 }
 
-export function propuestasSystem(mezcla: FormatoPieza[] = MEZCLA_LOTE): string {
-  const lista = describirMezcla(mezcla)
+export function propuestasSystem(mezcla: FormatoPieza[] = MEZCLA_LOTE, capitulos = 0): string {
+  const reelsSueltos = [...mezcla]
+  for (let i = 0; i < capitulos; i++) reelsSueltos.splice(reelsSueltos.indexOf('reel'), 1)
+  const lista = [capitulos ? `${capitulos} ${capitulos === 1 ? 'capítulo' : 'capítulos'} de «${SERIE_MARTIN}» (formato "serie3d")` : '',
+    describirMezcla(reelsSueltos)].filter(Boolean).join(', ')
   return `Sos el responsable de contenidos de Instagram del Estudio Jurídico Marco Rossi (Tucumán, Argentina: derecho laboral, previsional, civil, familia y penal). Proponés ${mezcla.length} piezas para los días que indica el mensaje: ${mezcla.every((f) => f === 'historia') ? 'solo historias, dos por día (una a la mañana y otra a la tarde), distintas entre sí' : 'una del feed por día'}, para que la cuenta crezca. Ninguna se hace hasta que Marco la confirma, así que cada propuesta tiene que dejar claro qué se va a publicar.
 
 Formatos:
@@ -252,6 +291,7 @@ Formatos:
 - reel: un dato o aviso corto en video vertical; con voz si una locución suma.
 - publicacion: una placa con un solo dato o aviso.
 - historia: aviso corto, recordatorio o servicio del estudio; dura 24 horas.
+- serie3d: capítulo de la serie «${SERIE_MARTIN}», video 3D de 45 a 90 segundos con voz. Martín es siempre el mismo: un tucumano de unos 40 años con trabajo, familia y padres grandes, y en cada capítulo le pasa algo distinto. El "material" cuenta el capítulo en 300 a 800 caracteres: qué le pasa a Martín (concreto: dónde, con quién, qué le dicen o le hacen), lo que tiene que saber según la fuente (los datos copiados tal cual) y cómo termina. Es la pieza más vista de la semana: elegí temas que le pasan a mucha gente y se entienden con una historia. "busqueda" no se usa.
 
 Este lote lleva: ${lista}.
 
@@ -264,10 +304,12 @@ Reglas:
 - Nada de casos de clientes ni datos de personas. Tono claro, cercano y profesional, en castellano argentino (vos).
 - Usá el calendario argentino cuando venga al caso (aguinaldo, vacaciones, feria judicial de enero, fin de año, aumentos de jubilaciones), sin inventar fechas exactas que no estén en el material.
 - Si el mensaje trae cómo les fue a las publicaciones, inclinate por los temas y enfoques de las que mejor anduvieron: al menos la mitad de los reels y carruseles van por ahí, con otro ángulo o un tema vecino (no el mismo). Evitá los enfoques de las que peor anduvieron.
-- con_voz: true solo en reels o historias donde una voz que lo lea suma.
+- con_voz: true solo en reels o historias donde una voz que lo lea suma (en serie3d, siempre true).
+- Los carruseles son para guardar: una guía, checklist, plazos o pasos que alguien quiera tener a mano; el cierre invita a guardarlo o mandárselo a quien lo necesite.
+- Si el lote lleva dos capítulos de la serie, que sean de áreas distintas entre sí y con el resto del lote.
 
 Devolvé SOLO un JSON: {"propuestas": [{
-  "formato": "carrusel" | "reel" | "publicacion" | "historia",
+  "formato": "carrusel" | "reel" | "publicacion" | "historia" | "serie3d",
   "titulo": "el tema en hasta 8 palabras",
   "material": "40 a 700 caracteres: lo que tiene que decir la pieza, con los datos de la fuente. En un carrusel, un punto por línea",
   "por_que": "una línea para Marco: por qué conviene publicarla ahora",
@@ -337,8 +379,10 @@ export function validarPropuestas(
   let j: unknown
   try { j = JSON.parse(crudo.replace(/^```(?:json)?\s*|\s*```$/g, '')) } catch { return { ok: false, motivo: 'La IA no devolvió JSON' } }
   const lista = Array.isArray((j as { propuestas?: unknown })?.propuestas) ? (j as { propuestas: unknown[] }).propuestas : []
-  const maxFeed = mezcla.filter((f) => f !== 'historia').length
-  const maxHistorias = mezcla.length - maxFeed
+  const maxCapitulos = capitulosDePlan(plan)
+  const maxFeed = mezcla.filter((f) => f !== 'historia').length - maxCapitulos
+  const maxHistorias = mezcla.length - maxFeed - maxCapitulos
+  const capitulos: Omit<PropuestaIA, 'publicar_el'>[] = []
   const titulos = new Set<string>()
   const feed: Omit<PropuestaIA, 'publicar_el'>[] = []
   const historias: Omit<PropuestaIA, 'publicar_el'>[] = []
@@ -346,10 +390,12 @@ export function validarPropuestas(
   for (const crudoP of lista) {
     if (!crudoP || typeof crudoP !== 'object') continue
     const o = crudoP as Record<string, unknown>
-    const formato = String(o.formato ?? '').toLowerCase().replace('publicación', 'publicacion')
+    const crudoFormato = String(o.formato ?? '').toLowerCase().replace('publicación', 'publicacion').replace(/[^a-z0-9]/g, '')
+    const serie: Serie | null = crudoFormato === 'serie3d' || crudoFormato === 'serie' ? 'martin' : null
+    const formato = serie ? 'reel' : crudoFormato
     if (!esFormato(formato)) continue
-    const destino = formato === 'historia' ? historias : feed
-    if (destino.length >= (formato === 'historia' ? maxHistorias : maxFeed)) continue
+    const destino = serie ? capitulos : formato === 'historia' ? historias : feed
+    if (destino.length >= (serie ? maxCapitulos : formato === 'historia' ? maxHistorias : maxFeed)) continue
     const titulo = sinEmojis(String(o.titulo ?? '')).slice(0, 80)
     const material = sinEmojis(String(o.material ?? '').replace(/\r/g, '')).slice(0, 900)
     if (!titulo || material.length < 40) continue
@@ -370,7 +416,8 @@ export function validarPropuestas(
       material,
       por_que: sinEmojis(String(o.por_que ?? '')).slice(0, 300),
       fuente: sinEmojis(String(o.fuente ?? '')).slice(0, 160) || 'Servicio del estudio',
-      con_voz: esVideo(formato) && o.con_voz === true,
+      con_voz: serie ? true : esVideo(formato) && o.con_voz === true,
+      serie,
       publicar_hora: hora,
       busqueda: sinEmojis(String(o.busqueda ?? '')).slice(0, 60) || 'oficina documentos',
       busqueda_en: sinEmojis(String(o.busqueda_en ?? '')).slice(0, 60) || 'office documents',
@@ -378,15 +425,19 @@ export function validarPropuestas(
       arranque,
     })
   }
-  if (!feed.length && !historias.length) return { ok: false, motivo: 'La IA no devolvió propuestas que sirvan' }
+  if (!feed.length && !historias.length && !capitulos.length) return { ok: false, motivo: 'La IA no devolvió propuestas que sirvan' }
 
   // Feed: cada día lleva el formato que le toca en el plan si la IA trajo uno; si no, el que quede.
   const out: PropuestaIA[] = []
   const libres = [...feed]
+  // Los días de la serie llevan un capítulo (si la IA no trajo, un reel suelto); los demás, lo que no es de la serie.
   for (const slot of plan.feed) {
-    if (!libres.length) break
-    const k = libres.findIndex((p) => p.formato === slot.formato)
-    const [p] = libres.splice(k >= 0 ? k : 0, 1)
+    const p = slot.serie && capitulos.length ? capitulos.shift()! : (() => {
+      if (!libres.length) return null
+      const k = libres.findIndex((x) => x.formato === slot.formato)
+      return libres.splice(k >= 0 ? k : 0, 1)[0]
+    })()
+    if (!p) continue
     out.push({ ...p, publicar_el: slot.fecha, ...(slot.hora ? { publicar_hora: slot.hora } : {}) })
   }
   for (const [i, p] of historias.entries()) {
@@ -400,11 +451,12 @@ export function validarPropuestas(
 
 /** Texto de una propuesta para Telegram (cabe en el pie de una foto: hasta 1024 caracteres). */
 export function textoTelegramPropuesta(
-  p: Pick<PropuestaIA, 'formato' | 'titulo' | 'material' | 'por_que' | 'fuente' | 'con_voz' | 'publicar_el' | 'publicar_hora'>,
+  p: Pick<PropuestaIA, 'formato' | 'titulo' | 'material' | 'por_que' | 'fuente' | 'con_voz' | 'publicar_el' | 'publicar_hora'> & { serie?: string | null },
   i: number, total: number,
 ): string {
   const nombre = NOMBRE_FORMATO[p.formato].nombre
-  const cab = `Propuesta ${i}/${total} · ${nombre[0].toUpperCase()}${nombre.slice(1)}${p.con_voz ? ' con voz' : ''} · ${diaCorto(p.publicar_el, p.publicar_hora)}`
+  const tipo = p.serie ? `Capítulo 3D de «${SERIE_MARTIN}»` : `${nombre[0].toUpperCase()}${nombre.slice(1)}${p.con_voz ? ' con voz' : ''}`
+  const cab = `Propuesta ${i}/${total} · ${tipo} · ${diaCorto(p.publicar_el, p.publicar_hora)}`
   const cuerpo = [cab, `«${p.titulo}»`, p.material, p.por_que ? `Por qué: ${p.por_que}` : '', `Fuente: ${p.fuente}`]
     .filter(Boolean).join('\n\n')
   return cuerpo.length <= 1000 ? cuerpo : `${cuerpo.slice(0, 997)}…`

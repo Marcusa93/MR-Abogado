@@ -105,7 +105,7 @@ import { continuidadImagen, IDS_UNIVERSOS, reglasGuion, UNIVERSOS, universoDe, t
 import { elegirMusica } from '../_shared/musica-banco.ts'
 import {
   DIAS_VENCE_PROPUESTA, diasDelLote, describirMezcla, diaCorto, type FuentesPropuestas, horaDefecto, MEZCLA_HISTORIAS, MEZCLA_LOTE, mezclaDePlan, type TipoLote, turnoHistoria,
-  planLote, propuestasMensaje, bloquePedido, leerPedido, pedidoSystem, planDePedido, type PedidoPropuestas, resumenPedido, propuestasSystem, rankingResultados, textoTelegramPropuesta, validarPropuestas,
+  capitulosDePlan, CONTEXTO_SERIE_MARTIN, planLote, propuestasMensaje, bloquePedido, leerPedido, pedidoSystem, planDePedido, type PedidoPropuestas, resumenPedido, propuestasSystem, rankingResultados, textoTelegramPropuesta, validarPropuestas,
 } from '../_shared/propuestas-core.ts'
 import { generarGuion, type Guion, guionAContenidoRow } from '../_shared/guion-reel-core.ts'
 import { DIAS_SIN_REPETIR_FUENTE, GUIONES_POR_SEMANA, textoGuionParaGrabar } from '../_shared/grabaciones.ts'
@@ -122,7 +122,7 @@ import {
 } from '../_shared/historias-core.ts'
 import {
   avisoAutorizado, leerAviso, leerJsonClips, mensajeReelsListos, mensajeUsuario, mmss, REELS_BUCKET,
-  REELS_SYSTEM, resultadosDelAviso, rutasReel, subtitulosDelClip, tituloDelVideo, urlStorage, validarClips,
+  REELS_SYSTEM, resultadosDelAviso, rutasReel, subtitulosDelClip, sumarInvitacion, tituloDelVideo, urlStorage, validarClips,
   type ClipElegido, type Descartado,
 } from '../_shared/reels-core.ts'
 
@@ -660,7 +660,9 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
     categoria: 'instagram',
     estado: 'borrador',
     // Historias: el texto de la placa (no llevan texto de publicación). El resto: el texto de la publicación.
-    cuerpo: llevaCaption(formato) ? h.caption : textoPlaca(h),
+    cuerpo: llevaCaption(formato)
+      ? (formato === 'carrusel' ? sumarInvitacion(h.caption, 'carrusel', await palabraFeed(admin).catch(() => null)) : h.caption)
+      : textoPlaca(h),
     hashtags: h.hashtags || null,
     notas_internas: notas,
     created_by: autorId,
@@ -1075,6 +1077,15 @@ async function encadenar(body: Record<string, unknown>): Promise<boolean> {
 }
 
 /** Borrador del video mientras el guion sigue en revisión (se completa al aprobarse). */
+/** Palabra clave del feed (CASO) si está activa y vigente en Contenidos › Palabras clave; si no, null. */
+async function palabraFeed(admin: Admin): Promise<string | null> {
+  const hoy = ahoraEnArgentina(new Date()).fecha
+  const { data } = await admin.from('palabras_clave').select('clave, hasta').eq('clave', PALABRA_FEED).eq('activa', true).limit(1).maybeSingle()
+  const p = data as { clave: string; hasta: string | null } | null
+  return p && (!p.hasta || p.hasta >= hoy) ? p.clave : null
+}
+const PALABRA_FEED = 'CASO'
+
 async function borradorVideo(
   admin: Admin, autorId: string, titulo: string, body: { publicar_el?: string | null; publicar_hora?: string | null },
 ): Promise<string | null> {
@@ -1095,6 +1106,8 @@ async function video(
   body: {
     texto?: string; contexto?: string; publicar_el?: string | null; publicar_hora?: string | null; estilo?: string
     animar?: boolean; estilo_visual?: string; universo?: string
+    /** Serie del capítulo ('martin'): el Escenario la usa para mantener al protagonista igual. */
+    serie?: string | null
     /** Interno: la ronda de auditoría que sigue y el borrador ya creado (ver `encadenar`). */
     _auditoria?: EstadoAuditoria<GuionVideo>; _contenido?: string
   },
@@ -1217,7 +1230,9 @@ async function video(
     }
   }
   const notaAuditoria = auditoria ? resumenAuditoria(auditoria.auditoria, auditoria.rondas.length) : ''
-  const caption = g.caption.length >= 60 ? g.caption : `${g.titulo}\n\n${g.escenas.map((e) => e.locucion).join(' ')}`.slice(0, 1800)
+  const captionBase = g.caption.length >= 60 ? g.caption : `${g.titulo}\n\n${g.escenas.map((e) => e.locucion).join(' ')}`.slice(0, 1800)
+  // Capítulo de «Los casos de Martín»: invita a seguir la cuenta y, con la palabra del feed activa, a comentarla.
+  const caption = body.serie ? sumarInvitacion(captionBase, 'serie', await palabraFeed(admin).catch(() => null)) : captionBase
 
   const fecha = /^\d{4}-\d{2}-\d{2}$/.test(String(body.publicar_el ?? '')) ? String(body.publicar_el) : null
   const hora = /^\d{2}:\d{2}/.test(String(body.publicar_hora ?? '')) ? String(body.publicar_hora).slice(0, 5) : null
@@ -1658,12 +1673,20 @@ interface PropuestaFila {
   id: string; formato: FormatoPieza; titulo: string; material: string; por_que: string | null; fuente: string | null
   con_voz: boolean; publicar_el: string | null; publicar_hora: string | null; fondos: FondoStock[]; fondo: FondoStock | null
   estado: string
+  /** Capítulo de «Los casos de Martín»: se fabrica como video 3D del Escenario. */
+  serie: string | null
 }
 
 /**
  * Cada propuesta a Marco por Telegram, con la imagen del primer fondo y los botones Hacer / Descartar, y al final
  * «Aprobar todas» (callback cp_todas:<lote en ms>): las que no descartó van a la cola de la fábrica.
  */
+function resumenFeed(filas: PropuestaFila[]): string {
+  const caps = filas.filter((f) => f.serie).length
+  const resto = describirMezcla(filas.filter((f) => !f.serie).map((f) => f.formato))
+  return [caps ? `${caps} ${caps === 1 ? 'capítulo 3D' : 'capítulos 3D'} de «Los casos de Martín»` : '', resto].filter(Boolean).join(', ')
+}
+
 async function avisarPropuestas(filas: PropuestaFila[], lote: string, aPedido?: string) {
   const bot = botContenidos()
   if (!bot || !filas.length) return
@@ -1681,7 +1704,7 @@ async function avisarPropuestas(filas: PropuestaFila[], lote: string, aPedido?: 
     return
   }
   await tgSendKb(bot.token, bot.chat,
-    `Propuestas del feed para la semana del ${diaCorto(filas[0]?.publicar_el)} al ${diaCorto(filas[filas.length - 1]?.publicar_el)}: ${describirMezcla(filas.map((f) => f.formato))}, una por día (las historias llegan aparte). Nada se arma hasta que lo confirmes. Lo que confirmás se arma y se programa solo para su día; cada pieza te llega antes de salir y la podés sacar. Al final está «Aprobar todas».`,
+    `Propuestas del feed para la semana del ${diaCorto(filas[0]?.publicar_el)} al ${diaCorto(filas[filas.length - 1]?.publicar_el)}: ${resumenFeed(filas)}. El jueves queda para el reel que grabás con el guion y el domingo, libre (las historias llegan aparte). Nada se arma hasta que lo confirmes. Lo que confirmás se arma y se programa solo para su día; cada pieza te llega antes de salir y la podés sacar. Al final está «Aprobar todas».`,
     [[BOTON_CONTENIDOS]])
   for (const [i, f] of filas.entries()) {
     const texto = textoTelegramPropuesta({ ...f, por_que: f.por_que ?? '', fuente: f.fuente ?? '', publicar_el: f.publicar_el ?? '', publicar_hora: f.publicar_hora ?? '' }, i + 1, filas.length)
@@ -1844,7 +1867,7 @@ async function proponer(req: Request, admin: Admin, autorId: string, origen: 'au
   const mezcla = mezclaDePlan(plan)
   if (!mezcla.length) return json(req, { ok: true, lote: null, propuestas: 0, motivo: 'Esos días ya tienen piezas o propuestas' })
   const fuentes = await juntarFuentes(admin, hoy)
-  const system = propuestasSystem(mezcla)
+  const system = propuestasSystem(mezcla, capitulosDePlan(plan))
   const mensaje = propuestasMensaje(fuentes, dias) + (pedido && indicaciones ? `\n${bloquePedido(indicaciones, pedido.temas)}` : '')
   const inputBytes = estimateBytes(system + mensaje)
   const guard = await checkLlmGuard(admin, autorId, FUNCTION_NAME, inputBytes)
@@ -1882,7 +1905,8 @@ async function proponer(req: Request, admin: Admin, autorId: string, origen: 'au
   const lote = ahora.toISOString()
   const filas: Record<string, unknown>[] = []
   for (const p of v.propuestas) {
-    const fondos = await candidatosFondo(admin, {
+    // Los capítulos de la serie se renderizan en 3D: no llevan fondo.
+    const fondos = p.serie ? [] : await candidatosFondo(admin, {
       tipo: esVideo(p.formato) ? 'video' : 'foto', busqueda: p.busqueda, busquedaEn: p.busqueda_en, cantidad: 4, conFotos: true,
       minDuracion: esVideo(p.formato) ? 6 : 3, usados,
     })
@@ -1893,11 +1917,11 @@ async function proponer(req: Request, admin: Admin, autorId: string, origen: 'au
       material: p.arranque ? `${p.material}\n\nArranque: ${p.arranque}` : p.material,
       por_que: p.por_que || null,
       fuente: p.fuente, con_voz: p.con_voz, publicar_el: p.publicar_el, publicar_hora: p.publicar_hora,
-      busqueda: `${p.busqueda} / ${p.busqueda_en}`, fondos,
+      busqueda: p.serie ? null : `${p.busqueda} / ${p.busqueda_en}`, fondos, serie: p.serie,
     })
   }
   const { data: guardadas, error } = await admin.from('contenido_propuestas').insert(filas)
-    .select('id, formato, titulo, material, por_que, fuente, con_voz, publicar_el, publicar_hora, fondos, fondo, estado')
+    .select('id, formato, titulo, material, por_que, fuente, con_voz, publicar_el, publicar_hora, fondos, fondo, estado, serie')
   if (error) return json(req, { error: `No se pudieron guardar las propuestas: ${error.message}` }, 500)
   const lista = (guardadas ?? []) as PropuestaFila[]
   await avisarPropuestas(lista, lote, pedido ? resumenPedido(pedido) : undefined)
@@ -1925,14 +1949,19 @@ async function hacerPropuesta(
   // Solo la toma quien llega primero (botón de Telegram y de la app a la vez).
   const { data, error } = await admin.from('contenido_propuestas').update(cambios)
     .eq('id', id).in('estado', ['propuesta', 'en_cola', 'error'])
-    .select('id, formato, titulo, material, por_que, fuente, con_voz, publicar_el, publicar_hora, fondos, fondo, estado').maybeSingle()
+    .select('id, formato, titulo, material, por_que, fuente, con_voz, publicar_el, publicar_hora, fondos, fondo, estado, serie').maybeSingle()
   if (error) return json(req, { error: error.message }, 500)
   const p = data as PropuestaFila | null
   if (!p) return json(req, { error: 'La propuesta ya se confirmó o se descartó.' }, 409)
 
   const fondos = Array.isArray(p.fondos) ? p.fondos : []
   const fondo = (body.fondo_id ? fondos.find((f) => f.id === String(body.fondo_id)) : null) ?? p.fondo ?? fondos[0] ?? null
-  const r = await pieza(req, admin, autorId, {
+  // Capítulo de «Los casos de Martín»: video 3D del Escenario (action 'video'). Al terminar, el aviso de la fábrica
+  // lo programa para su día como cualquier propuesta.
+  const r = p.serie ? await video(req, admin, autorId, {
+    texto: p.material, universo: 'escenario', contexto: CONTEXTO_SERIE_MARTIN, serie: p.serie,
+    publicar_el: p.publicar_el, publicar_hora: p.publicar_hora,
+  }) : await pieza(req, admin, autorId, {
     propuesta_id: p.id,
     texto: p.material, formato: p.formato, con_voz: p.con_voz,
     fondo: fondo ? { tipo: fondo.tipo, id: fondo.id, proveedor: fondo.proveedor } : null, publicar_el: p.publicar_el, publicar_hora: p.publicar_hora,
@@ -1974,9 +2003,9 @@ async function cola(req: Request, admin: Admin) {
     .eq('reel_estado', 'procesando').gte('updated_at', hace2h)
   const lugar = MAX_ARMANDOSE - (count ?? 0)
   if (lugar <= 0) return json(req, { ok: true, armandose: count, mandadas: 0 })
-  const { data } = await admin.from('contenido_propuestas').select('id, decidido_por').eq('estado', 'en_cola')
+  const { data } = await admin.from('contenido_propuestas').select('id, decidido_por, serie').eq('estado', 'en_cola')
     .order('publicar_el', { ascending: true }).order('publicar_hora', { ascending: true }).limit(Math.min(lugar, COLA_POR_CORRIDA))
-  const filas = (data ?? []) as { id: string; decidido_por: string | null }[]
+  const filas = (data ?? []) as { id: string; decidido_por: string | null; serie: string | null }[]
   if (!filas.length) return json(req, { ok: true, mandadas: 0 })
   let director: string | null = null
   const out: { id: string; ok: boolean; error?: string }[] = []
@@ -1986,11 +2015,15 @@ async function cola(req: Request, admin: Admin) {
         .order('created_at', { ascending: true }).limit(1).maybeSingle()
       director = (dir as { id?: string } | null)?.id ?? null
     }
+    // Un capítulo 3D usa casi todo el tiempo de la llamada: va solo, en la corrida siguiente si ya se mandó otra.
+    if (f.serie && out.length) break
     const autor = f.decidido_por ?? director
     if (!autor) { out.push({ id: f.id, ok: false, error: 'sin autor' }); continue }
     const r = await conCostoDe(null, () => hacerPropuesta(req, admin, autor, { propuesta_id: f.id }))
     const j = await r.clone().json().catch(() => ({})) as { error?: string }
     out.push({ id: f.id, ok: r.ok, ...(r.ok ? {} : { error: j.error }) })
+    // Un capítulo 3D usa casi todo el tiempo de la llamada (guion, auditoría y director): uno por corrida.
+    if (f.serie) break
   }
   console.log(`[${FUNCTION_NAME}] cola: ${out.filter((o) => o.ok).length}/${out.length} a la fábrica`)
   return json(req, { ok: true, mandadas: out })

@@ -7,7 +7,7 @@
 
 import { ahoraEnArgentina, sumarDias } from './instagram.ts'
 import { esFormato, type FormatoPieza, NOMBRE_FORMATO } from './historias-core.ts'
-import { diaCorto, horaDefecto, TURNOS_HISTORIA, turnoHistoria } from './propuestas-core.ts'
+import { diaCorto, esDiaSinFeed, horaDefecto, TURNOS_HISTORIA, turnoHistoria } from './propuestas-core.ts'
 
 // deno-lint-ignore no-explicit-any
 type Admin = any
@@ -20,11 +20,14 @@ export function esHistoria(formato: string | null | undefined): boolean {
   return formato === 'historia'
 }
 
-/** El primer día desde `desde` (incluido si `incluirDesde`) que no está en `ocupados`, hasta 30 días adelante. */
+/**
+ * El primer día del feed desde `desde` (incluido si `incluirDesde`) que no está en `ocupados`, hasta 30 días adelante.
+ * Salta los días sin feed de la semana tipo (el domingo).
+ */
 export function primerDiaLibre(ocupados: Set<string>, desde: string, incluirDesde = false): string {
   for (let i = incluirDesde ? 0 : 1; i <= 30; i++) {
     const f = sumarDias(desde, i)
-    if (!ocupados.has(f)) return f
+    if (!ocupados.has(f) && !esDiaSinFeed(f)) return f
   }
   return sumarDias(desde, 1)
 }
@@ -146,6 +149,7 @@ export async function avisoDiaVacio(admin: Admin, ahora = new Date()): Promise<{
   const { fecha: hoy, hora } = ahoraEnArgentina(ahora)
   const manana = sumarDias(hoy, 1)
   if (hora < '18:00' || hora >= '18:15') return { enviado: false, fecha: manana, motivo: 'fuera de horario' }
+  if (esDiaSinFeed(manana)) return { enviado: false, fecha: manana, motivo: 'mañana no lleva feed (semana tipo)' }
   if ((await diasConPieza(admin, false, manana)).has(manana)) return { enviado: false, fecha: manana, motivo: 'mañana tiene pieza' }
   const token = env('TELEGRAM_BOT_TOKEN')
   const chat = Number(env('TELEGRAM_MARCO_CHAT_ID') ?? '')

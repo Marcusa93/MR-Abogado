@@ -58,13 +58,14 @@ export function TarjetaPropuesta({ p, sabado = false, onDecidida, registrar }: {
   const enFabrica = p.estado === 'en_fabrica'
   const enCola = p.estado === 'en_cola'
   const busy = hacer.isPending || actualizar.isPending || encolar.isPending || enFabrica || enCola
+  const esSerie = p.serie === 'martin'
   const esVideo = p.formato === 'historia' || p.formato === 'reel'
 
   const confirmar = () => {
     if (material.trim().length < 15) { toast.error('El texto de la propuesta es muy corto.'); return }
     if (sabado && p.estado === 'propuesta') {
       const fondo = p.fondos.find((x) => x.id === fondoId) ?? p.fondo ?? null
-      encolar.mutate({ id: p.id, material: material.trim(), publicar_el: fecha || null, publicar_hora: hora || null, con_voz: esVideo && conVoz, fondo }, {
+      encolar.mutate({ id: p.id, material: material.trim(), publicar_el: fecha || null, publicar_hora: hora || null, con_voz: esSerie || (esVideo && conVoz), fondo }, {
         onSuccess: () => { toast.success(`«${p.titulo}» aprobada: se arma en la cola y sale en su ${p.formato === 'historia' ? 'turno' : 'día'}.`); onDecidida?.('aprobada') },
         onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudo aprobar'),
       })
@@ -72,7 +73,7 @@ export function TarjetaPropuesta({ p, sabado = false, onDecidida, registrar }: {
     }
     hacer.mutate({
       propuesta_id: p.id, material: material.trim(), publicar_el: fecha || null, publicar_hora: hora || null,
-      con_voz: esVideo && conVoz, fondo_id: fondoId,
+      con_voz: esSerie || (esVideo && conVoz), fondo_id: fondoId,
     }, {
       onSuccess: (r) => toast.success(`«${r.textos?.titulo ?? p.titulo}» en la fábrica. Se programa sola para su día y te llega por Telegram antes de salir.`),
       onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudo hacer la propuesta'),
@@ -98,7 +99,7 @@ export function TarjetaPropuesta({ p, sabado = false, onDecidida, registrar }: {
     )}>
       <div className="flex flex-wrap items-center gap-2">
         <span className="inline-flex items-center gap-1 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[11px] font-bold text-cyan-800 dark:text-cyan-200">
-          <Icono className="h-3.5 w-3.5" /> {f.nombre}
+          <Icono className="h-3.5 w-3.5" /> {esSerie ? 'Capítulo 3D · Los casos de Martín' : f.nombre}
         </span>
         {enFabrica && (
           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">
@@ -143,7 +144,11 @@ export function TarjetaPropuesta({ p, sabado = false, onDecidida, registrar }: {
         </div>
       )}
 
-      <FondosPropuesta
+      {esSerie ? (
+        <p className="text-[11.5px] leading-relaxed text-zinc-600 dark:text-zinc-400">
+          Video del Escenario 3D con la voz de Marco: los lugares, las tomas y los gráficos los arma el director 3D.
+        </p>
+      ) : <FondosPropuesta
         fondos={p.fondos} elegido={fondoId} disabled={busy} aceptaVideo={esVideo || p.formato === 'publicacion' || p.formato === 'carrusel'}
         onElegir={(x) => { setFondoId(x.id); guardar({ id: p.id, fondo: x }) }}
         onAgregar={(x) => { setFondoId(x.id); guardar({ id: p.id, fondo: x, fondos: [x, ...p.fondos.filter((o) => o.id !== x.id)] }) }}
@@ -153,9 +158,9 @@ export function TarjetaPropuesta({ p, sabado = false, onDecidida, registrar }: {
           setFondoId(sigue?.id ?? null)
           guardar({ id: p.id, fondos: quedan, fondo: sigue })
         }}
-      />
+      />}
 
-      {esVideo && (
+      {esVideo && !esSerie && (
         <label className="flex cursor-pointer items-center gap-2 text-[12px] text-zinc-700 dark:text-zinc-300">
           <input type="checkbox" checked={conVoz} disabled={busy} onChange={(e) => { setConVoz(e.target.checked); guardar({ id: p.id, con_voz: e.target.checked }) }} className="h-4 w-4 accent-cyan-600" />
           <Mic className="h-3.5 w-3.5" /> Con voz (Daniela)
