@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  direccionDeToma,
   ESCENARIO_SYSTEM, camaraDePlano, etiquetaFiel, leerMundo3d, textoSeguro, validarMundo3d,
   validarGrafico, accionConSentido, validarEscenario3d,
 } from '../../../supabase/functions/_shared/escenas3d-core'
@@ -288,5 +289,29 @@ describe('validarEscenario3d', () => {
     expect(c.desde[1]).toBeLessThan(0.5)
     const grito = m.partes![0].tomas[1].camara
     expect(Math.abs(grito.hacia[0])).toBeLessThan(0.05)
+  })
+})
+
+describe('direccionDeToma (manifiesto, fase 2)', () => {
+  it('saca intención, foco, emociones y miradas de los gestos', () => {
+    const d = direccionDeToma({
+      camara: { desde: [0, -3, 1.6], hacia: [0, 0, 1.4], hasta: [0, -3, 1.6], hacia_final: [0, 0, 1.4], lente: 35 },
+      acciones: [
+        { id: 'jefe', accion: 'gritar', a: 'martin', en: 0.3, dura: 2 },
+        { id: 'martin', accion: 'cabizbajo', en: 1, dura: 2 },
+      ],
+      etiquetas: [],
+    })
+    expect(d.intencion).toBe('conflicto')
+    expect(d.foco).toBe('jefe')
+    expect(d.emociones).toEqual({ jefe: 'enojo', martin: 'abatimiento' })
+    expect(d.miradas).toEqual([{ quien: 'jefe', a: 'martin' }])
+    expect(d.recurso).toMatch(/^plano medio de dos/)
+    expect(d.validadores).toContain('camara_libre')
+  })
+  it('sin acciones, la toma muestra el lugar', () => {
+    const d = direccionDeToma({ camara: { desde: [0, 0, 0], hacia: [0, 1, 0], hasta: [0, 0, 0], hacia_final: [0, 1, 0], lente: 24 }, acciones: [], etiquetas: [] })
+    expect(d.intencion).toBe('mostrar el lugar')
+    expect(d.foco).toBeNull()
   })
 })

@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 args = sys.argv[sys.argv.index("--") + 1:]
 spec = json.loads(Path(args[0]).read_text())
@@ -55,6 +55,16 @@ if EEVEE:
         esc.view_settings.look = os.environ.get("LOOK_3D", "AgX - Punchy")
     except (TypeError, ValueError):
         pass
+# Fase 2 del mandato audiovisual (docs/contenidos/protocolos-escenario.md): cada mejora es un módulo con su interruptor,
+# para compararla contra la versión anterior en el benchmark de Martín y volver atrás sin tocar código.
+def modulo(nombre, defecto="no"):
+    return os.environ.get(nombre, defecto).lower() in ("si", "sí", "1", "cine", "true")
+
+
+LUZ_CINE = EEVEE and modulo("LUZ_3D")            # P03: luz por lugar (principal, contraluz, rebote y prácticas)
+LUGAR_PROPIO = EEVEE and modulo("LUGAR_3D")      # P03: cada lugar con su piso, su pared de fondo y sus detalles
+CAMARA_CINE = modulo("CAMARA_3D")                # P01: composición descentrada, lentes por plano, acercamiento y visibilidad
+ACTUAR = modulo("ACTUAR_3D")                     # P02: quien escucha mira y asiente; poses que llegan rápido y se sostienen
 SOL = float(os.environ.get("SOL_3D", "1"))          # multiplicador de la luz del sol
 AMBIENTE = float(os.environ.get("AMBIENTE_3D", "1"))  # multiplicador del cielo y la luz de techo
 
@@ -674,6 +684,18 @@ def mueble(g, t, o):
         return None
 
 
+ALTO_TAPA = {"mesa": 0.76, "escritorio": 0.76, "mostrador": 1.05}
+
+
+def mueble_debajo(o):
+    """Alto de la tapa de la mesa, el escritorio o el mostrador que está debajo del objeto, o None si no hay."""
+    x0, y0 = float(o.get("x", 0)), float(o.get("y", 0))
+    for x in spec.get("objetos", []):
+        if x.get("tipo") in ALTO_TAPA and abs(float(x.get("x", 0)) - x0) < 0.7 and abs(float(x.get("y", 0)) - y0) < 0.45:
+            return ALTO_TAPA[x["tipo"]]
+    return None
+
+
 def objeto(o):
     t = o.get("tipo")
     ident = o.get("id") or t
@@ -773,13 +795,27 @@ def objeto(o):
         for k in range(int(o.get("cantidad", 3))):
             parte(g, (k * 0.05, k * 0.03, float(o.get("z", 0.79)) + k * 0.006), (0.21, 0.297, 0.006), "blanco", rot=(0, 0, k * 7))
     elif t == "documento":
-        zc = float(o.get("z", 0.0))
-        parte(g, (0, 0, zc + 0.5), (0.6, 0.03, 0.85), "blanco")
-        for k in range(5):
-            parte(g, (0, -0.02, zc + 0.75 - k * 0.12), (0.42 if k else 0.3, 0.01, 0.03), "gris")
-        alto = zc + 0.95
+        tapa = mueble_debajo(o)
+        if tapa is not None and "z" not in o:
+            # Sobre una mesa: una hoja de verdad, apoyada, con renglones (antes era un cartel de 85 cm que flotaba).
+            parte(g, (0, 0, tapa + 0.004), (0.24, 0.32, 0.008), "blanco")
+            for k in range(5):
+                parte(g, (0, 0.1 - k * 0.05, tapa + 0.009), (0.17 if k else 0.11, 0.012, 0.002), "gris")
+            alto = tapa + 0.05
+        else:
+            # Documento símbolo, de pie y apoyado en el piso.
+            zc = float(o.get("z", 0.0))
+            parte(g, (0, 0, zc + 0.425), (0.6, 0.03, 0.85), "blanco")
+            for k in range(5):
+                parte(g, (0, -0.02, zc + 0.68 - k * 0.12), (0.42 if k else 0.3, 0.01, 0.03), "gris")
+            alto = zc + 0.85
     elif t == "lampara":
-        zc = float(o.get("z", 0.79))
+        # De escritorio si hay una mesa o un escritorio debajo; si no, de pie (antes quedaba flotando a 80 cm).
+        sobre = "z" in o or mueble_debajo(o) is not None
+        zc = float(o.get("z", 0.79)) if sobre else 1.25
+        if not sobre:
+            parte(g, (0, 0, 0.02), (0.32, 0.32, 0.04), "negro", "cil")
+            parte(g, (0, 0, zc / 2), (0.04, 0.04, zc), "negro", "cil")
         parte(g, (0, 0, zc + 0.2), (0.04, 0.04, 0.4), "negro", "cil")
         parte(g, (0, 0, zc + 0.42), (0.3, 0.3, 0.18), color_de(o, "mostaza"), "cil")
     elif t == "arbol":
@@ -934,8 +970,84 @@ def luz_real():
         to.location = (0, 0, ALTO - 0.05)
 
 
+def kelvin(k):
+    """Color de una luz por su temperatura (aproximación de Tanner Helland, 1000–12000 K)."""
+    t = k / 100.0
+    r = 1.0 if t <= 66 else min(1.0, 1.292936 * (t - 60) ** -0.1332047592)
+    g = (0.390081579 * math.log(t) - 0.631841444) if t <= 66 else 1.129890861 * (t - 60) ** -0.0755148492
+    b = 1.0 if t >= 66 else (0.0 if t <= 19 else 0.543206789 * math.log(t - 10) - 1.196254089)
+    return (max(0.0, min(1.0, r)), max(0.0, min(1.0, g)), max(0.0, min(1.0, b)))
+
+
+# Receta de luz por lugar: temperatura de la principal y del contraluz, cuánto queda del cielo y de la luz de techo,
+# y el color del acento del fondo. Lo cálido acerca (casa, estudio); lo frío aleja (fábrica, tribunal).
+LUZ_LUGAR = {
+    "oficina": {"k": 4800, "rim": 7500, "mundo": 0.3, "techo": 0.15, "sol": 0.5, "acento": 6500},
+    "sala": {"k": 2600, "rim": 8000, "mundo": 0.12, "techo": 0.06, "sol": 0.0, "acento": 9000},
+    "estudio": {"k": 3300, "rim": 6500, "mundo": 0.3, "techo": 0.15, "sol": 0.6, "acento": 2400},
+    "biblioteca": {"k": 3000, "rim": 7000, "mundo": 0.25, "techo": 0.25, "sol": 0.4, "acento": 2400},
+    "tribunal": {"k": 4200, "rim": 7000, "mundo": 0.3, "techo": 0.35, "sol": 0.6, "acento": 2800},
+    "espera": {"k": 4500, "rim": 7000, "mundo": 0.35, "techo": 0.4, "sol": 0.4, "acento": 6000},
+    "calle": {"k": 3600, "rim": 7500, "mundo": 0.75, "techo": 0, "sol": 1.0, "acento": 0},
+    "obra": {"k": 4500, "rim": 7500, "mundo": 0.8, "techo": 0, "sol": 1.0, "acento": 0},
+}
+
+
+def area(nombre, energia, k, tam, pos, mira_a, sombra=True):
+    luz = bpy.data.lights.new(nombre, "AREA")
+    luz.energy = energia
+    luz.size = tam
+    luz.color = kelvin(k)
+    poner(luz, "use_shadow", sombra)
+    ob_ = bpy.data.objects.new(nombre, luz)
+    bpy.context.collection.objects.link(ob_)
+    ob_.location = pos
+    d_ = Vector(mira_a) - Vector(pos)
+    ob_.rotation_euler = d_.to_track_quat("-Z", "Y").to_euler()
+    return ob_
+
+
+def luz_cine():
+    """P03: luz con dirección. Principal de costado y adelante (modela las caras), contraluz frío desde atrás (separa a
+    las personas del fondo), rebote cálido desde abajo (en vez de relleno) y el cielo y el techo bajos, para que haya
+    sombra y profundidad sin quedar a oscuras. Valores de partida tomados de aaksa/cinematicanimation (MIT), más claros:
+    acá se explica, no es cine negro."""
+    r = LUZ_LUGAR.get(lugar, LUZ_LUGAR["oficina"])
+    for nombre_ in ("sol", "techo"):
+        ob_ = bpy.data.objects.get(nombre_)
+        if ob_ is not None:
+            ob_.data.energy *= r["sol"] if nombre_ == "sol" else r["techo"]
+    fondo_ = mundo.node_tree.nodes["Background"]
+    fondo_.inputs["Strength"].default_value *= r["mundo"]
+    centro = (0, 0.4, 1.2)
+    if afuera:
+        sol_ = bpy.data.objects.get("sol")
+        if sol_ is not None:  # sol de la tarde, bajo y dorado: sombras largas que dan volumen
+            sol_.rotation_euler = (math.radians(68), 0, math.radians(-40))
+            sol_.data.color = kelvin(r["k"])
+            sol_.data.energy = 5.0 * SOL
+        area("contraluz", 900, r["rim"], 6, (4, 8, 5), centro)
+        return
+    escala_ = max(1.0, ANCHO * LARGO / 80)
+    area("principal", 1100 * escala_, r["k"], 2.2, (-ANCHO * 0.32, -LARGO * 0.3, ALTO - 0.35), centro)
+    area("contraluz", 650 * escala_, r["rim"], 1.6, (ANCHO * 0.3, LARGO * 0.38, ALTO - 0.3), centro)
+    area("rebote", 160 * escala_, 2700, 3.0, (0, -0.6, 0.15), (0, -0.6, 3), sombra=False)
+    if r["acento"]:  # un color lejos, sobre la pared del fondo: el fondo deja de ser plano
+        area("acento", 260 * escala_, r["acento"], 1.2, (ANCHO * 0.25, LARGO / 2 - 0.6, ALTO - 0.4), (ANCHO * 0.25, LARGO / 2, 0.6), sombra=False)
+
+
 if EEVEE:
     luz_real()
+    if LUZ_CINE:
+        luz_cine()
+        # Medio punto menos de exposición: las paredes claras dejan de quemarse y aparecen las sombras.
+        esc.view_settings.exposure = float(os.environ.get("EXPOSICION_3D", "-0.6"))
+        # Sombras y luz rebotada con trazado de rayos en pantalla (contacto de pies y muebles con el piso).
+        # (El trazado de rayos de Eevee sin pantalla sacaba cuadros oscuros vacíos en el benchmark: queda apagado.)
+        poner(esc.eevee, "shadow_ray_count", 2)
+        poner(esc.eevee, "shadow_step_count", 8)
+        poner(esc.eevee, "shadow_pool_size", "1024")
+        poner(esc.eevee, "use_shadows", True)
 
 if afuera:
     piso = grupo("suelo", (0, 0, 0))
@@ -954,6 +1066,9 @@ if afuera:
 else:
     cuarto = grupo("cuarto", (0, 0, 0))
     pisos = {"tribunal": "madera", "oficina": "madera", "biblioteca": "madera_oscura", "estudio": "madera"}
+    if LUGAR_PROPIO:  # cada lugar con su piso: la fábrica de cemento, la casa de madera clara, el estudio de madera oscura
+        pisos = {"tribunal": "madera", "oficina": "gris", "biblioteca": "madera_oscura", "estudio": "madera_oscura",
+                 "sala": "madera", "espera": "gris_claro"}
     parte(cuarto, (0, 0, -0.05), (ANCHO, LARGO, 0.1), pisos.get(lugar, "arena"))
     pared = color_de(spec, "crema")
     # Cuatro paredes más altas que el cuarto (sin techo: con techo, la sombra de Workbench oscurece todo) para que
@@ -981,7 +1096,8 @@ else:
                         b_.inputs[nombre_].default_value = (0.95, 0.93, 0.9, 1)
                         break
                 if "Emission Strength" in b_.inputs:
-                    b_.inputs["Emission Strength"].default_value = 1.6
+                    # Con la luz por lugar el techo casi no brilla: si no, lava todo el cuadro desde arriba.
+                    b_.inputs["Emission Strength"].default_value = 0.25 if LUZ_CINE else 1.6
             cielo_raso.data.materials.clear()
             cielo_raso.data.materials.append(m_)
     if EEVEE:
@@ -989,6 +1105,25 @@ else:
         for o_ in caja_cuarto:
             o_.visible_shadow = False
     parte(cuarto, (0, LARGO / 2 - 0.09, 0.06), (ANCHO, 0.04, 0.12), "madera_oscura")
+    if LUGAR_PROPIO:
+        # La pared del fondo, un tono más oscura que las otras: se retira y las personas se despegan de ella.
+        fondo_p = caja_cuarto[0]
+        m_f = bpy.data.materials.new("pared_fondo")
+        base_ = COLORES.get(pared, "#e9dfc9")
+        m_f.diffuse_color = tuple(c * 0.72 for c in hex_rgb(base_)[:3]) + (1,)
+        m_f.use_nodes = True
+        b_f = m_f.node_tree.nodes.get("Principled BSDF")
+        if b_f:
+            b_f.inputs["Base Color"].default_value = m_f.diffuse_color
+            b_f.inputs["Roughness"].default_value = 0.8
+        fondo_p.data.materials.clear()
+        fondo_p.data.materials.append(m_f)
+        # Zócalo, alfombra y guarda según el lugar: detalles chicos que dicen dónde estamos.
+        if lugar in ("sala", "estudio", "biblioteca"):
+            parte(cuarto, (0, 0.6, 0.006), (min(3.4, ANCHO * 0.5), min(2.4, LARGO * 0.3), 0.012), "bordo" if lugar == "sala" else "navy")
+        if lugar == "oficina":  # franjas de seguridad en el piso de la fábrica
+            for x_ in (-ANCHO / 2 + 0.6, ANCHO / 2 - 0.6):
+                parte(cuarto, (x_, 0, 0.004), (0.12, LARGO * 0.8, 0.008), "mostaza")
 
 PAREDES = {
     "norte": (lambda d: (d, LARGO / 2 - 0.08), 0),
@@ -997,8 +1132,10 @@ PAREDES = {
 }
 
 GRUPOS = {}
+TODOS = []  # (tipo, grupo, spec) de cada objeto, con id o sin él (para los controles)
 for o in spec.get("objetos", [])[:60]:
     g = objeto(o)
+    TODOS.append((o.get("tipo"), g, o))
     if o.get("id"):
         GRUPOS[o["id"]] = g
 
@@ -1183,6 +1320,8 @@ def gesto(a, g, t0, t1, fin_toma):
             cara(P, t0, t1, paso[1])
         elif isinstance(paso, tuple):
             f, pose = paso
+            if ACTUAR and ultimo == t0:  # P02: la primera pose llega en 3–6 cuadros y se sostiene (antes, de 6 a 12)
+                f = max(3, int(round(f * 0.55)))
             ultimo = min(t1 - 2, t0 + f)
             poner_pose(P, ultimo, pose)
         else:
@@ -1343,6 +1482,128 @@ def libre(desde, hacia):
     return tuple(cam), tuple(obj)
 
 
+RAICES_PERSONAS = {GRUPOS[i].name for i, P in PERSONAS.items() if i in GRUPOS}
+
+
+def raiz_de(ob):
+    while ob is not None and ob.parent is not None:
+        ob = ob.parent
+    return ob
+
+
+def ve(cam, punto):
+    """P06 (control de cámara): qué hay entre la cámara y el punto. 'ok', 'tapado' (un mueble o una pared en el
+    medio) o 'adentro' (la cámara quedó dentro de un objeto: el rayo sale por una cara de atrás)."""
+    cam, punto = Vector(cam), Vector(punto)
+    d_ = punto - cam
+    largo_ = d_.length
+    if largo_ < 0.3:
+        return "ok"
+    d_.normalize()
+    capa_ = bpy.context.evaluated_depsgraph_get()
+    golpe, _p, normal, _i, ob, _m = esc.ray_cast(capa_, cam + d_ * 0.02, d_, distance=largo_ - 0.4)
+    if not golpe:
+        return "ok"
+    raiz = raiz_de(ob)
+    if raiz is not None and (raiz.name in RAICES_PERSONAS or any(k.type == "TRACK_TO" for k in raiz.constraints)):
+        return "ok"
+    return "adentro" if normal.dot(d_) > 0 else "tapado"
+
+
+def cuerpo_visible(cam, h):
+    """Rayos a la cabeza, el pecho y la cintura del sujeto, al centro y a 20 cm de cada lado: 'adentro' si la cámara
+    quedó dentro de algo, 'tapado' si más de un tercio de los rayos choca antes de llegar, si no 'ok'."""
+    lado = Vector(((Vector(h) - Vector(cam)).y, -(Vector(h) - Vector(cam)).x, 0))
+    lado = lado.normalized() * 0.2 if lado.length else Vector((0.2, 0, 0))
+    estados = []
+    for dz in (0.15, -0.3, -0.7):
+        for dx in (-1, 0, 1):
+            q = Vector(h) + Vector((0, 0, dz)) + lado * dx
+            q.z = max(0.4, q.z)
+            estados.append(ve(cam, tuple(q)))
+    if "adentro" in estados[:3] or estados.count("adentro") >= 3:
+        return "adentro"
+    return "tapado" if sum(e != "ok" for e in estados) > len(estados) / 3 else "ok"
+
+
+def mirar_libre(desde, hacia, f):
+    """P01: si la cámara quedó tapada o adentro de algo, gira alrededor de lo que mira (misma distancia y altura)
+    hasta encontrar un lado libre; mira el cuerpo entero (cabeza, pecho y cintura), no solo un punto."""
+    esc.frame_set(f)
+    d0, h0 = libre(desde, hacia)
+    v = Vector(desde) - Vector(hacia)
+    estado = cuerpo_visible(d0, h0)
+    # Si para ver tuvo que pegarse más de un 30 % (algo en el medio), también se busca otro lado.
+    if estado == "ok" and (Vector(d0) - Vector(h0)).length < 0.7 * v.length:
+        estado = "acercada"
+    if estado == "ok":
+        return d0, h0, "ok"
+    for grados in (25, -25, 45, -45, 70, -70, 100, -100):
+        r_ = Matrix.Rotation(math.radians(grados), 3, "Z") @ v
+        d1, h1 = libre(tuple(Vector(hacia) + r_), hacia)
+        # Un lado donde la cámara tiene que pegarse al personaje no sirve (el plano medio se volvía un primer plano).
+        if (Vector(d1) - Vector(h1)).length < 0.7 * v.length:
+            continue
+        if cuerpo_visible(d1, h1) == "ok":
+            print(f"  cámara girada {grados}° (estaba {estado})")
+            return d1, h1, f"girada {grados}"
+    return d0, h0, estado
+
+
+def componer(c, k):
+    """P01: lentes por tamaño de plano (nada más angular que 24 mm: deforma), sujeto descentrado (al 38 % o 62 % del
+    ancho, con aire hacia donde mira) y, si la cámara está quieta, un acercamiento lento del 6 %."""
+    c = dict(c)
+    lente = float(c.get("lente", 28))
+    if lente < 24:
+        f_ = 24 / lente
+        for a_, b_ in (("desde", "hacia"), ("hasta", "hacia_final")):
+            if c.get(a_) and c.get(b_ if c.get(b_) else "hacia"):
+                h_ = Vector(c.get(b_) or c["hacia"])
+                c[a_] = list(h_ + (Vector(c[a_]) - h_) * f_)
+        c["lente"] = lente = 24
+    d_, h_ = Vector(c.get("desde", [0, -3, 1.6])), Vector(c.get("hacia", [0, 0, 1.4]))
+    hasta_ = Vector(c.get("hasta", c.get("desde", [0, -3, 1.6])))
+    if (hasta_ - d_).length < 0.05:
+        c["hasta"] = list(d_ + (h_ - d_) * 0.06)
+    if not c.get("dos"):  # en el plano de dos, el centro ya está entre los dos
+        dist = (h_ - d_).length
+        medio_ancho = dist * 18 / lente * (ANCHO_PX / ALTO_PX)
+        lado = Vector(((h_ - d_).y, -(h_ - d_).x, 0))
+        if lado.length > 0:
+            lado.normalize()
+            corrida = lado * (0.24 * medio_ancho * (1 if k % 2 else -1))
+            for clave_ in ("hacia", "hacia_final"):
+                if c.get(clave_):
+                    c[clave_] = list(Vector(c[clave_]) + corrida)
+    return c
+
+
+def escuchan(toma, ini, fin):
+    """P02: quien escucha también actúa. Mientras otro habla, grita o explica, mira hacia él y asiente de a ratos."""
+    hablan = [a for a in toma.get("acciones", []) if a.get("accion") in ("hablar", "gritar", "senalar", "entregar") and a.get("id") in PERSONAS]
+    ocupados = {}
+    for a in toma.get("acciones", []):
+        t0_ = ini + int(float(a.get("en", 0)) * FPS)
+        ocupados.setdefault(a.get("id"), []).append((t0_, t0_ + int(float(a.get("dura", 1)) * FPS)))
+    extra = []
+    for a in hablan:
+        t0_ = float(a.get("en", 0))
+        dura_ = float(a.get("dura", 2))
+        for oyente in [i for i in PERSONAS if i != a.get("id") and i in GRUPOS]:
+            go, gh = GRUPOS[oyente], GRUPOS[a["id"]]
+            if (go.location - gh.location).length > 4.5:
+                continue
+            ini_o = ini + int((t0_ + 0.5) * FPS)
+            fin_o = min(fin - 2, ini_o + int(min(2.2, dura_) * FPS))
+            if fin_o - ini_o < FPS or any(not (fin_o < x or ini_o > y) for x, y in ocupados.get(oyente, [])):
+                continue
+            extra.append({"id": oyente, "accion": "asentir", "a": a["id"], "en": t0_ + 0.5, "dura": (fin_o - ini_o) / FPS})
+            ocupados.setdefault(oyente, []).append((ini_o, fin_o))
+    return extra
+
+
+CONTROL = {"camara": [], "flotantes": []}
 tomas = spec.get("tomas", [])
 cuadro = 1
 rangos = []
@@ -1350,7 +1611,10 @@ for k, toma in enumerate(tomas):
     n = max(FPS, int(math.ceil(float(toma.get("segundos", 5)) * FPS)))
     ini, fin = cuadro, cuadro + n - 1
     c = toma.get("camara", {})
-    for a in toma.get("acciones", [])[:8]:
+    acciones_ = toma.get("acciones", [])[:8]
+    if ACTUAR:
+        acciones_ = acciones_ + escuchan(toma, ini, fin)
+    for a in acciones_:
         accion(a, ini, fin)
     # Planos de la toma: el principal y los cortes (cada uno con su recorrido; entre uno y otro, corte seco).
     planos_ = [(ini, c)]
@@ -1360,16 +1624,35 @@ for k, toma in enumerate(tomas):
             planos_.append((f, corte))
     for j, (f0, cam) in enumerate(planos_):
         f1 = planos_[j + 1][0] - 1 if j + 1 < len(planos_) else fin
+        if CAMARA_CINE:
+            cam = componer(cam, k * 4 + j)
         camara.data.lens = float(cam.get("lente", 28))
         camara.data.keyframe_insert(data_path="lens", frame=f0)
-        esc.frame_set(f0)
-        d0, h0 = libre(cam.get("desde", [0, -LARGO / 2 + 1, 1.6]), cam.get("hacia", [0, LARGO / 2, 1.4]))
-        esc.frame_set(f1)
-        d1, h1 = libre(cam.get("hasta", cam.get("desde", [0, -LARGO / 2 + 1, 1.6])), cam.get("hacia_final", cam.get("hacia", [0, LARGO / 2, 1.4])))
+        desde_, hacia_ = cam.get("desde", [0, -LARGO / 2 + 1, 1.6]), cam.get("hacia", [0, LARGO / 2, 1.4])
+        hasta_, hacia_f = cam.get("hasta", desde_), cam.get("hacia_final", hacia_)
+        if CAMARA_CINE:
+            d0, h0, e0 = mirar_libre(desde_, hacia_, f0)
+            if e0.startswith("girada"):  # el recorrido gira con la cámara
+                giro_ = math.radians(float(e0.split()[1]))
+                hasta_ = tuple(Vector(hacia_f) + Matrix.Rotation(giro_, 3, "Z") @ (Vector(hasta_) - Vector(hacia_f)))
+            # El movimiento termina antes del corte (8 cuadros quieta) y no arranca de golpe.
+            f1m = f1 - 8 if f1 - f0 > 36 else f1
+            d1, h1, e1 = mirar_libre(hasta_, hacia_f, f1m)
+            CONTROL["camara"].append({"toma": k + 1, "plano": j + 1, "inicio": e0, "fin": e1})
+        else:
+            esc.frame_set(f0)
+            d0, h0 = libre(desde_, hacia_)
+            esc.frame_set(f1)
+            d1, h1 = libre(hasta_, hacia_f)
+            f1m = f1
+            CONTROL["camara"].append({"toma": k + 1, "plano": j + 1, "inicio": cuerpo_visible(d0, h0), "fin": cuerpo_visible(d1, h1)})
         clave(camara, "location", f0, d0)
         clave(mira, "location", f0, h0)
-        clave(camara, "location", f1, d1)
-        clave(mira, "location", f1, h1)
+        clave(camara, "location", f1m, d1)
+        clave(mira, "location", f1m, h1)
+        if f1m != f1:
+            clave(camara, "location", f1, d1)
+            clave(mira, "location", f1, h1)
     for et in toma.get("etiquetas", [])[:3]:
         if et.get("id") in GRUPOS:
             g = GRUPOS[et["id"]]
@@ -1468,6 +1751,36 @@ def render_con_control(carpeta):
         print(f"  cuadros repetidos por velo gris: {repetidos}")
     return n
 
+
+def flotantes(f):
+    """P06: objetos que no apoyan en nada (ni piso ni mueble) en el cuadro f: un rayo para abajo desde su base."""
+    esc.frame_set(f)
+    capa_ = bpy.context.evaluated_depsgraph_get()
+    malos = []
+    for tipo_, g, o_ in TODOS:
+        ident = o_.get("id") or f"{tipo_}@{o_.get('x', 0)},{o_.get('y', 0)}"
+        if g is None or g.name in RAICES_PERSONAS or g.scale.length < 0.05 or o_.get("pared") or tipo_ in (
+                "ventana", "cuadro", "cartel_pared", "puerta", "edificio", "calle", "grua", "cartel"):
+            continue
+        mallas = [h for h in g.children_recursive if h.type == "MESH"]
+        if not mallas:
+            continue
+        zs = [(h.matrix_world @ Vector(v)).z for h in mallas for v in h.bound_box]
+        base = min(zs)
+        if base < 0.03:
+            continue
+        xy = g.matrix_world.translation
+        golpe, punto_, _n, _i, ob, _m = esc.ray_cast(capa_, Vector((xy.x, xy.y, base - 0.01)), Vector((0, 0, -1)), distance=5)
+        hueco = (base - punto_.z) if golpe else base
+        if hueco > 0.06:
+            malos.append({"id": ident, "cuadro": f, "hueco_m": round(hueco, 2)})
+    return malos
+
+
+for k_, ini_, fin_ in rangos:
+    CONTROL["flotantes"].extend(flotantes((ini_ + fin_) // 2))
+CONTROL["modulos"] = {"luz": LUZ_CINE, "lugar": LUGAR_PROPIO, "camara": CAMARA_CINE, "actuar": ACTUAR}
+print("CONTROL_3D", json.dumps(CONTROL, ensure_ascii=False))
 
 hechos = {}
 solo = spec.get("solo_toma")  # para probar: una sola toma

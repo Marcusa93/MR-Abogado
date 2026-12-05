@@ -1,0 +1,115 @@
+{
+ "lugar": "calle",
+ "ancho": 40,
+ "largo": 60,
+ "alto": 30,
+ "objetos": [
+  {
+   "tipo": "edificio",
+   "x": -5,
+   "y": 6,
+   "texto": "ESTUDIO",
+   "pisos": 4,
+   "frente": 8
+  },
+  {
+   "tipo": "arbol",
+   "x": 3,
+   "y": 3
+  },
+  {
+   "tipo": "auto",
+   "x": 4,
+   "y": -2
+  },
+  {
+   "tipo": "persona",
+   "x": -1,
+   "y": 1,
+   "id": "martin",
+   "rot": 0,
+   "color": "verde",
+   "pelo": "castano"
+  },
+  {
+   "tipo": "cartel",
+   "x": 2,
+   "y": 5,
+   "texto": "CONSULTA GRATIS"
+  }
+ ],
+ "tomas": [
+  {
+   "camara": {
+    "desde": [
+     -1,
+     -5.48,
+     1.9
+    ],
+    "hacia": [
+     -1,
+     1,
+     1.15
+    ],
+    "hasta": [
+     1.5,
+     -5.42,
+     1.9
+    ],
+    "hacia_final": [
+     1.5,
+     -1,
+     1.15
+    ],
+    "lente": 28,
+    "cortes": [
+     {
+      "en": 5,
+      "desde": [
+       -0.56,
+       -4.01,
+       1.6
+      ],
+      "hacia": [
+       1.5,
+       -1,
+       1.45
+      ],
+      "hasta": [
+       0.1,
+       -3.05,
+       1.6
+      ],
+      "hacia_final": [
+       1.5,
+       -1,
+       1.45
+      ],
+      "lente": 40
+     }
+    ]
+   },
+   "acciones": [
+    {
+     "id": "martin",
+     "accion": "celebrar",
+     "en": 5,
+     "dura": 2
+    },
+    {
+     "id": "martin",
+     "accion": "mover",
+     "en": 0.3,
+     "dura": 3,
+     "hasta": [
+      1.5,
+      -1
+     ]
+    }
+   ],
+   "etiquetas": [],
+   "historia": "Martín camina tranquilo por la calle",
+   "segundos": 8.266666666666667
+  }
+ ]
+}

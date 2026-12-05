@@ -9,6 +9,7 @@
 import type { GuionVideo } from './escenas-core.ts'
 import type { PiezaTextos } from './historias-core.ts'
 import { UNIVERSOS, type IdUniverso } from './universos.ts'
+import type { DireccionToma } from './escenas3d-core.ts'
 
 export type MotorPlano = 'placa' | 'escena' | 'escena3d'
 
@@ -24,6 +25,9 @@ export interface PlanoManifiesto {
   se_ve: string
   camara: string
   motor: MotorPlano
+  /** Fase 2 (IV): intención, foco, emociones, miradas, criterios y validadores del plano. Solo los motores que dirigen
+   *  personajes (hoy, el Escenario 3D); independiente de Blender: el adaptador lo traduce a su JSON. */
+  direccion?: DireccionToma
 }
 
 export interface Manifiesto {
@@ -47,6 +51,7 @@ const segundosDe = (texto: string) => {
 /** Manifiesto de un video por escenas. `fondos`: lo que quedó de fondo en cada escena (el detalle de la fábrica). */
 export function manifiestoEscenas(g: GuionVideo, opciones: {
   universo: IdUniverso; frase_central?: string; pista_id?: string | null; fondos?: string[]; fuentes?: string[]; cierre?: string
+  direcciones?: DireccionToma[]
 }): Manifiesto {
   const u = UNIVERSOS[opciones.universo]
   return {
@@ -63,6 +68,7 @@ export function manifiestoEscenas(g: GuionVideo, opciones: {
       se_ve: opciones.fondos?.[i] ? `${e.prompt_imagen || e.busqueda} (${opciones.fondos[i]})` : (e.prompt_imagen || e.busqueda),
       camara: u.camara,
       motor: opciones.universo === 'escenario' ? 'escena3d' : 'escena',
+      ...(opciones.direcciones?.[i] ? { direccion: opciones.direcciones[i] } : {}),
     })),
     musica: { pista_id: opciones.pista_id ?? null, animo: u.musica.animo },
     cierre: opciones.cierre ?? 'Logo animado del estudio',

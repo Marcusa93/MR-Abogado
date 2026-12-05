@@ -941,6 +941,20 @@ async function hacerEscenario(pieza, dirTrabajo) {
   }
   const segundos3d = Math.round((Date.now() - t3d) / 1000);
   const tomasTodas = mundos.flatMap((m) => m.tomas);
+  // Quality Gate 2 (docs/contenidos/protocolos-escenario.md, P06): construir.py deja en el log de cada toma lo que
+  // midió (cámara tapada o adentro de algo, objetos flotantes). Va con la pieza para el expediente.
+  const control3d = motor === 'eevee' ? specs.map((_, k) => {
+    try {
+      const log = readFileSync(join(dir, `modal-${k + 1}`, 'toma-1.log'), 'utf8');
+      const linea = log.split('\n').find((l) => l.startsWith('CONTROL_3D '));
+      return linea ? JSON.parse(linea.slice(11)) : null;
+    } catch { return null; }
+  }) : null;
+  const fallas3d = (control3d || []).flatMap((c, k) => c ? [
+    ...c.camara.filter((x) => x.inicio !== 'ok' && !String(x.inicio).startsWith('girada')).map((x) => `lugar ${k + 1}, toma ${x.toma}: cámara ${x.inicio}`),
+    ...c.flotantes.map((x) => `lugar ${k + 1}: ${x.id} flota ${x.hueco_m} m`),
+  ] : []);
+  if (fallas3d.length) console.warn(`[contenidos] control del Escenario: ${fallas3d.join('; ')}`);
   // 4. Armado de siempre, con las voces ya hechas y los clips de Blender como fondo.
   const hecho = await hacerEscenas({
     ...pieza,
@@ -955,7 +969,7 @@ async function hacerEscenario(pieza, dirTrabajo) {
         .slice(0, 1).map((x) => ({ texto: x.texto.trim().slice(0, 30), en: Math.max(0, Math.min(30, Number(x.en) || 0)) })),
     })),
   }, dirTrabajo);
-  return { ...hecho, segundos: Math.round((Date.now() - inicio) / 1000), segundos_3d: segundos3d, motor_3d: motor };
+  return { ...hecho, segundos: Math.round((Date.now() - inicio) / 1000), segundos_3d: segundos3d, motor_3d: motor, control_3d: control3d, fallas_3d: fallas3d };
 }
 
 async function procesar(id, pedido) {

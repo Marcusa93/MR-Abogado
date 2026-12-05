@@ -778,3 +778,78 @@ Una toma de despido: {"historia":"El jefe le grita a Martín que está despedido
 "medio","sujeto":"jefe","lado":"izquierda","movimiento":"acercar"},"acciones":[{"id":"jefe","accion":"gritar","a":"martin",
 "dice":"¡Estás despedido!","en":0.4,"dura":2.2},{"id":"martin","accion":"cabizbajo","en":1.5,"dura":3}]}.
 Una toma por escena, en el mismo orden (contando todas las partes).`
+
+// ── Dirección de cada toma (mandato fase 2, IV): lo que el manifiesto guarda además de qué se ve ──────────────────
+/** Lo que expresa cada gesto: el estado del personaje y la intención del plano (protocolo P01/P02). */
+const EMOCION_GESTO: Record<string, { emocion: string; intencion: string }> = {
+  gritar: { emocion: 'enojo', intencion: 'conflicto' },
+  cabizbajo: { emocion: 'abatimiento', intencion: 'vulnerabilidad' },
+  pensar: { emocion: 'duda', intencion: 'incertidumbre' },
+  negar: { emocion: 'rechazo', intencion: 'conflicto' },
+  asentir: { emocion: 'acuerdo', intencion: 'escucha' },
+  hablar: { emocion: 'atención', intencion: 'explicación' },
+  senalar: { emocion: 'seguridad', intencion: 'autoridad' },
+  entregar: { emocion: 'presión', intencion: 'tensión' },
+  firmar: { emocion: 'decisión', intencion: 'resolución' },
+  dar_la_mano: { emocion: 'confianza', intencion: 'resolución' },
+  celebrar: { emocion: 'alivio', intencion: 'resolución' },
+  golpear_mesa: { emocion: 'enojo', intencion: 'conflicto' },
+  llevar: { emocion: 'cansancio', intencion: 'desplazamiento' },
+}
+
+export interface DireccionToma {
+  intencion: string
+  /** Quién o qué tiene que mirar el espectador. */
+  foco: string | null
+  emociones: Record<string, string>
+  acciones: { principal: string | null; secundarias: string[] }
+  miradas: { quien: string; a: string }[]
+  interacciones: string[]
+  recurso: string
+  criterios: string[]
+  validadores: string[]
+}
+
+/** Criterios de aceptación de toda toma del Escenario (Quality Gate 2, protocolo P06). */
+export const CRITERIOS_TOMA = [
+  'La acción principal se entiende sin sonido ni subtítulos',
+  'El foco se ve entero: la cámara no queda tapada ni dentro de un objeto',
+  'Nada flota ni atraviesa a otro objeto',
+  'Hay luz con dirección: contraste suficiente, nada lavado',
+]
+export const VALIDADORES_TOMA = ['camara_libre', 'sujeto_visible', 'flotantes', 'exposicion']
+
+export function direccionDeToma(t: Toma3d): DireccionToma {
+  const gestos = t.acciones.filter((a) => EMOCION_GESTO[a.accion])
+  const principal = gestos[0] ?? t.acciones[0] ?? null
+  const emociones: Record<string, string> = {}
+  for (const a of gestos) emociones[a.id] ??= EMOCION_GESTO[a.accion].emocion
+  const intencion = principal ? EMOCION_GESTO[principal.accion]?.intencion ?? 'mostrar el lugar' : 'mostrar el lugar'
+  const plano = t.camara.lente >= 40 ? 'primer plano' : t.camara.lente >= 28 ? 'plano medio' : 'plano general'
+  const dos = t.acciones.some((a) => a.a)
+  return {
+    intencion,
+    foco: principal?.id ?? null,
+    emociones,
+    acciones: {
+      principal: principal ? `${principal.id} ${principal.accion}${principal.a ? ` a ${principal.a}` : ''}` : null,
+      secundarias: t.acciones.slice(1).map((a) => `${a.id} ${a.accion}`),
+    },
+    miradas: t.acciones.filter((a) => a.a).map((a) => ({ quien: a.id, a: a.a! })),
+    interacciones: t.acciones.filter((a) => a.accion === 'entregar' || a.accion === 'dar_la_mano' || a.accion === 'llevar')
+      .map((a) => `${a.id} ${a.accion}${a.a ? ` a ${a.a}` : ''}${a.objeto ? ` (${a.objeto})` : ''}`),
+    recurso: `${plano}${dos ? ' de dos' : ''}: ${{
+      conflicto: 'los dos en cuadro, quien grita domina el encuadre',
+      vulnerabilidad: 'más cerrado y descentrado, con aire alrededor del personaje',
+      incertidumbre: 'descentrado, el personaje mira fuera del cuadro',
+      autoridad: 'simétrico, cámara a la altura del pecho',
+      resolucion: 'plano sostenido, los dos a la misma altura',
+      resolución: 'plano sostenido, los dos a la misma altura',
+      tensión: 'plano de dos, el objeto entre los dos',
+      escucha: 'el que escucha también en cuadro',
+      explicación: 'el que explica de frente y el otro de espaldas o de costado',
+    }[intencion] ?? 'acercamiento lento'}`,
+    criterios: CRITERIOS_TOMA,
+    validadores: VALIDADORES_TOMA,
+  }
+}

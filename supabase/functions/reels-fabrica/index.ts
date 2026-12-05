@@ -93,7 +93,7 @@ import {
 import {
   cloudflareConfigurado, cuentaCloudflare, generarImagenIA, iaImagenesDisponible, probarCloudflare, tipoImagen,
 } from '../_shared/ia-imagenes.ts'
-import { ESCENARIO_SYSTEM, leerMundo3d, type Mundo3d } from '../_shared/escenas3d-core.ts'
+import { direccionDeToma, ESCENARIO_SYSTEM, leerMundo3d, type Mundo3d } from '../_shared/escenas3d-core.ts'
 import { bajarAnimacion, estadoAnimacion, iniciarAnimacion } from '../_shared/ia-video.ts'
 import { elegirEstilo, ESTILOS_VISUALES, IDS_ESTILOS, type IdEstiloVisual } from '../_shared/estilos-visuales.ts'
 import {
@@ -1331,6 +1331,7 @@ async function videoEscenario(
     await guardarManifiesto(admin, {
       contenido_id: id, formato: 'video', universo: 'escenario', material: o.material,
       manifiesto: manifiestoEscenas(g, {
+        direcciones: mundo.tomas.map(direccionDeToma),
         universo: 'escenario', frase_central: o.auditoria?.auditoria?.frase_central,
         pista_id: (musica as { id?: string } | undefined)?.id ?? null,
         fondos: mundo.tomas.map((t, i) => `${lugarDeToma(mundo, i)}, toma ${i + 1}: ${t.historia ? `${t.historia}. ` : ''}${t.acciones.map((a) => `${a.id} ${a.accion}`).join(', ') || 'cámara'}${

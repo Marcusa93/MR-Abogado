@@ -328,6 +328,13 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   (`companero`, o `camara.con`). Muebles low-poly de Polyfork (`/opt/escenas-3d/polyfork`, licencia de uso comercial
   sin atribución; tabla `MUEBLES` de construir.py, en Modal) reemplazan a los de bloques con Eevee; tipos nuevos:
   computadora, impresora, archivero, sofa, pizarra, mostrador.
+- **Fase 2 del Escenario (05/12/2026):** protocolos P01–P06, matriz de repositorios y plan en
+  `docs/contenidos/protocolos-escenario.md`. Las mejoras de `construir.py` son módulos con interruptor, apagados por
+  defecto hasta que Marco los apruebe (art. 33: cambian la estética): `LUZ_3D`, `LUGAR_3D`, `CAMARA_3D`, `ACTUAR_3D`
+  (se prenden con `VARIABLES_3D=LUZ_3D=si,...` en el entorno de la fábrica). Siempre activos: `CONTROL_3D` (cámara
+  tapada o adentro, objetos flotantes; la fábrica lo devuelve en `control_3d`/`fallas_3d`), lámpara de pie si no hay
+  mesa y documento apoyado sobre la mesa. Manifiesto con `planos[].direccion` (`direccionDeToma`). Toda mejora se
+  compara antes en el benchmark de Martín (`vps/escenas-3d/benchmark/`, `correr.sh`, resultados en `RESULTADOS.md`).
 - **Voz de Marco en los videos (04/12/2026):** historias y reels con voz, videos por escenas y escenario los lee Marco con
   su voz clonada en ElevenLabs (clonación profesional, `voice_id` `31bUNhoYde00h3b5NWzB`, modelo `eleven_v4`, plan
   Creator). `reels-fabrica` manda `voz_de` (`vozVideos()`, secreto `VOZ_VIDEOS=daniela` vuelve a Piper) y la VPS llama a
