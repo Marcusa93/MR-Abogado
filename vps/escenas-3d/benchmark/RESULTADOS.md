@@ -50,3 +50,20 @@ Lo que más pesa es la luz: más luces de área con sombra.
   - en la fábrica, la mano del jefe al entregar el papel llega a la cara de Martín;
   - la pose de «pensar» estira el brazo en lugar de llevar la mano al mentón;
   - la calle tiene a Martín chico en el plano general.
+
+## Versión final en producción (05/12/2026, tarde)
+
+Marco aprobó los cuatro módulos y quedaron prendidos en la fábrica (`escenario.conf`). Además:
+- el abogado es rubio, como Marco;
+- todos los personajes tienen zapatos;
+- la pose «pensar» lleva la mano al mentón (codo doblado);
+- «entregar» ya no llega a la cara.
+
+Video de prueba (pieza 469bacef, 70 s, voz de Marco):
+- el pedido completo tardó 14 min;
+- la auditoría aprobó después de 1 corrección, repartida en dos llamadas encadenadas.
+
+Sigue pendiente:
+- dos tomas sin personaje: un primer plano de la pizarra y el cuarto vacío;
+- el jefe de la fábrica también salió rubio: conviene que el elenco no repita el pelo del abogado;
+- Martín de espaldas y chico en la calle.

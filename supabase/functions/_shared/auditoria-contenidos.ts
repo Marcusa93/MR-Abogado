@@ -139,23 +139,51 @@ export async function auditarConCorreccion<T>(
     reescribir: (pedido: string) => Promise<T | null>
   },
 ): Promise<ResultadoAuditoria<T>> {
-  let pieza = inicial
-  const primera = opciones.textos(pieza)
-  const tema = [primera.titulo, ...primera.textos.map((t) => t.texto)].join('\n').slice(0, 2000)
-  const { texto: normas, normas: consultadas } = await normasPara(admin, tema, apiKey)
-  const rondas: Auditoria[] = []
-  for (let i = 0; i < RONDAS_MAX; i++) {
-    const a = await auditar(apiKey, opciones.textos(pieza), opciones.material, normas)
-    if (!a) break
-    rondas.push(a)
-    if (a.veredicto === 'aprobada' || i === RONDAS_MAX - 1) break
-    const nueva = await opciones.reescribir(pedidoCorreccion(a))
-    if (!nueva) break
-    pieza = nueva
+  let estado: EstadoAuditoria<T> = { pieza: inicial, rondas: [] }
+  for (;;) {
+    const r = await auditarPaso(admin, apiKey, estado, opciones)
+    if (r.fin) return r.resultado
+    estado = r.estado
   }
-  // Si la última ronda auditó una versión anterior a la que quedó (porque reescribir falló), la auditoría vale igual:
-  // la pieza que quedó es la de esa ronda.
-  return { pieza, auditoria: rondas[rondas.length - 1] ?? null, rondas, normas: consultadas }
+}
+
+/** Lo que una ronda le pasa a la siguiente (puede viajar en el cuerpo de otra llamada a la function). */
+export interface EstadoAuditoria<T> {
+  pieza: T
+  rondas: Auditoria[]
+  normas?: { texto: string; normas: NormaConsultada[] }
+}
+
+/**
+ * Una sola ronda: audita la pieza y, si hace falta y quedan rondas, pide la versión corregida. Sirve para repartir
+ * la auditoría en varias llamadas cortas (una function tiene 150 s: tres rondas con Opus no entran en una).
+ */
+export async function auditarPaso<T>(
+  admin: Admin, apiKey: string, estado: EstadoAuditoria<T>, opciones: {
+    material: string
+    textos: (pieza: T) => TextosAuditables
+    reescribir: (pedido: string) => Promise<T | null>
+  },
+): Promise<{ fin: true; resultado: ResultadoAuditoria<T> } | { fin: false; estado: EstadoAuditoria<T> }> {
+  let normas = estado.normas
+  if (!normas) {
+    const primera = opciones.textos(estado.pieza)
+    const tema = [primera.titulo, ...primera.textos.map((t) => t.texto)].join('\n').slice(0, 2000)
+    normas = await normasPara(admin, tema, apiKey)
+  }
+  const rondas = [...estado.rondas]
+  const terminar = () => ({
+    fin: true as const,
+    resultado: { pieza: estado.pieza, auditoria: rondas[rondas.length - 1] ?? null, rondas, normas: normas!.normas },
+  })
+  const a = await auditar(apiKey, opciones.textos(estado.pieza), opciones.material, normas.texto)
+  if (!a) return terminar()
+  rondas.push(a)
+  if (a.veredicto === 'aprobada' || rondas.length >= RONDAS_MAX) return terminar()
+  const nueva = await opciones.reescribir(pedidoCorreccion(a))
+  // Si no se pudo reescribir, la auditoría de esta ronda vale para la pieza que quedó.
+  if (!nueva) return terminar()
+  return { fin: false, estado: { pieza: nueva, rondas, normas } }
 }
 
 /** Guarda (o completa) el expediente de la producción. No frena la pieza si la tabla falla. */

@@ -110,7 +110,10 @@ import {
 import { generarGuion, type Guion, guionAContenidoRow } from '../_shared/guion-reel-core.ts'
 import { DIAS_SIN_REPETIR_FUENTE, GUIONES_POR_SEMANA, textoGuionParaGrabar } from '../_shared/grabaciones.ts'
 import { programarPieza, textoPiezaProgramada } from '../_shared/ritmo-contenidos.ts'
-import { auditarConCorreccion, auditoriaActiva, guardarExpediente, guardarManifiesto, type ResultadoAuditoria } from '../_shared/auditoria-contenidos.ts'
+import {
+  auditarConCorreccion, auditarPaso, auditoriaActiva, guardarExpediente, guardarManifiesto, type EstadoAuditoria,
+  type ResultadoAuditoria,
+} from '../_shared/auditoria-contenidos.ts'
 import { manifiestoEscenas, manifiestoPieza } from '../_shared/manifiesto.ts'
 import { motivoBloqueo, resumenAuditoria, type TextosAuditables } from '../_shared/auditoria-core.ts'
 import {
@@ -1042,12 +1045,51 @@ async function fondosDeEscenas(
   return { visuales, detalle, primerStock, rutasIA }
 }
 
+/** Sigue el trabajo después de responder (EdgeRuntime.waitUntil); sin él, espera. */
+function enSegundoPlano(tarea: Promise<unknown>) {
+  const er = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime
+  if (er?.waitUntil) er.waitUntil(tarea)
+  else void tarea
+}
+
+/**
+ * Pasa la etapa siguiente a otra llamada de esta misma function, con sus propios 150 s. La llamada responde enseguida
+ * (la etapa corre en segundo plano), así que esta no se queda esperando. false si no se pudo pedir.
+ */
+async function encadenar(body: Record<string, unknown>): Promise<boolean> {
+  const secreto = Deno.env.get('CRON_SECRET')
+  if (!secreto) return false
+  const res = await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/${FUNCTION_NAME}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-cron-secret': secreto },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(20_000),
+  }).catch((e) => { console.error(`[${FUNCTION_NAME}] encadenar:`, e); return null })
+  if (!res?.ok) console.error(`[${FUNCTION_NAME}] encadenar: ${res?.status}`)
+  return !!res?.ok
+}
+
+/** Borrador del video mientras el guion sigue en revisión (se completa al aprobarse). */
+async function borradorVideo(
+  admin: Admin, autorId: string, titulo: string, body: { publicar_el?: string | null; publicar_hora?: string | null },
+): Promise<string | null> {
+  const fecha = /^\d{4}-\d{2}-\d{2}$/.test(String(body.publicar_el ?? '')) ? String(body.publicar_el) : null
+  const hora = /^\d{2}:\d{2}/.test(String(body.publicar_hora ?? '')) ? String(body.publicar_hora).slice(0, 5) : null
+  const { data } = await admin.from('contenidos').insert({
+    titulo, categoria: 'instagram', estado: 'borrador', created_by: autorId, reel_estado: 'procesando',
+    instagram_formato: 'reel', publicar_el: fecha, publicar_hora: fecha ? hora : null,
+  }).select('id').single()
+  return (data as { id?: string } | null)?.id ?? null
+}
+
 /** 'video': reel de 45 a 90 s por escenas a partir de un texto. Queda un borrador (formato reel) y la VPS lo arma. */
 async function video(
   req: Request, admin: Admin, autorId: string,
   body: {
     texto?: string; contexto?: string; publicar_el?: string | null; publicar_hora?: string | null; estilo?: string
     animar?: boolean; estilo_visual?: string; universo?: string
+    /** Interno: la ronda de auditoría que sigue y el borrador ya creado (ver `encadenar`). */
+    _auditoria?: EstadoAuditoria<GuionVideo>; _contenido?: string
   },
 ) {
   const universo = universoDe('escenas', body.universo)
@@ -1084,8 +1126,12 @@ async function video(
     reglasGuion(universo)]
     .filter(Boolean).join('\n\n')
   const inputBytes = estimateBytes(VIDEO_SYSTEM + mensaje)
-  const guard = await checkLlmGuard(admin, autorId, FUNCTION_NAME, inputBytes)
-  if (!guard.ok) return json(req, { error: guard.error }, guard.status)
+  // Una ronda que sigue (encadenada) ya pasó el control al empezar.
+  const sigue = body._auditoria && body._contenido ? { estado: body._auditoria, id: body._contenido } : null
+  if (!sigue) {
+    const guard = await checkLlmGuard(admin, autorId, FUNCTION_NAME, inputBytes)
+    if (!guard.ok) return json(req, { error: guard.error }, guard.status)
+  }
   const pedirGuion = async (texto: string): Promise<string | null> => {
     const res = await fetchOpenRouter(`${FUNCTION_NAME}-video`, OPENROUTER_URL, {
       method: 'POST',
@@ -1103,12 +1149,16 @@ async function video(
     const d = await res.json() as { choices?: { message?: { content?: string } }[] }
     return d.choices?.[0]?.message?.content ?? null
   }
-  const crudo = await pedirGuion(mensaje)
-  logLlmCall(admin, autorId, FUNCTION_NAME, inputBytes)
-  if (!crudo) return json(req, { error: 'La IA no respondió. Probá de nuevo en un rato.' }, 502)
-  const v = validarGuionVideo(crudo)
-  if (!v.ok) return json(req, { error: v.motivo }, 422)
-  let g = v.g
+  let g: GuionVideo
+  if (sigue) g = sigue.estado.pieza
+  else {
+    const crudo = await pedirGuion(mensaje)
+    logLlmCall(admin, autorId, FUNCTION_NAME, inputBytes)
+    if (!crudo) return json(req, { error: 'La IA no respondió. Probá de nuevo en un rato.' }, 502)
+    const v = validarGuionVideo(crudo)
+    if (!v.ok) return json(req, { error: v.motivo }, 422)
+    g = v.g
+  }
 
   // Auditoría independiente, como en las piezas: con críticos o graves se pide otro guion; si siguen, no se fabrica.
   const textosGuion = (x: GuionVideo): TextosAuditables => ({
@@ -1119,9 +1169,11 @@ async function video(
       { donde: 'texto de la publicación', texto: x.caption },
     ],
   })
+  // Una ronda por llamada: con correcciones, tres rondas con Opus pasan los 150 s de la function (error 546 y el video
+  // nunca se pedía). Si hace falta otra ronda, el borrador queda creado y la ronda sigue en otra llamada.
   let auditoria: ResultadoAuditoria<GuionVideo> | null = null
   if (auditoriaActiva()) {
-    auditoria = await auditarConCorreccion(admin, apiKey, g, {
+    const paso = await auditarPaso(admin, apiKey, sigue?.estado ?? { pieza: g, rondas: [] }, {
       material,
       textos: textosGuion,
       reescribir: async (pedido) => {
@@ -1129,10 +1181,31 @@ async function video(
         return otra.ok ? otra.g : null
       },
     })
+    if (!paso.fin) {
+      const nuevo = paso.estado.pieza
+      const id = sigue?.id ?? await borradorVideo(admin, autorId, nuevo.titulo, body)
+      if (!id) return json(req, { error: 'No se pudo crear el borrador del video.' }, 500)
+      await admin.from('contenidos').update({
+        notas_internas: `Guion en revisión: ronda ${paso.estado.rondas.length + 1} de la auditoría.`,
+      }).eq('id', id)
+      const ok = await encadenar({ ...body, action: 'video', autor_id: autorId, _auditoria: paso.estado, _contenido: id })
+      if (!ok) {
+        await admin.from('contenidos').update({ reel_estado: 'error', notas_internas: 'No se pudo seguir con la auditoría del guion.' }).eq('id', id)
+        return json(req, { error: 'No se pudo seguir con la auditoría del guion.', contenido: id }, 502)
+      }
+      return json(req, {
+        contenido: id, trabajo: null, formato: 'reel', armando: true,
+        textos: { titulo: nuevo.titulo, escenas: nuevo.escenas.length, caption: nuevo.caption },
+      })
+    }
+    auditoria = paso.resultado
     g = auditoria.pieza
     const a = auditoria.auditoria
     if (a && a.veredicto !== 'aprobada') {
-      await guardarExpediente(admin, { formato: 'video', material, resultado: auditoria, textos_finales: textosGuion(g) })
+      await guardarExpediente(admin, { contenido_id: sigue?.id ?? null, formato: 'video', material, resultado: auditoria, textos_finales: textosGuion(g) })
+      if (sigue) {
+        await admin.from('contenidos').update({ reel_estado: 'error', notas_internas: `No se fabricó: ${motivoBloqueo(a)}` }).eq('id', sigue.id)
+      }
       return json(req, { error: motivoBloqueo(a), auditoria: a }, 422)
     }
   }
@@ -1141,26 +1214,38 @@ async function video(
 
   const fecha = /^\d{4}-\d{2}-\d{2}$/.test(String(body.publicar_el ?? '')) ? String(body.publicar_el) : null
   const hora = /^\d{2}:\d{2}/.test(String(body.publicar_hora ?? '')) ? String(body.publicar_hora).slice(0, 5) : null
-  const { data: fila, error: iErr } = await admin.from('contenidos').insert({
-    titulo: g.titulo, categoria: 'instagram', estado: 'borrador', cuerpo: caption, hashtags: g.hashtags || null,
+  const datos = {
+    titulo: g.titulo, cuerpo: caption, hashtags: g.hashtags || null,
     notas_internas: [g.por_que, notaAuditoria, notaEstilo, `Guion (voz ${vozVideos() === 'marco' ? 'de Marco' : 'de Daniela'}):\n${guionTexto(g)}`].filter(Boolean).join('\n\n'),
-    created_by: autorId, reel_estado: 'procesando', instagram_formato: 'reel',
-    publicar_el: fecha, publicar_hora: fecha ? hora : null,
-  }).select('id').single()
-  if (iErr || !fila) return json(req, { error: `No se pudo crear el borrador: ${iErr?.message}` }, 500)
-  const id = (fila as { id: string }).id
+  }
+  let id: string
+  if (sigue) {
+    const { error: uErr } = await admin.from('contenidos').update(datos).eq('id', sigue.id)
+    if (uErr) return json(req, { error: `No se pudo completar el borrador: ${uErr.message}` }, 500)
+    id = sigue.id
+  } else {
+    const { data: fila, error: iErr } = await admin.from('contenidos').insert({
+      ...datos, categoria: 'instagram', estado: 'borrador',
+      created_by: autorId, reel_estado: 'procesando', instagram_formato: 'reel',
+      publicar_el: fecha, publicar_hora: fecha ? hora : null,
+    }).select('id').single()
+    if (iErr || !fila) return json(req, { error: `No se pudo crear el borrador: ${iErr?.message}` }, 500)
+    id = (fila as { id: string }).id
+  }
   if (auditoria) {
     await guardarExpediente(admin, { contenido_id: id, formato: 'video', material, resultado: auditoria, textos_finales: textosGuion(g) })
   }
 
   if (escenario) {
-    // El mundo 3D lo escribe la IA en segundo plano (puede tardar un par de minutos); el borrador ya está creado y el
-    // video llega por el aviso de la fábrica, como cualquier otro.
-    const tarea = videoEscenario(req, admin, autorId, { id, g, material, apiKey, auditoria })
-      .catch((e) => console.error(`[${FUNCTION_NAME}] escenario ${id}:`, e))
-    const er = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime
-    if (er?.waitUntil) er.waitUntil(tarea)
-    else await tarea
+    // El mundo 3D lo escribe la IA en otra llamada (puede tardar un par de minutos y esta ya gastó parte de sus
+    // 150 s); el borrador ya está creado y el video llega por el aviso de la fábrica, como cualquier otro.
+    const fuentes = [...new Set((auditoria?.normas ?? []).map((n) => `${n.titulo}${n.articulo ? ` art. ${n.articulo}` : ''}`))].slice(0, 12)
+    const ok = await encadenar({ action: 'video', autor_id: autorId, _escenario: { id, g, material, fuentes, frase_central: auditoria?.auditoria?.frase_central } })
+    if (!ok) {
+      const tarea = videoEscenario(req, admin, autorId, { id, g, material, apiKey, fuentes, frase_central: auditoria?.auditoria?.frase_central })
+        .catch((e) => console.error(`[${FUNCTION_NAME}] escenario ${id}:`, e))
+      enSegundoPlano(tarea)
+    }
     return json(req, {
       contenido: id, trabajo: null, formato: 'reel', armando: true,
       textos: { titulo: g.titulo, escenas: g.escenas.length, caption: g.caption },
@@ -1293,14 +1378,13 @@ function lugarDeToma(m: Mundo3d, i: number): string {
  */
 async function videoEscenario(
   req: Request, admin: Admin, autorId: string,
-  o: { id: string; g: GuionVideo; material: string; apiKey: string; auditoria: ResultadoAuditoria<GuionVideo> | null },
+  o: { id: string; g: GuionVideo; material: string; apiKey: string; fuentes: string[]; frase_central?: string },
 ) {
-  const { id, g } = o
+  const { id, g, fuentes } = o
   const fallar = async (motivo: string) => {
     await admin.from('contenidos').update({ reel_estado: 'error' }).eq('id', id)
     return json(req, { error: `${motivo} El guion quedó como borrador.`, contenido: id }, 502)
   }
-  const fuentes = [...new Set((o.auditoria?.normas ?? []).map((n) => `${n.titulo}${n.articulo ? ` art. ${n.articulo}` : ''}`))].slice(0, 12)
   const mundo = await escribirMundo3d(o.apiKey, g, o.material, fuentes)
   logLlmCall(admin, autorId, FUNCTION_NAME, estimateBytes(ESCENARIO_SYSTEM + o.material.slice(0, 1500)))
   if (!mundo) return await fallar('La IA no pudo describir el mundo 3D.')
@@ -1332,11 +1416,11 @@ async function videoEscenario(
       contenido_id: id, formato: 'video', universo: 'escenario', material: o.material,
       manifiesto: manifiestoEscenas(g, {
         direcciones: mundo.tomas.map(direccionDeToma),
-        universo: 'escenario', frase_central: o.auditoria?.auditoria?.frase_central,
+        universo: 'escenario', frase_central: o.frase_central,
         pista_id: (musica as { id?: string } | undefined)?.id ?? null,
         fondos: mundo.tomas.map((t, i) => `${lugarDeToma(mundo, i)}, toma ${i + 1}: ${t.historia ? `${t.historia}. ` : ''}${t.acciones.map((a) => `${a.id} ${a.accion}`).join(', ') || 'cámara'}${
           t.etiquetas.length ? `; etiquetas: ${t.etiquetas.map((e) => e.texto).join(', ')}` : ''}`),
-        fuentes: o.auditoria?.normas.map((n) => `${n.titulo}${n.articulo ? ` art. ${n.articulo}` : ''}`),
+        fuentes,
       }),
     }).catch(() => {})
     const r = await mandarEscenas(pieza as unknown as PiezaEscenas)
@@ -2263,7 +2347,32 @@ Deno.serve(async (req) => {
       }
       if (body.action === 'hacer_propuesta') return await hacerPropuesta(req, admin, autor, body)
       if (body.action === 'aprobar_lote') return await aprobarLote(req, admin, autor, body as { lote?: string })
-      if (body.action === 'video') return await video(req, admin, autor, body)
+      if (body.action === 'video') {
+        // Etapas encadenadas (encadenar): responden enseguida y siguen en segundo plano con sus propios 150 s.
+        const b = body as Record<string, unknown>
+        if (esSistema && b._escenario) {
+          const e = b._escenario as { id: string; g: GuionVideo; material: string; fuentes: string[]; frase_central?: string }
+          const apiKey = Deno.env.get('OPENROUTER_API_KEY') ?? ''
+          enSegundoPlano(videoEscenario(req, admin, autor, { ...e, apiKey })
+            .catch((x) => console.error(`[${FUNCTION_NAME}] escenario ${e.id}:`, x)))
+          return json(req, { ok: true, etapa: 'escenario' }, 202)
+        }
+        if (esSistema && b._auditoria && b._contenido) {
+          const id = String(b._contenido)
+          enSegundoPlano(video(req, admin, autor, body).then(async (r) => {
+            if (r.status >= 400) {
+              const d = await r.json().catch(() => ({})) as { error?: string }
+              console.error(`[${FUNCTION_NAME}] video ${id}: ${d.error ?? r.status}`)
+              await admin.from('contenidos').update({ reel_estado: 'error' }).eq('id', id).eq('reel_estado', 'procesando')
+            }
+          }).catch(async (x) => {
+            console.error(`[${FUNCTION_NAME}] video ${id}:`, x)
+            await admin.from('contenidos').update({ reel_estado: 'error' }).eq('id', id)
+          }))
+          return json(req, { ok: true, etapa: 'auditoria' }, 202)
+        }
+        return await video(req, admin, autor, body)
+      }
       if (body.action === 'banco_subida') return await bancoSubida(req, admin, autor, body)
       if (body.action === 'banco_etiquetar') return await bancoEtiquetar(req, admin, autor, body)
       return await pieza(req, admin, autor, { ...body, formato: body.action === 'historia' ? 'historia' : body.formato })

@@ -284,7 +284,7 @@ USAR_MODELOS = EEVEE and MODELOS_DIR.exists() and os.environ.get("MODELOS_3D", "
 ESCALA_MODELO = 0.56  # 3,28 unidades del modelo → 1,84 m
 ANIM = {}  # id → {arm, acts, huesos, seg: [(desde, hasta, clip, modo)], gestos: [(desde, hasta)], ...}
 PIEL = {"clara": (0.80, 0.58, 0.45, 1), "oscura": (0.42, 0.27, 0.18, 1)}
-PELO_RGB = {"gris": (0.42, 0.42, 0.44, 1), "rubio": (0.78, 0.6, 0.3, 1), "castano": (0.25, 0.15, 0.08, 1), "negro": (0.04, 0.035, 0.03, 1)}
+PELO_RGB = {"gris": (0.42, 0.42, 0.44, 1), "rubio": (0.78, 0.6, 0.3, 1), "rubio_marco": (0.62, 0.45, 0.2, 1), "castano": (0.25, 0.15, 0.08, 1), "negro": (0.04, 0.035, 0.03, 1)}
 HUESOS_GESTO = {"cadera": "Torso", "cuello": "Neck", "hd": "UpperArm.L", "hi": "UpperArm.R"}
 ANTEBRAZOS = {"hd": "LowerArm.L", "hi": "LowerArm.R"}  # con el brazo levantado, el antebrazo se estira (si no, colgaba)
 
@@ -312,6 +312,34 @@ def elegir_modelo(o):
     return (f"Casual_{sufijo}" if sum(map(ord, ident)) % 2 else f"Casual2_{sufijo}"), ropa
 
 
+ZAPATOS = {"Suit": (0.035, 0.022, 0.015, 1), "Casual": (0.05, 0.05, 0.06, 1), "Casual2": (0.06, 0.08, 0.16, 1)}
+
+
+def calzar(objetos, nombre):
+    """Los modelos vienen descalzos (el pie es la misma piel). Las caras de piel debajo del ruedo del pantalón (0,17 del
+    modelo, recién importado) pasan a un material de zapato: de cuero con traje, zapatillas blancas o azules si no."""
+    color = ZAPATOS.get(nombre.split("_")[0], ZAPATOS["Suit"])
+    m = bpy.data.materials.new(f"zapatos_{nombre}")
+    m.diffuse_color = color
+    m.use_nodes = True
+    n = m.node_tree.nodes.get("Principled BSDF")
+    if n is not None:
+        n.inputs["Base Color"].default_value = color
+        n.inputs["Roughness"].default_value = 0.45 if nombre.startswith("Suit") else 0.8
+    for ob in objetos:
+        if ob.type != "MESH" or not ob.data.materials:
+            continue
+        piel = [i for i, x in enumerate(ob.data.materials) if x is not None and x.name.startswith("Skin")]
+        if not piel:
+            continue
+        ob.data.materials.append(m)
+        nuevo = len(ob.data.materials) - 1
+        mw = ob.matrix_world
+        for poli in ob.data.polygons:
+            if poli.material_index in piel and max((mw @ ob.data.vertices[v].co).z for v in poli.vertices) < 0.19:
+                poli.material_index = nuevo
+
+
 def persona_modelo(g, o):
     nombre, ropa = elegir_modelo(o)
     antes = set(bpy.data.objects)
@@ -320,13 +348,15 @@ def persona_modelo(g, o):
     for ob in [x for x in bpy.data.objects if x not in antes and x.name.startswith("Icosphere")]:
         bpy.data.objects.remove(ob)
     nuevos = [x for x in bpy.data.objects if x not in antes]
+    calzar(nuevos, nombre)
     arm = next(x for x in nuevos if x.type == "ARMATURE")
     arm.parent = g
     arm.location = (0, 0, 0)
     arm.scale = (ESCALA_MODELO,) * 3
     acts = {a.name.split(".")[0]: a for a in bpy.data.actions if a not in acts0}
     piel = PIEL["oscura" if o.get("piel") == "oscura" else "clara"]
-    pelo = PELO_RGB.get("gris" if str(o.get("id", "")).startswith("abogado") else o.get("pelo"), None)
+    # El abogado del estudio es rubio, como Marco (05/12/2026; antes canoso).
+    pelo = PELO_RGB.get("rubio_marco" if str(o.get("id", "")).startswith("abogado") else o.get("pelo"), None)
     traje = rgba(ropa)
     vistos = set()
     for ob in nuevos:
@@ -442,6 +472,10 @@ def pose_modelo(A, f, pose):
         # Cuánto se levanta el brazo (0 colgando, 1 horizontal o más): de la curva del reposo a casi recto.
         sube = min(1.0, max(0.0, -pose.get(k, (0, 0, 0))[0] / 70))
         q = base_q.slerp(Quaternion(), 0.85 * sube)
+        codo = pose.get(f"codo_{k}")
+        if codo:  # codo doblado (la mano al mentón en «pensar»): giro del antebrazo sobre su eje
+            eje = os.environ.get("CODO_EJE_3D", "Z")  # medido en el benchmark: Z negativo lleva la mano al mentón
+            q = q @ Quaternion({"X": (1, 0, 0), "Y": (0, 1, 0), "Z": (0, 0, 1)}[eje], math.radians(codo[0] * float(os.environ.get("CODO_SIGNO_3D", "-1"))))
         ruta = f'pose.bones["{h}"].rotation_quaternion'
         for i_ in range(4):
             curva_de(acc, arm, ruta, i_).keyframe_points.insert(f, q[i_], options={"FAST"})
@@ -1051,7 +1085,12 @@ if EEVEE:
 
 if afuera:
     piso = grupo("suelo", (0, 0, 0))
-    parte(piso, (0, 0, -0.05), (max(ANCHO, 80), max(LARGO, 120), 0.1), "arena" if lugar == "obra" else "gris_claro")
+    parte(piso, (0, 0, -0.05), (max(ANCHO, 80), max(LARGO, 120), 0.1), "arena" if lugar == "obra" else ("negro" if LUGAR_PROPIO else "gris_claro"))
+    if LUGAR_PROPIO and lugar == "calle":
+        # Asfalto oscuro con líneas blancas y vereda clara del lado de los edificios: la calle deja de ser un gris liso.
+        parte(piso, (0, LARGO / 2 + 2, 0.01), (max(ANCHO, 80), 5, 0.02), "gris_claro")
+        for x_ in range(-30, 31, 4):
+            parte(piso, (x_, -LARGO / 4, 0.012), (2, 0.15, 0.02), "blanco")
     if EEVEE:
         # Ciudad de fondo: torres en dos filas detrás del lugar, para que el cielo nunca quede vacío.
         fondo_c = grupo("ciudad", (0, 0, 0))
@@ -1071,6 +1110,8 @@ else:
                  "sala": "madera", "espera": "gris_claro"}
     parte(cuarto, (0, 0, -0.05), (ANCHO, LARGO, 0.1), pisos.get(lugar, "arena"))
     pared = color_de(spec, "crema")
+    if LUGAR_PROPIO and lugar == "oficina" and pared in ("gris_claro", "blanco", "crema"):
+        pared = "gris"  # la fábrica: paredes de cemento, más oscuras que el estudio
     # Cuatro paredes más altas que el cuarto (sin techo: con techo, la sombra de Workbench oscurece todo) para que
     # la cámara nunca vea el cielo por arriba ni por detrás.
     alto_p = ALTO + 6
@@ -1121,9 +1162,12 @@ else:
         # Zócalo, alfombra y guarda según el lugar: detalles chicos que dicen dónde estamos.
         if lugar in ("sala", "estudio", "biblioteca"):
             parte(cuarto, (0, 0.6, 0.006), (min(3.4, ANCHO * 0.5), min(2.4, LARGO * 0.3), 0.012), "bordo" if lugar == "sala" else "navy")
-        if lugar == "oficina":  # franjas de seguridad en el piso de la fábrica
+        if lugar == "oficina":  # franjas de seguridad en el piso y guarda en las paredes de la fábrica
             for x_ in (-ANCHO / 2 + 0.6, ANCHO / 2 - 0.6):
                 parte(cuarto, (x_, 0, 0.004), (0.12, LARGO * 0.8, 0.008), "mostaza")
+            parte(cuarto, (0, LARGO / 2 - 0.1, 1.1), (ANCHO, 0.04, 0.22), "mostaza")
+            for x_ in (-ANCHO / 2 + 0.1, ANCHO / 2 - 0.1):
+                parte(cuarto, (x_, 0, 1.1), (0.04, LARGO, 0.22), "mostaza")
 
 PAREDES = {
     "norte": (lambda d: (d, LARGO / 2 - 0.08), 0),
@@ -1219,12 +1263,12 @@ G = {
                "temblar", ("cara", "enojo")],
     "senalar": [(6, {"cadera": (4, 0, 0), "hd": (-90, 0, 0)}), ("cara", "serio")],
     "cabizbajo": [(12, {"cadera": (8, 0, 0), "cuello": (30, 0, 0), "hd": (-6, 0, -4), "hi": (-6, 0, 4)}), ("cara", "triste")],
-    "entregar": [(8, {"cadera": (8, 0, 0), "cuello": (6, 0, 0), "hd": (-78, 0, 0)})],
+    "entregar": [(8, {"cadera": (12, 0, 0), "cuello": (10, 0, 0), "hd": (-52, 0, 0)})],  # a la altura del pecho, no de la cara
     "dar_la_mano": [(8, {"cadera": (6, 0, 0), "hd": (-58, 0, -6)}), "estrechar", ("cara", "alegre")],
     "celebrar": [(6, {"cuello": (-12, 0, 0), "hd": (-165, -18, 0), "hi": (-165, 18, 0)}), "rebotar", ("cara", "alegre")],
     "golpear_mesa": [(6, {"cadera": (-4, 0, 0), "hd": (-120, 0, 0)}), (11, {"cadera": (14, 0, 0), "hd": (-40, 0, 0)}),
                      (17, {"cadera": (2, 0, 0), "hd": (-115, 0, 0)}), (22, {"cadera": (14, 0, 0), "hd": (-40, 0, 0)}), ("cara", "enojo")],
-    "pensar": [(10, {"cuello": (6, 0, -10), "hd": (-138, 28, 0), "hi": (-40, 0, -20)}), ("cara", "serio")],
+    "pensar": [(10, {"cuello": (10, 0, -10), "hd": (-55, 22, 0), "codo_hd": (115, 0, 0), "hi": (-12, 0, -5)}), ("cara", "serio")],
     "firmar": [(8, {"cadera": (20, 0, 0), "cuello": (20, 0, 0), "hd": (-55, 0, 0)}), "escribir"],
     "negar": [(4, {"cuello": (0, 0, 0)}), "no", ("cara", "serio")],
     "asentir": [(4, {"cuello": (0, 0, 0)}), "si", ("cara", "alegre")],
@@ -1505,6 +1549,8 @@ def ve(cam, punto):
     if not golpe:
         return "ok"
     raiz = raiz_de(ob)
+    if os.environ.get("DEPURAR_CAMARA_3D"):
+        print(f"    golpe {ob.name if ob else '?'} (raíz {raiz.name if raiz else '?'})")
     if raiz is not None and (raiz.name in RAICES_PERSONAS or any(k.type == "TRACK_TO" for k in raiz.constraints)):
         return "ok"
     return "adentro" if normal.dot(d_) > 0 else "tapado"
@@ -1512,39 +1558,53 @@ def ve(cam, punto):
 
 def cuerpo_visible(cam, h):
     """Rayos a la cabeza, el pecho y la cintura del sujeto, al centro y a 20 cm de cada lado: 'adentro' si la cámara
-    quedó dentro de algo, 'tapado' si más de un tercio de los rayos choca antes de llegar, si no 'ok'."""
+    quedó dentro de algo, 'tapado' si dos rayos o más chocan antes de llegar, si no 'ok'."""
     lado = Vector(((Vector(h) - Vector(cam)).y, -(Vector(h) - Vector(cam)).x, 0))
     lado = lado.normalized() * 0.2 if lado.length else Vector((0.2, 0, 0))
+    # La cámara dentro del cuerpo de otro personaje (el plano por encima del hombro, demasiado pegado) sale oscura.
+    for raiz in RAICES_PERSONAS:
+        ob_ = bpy.data.objects.get(raiz)
+        if ob_ is None:
+            continue
+        pos = ob_.matrix_world.translation
+        if math.hypot(cam[0] - pos.x, cam[1] - pos.y) < 0.42 and cam[2] < pos.z + 2.0:
+            return "adentro"
     estados = []
-    for dz in (0.15, -0.3, -0.7):
+    for dz in (0.45, 0.15, -0.3, -0.7):  # cabeza (los personajes son cabezones), cara, pecho y cintura
         for dx in (-1, 0, 1):
             q = Vector(h) + Vector((0, 0, dz)) + lado * dx
             q.z = max(0.4, q.z)
             estados.append(ve(cam, tuple(q)))
-    if "adentro" in estados[:3] or estados.count("adentro") >= 3:
+    if os.environ.get("DEPURAR_CAMARA_3D"):
+        print(f"  rayos desde {tuple(round(x, 2) for x in cam)} a {tuple(round(x, 2) for x in h)}: {estados}")
+    if "adentro" in estados[3:6] or estados.count("adentro") >= 3:
         return "adentro"
-    return "tapado" if sum(e != "ok" for e in estados) > len(estados) / 3 else "ok"
+    # Con dos rayos tapados ya se nota (una lámpara delante de media cara); antes hacía falta más de un tercio.
+    return "tapado" if sum(e != "ok" for e in estados) >= 2 else "ok"
 
 
-def mirar_libre(desde, hacia, f):
-    """P01: si la cámara quedó tapada o adentro de algo, gira alrededor de lo que mira (misma distancia y altura)
-    hasta encontrar un lado libre; mira el cuerpo entero (cabeza, pecho y cintura), no solo un punto."""
+def mirar_libre(desde, hacia, f, sujeto=None):
+    """P01: si la cámara quedó tapada, adentro de algo o tuvo que pegarse al personaje, gira alrededor del sujeto
+    (misma distancia y altura) hasta encontrar un lado libre. Mira el cuerpo del sujeto, no el punto al que apunta la
+    cámara (con la composición descentrada, ese punto está corrido a un costado)."""
     esc.frame_set(f)
+    suj = Vector(sujeto if sujeto is not None else hacia)
     d0, h0 = libre(desde, hacia)
     v = Vector(desde) - Vector(hacia)
-    estado = cuerpo_visible(d0, h0)
-    # Si para ver tuvo que pegarse más de un 30 % (algo en el medio), también se busca otro lado.
+    estado = cuerpo_visible(d0, tuple(suj))
     if estado == "ok" and (Vector(d0) - Vector(h0)).length < 0.7 * v.length:
         estado = "acercada"
     if estado == "ok":
         return d0, h0, "ok"
-    for grados in (25, -25, 45, -45, 70, -70, 100, -100):
-        r_ = Matrix.Rotation(math.radians(grados), 3, "Z") @ v
-        d1, h1 = libre(tuple(Vector(hacia) + r_), hacia)
+    for grados in (25, -25, 45, -45, 70, -70, 100, -100, 135, -135):
+        R = Matrix.Rotation(math.radians(grados), 3, "Z")
+        d_r = suj + R @ (Vector(desde) - suj)
+        h_r = suj + R @ (Vector(hacia) - suj)
+        d1, h1 = libre(tuple(d_r), tuple(h_r))
         # Un lado donde la cámara tiene que pegarse al personaje no sirve (el plano medio se volvía un primer plano).
         if (Vector(d1) - Vector(h1)).length < 0.7 * v.length:
             continue
-        if cuerpo_visible(d1, h1) == "ok":
+        if cuerpo_visible(d1, tuple(suj)) == "ok":
             print(f"  cámara girada {grados}° (estaba {estado})")
             return d1, h1, f"girada {grados}"
     return d0, h0, estado
@@ -1563,6 +1623,7 @@ def componer(c, k):
                 c[a_] = list(h_ + (Vector(c[a_]) - h_) * f_)
         c["lente"] = lente = 24
     d_, h_ = Vector(c.get("desde", [0, -3, 1.6])), Vector(c.get("hacia", [0, 0, 1.4]))
+    c["_sujeto"], c["_sujeto_final"] = list(h_), list(c.get("hacia_final") or h_)
     hasta_ = Vector(c.get("hasta", c.get("desde", [0, -3, 1.6])))
     if (hasta_ - d_).length < 0.05:
         c["hasta"] = list(d_ + (h_ - d_) * 0.06)
@@ -1631,13 +1692,15 @@ for k, toma in enumerate(tomas):
         desde_, hacia_ = cam.get("desde", [0, -LARGO / 2 + 1, 1.6]), cam.get("hacia", [0, LARGO / 2, 1.4])
         hasta_, hacia_f = cam.get("hasta", desde_), cam.get("hacia_final", hacia_)
         if CAMARA_CINE:
-            d0, h0, e0 = mirar_libre(desde_, hacia_, f0)
-            if e0.startswith("girada"):  # el recorrido gira con la cámara
-                giro_ = math.radians(float(e0.split()[1]))
-                hasta_ = tuple(Vector(hacia_f) + Matrix.Rotation(giro_, 3, "Z") @ (Vector(hasta_) - Vector(hacia_f)))
+            s0, s1 = cam.get("_sujeto", hacia_), cam.get("_sujeto_final", hacia_f)
+            d0, h0, e0 = mirar_libre(desde_, hacia_, f0, s0)
+            if e0.startswith("girada"):  # el recorrido gira con la cámara, alrededor del sujeto
+                R_ = Matrix.Rotation(math.radians(float(e0.split()[1])), 3, "Z")
+                hasta_ = tuple(Vector(s1) + R_ @ (Vector(hasta_) - Vector(s1)))
+                hacia_f = tuple(Vector(s1) + R_ @ (Vector(hacia_f) - Vector(s1)))
             # El movimiento termina antes del corte (8 cuadros quieta) y no arranca de golpe.
             f1m = f1 - 8 if f1 - f0 > 36 else f1
-            d1, h1, e1 = mirar_libre(hasta_, hacia_f, f1m)
+            d1, h1, e1 = mirar_libre(hasta_, hacia_f, f1m, s1)
             CONTROL["camara"].append({"toma": k + 1, "plano": j + 1, "inicio": e0, "fin": e1})
         else:
             esc.frame_set(f0)

@@ -315,7 +315,7 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   del auditor), que la fábrica dibuja en ASS (`eventosGrafico`).
   **Personajes con esqueleto (05/12/2026):** con Eevee, cada persona del Escenario es un modelo CC0 de Quaternius
   (Ultimate Animated Character Pack, `/opt/escenas-3d/quaternius/uacp`, montado en la imagen de Modal): el abogado es
-  `Suit_Male` con traje navy y pelo gris (fijo, se parece a Marco); el resto, traje, clásico o informal según ropa y pelo.
+  `Suit_Male` con traje navy y pelo rubio como Marco (`rubio_marco`, desde 05/12/2026; fijo); el resto, traje, clásico o informal según ropa y pelo.
   `construir.py` arma por personaje una pista NLA de base (Idle, Walk/Walk_Carry al caminar girando hacia donde va,
   Victory al celebrar, Defeat cabizbajo, RecieveHit a quien le gritan) y una de gestos (tabla `G`, girando torso,
   cuello y brazos con influencia animada). Si el modelo falla, o con Workbench, sale el personaje de bloques;
@@ -329,9 +329,15 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   sin atribución; tabla `MUEBLES` de construir.py, en Modal) reemplazan a los de bloques con Eevee; tipos nuevos:
   computadora, impresora, archivero, sofa, pizarra, mostrador.
 - **Fase 2 del Escenario (05/12/2026):** protocolos P01–P06, matriz de repositorios y plan en
-  `docs/contenidos/protocolos-escenario.md`. Las mejoras de `construir.py` son módulos con interruptor, apagados por
-  defecto hasta que Marco los apruebe (art. 33: cambian la estética): `LUZ_3D`, `LUGAR_3D`, `CAMARA_3D`, `ACTUAR_3D`
-  (se prenden con `VARIABLES_3D=LUZ_3D=si,...` en el entorno de la fábrica). Siempre activos: `CONTROL_3D` (cámara
+  `docs/contenidos/protocolos-escenario.md`. Las mejoras de `construir.py` son módulos con interruptor (art. 33: cambian
+  la estética): `LUZ_3D`, `LUGAR_3D`, `CAMARA_3D`, `ACTUAR_3D`. Marco los aprobó el 05/12/2026 y están prendidos en
+  producción con el drop-in `/etc/systemd/system/fabrica-contenidos.service.d/escenario.conf` (`VARIABLES_3D=...`);
+  sin esa línea, `construir.py` sale como antes. Todos los personajes llevan zapatos (`calzar`: los pies de piel
+  del modelo pasan a un material de calzado) y el abogado es rubio.
+  **Video largo en etapas (05/12/2026):** una function tiene 150 s; con correcciones, tres rondas de auditoría con Opus
+  no entraban y el pedido moría con 546 sin crear nada. `video` hace una ronda por llamada (`auditarPaso`) y, si hace
+  falta otra, deja el borrador creado y sigue con `encadenar` (llamada a sí misma con x-cron-secret, `_auditoria` y
+  `_contenido`, que responde 202 y trabaja en segundo plano); el director 3D también va en su propia llamada (`_escenario`). Siempre activos: `CONTROL_3D` (cámara
   tapada o adentro, objetos flotantes; la fábrica lo devuelve en `control_3d`/`fallas_3d`), lámpara de pie si no hay
   mesa y documento apoyado sobre la mesa. Manifiesto con `planos[].direccion` (`direccionDeToma`). Toda mejora se
   compara antes en el benchmark de Martín (`vps/escenas-3d/benchmark/`, `correr.sh`, resultados en `RESULTADOS.md`).
