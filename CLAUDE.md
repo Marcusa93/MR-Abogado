@@ -304,6 +304,15 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   pieza `escenario` (voz por escena → `vps/escenas-3d/construir.py` → armado de `hacerEscenas`). Unos 0,75 s por cuadro.
   Luz plana con contraste medio-alto (exposición 0.15; la de estudio quedaba gris), cuarto cerrado de cuatro paredes
   altas (sin cielo adentro) y siempre un protagonista: si la IA no pone personas, `validarMundo3d` suma una.
+  **Render con placa de video en Modal (04/12/2026):** la VPS no tiene GPU (Eevee ahí tarda ~50 s por cuadro), así que
+  las tomas se renderizan en paralelo con Eevee en una L4 de Modal (app `escenario-3d`, `vps/escenas-3d/modal_render.py`,
+  function `toma`; la VPS la llama con `/opt/modal/bin/python /opt/escenas-3d/render_modal.py`). ~0,73 s por cuadro,
+  unos US$ 0,0002 por segundo de placa (plan Starter: US$ 30 gratis por mes). Credenciales en
+  `/etc/fabrica-contenidos/modal.env` (drop-in `modal.conf`); `MODAL_ESCENARIO=no` lo apaga. Si Modal falla, sigue con
+  Workbench en la VPS. La IA dirige con planos (`camaraDePlano`: general, medio, primer_plano, detalle; `encuadrar` deja
+  la cámara adentro y busca otro lado si choca) y pone **gráficos** en 3 a 5 tomas (`validarGrafico`: titular con palabra
+  destacada en mostaza, cifra grande con aclaración y fuente; cifras solo las que dice la voz, fuente solo de las normas
+  del auditor), que la fábrica dibuja en ASS (`eventosGrafico`).
 - **Voz de Marco en los videos (04/12/2026):** historias y reels con voz, videos por escenas y escenario los lee Marco con
   su voz clonada en ElevenLabs (clonación profesional, `voice_id` `31bUNhoYde00h3b5NWzB`, modelo `eleven_v4`, plan
   Creator). `reels-fabrica` manda `voz_de` (`vozVideos()`, secreto `VOZ_VIDEOS=daniela` vuelve a Piper) y la VPS llama a
