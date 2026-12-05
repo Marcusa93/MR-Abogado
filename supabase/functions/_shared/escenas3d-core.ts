@@ -97,6 +97,24 @@ export function alturaMira(o: { tipo: string; z?: number; escala?: number }): nu
   }
 }
 
+/**
+ * Acciones que tienen sentido para cada tipo de objeto (las demás se descartan: un calendario de pared que se parte o
+ * un papel que salta no cuentan nada). Saltar es de personas (alegría), partir de edificios y cajas, inclinar de la
+ * balanza; lo colgado en la pared no hace nada.
+ */
+export function accionConSentido(accion: typeof ACCIONES_3D[number], tipo: string): boolean {
+  if (EN_PARED.includes(tipo) || tipo === 'calle') return false
+  const persona = tipo === 'persona' || tipo === 'persona_sentada'
+  switch (accion) {
+    case 'saltar': return persona
+    case 'partir': return tipo === 'edificio' || tipo === 'caja'
+    case 'inclinar': return tipo === 'balanza'
+    case 'girar': return persona || tipo === 'moneda'
+    case 'mover': return persona || ['auto', 'caja', 'documento', 'papeles', 'moneda'].includes(tipo)
+    default: return true
+  }
+}
+
 const EN_PARED = ['cuadro', 'ventana', 'puerta', 'estante', 'cartel_pared']
 const CON_TEXTO = ['cartel', 'cartel_pared', 'edificio']
 const PAREDES = ['norte', 'oeste', 'este'] as const
@@ -131,7 +149,7 @@ export interface Etiqueta3d { texto: string; id?: string; pos?: number[]; en: nu
  * encontró el auditor (nunca inventadas).
  */
 export interface Grafico3d { titular?: string; destacar?: string; cifra?: string; detalle?: string; fuente?: string }
-export interface Toma3d { camara: Camara3d; acciones: Accion3d[]; etiquetas: Etiqueta3d[]; grafico?: Grafico3d }
+export interface Toma3d { camara: Camara3d; acciones: Accion3d[]; etiquetas: Etiqueta3d[]; grafico?: Grafico3d; historia?: string }
 
 export interface Mundo3d {
   lugar: Lugar3d
@@ -288,6 +306,7 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     // Último recurso: desde el centro del cuarto hacia el sujeto.
     return { desde: [0, 0, 1.6], hacia: [suj.x, suj.y, suj.z ?? 1.3], hasta: [0, 0, 1.7], hacia_final: [suj.x, suj.y, suj.z ?? 1.3], lente: 28 }
   }
+  const tipos = new Map(objetos.filter((o) => o.id).map((o) => [o.id as string, o.tipo as string]))
   const tomasCrudas = Array.isArray(m.tomas) ? m.tomas : []
   // Dirección: el video lo cuentan las personas. Hasta un tercio de las tomas sobre un objeto, nunca dos seguidas
   // ni la primera; el resto, planos de los personajes (como los explicativos profesionales).
@@ -335,7 +354,7 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       const r = (a ?? {}) as Record<string, unknown>
       const accion = de(ACCIONES_3D, r.accion)
       const id = String(r.id ?? '').toLowerCase()
-      if (!accion || !ids.has(id)) continue
+      if (!accion || !ids.has(id) || !accionConSentido(accion, tipos.get(id) ?? '')) continue
       const x: Accion3d = { id, accion, en: num(r.en, 0, 0, Math.max(0, segs - 0.8)), dura: num(r.dura, 1, 0.3, 3) }
       if (r.valor != null) x.valor = num(r.valor, 1, accion === 'girar' ? -720 : -60, accion === 'girar' ? 720 : 60)
       if (accion === 'mover') x.hasta = [num((r.hasta as unknown[])?.[0], 0, -limX, limX), num((r.hasta as unknown[])?.[1], 0, -limY, limY)]
@@ -355,6 +374,8 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     const toma: Toma3d = { camara: { desde, hacia, hasta, hacia_final: haciaFinal, lente: num(c.lente, 28, 16, 85) }, acciones, etiquetas }
     const grafico = validarGrafico(t.grafico, locucion, fuentes)
     if (grafico) toma.grafico = grafico
+    const historia = String(t.historia ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
+    if (historia) toma.historia = historia
     return toma
   })
 
@@ -381,6 +402,17 @@ export const ESCENARIO_SYSTEM = `Sos director de animación. Para un video corto
 low-poly (bloques simples, colores planos, como una maqueta animada) donde pasa todo el video, y una toma por escena del
 guion. El mundo es continuo: lo que cambia en una toma (algo que aparece, sube o se parte) queda así en las siguientes.
 Cada toma tiene que MOSTRAR lo que dice la voz: objetos que hacen algo, no solo un lugar.
+
+HISTORIA ANTES QUE NADA. Pensá el video como una escena de película con un elenco fijo: la persona del caso (el
+protagonista: quien fue despedido, la clienta, el inquilino) y, si hace falta, quien la ayuda (el abogado) o la otra
+parte (el empleador). Cada toma lleva "historia": una oración con lo que ve el público, que ilustra literalmente lo que
+dice la voz en esa escena (ej. «El abogado le muestra a Laura el recibo de sueldo sobre el escritorio», «Laura cuenta
+con los dedos y aparecen tres monedas», «El empleador le entrega a Martín una carta»). Después, las acciones y la
+cámara hacen exactamente eso. Nada simbólico sin explicación: no hay cosas que se parten, saltan o giran porque sí.
+Saltar es solo de una persona contenta (una buena noticia); partir, solo un edificio o una caja cuando la voz habla de
+dividir; inclinar, solo la balanza cuando la voz habla de justicia o de equilibrio. Lo colgado en la pared no se mueve.
+Lo que aparece (monedas, documento, papeles, caja) es lo que nombra la voz, al lado del personaje y a la vista.
+La cámara mira a quien hace la acción de esa toma.
 
 Coordenadas en metros: x de izquierda a derecha (0 al centro), y en profundidad (el fondo, "norte", está en y = largo/2;
 la entrada en y = -largo/2), z hacia arriba (0 es el piso). Todo se apoya solo en el piso; "rot" gira en grados (0 = de
@@ -410,8 +442,9 @@ charla, ponelos frente a frente y cerca (1,2 a 1,8 m): el de la izquierda con ro
 saltar | inclinar (la balanza se inclina; "valor" en grados, + o -) | partir (un edificio o una caja se separa en partes),
 "en": segundo de la toma en que empieza, "dura": segundos, "valor" opcional }. Lo que aparece en una toma tiene que
 estar en "objetos" desde el principio (antes de aparecer no se ve).
-"etiquetas" (hasta 2): { "texto" de hasta 26 letras, "id" del objeto sobre el que va, "en": segundo }. Solo palabras o
-cifras que dice la voz en esa escena: nada de números, nombres ni marcas que no estén en el guion.
+"etiquetas" (hasta 2): { "texto" de hasta 26 letras, "en": segundo } (se muestran como carteles gráficos en pantalla,
+cuando la voz lo dice). Solo palabras o cifras que dice la voz en esa escena, completas («Art. 245», «Preaviso: 1 mes»):
+nada de números, nombres ni marcas que no estén en el guion.
 "grafico" (en 3 a 5 tomas, las más importantes; es lo que da el aspecto profesional): { "titular": frase de hasta 42
 letras que resume la escena, "destacar": la palabra clave del titular (va en color), "cifra": el número que importa,
 de hasta 16 letras ("30 días", "1 mes por año", "50%"), "detalle": aclaración corta de la cifra, "fuente": una de las
@@ -422,13 +455,13 @@ Reglas: de 10 a 40 objetos, ordenados con sentido (bancos en filas frente al est
 edificios en fila detrás de la vereda); nada tapando la cámara; textos de carteles cortos y genéricos (MESA DE ENTRADAS,
 TRIBUNALES, ESTUDIO JURÍDICO), sin logos ni nombres de empresas o personas reales.
 Personajes: siempre al menos un protagonista (persona con id, por ejemplo "trabajador" o "clienta") que aparece en
-casi todas las tomas y hace lo que cuenta la voz (se mueve, salta, se sienta); la cámara lo sigue. Sumá uno o dos
+casi todas las tomas y hace lo que cuenta la voz (camina hacia alguien, se sienta, recibe algo); la cámara lo sigue. Sumá uno o dos
 secundarios cuando la historia los pide (empleador, abogado, juez), siempre con la misma ropa de toma a toma.
 
 Respondé SOLO JSON: {"lugar":"calle","ancho":40,"largo":60,"cielo":"celeste","objetos":[{"tipo":"calle","x":0,"y":0,
 "rot":90},{"id":"tribunales","tipo":"edificio","x":0,"y":9,"pisos":5,"frente":12,"texto":"Tribunales"},{"id":"martin",
 "tipo":"persona","x":-1.5,"y":4.6,"color":"azul"},{"id":"balanza","tipo":"balanza","x":-4,"y":4.5,"escala":1.4}],
-"tomas":[{"camara":{"plano":"general","sujeto":"martin","lado":"frente","movimiento":"acercar"},
+"tomas":[{"historia":"Martín llega a Tribunales con su carta de despido","camara":{"plano":"general","sujeto":"martin","lado":"frente","movimiento":"acercar"},
 "acciones":[{"id":"balanza","accion":"inclinar","valor":15,"en":1,"dura":1.2}],"etiquetas":[{"texto":"Tribunales",
 "id":"tribunales","en":0.5}]}]}
 Una toma con gráfico: {"camara":{...},"acciones":[],"etiquetas":[],"grafico":{"titular":"Te despidieron sin causa",

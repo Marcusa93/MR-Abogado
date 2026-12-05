@@ -555,9 +555,24 @@ function eventosGrafico(g, inicio, fin) {
   return ev;
 }
 
+/** Etiquetas de la escena como carteles en pantalla (caja blanca, letra navy), cuando la voz las dice. */
+function eventosEtiquetas(etiquetas, grafico, inicio, fin) {
+  const ev = [];
+  // A la altura del pecho, encima de los subtítulos: arriba tapaban la cara en los primeros planos. Con una cifra en
+  // pantalla, una sola (no se amontona texto).
+  const max = grafico?.cifra ? 1 : 2;
+  let y = 1070;
+  for (const et of (etiquetas || []).slice(0, max)) {
+    const desde = Math.min(fin - 0.8, inicio + Math.max(0, Number(et.en) || 0));
+    ev.push(`Dialogue: 3,${tiempoAss(desde)},${tiempoAss(fin)},Pildora,,0,0,0,,{\\pos(540,${y})\\fad(150,120)\\fscx80\\fscy80\\t(0,120,\\fscx100\\fscy100)}${escaparAss(et.texto).toUpperCase()}`);
+    y -= 110;
+  }
+  return ev;
+}
+
 function assEscenas({ titulo, subtitulos, duracion, cierre, grandes = false, graficos = [] }) {
   const eventos = [];
-  for (const x of graficos) eventos.push(...eventosGrafico(x.grafico, x.inicio, x.fin));
+  for (const x of graficos) eventos.push(...eventosGrafico(x.grafico, x.inicio, x.fin), ...eventosEtiquetas(x.etiquetas, x.grafico, x.inicio, x.fin));
   if (titulo) eventos.push(`Dialogue: 1,${tiempoAss(0)},${tiempoAss(Math.min(4, duracion))},Titulo,,0,0,0,,${escaparAss(titulo)}`);
   // Grandes: aparecen con un saltito (escala de 70 a 105 y vuelve a 100).
   const efecto = grandes ? '{\\fscx70\\fscy70\\t(0,90,\\fscx105\\fscy105)\\t(90,160,\\fscx100\\fscy100)}' : '';
@@ -576,6 +591,7 @@ function assEscenas({ titulo, subtitulos, duracion, cierre, grandes = false, gra
     'Style: Titular,Montserrat ExtraBold,70,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H0029190A,-1,0,0,0,100,100,0,0,3,26,0,8,90,90,0,1',
     'Style: Cifra,Montserrat ExtraBold,170,&H0032B6F2,&H0032B6F2,&H0029190A,&H96000000,-1,0,0,0,100,100,-2,0,1,12,6,8,60,60,0,1',
     'Style: Detalle,Montserrat ExtraBold,66,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H96000000,-1,0,0,0,100,100,0,0,1,7,3,8,80,80,0,1',
+    'Style: Pildora,Montserrat ExtraBold,52,&H0029190A,&H0029190A,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,1,0,3,20,0,8,80,80,0,1',
     'Style: Fuente,Montserrat ExtraBold,32,&H00FFFFFF,&H00FFFFFF,&H00000000,&H8C000000,-1,0,0,0,100,100,0,0,3,12,0,1,60,60,140,1',
     '', '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text', ...eventos, '',
   ].join('\n');
@@ -668,7 +684,7 @@ async function hacerEscenas(pieza, dirTrabajo) {
     await fondoEscena(e.visual, dir, i, dur, seg);
     segmentos.push(seg);
     subtitulos.push(...(pieza.subtitulos === 'grandes' ? trozosGrandes(e.texto, t, t + segVoz) : trozosTexto(e.texto, t, t + segVoz)));
-    if (e.grafico) graficos.push({ grafico: e.grafico, inicio: t, fin: t + dur });
+    if (e.grafico || e.etiquetas?.length) graficos.push({ grafico: e.grafico, etiquetas: e.etiquetas, inicio: t, fin: t + dur });
     t += dur;
   }
   // Cierre: el logo animado; si no está, texto sobre el fondo de la marca.
@@ -796,6 +812,8 @@ async function hacerEscenario(pieza, dirTrabajo) {
     subtitulos: pieza.subtitulos || 'grandes',
     escenas: pieza.escenas.map((e, i) => ({
       texto: e.texto, voz_lista: voces[i], visual: { tipo: 'video', ruta: clips[i], sostener: true }, grafico: graficoSeguro(e.grafico),
+      etiquetas: (Array.isArray(e.etiquetas) ? e.etiquetas : []).filter((x) => typeof x?.texto === 'string' && x.texto.trim())
+        .slice(0, 2).map((x) => ({ texto: x.texto.trim().slice(0, 26), en: Math.max(0, Math.min(30, Number(x.en) || 0)) })),
     })),
   }, dirTrabajo);
   return { ...hecho, segundos: Math.round((Date.now() - inicio) / 1000), segundos_3d: segundos3d, motor_3d: motor };

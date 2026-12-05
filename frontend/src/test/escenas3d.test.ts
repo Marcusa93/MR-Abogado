@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   ESCENARIO_SYSTEM, camaraDePlano, etiquetaFiel, leerMundo3d, textoSeguro, validarMundo3d,
-  validarGrafico,
+  validarGrafico, accionConSentido,
 } from '../../../supabase/functions/_shared/escenas3d-core'
 
 const locuciones = ['Te despidieron sin causa después de 5 años.', 'La ley te da una indemnización.']
@@ -146,5 +146,16 @@ describe('validarGrafico', () => {
   })
   it('la palabra destacada tiene que estar en el titular', () => {
     expect(validarGrafico({ titular: 'Despido sin causa', destacar: 'preaviso' }, voz)).toEqual({ titular: 'Despido sin causa' })
+  })
+})
+
+describe('acciones con sentido', () => {
+  it('descarta lo simbólico sin explicación', () => {
+    expect(accionConSentido('partir', 'cartel_pared')).toBe(false)
+    expect(accionConSentido('saltar', 'papeles')).toBe(false)
+    expect(accionConSentido('inclinar', 'documento')).toBe(false)
+    expect(accionConSentido('saltar', 'persona')).toBe(true)
+    expect(accionConSentido('aparecer', 'moneda')).toBe(true)
+    expect(accionConSentido('partir', 'caja')).toBe(true)
   })
 })

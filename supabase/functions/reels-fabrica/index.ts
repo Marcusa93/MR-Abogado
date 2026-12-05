@@ -1299,7 +1299,12 @@ async function videoEscenario(
     const musica = await elegirMusica(admin, 'escenario').catch(() => null) ?? undefined
     const pieza = {
       id, tipo: 'escenario' as const, titulo: g.titulo, subtitulos: 'grandes' as const,
-      escenas: g.escenas.map((e, i) => ({ texto: e.locucion, grafico: mundo.tomas[i]?.grafico })), mundo, musica, voz_de: vozVideos(),
+      // Las etiquetas van como gráfico en pantalla (en el 3D flotaban y quedaban cortadas en el borde del cuadro).
+      escenas: g.escenas.map((e, i) => ({
+        texto: e.locucion, grafico: mundo.tomas[i]?.grafico,
+        etiquetas: (mundo.tomas[i]?.etiquetas ?? []).map((x) => ({ texto: x.texto, en: x.en })),
+      })),
+      mundo: { ...mundo, tomas: mundo.tomas.map((t) => ({ ...t, etiquetas: [] })) }, musica, voz_de: vozVideos(),
       subir_video_a: subirVideo, subir_portada_a: subirPortada,
     }
     await guardarManifiesto(admin, {
@@ -1307,7 +1312,7 @@ async function videoEscenario(
       manifiesto: manifiestoEscenas(g, {
         universo: 'escenario', frase_central: o.auditoria?.auditoria?.frase_central,
         pista_id: (musica as { id?: string } | undefined)?.id ?? null,
-        fondos: mundo.tomas.map((t, i) => `${mundo.lugar}, toma ${i + 1}: ${t.acciones.map((a) => `${a.id} ${a.accion}`).join(', ') || 'cámara'}${
+        fondos: mundo.tomas.map((t, i) => `${mundo.lugar}, toma ${i + 1}: ${t.historia ? `${t.historia}. ` : ''}${t.acciones.map((a) => `${a.id} ${a.accion}`).join(', ') || 'cámara'}${
           t.etiquetas.length ? `; etiquetas: ${t.etiquetas.map((e) => e.texto).join(', ')}` : ''}`),
         fuentes: o.auditoria?.normas.map((n) => `${n.titulo}${n.articulo ? ` art. ${n.articulo}` : ''}`),
       }),
