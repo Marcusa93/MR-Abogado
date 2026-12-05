@@ -213,14 +213,58 @@ def persona(g, o):
         parte(g, (0.33 * lado, 0, 1.08), (0.14, 0.15, 0.58), ropa)
         bola(g, (0.33 * lado, 0, 0.74), 0.07, piel, 1)
     parte(g, (0, 0, 1.47), (0.13, 0.13, 0.12), piel, "cil")
-    bola(g, (0, 0, 1.68), 0.2, piel, 2, (1, 0.95, 1.1))
-    bola(g, (0, 0.03, 1.79), 0.205, pelo, 2, (1.03, 1.0, 0.62))
-    parte(g, (0, 0.1, 1.7), (0.4, 0.18, 0.2), pelo)
+    cabeza = [
+        bola(g, (0, 0, 1.68), 0.2, piel, 2, (1, 0.95, 1.1)),
+        bola(g, (0, 0.03, 1.79), 0.205, pelo, 2, (1.03, 1.0, 0.62)),
+        parte(g, (0, 0.1, 1.7), (0.4, 0.18, 0.2), pelo),
+    ]
     for lado in (-1, 1):
-        bola(g, (0.07 * lado, -0.185, 1.7), 0.022, "negro", 1)
-        parte(g, (0.07 * lado, -0.19, 1.76), (0.07, 0.01, 0.015), pelo)
-    parte(g, (0, -0.195, 1.61), (0.08, 0.01, 0.014), "bordo")
+        cabeza.append(bola(g, (0.07 * lado, -0.185, 1.7), 0.022, "negro", 1))
+        cabeza.append(parte(g, (0.07 * lado, -0.19, 1.76), (0.07, 0.01, 0.015), pelo))
+    cabeza.append(parte(g, (0, -0.195, 1.61), (0.08, 0.01, 0.014), "bordo"))
+    if EEVEE:
+        # Vida: la cabeza y el brazo derecho cuelgan de un pivote (cuello y hombro) para moverse mientras hablan.
+        cuello = articulacion(g, (0, 0, 1.5), cabeza)
+        brazo = [o_ for o_ in g.children if o_.type == "MESH" and abs(o_.location.x - 0.33) < 0.01]
+        hombro = articulacion(g, (0.33, 0, 1.36), brazo)
+        VIDAS.append((cuello, hombro, str(o.get("id") or len(VIDAS))))
     return 1.95
+
+
+VIDAS = []  # (cuello, hombro, semilla) de cada personaje
+
+
+def articulacion(g, pos, partes):
+    bpy.ops.object.empty_add(location=(0, 0, 0))
+    piv = bpy.context.object
+    piv.parent = g
+    piv.location = pos
+    for o_ in partes:
+        o_.parent = piv
+        o_.location = (o_.location.x - pos[0], o_.location.y - pos[1], o_.location.z - pos[2])
+    return piv
+
+
+def dar_vida(total):
+    """Movimientos chicos y continuos, como alguien que habla: la cabeza asiente y gira un poco, y cada tanto el brazo
+    acompaña con un gesto. Siempre los mismos para el mismo personaje (semilla fija)."""
+    import random
+    for cuello, hombro, semilla in VIDAS:
+        r = random.Random(semilla)
+        f = 1
+        while f <= total:
+            clave(cuello, "rotation_euler", f, (math.radians(r.uniform(-5, 4)), 0, math.radians(r.uniform(-9, 9))))
+            f += r.randint(16, 30)
+        f = 1
+        while f <= total:
+            clave(hombro, "rotation_euler", f, (0, 0, 0))
+            if r.random() < 0.45 and f + 30 <= total:
+                gesto = (math.radians(r.uniform(-45, -25)), math.radians(r.uniform(-15, 5)), 0)
+                clave(hombro, "rotation_euler", f + 10, gesto)
+                clave(hombro, "rotation_euler", f + 22, gesto)
+                clave(hombro, "rotation_euler", f + 32, (0, 0, 0))
+                f += 32
+            f += r.randint(24, 48)
 
 
 def edificio(g, o):
@@ -745,6 +789,9 @@ for k, toma in enumerate(tomas):
         etiqueta(et.get("texto", ""), pos, ini + int(float(et.get("en", 0.4)) * FPS), fin)
     rangos.append((k, ini, fin))
     cuadro = fin + 1
+
+
+dar_vida(cuadro)
 
 
 # Cada movimiento arranca y frena suave, sin mirar al anterior ni al siguiente (entre tomas hay corte seco).

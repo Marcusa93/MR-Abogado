@@ -83,7 +83,7 @@ export function alturaMira(o: { tipo: string; z?: number; escala?: number }): nu
   switch (o.tipo) {
     case 'papeles': case 'moneda': case 'martillo': return (o.z ?? 0.79) + 0.06
     case 'documento': return (o.z ?? 0) + 0.55 * e
-    case 'balanza': return 0.75 * e
+    case 'balanza': return 1.3 * e // mide 1,9 m: platos a 0,9 y cruz a 1,65
     case 'caja': return 0.3 * e
     case 'lampara': return (o.z ?? 0.79) + 0.3
     case 'mesa': case 'escritorio': case 'estrado': return 0.85
@@ -296,6 +296,8 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     if (plano === 'primer_plano' && suj.z != null) plano = 'detalle'
     // Lo de la pared (carteles, cuadros, estantes) se ve entero: de cerca solo se leían letras cortadas.
     if (o.pared && (plano === 'detalle' || plano === 'primer_plano')) plano = 'medio'
+    // La balanza mide 2 m de ancho: de cerca solo se veía el palo.
+    if (o.tipo === 'balanza' && plano !== 'general') plano = 'medio'
     const lados = [lado, ...LADOS_3D.filter((l) => l !== lado)]
     for (const factor of [1, 0.8, 0.65, 0.5]) {
       for (const l of lados) {
@@ -335,6 +337,16 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       objetoAntes = deObjeto
       if (sujeto) {
         c = { ...encuadrar(sujeto, planoFinal, de(LADOS_3D, c.lado) ?? 'frente', de(MOVIMIENTOS_3D, c.movimiento) ?? 'acercar') }
+        // Si el sujeto camina en esta toma, la cámara lo acompaña hasta donde llega (si no, se iba del cuadro).
+        const camina = (Array.isArray(t.acciones) ? t.acciones : []).map((a) => (a ?? {}) as Record<string, unknown>)
+          .find((a) => a.accion === 'mover' && String(a.id ?? '').toLowerCase() === sujeto!.id && Array.isArray(a.hasta))
+        if (camina && !sujeto.pared) {
+          const h = camina.hasta as unknown[]
+          const dx = num(h[0], sujeto.x, -limX, limX) - sujeto.x
+          const dy = num(h[1], sujeto.y, -limY, limY) - sujeto.y
+          const final = (q: unknown) => { const v = q as number[]; return [v[0] + dx, v[1] + dy, v[2]] }
+          c = { ...c, hasta: final(c.hasta), hacia_final: final(c.hacia_final) }
+        }
       }
     }
     const desde = punto(c.desde, [0, -largo / 2 + 1, 1.6], limCam)
