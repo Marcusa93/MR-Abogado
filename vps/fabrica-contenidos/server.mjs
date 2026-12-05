@@ -271,6 +271,34 @@ function tieneAudio(ruta) {
 }
 
 /**
+ * Efectos de edición sobre la pista de voz (Escenario): soplido en los cortes y «pop» en los gráficos, bajos, como los
+ * videos profesionales. Se generan con ffmpeg (sin archivos ni licencias). Si falla, la voz queda como estaba.
+ */
+async function sumarEfectos(voz, efectos, dir) {
+  const lista = efectos.filter((x) => x.t >= 0).slice(0, 40);
+  if (!lista.length) return;
+  const whoosh = join(dir, 'fx-whoosh.wav');
+  const pop = join(dir, 'fx-pop.wav');
+  await correr('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i',
+    'anoisesrc=d=0.42:c=pink:a=0.7,highpass=f=350,lowpass=f=4200,afade=t=in:d=0.2,afade=t=out:st=0.2:d=0.22', '-ar', '44100', '-ac', '1', whoosh]);
+  await correr('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i',
+    "aevalsrc='0.7*sin(2*PI*(500+2600*t)*t)*exp(-38*t)':d=0.14:s=44100", '-ac', '1', pop]);
+  const salida = join(dir, 'voz-fx.wav');
+  const ws = lista.filter((x) => x.tipo === 'whoosh');
+  const ps = lista.filter((x) => x.tipo === 'pop');
+  const partes = [];
+  const etiquetas = [];
+  if (ws.length) partes.push(`[1:a]asplit=${ws.length}${ws.map((_, k) => `[w${k}]`).join('')}`);
+  if (ps.length) partes.push(`[2:a]asplit=${ps.length}${ps.map((_, k) => `[p${k}]`).join('')}`);
+  ws.forEach((x, k) => { partes.push(`[w${k}]adelay=${Math.round(x.t * 1000)},volume=0.22[x${etiquetas.length}]`); etiquetas.push(`[x${etiquetas.length}]`); });
+  ps.forEach((x, k) => { partes.push(`[p${k}]adelay=${Math.round(x.t * 1000)},volume=0.3[x${etiquetas.length}]`); etiquetas.push(`[x${etiquetas.length}]`); });
+  partes.push(`[0:a]${etiquetas.join('')}amix=inputs=${etiquetas.length + 1}:duration=first:normalize=0[a]`);
+  await correr('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', voz, '-i', whoosh, '-i', pop,
+    '-filter_complex', partes.join(';'), '-map', '[a]', '-ar', '44100', '-ac', '1', salida]);
+  cpSync(salida, voz);
+}
+
+/**
  * Música debajo del video terminado (sin volver a codificar la imagen): en bucle, con fundidos, más baja mientras
  * habla la voz (sidechaincompress con la voz como llave) y el total a -14 LUFS. Si algo falla, queda el video como
  * estaba: la música es un extra, no un motivo para perder la pieza.
@@ -754,6 +782,7 @@ async function hacerEscenas(pieza, dirTrabajo) {
   const voces = [];
   const subtitulos = [];
   const graficos = [];
+  const efectos = [];
   let t = 0;
   for (const [i, e] of pieza.escenas.entries()) {
     // Escenario: la voz ya está hecha (con ella se midió cada toma de Blender).
@@ -768,6 +797,12 @@ async function hacerEscenas(pieza, dirTrabajo) {
     segmentos.push(seg);
     subtitulos.push(...(pieza.subtitulos === 'grandes' ? trozosGrandes(e.texto, t, t + segVoz) : trozosTexto(e.texto, t, t + segVoz)));
     if (e.grafico || e.etiquetas?.length || e.globos?.length) graficos.push({ grafico: e.grafico, etiquetas: e.etiquetas, globos: e.globos, inicio: t, fin: t + dur });
+    // Sonido de edición: un soplido en cada corte de cámara y un «pop» cuando entra un gráfico o un globo.
+    if (i > 0 && e.cortes) efectos.push({ tipo: 'whoosh', t: t - 0.15 });
+    for (const c of e.cortes || []) if (c > 0.5 && c < dur - 0.5) efectos.push({ tipo: 'whoosh', t: t + c - 0.15 });
+    if (e.grafico?.titular) efectos.push({ tipo: 'pop', t: t + 0.05 });
+    if (e.grafico?.cifra) efectos.push({ tipo: 'pop', t: t + 0.35 });
+    for (const gl of e.globos || []) efectos.push({ tipo: 'pop', t: t + (Number(gl.en) || 0) + 0.15 });
     t += dur;
   }
   // Cierre: el logo animado; si no está, texto sobre el fondo de la marca.
@@ -791,6 +826,7 @@ async function hacerEscenas(pieza, dirTrabajo) {
   const vozTotal = join(dir, 'voz-total.wav');
   await correr('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', listaV, '-c', 'copy', mudo]);
   await correr('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', listaA, '-c', 'copy', vozTotal]);
+  await sumarEfectos(vozTotal, efectos, dir).catch((e) => console.warn(`[contenidos] efectos de sonido: ${e.message}`));
 
   const ass = join(dir, 'subtitulos.ass');
   writeFileSync(ass, assEscenas({
@@ -902,6 +938,7 @@ async function hacerEscenario(pieza, dirTrabajo) {
       texto: e.texto, voz_lista: voces[i], visual: { tipo: 'video', ruta: clips[i], sostener: true }, grafico: graficoSeguro(e.grafico),
       etiquetas: (Array.isArray(e.etiquetas) ? e.etiquetas : []).filter((x) => typeof x?.texto === 'string' && x.texto.trim())
         .slice(0, 2).map((x) => ({ texto: x.texto.trim().slice(0, 26), en: Math.max(0, Math.min(30, Number(x.en) || 0)) })),
+      cortes: (pieza.mundo.tomas[i]?.camara?.cortes || []).map((c) => Number(c.en)).filter((x) => Number.isFinite(x)),
       globos: (Array.isArray(e.globos) ? e.globos : []).filter((x) => typeof x?.texto === 'string' && x.texto.trim())
         .slice(0, 1).map((x) => ({ texto: x.texto.trim().slice(0, 30), en: Math.max(0, Math.min(30, Number(x.en) || 0)) })),
     })),

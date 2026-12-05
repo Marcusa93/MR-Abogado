@@ -222,3 +222,17 @@ describe('gestos, cifras que se ven y cortes', () => {
     expect(validarGrafico({ cifra: '5 sueldos', visual: 'billetes', cantidad: 9 }, v)).toEqual({ cifra: '5 sueldos' })
   })
 })
+
+describe('cámara despejada', () => {
+  it('no queda metida en el escritorio ni con la balanza en el medio', () => {
+    const objetos = [
+      { id: 'escritorio', tipo: 'escritorio', x: 0, y: 3 }, { id: 'balanza', tipo: 'balanza', x: 0, y: 2.6, escala: 1.2 },
+      { id: 'lampara', tipo: 'lampara', x: 0, y: 1 },
+      { id: 'abogado', tipo: 'persona', x: 2.5, y: 1.2 }, { id: 'martin', tipo: 'persona', x: -1.5, y: 1.2 },
+    ]
+    const tomas = [{ camara: { plano: 'primer_plano', sujeto: 'abogado', lado: 'izquierda' }, acciones: [{ id: 'abogado', accion: 'hablar', a: 'martin', en: 0, dura: 2 }] }]
+    const m = validarMundo3d({ lugar: 'estudio', ancho: 14, largo: 14, objetos, tomas }, ['El abogado le explica a Martín qué le corresponde por los años trabajados.'])!
+    const camaras = [m.tomas[0].camara, ...(m.tomas[0].camara.cortes ?? [])]
+    for (const c of camaras) for (const p of [c.desde, c.hasta]) expect(Math.hypot(p[0], p[1] - 3)).toBeGreaterThan(1.2)
+  })
+})

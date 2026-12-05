@@ -334,6 +334,36 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     return { x: o.x, y: largo / 2 - 0.08, rot: 0, tipo: o.tipo, z }
   }
   const adentro = (q: number[]) => Math.abs(q[0]) <= limCam.x - 0.25 && Math.abs(q[1]) <= limCam.y - 0.25
+  /**
+   * Que la cámara no quede metida en un mueble ni con algo alto entre ella y el sujeto (en la prueba 13 quedó adentro
+   * del escritorio y la balanza dorada se cruzaba en una esquina). Radio de lo que ocupa cada cosa, en metros.
+   */
+  const RADIO: Record<string, number> = {
+    mesa: 1, escritorio: 1, estrado: 1.4, banco: 0.9, silla: 0.45, lampara: 0.45, planta: 0.5, balanza: 0.9, columna: 0.45,
+    caja: 0.45, persona: 0.45, persona_sentada: 0.5, auto: 2.2, arbol: 1,
+  }
+  const ALTOS = ['lampara', 'planta', 'balanza', 'columna', 'arbol', 'persona', 'persona_sentada']
+  const despejada = (cam: Camara3d, sujeto: Objeto3d, suj: { x: number; y: number }) => {
+    for (const ob of objetos) {
+      if (ob === sujeto || ob.pared || !RADIO[ob.tipo]) continue
+      const q = (ob.id && posiciones.get(ob.id)) || [ob.x, ob.y]
+      const r = RADIO[ob.tipo] * Math.max(1, ob.escala ?? 1)
+      // Lo que está pegado al sujeto (la mesa donde está el documento) no estorba.
+      if (Math.hypot(q[0] - suj.x, q[1] - suj.y) < r) continue
+      for (const c of [cam.desde, cam.hasta]) {
+        if (Math.hypot(c[0] - q[0], c[1] - q[1]) < r + 0.25) return false
+        if (ALTOS.includes(ob.tipo)) {
+          // Distancia de lo que está en el medio a la línea cámara → sujeto.
+          const vx = suj.x - c[0], vy = suj.y - c[1]
+          const l2 = vx * vx + vy * vy || 1
+          const t = Math.max(0, Math.min(1, ((q[0] - c[0]) * vx + (q[1] - c[1]) * vy) / l2))
+          const d = Math.hypot(c[0] + t * vx - q[0], c[1] + t * vy - q[1])
+          if (t > 0.05 && t < 0.9 && d < (ob.tipo.startsWith('persona') ? 0.3 : r * 0.8)) return false
+        }
+      }
+    }
+    return true
+  }
   /** El plano pedido; si la cámara queda fuera del cuarto, prueba los otros lados y después la acerca. */
   const encuadrar = (o: Objeto3d, plano: typeof PLANOS_3D[number], lado: typeof LADOS_3D[number], mov: typeof MOVIMIENTOS_3D[number]) => {
     const suj = ubicar(o)
@@ -344,12 +374,16 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     // La balanza mide 2 m de ancho: de cerca solo se veía el palo.
     if (o.tipo === 'balanza' && plano !== 'general') plano = 'medio'
     const lados = [lado, ...LADOS_3D.filter((l) => l !== lado)]
+    let primera: Camara3d | undefined
     for (const factor of [1, 0.8, 0.65, 0.5]) {
       for (const l of lados) {
         const cam = camaraDePlano(suj, plano, l, mov, factor)
-        if (adentro(cam.desde) && adentro(cam.hasta)) return cam
+        if (!adentro(cam.desde) || !adentro(cam.hasta)) continue
+        if (despejada(cam, o, suj)) return cam
+        primera ??= cam
       }
     }
+    if (primera) return primera
     // Último recurso: desde el centro del cuarto hacia el sujeto.
     return { desde: [0, 0, 1.6], hacia: [suj.x, suj.y, suj.z ?? 1.3], hasta: [0, 0, 1.7], hacia_final: [suj.x, suj.y, suj.z ?? 1.3], lente: 28 }
   }
