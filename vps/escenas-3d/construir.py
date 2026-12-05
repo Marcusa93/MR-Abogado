@@ -1725,6 +1725,19 @@ def seguir_sujeto(ident, f0, f1, d0, h0, d1, h1):
     return correcciones
 
 
+def de_espaldas(cam, ident):
+    """Si la cámara le ve la espalda a la persona (de perfil sirve). Con rotación z = 0 las personas miran a -y."""
+    g_ = GRUPOS.get(ident)
+    if g_ is None:
+        return False
+    th = g_.matrix_world.to_euler().z
+    frente = Vector((math.sin(th), -math.cos(th)))
+    hacia_cam = Vector((cam[0] - g_.matrix_world.translation.x, cam[1] - g_.matrix_world.translation.y))
+    if hacia_cam.length < 0.1:
+        return False
+    return frente.dot(hacia_cam.normalized()) < -0.25
+
+
 def mirar_libre(desde, hacia, f, sujeto=None):
     """P01: si la cámara quedó tapada, adentro de algo o tuvo que pegarse al personaje, gira alrededor del sujeto
     (misma distancia y altura) hasta encontrar un lado libre. Mira el cuerpo del sujeto, no el punto al que apunta la
@@ -1738,6 +1751,10 @@ def mirar_libre(desde, hacia, f, sujeto=None):
         estado = "acercada"
     if estado == "ok" and cuadro_pegado(d0, h0):
         estado = "pegada"
+    # Marco (05/12/2026): Martín y el abogado quedaban de espaldas. La cara del sujeto tiene que verse.
+    quien_ = sujeto_de(tuple(suj), f)
+    if estado == "ok" and quien_ and de_espaldas(d0, quien_):
+        estado = "espaldas"
     if estado == "ok":
         return d0, h0, "ok"
     for grados in (25, -25, 45, -45, 70, -70, 100, -100, 135, -135):
@@ -1748,7 +1765,7 @@ def mirar_libre(desde, hacia, f, sujeto=None):
         # Un lado donde la cámara tiene que pegarse al personaje no sirve (el plano medio se volvía un primer plano).
         if (Vector(d1) - Vector(h1)).length < 0.7 * v.length:
             continue
-        if cuerpo_visible(d1, tuple(suj)) == "ok" and not cuadro_pegado(d1, h1):
+        if cuerpo_visible(d1, tuple(suj)) == "ok" and not cuadro_pegado(d1, h1) and not (quien_ and de_espaldas(d1, quien_)):
             print(f"  cámara girada {grados}° (estaba {estado})")
             return d1, h1, f"girada {grados}"
     return d0, h0, estado
