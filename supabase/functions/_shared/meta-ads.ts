@@ -1,5 +1,6 @@
 // Marketing API de Meta para promocionar en Instagram publicaciones que ya salieron (05/12/2026).
-// La usa _shared/anuncios.ts. Sin APIs de Deno salvo Deno.env (fetch y nada más).
+// La usa _shared/anuncios.ts. Sin APIs de Deno (lee el entorno por globalThis): lo testea vitest desde
+// frontend/src/test/meta-ads.test.ts.
 //
 // Credenciales (no salen del servidor):
 //   META_ADS_TOKEN       token de un usuario del sistema del portfolio «Marco Rossi Abogado», con ads_management y
@@ -14,6 +15,10 @@
 //   https://developers.facebook.com/docs/marketing-api/reference/ad-creative  (source_instagram_media_id, instagram_user_id)
 //   https://developers.facebook.com/docs/marketing-api/audiences/reference/targeting-search
 //   https://developers.facebook.com/docs/marketing-api/insights
+
+/** Variable de entorno de Deno, sin nombrar Deno (el frontend también compila este archivo para el test). */
+const env = (k: string): string =>
+  (globalThis as { Deno?: { env: { get(k: string): string | undefined } } }).Deno?.env.get(k) ?? ''
 
 export const ADS_GRAPH = 'https://graph.facebook.com/v27.0'
 
@@ -33,16 +38,16 @@ export interface AdsConfig { token: string; cuenta: string }
 
 /** Las credenciales, o null si todavía no están cargadas. */
 export function adsConfig(): AdsConfig | null {
-  const token = (Deno.env.get('META_ADS_TOKEN') ?? '').trim()
-  const cuenta = (Deno.env.get('META_AD_ACCOUNT_ID') ?? '').trim().replace(/^act_/, '')
+  const token = env('META_ADS_TOKEN').trim()
+  const cuenta = env('META_AD_ACCOUNT_ID').trim().replace(/^act_/, '')
   if (!token || !/^\d+$/.test(cuenta)) return null
   return { token, cuenta }
 }
 
 /** Pistas para diagnosticar las credenciales sin mostrarlas. */
 export function pistasCredenciales() {
-  const crudo = Deno.env.get('META_ADS_TOKEN') ?? ''
-  const cuenta = (Deno.env.get('META_AD_ACCOUNT_ID') ?? '').trim()
+  const crudo = env('META_ADS_TOKEN')
+  const cuenta = env('META_AD_ACCOUNT_ID').trim()
   return {
     token_cargado: crudo.trim().length > 0,
     largo_token: crudo.trim().length,
