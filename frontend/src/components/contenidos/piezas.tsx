@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Clapperboard, Film, GalleryHorizontal, Image as ImageIcon, Loader2, Mic, Smartphone, Sparkles, X, type LucideIcon } from 'lucide-react'
+import { Box, Clapperboard, Film, GalleryHorizontal, Image as ImageIcon, Loader2, Mic, Smartphone, Sparkles, X, type LucideIcon } from 'lucide-react'
 import { useHacerPieza, type FormatoPieza } from '@/hooks/use-contenidos'
 import { toast } from '@/stores/toast-store'
 import { cn } from '@/lib/utils'
@@ -64,7 +64,7 @@ export function HacerPiezaDialog({ onClose }: { onClose: () => void }) {
   const [caption, setCaption] = useState('')
   // Sin elección explícita: foto o banco en las piezas cortas y «Variar» en el video largo.
   const [estiloElegido, setEstiloVisual] = useState<string | null>(null)
-  const estiloVisual = estiloElegido ?? (formato === 'video' ? 'variar' : 'foto')
+  const estiloVisual = estiloElegido === 'escenario' && formato !== 'video' ? 'foto' : estiloElegido ?? (formato === 'video' ? 'variar' : 'foto')
   const busy = hacer.isPending
   const elegido = FORMATOS.find((f) => f.id === formato) ?? FORMATOS[0]
   const esVideo = formato === 'historia' || formato === 'reel'
@@ -188,6 +188,19 @@ export function HacerPiezaDialog({ onClose }: { onClose: () => void }) {
               >
                 <Sparkles className="h-4 w-4" /> Variar
               </button>
+              {formato === 'video' && (
+                <button
+                  type="button" role="radio" aria-checked={estiloVisual === 'escenario'} disabled={busy}
+                  onClick={() => setEstiloVisual('escenario')}
+                  title="Cada escena se arma en 3D (Blender) y la IA la viste y la filma con un movimiento de cámara. Tarda unos 20 minutos."
+                  className={cn(
+                    'flex aspect-[9/16] flex-col items-center justify-center gap-1 rounded-lg border-2 px-1 text-center text-[10px] font-bold transition',
+                    estiloVisual === 'escenario' ? 'border-cyan-500 bg-cyan-500/10 text-cyan-800 dark:text-cyan-200' : 'border-zinc-200 text-zinc-600 dark:border-white/10 dark:text-zinc-400',
+                  )}
+                >
+                  <Box className="h-4 w-4" /> Escena 3D
+                </button>
+              )}
               {ESTILOS_DIBUJO.map((e) => (
                 <button
                   key={e.id} type="button" role="radio" aria-checked={estiloVisual === e.id} disabled={busy}

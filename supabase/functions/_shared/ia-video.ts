@@ -27,7 +27,14 @@ function cabeceras(): Record<string, string> {
 
 /** Pide la animación de una imagen (URL pública o firmada). Devuelve el id del trabajo. */
 export async function iniciarAnimacion(
-  imagenUrl: string, escena: string, opciones: { duracion?: number; modelo?: string; estiloVisual?: string } = {},
+  imagenUrl: string, escena: string,
+  opciones: {
+    duracion?: number; modelo?: string; estiloVisual?: string
+    /** Último cuadro (escenas 3D: el final del movimiento de cámara ya vestido). */
+    ultimaImagen?: string
+    /** Pedido completo en lugar de escena + estilo (escenas 3D: el movimiento de cámara planeado). */
+    prompt?: string
+  } = {},
 ): Promise<{ id: string } | { error: string }> {
   if (!Deno.env.get('OPENROUTER_API_KEY')) return { error: 'Falta OPENROUTER_API_KEY' }
   // Cada estilo se mueve a su manera (papel en stop-motion, plastilina, cómic con capas…).
@@ -40,8 +47,11 @@ export async function iniciarAnimacion(
     headers: cabeceras(),
     body: JSON.stringify({
       model: opciones.modelo ?? MODELO_ANIMAR,
-      prompt: `${escena.trim().slice(0, 500)}. ${comoMoverse}`,
-      frame_images: [{ type: 'image_url', image_url: { url: imagenUrl }, frame_type: 'first_frame' }],
+      prompt: opciones.prompt ? opciones.prompt.slice(0, 1200) : `${escena.trim().slice(0, 500)}. ${comoMoverse}`,
+      frame_images: [
+        { type: 'image_url', image_url: { url: imagenUrl }, frame_type: 'first_frame' },
+        ...(opciones.ultimaImagen ? [{ type: 'image_url', image_url: { url: opciones.ultimaImagen }, frame_type: 'last_frame' }] : []),
+      ],
       aspect_ratio: '9:16',
       resolution: '720p',
       duration: opciones.duracion ?? 6,

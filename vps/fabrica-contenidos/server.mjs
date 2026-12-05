@@ -54,6 +54,10 @@
 //     Va en bucle debajo de todo, entra y sale con fundido, baja sola mientras habla la voz (sidechain) y el total
 //     queda a -14 LUFS (lo que piden Instagram y TikTok). Si la mezcla falla, el video sale sin música.
 //   Aviso: { tipo: 'piezas', trabajo, estado, error?, piezas: [{ id, estado, error?, duracion, segundos, placas }] }
+//   Escena 3D de guía (universo «Escenario»), con tipo: 'escena3d':
+//     { id, tipo: 'escena3d', escena: { …Escena3d de _shared/escenas3d-core.ts }, subir_inicio_a, subir_final_a }
+//     Blender (vps/escenas-3d/construir.py, Cycles en CPU) arma el espacio y saca el cuadro inicial y el final del
+//     movimiento de cámara en gris (PNG 720x1280). MR System los viste y los anima; acá no se usa IA.
 // POST /miniatura  { url, tipo: 'video'|'foto', subir_a } → { ancho, alto, duracion }  (banco del estudio; sin cola)
 // GET /trabajos/<id>  → estado del trabajo
 // GET /health         → 200 ok
@@ -91,6 +95,9 @@ const VOZ_RITMO = Number(process.env.VOZ_RITMO || 1.06); // >1 = más lenta
 // Video por escenas: subtítulos con la fuente de la fábrica de reels (Montserrat ExtraBold).
 const FUENTES = process.env.DIR_FUENTES || '/opt/fabrica-reels/fuentes';
 const MAX_ESCENAS = 10;
+const BLENDER = process.env.BLENDER_BIN || '/opt/blender/blender';
+const CONSTRUIR_3D = process.env.CONSTRUIR_3D || '/opt/escenas-3d/construir.py';
+const MUESTRAS_3D = Number(process.env.MUESTRAS_3D || 12);
 const NAVY = '0x0a1929';
 const CIERRE_ESCENAS = 'Primera consulta gratis · 20 min\\Nmarcorossi.com.ar';
 // Cierre con el logo animado (plantilla vps/plantillas-video/cierre-logo, renderizada una vez). Si no está, cierre de
@@ -621,6 +628,29 @@ async function hacerEscenas(pieza, dirTrabajo) {
   return { duracion: Number(total.toFixed(1)), segundos: Math.round((Date.now() - inicio) / 1000), escenas: pieza.escenas.length, musica: conMusica };
 }
 
+// ---------------------------------------------------------------------------
+// Escena 3D de guía (Blender)
+// ---------------------------------------------------------------------------
+
+async function hacerEscena3d(pieza, dirTrabajo) {
+  const inicio = Date.now();
+  const dir = join(dirTrabajo, pieza.id);
+  mkdirSync(dir, { recursive: true });
+  // Lo que manda MR System ya viene validado (escenas3d-core.ts); construir.py solo lee claves conocidas.
+  const escena = { ...pieza.escena, muestras: MUESTRAS_3D };
+  const spec = join(dir, 'escena.json');
+  writeFileSync(spec, JSON.stringify(escena));
+  await correr(BLENDER, ['-b', '--factory-startup', '-noaudio', '-t', '2', '-P', CONSTRUIR_3D, '--', spec, join(dir, 'salida')], {
+    env: { ...process.env, HOME: dir }, timeout: 6 * 60_000,
+  });
+  for (const [cuadro, destino] of [['inicio', pieza.subir_inicio_a], ['final', pieza.subir_final_a]]) {
+    const ruta = join(dir, 'salida', `${cuadro}.png`);
+    if (!existsSync(ruta)) throw new Error(`Blender no sacó el cuadro ${cuadro}`);
+    await subir(destino, ruta, 'image/png');
+  }
+  return { segundos: Math.round((Date.now() - inicio) / 1000) };
+}
+
 async function procesar(id, pedido) {
   const trabajo = trabajos.get(id);
   const dirTrabajo = join(DIR, id);
@@ -631,7 +661,8 @@ async function procesar(id, pedido) {
       const pieza = pedido.piezas.find((p) => String(p.id) === estado.id);
       estado.estado = 'procesando';
       try {
-        const hecho = pieza.tipo === 'imagenes' ? await hacerImagenes(pieza, dirTrabajo)
+        const hecho = pieza.tipo === 'escena3d' ? await hacerEscena3d(pieza, dirTrabajo)
+          : pieza.tipo === 'imagenes' ? await hacerImagenes(pieza, dirTrabajo)
           : pieza.tipo === 'escenas' ? await hacerEscenas(pieza, dirTrabajo)
             : await hacerPieza(pieza, dirTrabajo);
         Object.assign(estado, hecho, { estado: 'listo' });
@@ -679,6 +710,14 @@ function validar(p) {
   if (p.piezas.length > MAX_PIEZAS) return `máximo ${MAX_PIEZAS} piezas por trabajo`;
   for (const x of p.piezas) {
     if (!x?.id || !/^[\w-]{1,64}$/.test(String(x.id))) return 'cada pieza necesita un id simple';
+    if (x.tipo === 'escena3d') {
+      const e = x.escena;
+      if (!e || typeof e !== 'object' || Array.isArray(e) || !Array.isArray(e.objetos) || e.objetos.length > 40 || typeof e.lugar !== 'string') {
+        return `la escena 3D de ${x.id} no es válida`;
+      }
+      if (!/^https:\/\//.test(x.subir_inicio_a || '') || !/^https:\/\//.test(x.subir_final_a || '')) return `a la escena 3D de ${x.id} le faltan las subidas`;
+      continue;
+    }
     if (x.tipo === 'escenas') {
       if (!Array.isArray(x.escenas) || x.escenas.length < 2 || x.escenas.length > MAX_ESCENAS) return `la pieza ${x.id} necesita de 2 a ${MAX_ESCENAS} escenas`;
       for (const e of x.escenas) {

@@ -58,3 +58,7 @@ actual en costo, coherencia entre tomas y resultado); registro de motores; Pytho
 *Avance (04/12/2026):* Blender 5.3 en la VPS (`/opt/blender`, Cycles en CPU) y `vps/escenas-3d/construir.py`: arma la
 escena desde un JSON (lugar, objetos conocidos, luz, recorrido de cámara) y saca el cuadro inicial y el final. La IA
 solo escribe el JSON, nunca Python. Una sala de tribunal a 8 muestras tarda unos 64 s (2 cuadros).
+Conectado (04/12/2026): `video` con `universo: 'escenario'` (en Crear, «Escena 3D») → `_shared/escenas3d-core.ts`
+(la IA describe cada escena; validación con listas cerradas) → la VPS la modela (pieza `escena3d`, unos 90 s por escena)
+→ el cron `video-animaciones` viste el cuadro inicial y el final (`vestirImagen`, el final atado al inicio) y Veo anima
+entre los dos (`last_frame`) → armado de siempre. Costo estimado de un video de 4 escenas: US$ 0,7 a 1.

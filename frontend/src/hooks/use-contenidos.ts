@@ -257,7 +257,10 @@ export function useHacerPieza() {
       const { data, error } = await supabase.functions.invoke('reels-fabrica', {
         // estiloVisual 'foto': el fondo de siempre (banco del estudio o stock; en el video largo, estilo real).
         body: formato === 'video'
-          ? (estiloVisual === 'foto' ? { action: 'video', texto, estilo: 'real' } : { action: 'video', texto, estilo_visual: estiloVisual })
+          ? (estiloVisual === 'foto' ? { action: 'video', texto, estilo: 'real' }
+            // 'escenario': escenas armadas en Blender, vestidas y filmadas con IA (universo Escenario).
+            : estiloVisual === 'escenario' ? { action: 'video', texto, universo: 'escenario' }
+              : { action: 'video', texto, estilo_visual: estiloVisual })
           : {
             action: 'pieza', formato, texto, con_voz: conVoz, caption: caption || undefined,
             estilo_visual: estiloVisual && estiloVisual !== 'foto' ? estiloVisual : undefined,

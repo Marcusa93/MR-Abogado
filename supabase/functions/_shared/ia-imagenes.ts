@@ -199,3 +199,47 @@ export function tipoImagen(bytes: Uint8Array): { mime: string; ext: string } {
   if (bytes[0] === 0x52 && bytes[1] === 0x49) return { mime: 'image/webp', ext: 'webp' }
   return { mime: 'image/jpeg', ext: 'jpg' }
 }
+
+/** Modelo que viste los cuadros grises de Blender (imagen → imagen, respeta la composición). */
+export const MODELO_VESTIR = Deno.env.get('IA_VESTIR_MODELO') || 'google/gemini-3.1-flash-image'
+
+/**
+ * Viste un render gris (escena 3D de guía) con el estilo pedido sin mover nada: `imagenes` son URLs (la primera es el
+ * render; la segunda, opcional, un cuadro ya vestido de la misma toma para que coincidan materiales y luz).
+ * Devuelve los bytes o null. Chat completions con salida de imagen (docs de OpenRouter, "Image generation").
+ */
+export async function vestirImagen(imagenes: string[], prompt: string, uso = 'vestir-escena3d'): Promise<Uint8Array | null> {
+  const key = Deno.env.get('OPENROUTER_API_KEY')
+  if (!key || !imagenes.length) return null
+  const res = await fetchOpenRouter(uso, 'https://openrouter.ai/api/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json', Authorization: `Bearer ${key}`,
+      'HTTP-Referer': 'https://app.marcorossi.com.ar', 'X-Title': 'MR Abogado Contenidos',
+    },
+    body: JSON.stringify({
+      model: MODELO_VESTIR,
+      modalities: ['image', 'text'],
+      image_config: { aspect_ratio: '9:16' },
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'text', text: prompt },
+          ...imagenes.slice(0, 2).map((url) => ({ type: 'image_url', image_url: { url } })),
+        ],
+      }],
+    }),
+    signal: AbortSignal.timeout(120_000),
+  }).catch((e) => { console.warn('[ia-imagenes] vestir:', e instanceof Error ? e.message : e); return null })
+  if (!res) return null
+  const texto = await res.text()
+  if (!res.ok) { console.warn(`[ia-imagenes] vestir ${res.status}: ${texto.slice(0, 200)}`); return null }
+  try {
+    const j = JSON.parse(texto) as { choices?: { message?: { images?: { image_url?: { url?: string } }[] } }[] }
+    const url = j.choices?.[0]?.message?.images?.[0]?.image_url?.url
+    if (!url) return null
+    if (url.startsWith('data:')) return base64ABytes(url)
+    const r = await fetch(url, { signal: AbortSignal.timeout(30_000) })
+    return r.ok ? new Uint8Array(await r.arrayBuffer()) : null
+  } catch { return null }
+}

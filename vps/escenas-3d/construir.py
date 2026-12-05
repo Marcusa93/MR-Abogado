@@ -91,8 +91,15 @@ if lugar != "obra":
 PAREDES = {
     "norte": (lambda d: (d, largo / 2 - 0.1), 0),
     "oeste": (lambda d: (-ancho / 2 + 0.1, d), 90),
-    "este": (lambda d: (ancho / 2 - 0.1, d), 90),
+    "este": (lambda d: (ancho / 2 - 0.1, d), -90),
 }
+
+
+def local(x, y, rot, dx, dy):
+    """Punto (dx, dy) del objeto girado rot grados: -y es el frente (lo que mira al cuarto)."""
+    v = Vector((dx, dy, 0))
+    v.rotate(Euler((0, 0, math.radians(rot))))
+    return x + v.x, y + v.y
 
 # ── Objetos ──────────────────────────────────────────────────────────────────
 def objeto(o):
@@ -112,19 +119,35 @@ def objeto(o):
                 caja("pata", (x + v.x, y + v.y, 0.37 * e), (0.06, 0.06, 0.74 * e), MADERA)
     elif t == "silla":
         caja("asiento", (x, y, 0.45 * e), (0.45 * e, 0.45 * e, 0.05), MADERA, rot)
-        caja("respaldo", (x, y + 0.22 * e, 0.75 * e), (0.45 * e, 0.05, 0.6 * e), MADERA, rot)
+        caja("respaldo", (*local(x, y, rot, 0, 0.21 * e), 0.75 * e), (0.45 * e, 0.04, 0.6 * e), MADERA, rot)
+        for dx in (-0.19, 0.19):
+            for dy in (-0.19, 0.19):
+                caja("pata", (*local(x, y, rot, dx * e, dy * e), 0.215 * e), (0.04, 0.04, 0.43 * e), MADERA, rot)
     elif t == "banco":  # banco largo de tribunal o de espera
         caja("banco", (x, y, 0.45), (2.6 * e, 0.5, 0.08), MADERA, rot)
-        caja("banco_resp", (x, y + 0.25, 0.8), (2.6 * e, 0.06, 0.6), MADERA, rot)
+        caja("banco_resp", (*local(x, y, rot, 0, 0.25), 0.8), (2.6 * e, 0.06, 0.6), MADERA, rot)
         for lado in (-1.25, 1.25):  # laterales hasta el piso: si no, el banco parece flotar
             v = Vector((lado * e, 0, 0)); v.rotate(Euler((0, 0, math.radians(rot))))
             caja("banco_lado", (x + v.x, y + v.y, 0.4), (0.06, 0.5, 0.8), MADERA, rot)
     elif t == "estrado":
         caja("estrado", (x, y, 0.55), (3.2 * e, 1.2, 1.1), MADERA, rot)
-    elif t == "estante":
-        caja("estante", (x, y, 1.1 * e), (1.6 * e, 0.4, 2.2 * e), MADERA, rot)
-        for k in range(4):
-            caja("libros", (x, y, 0.35 + k * 0.5 * e), (1.4 * e, 0.3, 0.3), OSCURO, rot)
+    elif t == "estante":  # abierto al frente: fondo, laterales, cuatro tablas y libros de alturas distintas
+        ancho_e, alto_e = 1.6 * e, 2.2 * e
+        caja("estante_fondo", (*local(x, y, rot, 0, 0.17), alto_e / 2), (ancho_e, 0.06, alto_e), MADERA, rot)
+        for lado in (-1, 1):
+            caja("estante_lado", (*local(x, y, rot, lado * ancho_e / 2, 0), alto_e / 2), (0.05, 0.4, alto_e), MADERA, rot)
+        paso = (alto_e - 0.1) / 4
+        colores = (OSCURO, ACENTO, MADERA, OSCURO, ARCILLA)
+        for k in range(5):
+            caja("estante_tabla", (*local(x, y, rot, 0, 0), 0.03 + k * paso), (ancho_e, 0.4, 0.03), MADERA, rot)
+            if k == 4:
+                continue
+            tramos = 5
+            for j in range(tramos):
+                alto_l = paso * (0.55 + 0.08 * ((j * 7 + k * 3) % 4))
+                dx = -ancho_e / 2 + 0.05 + (j + 0.5) * (ancho_e - 0.1) / tramos
+                caja("libros", (*local(x, y, rot, dx, 0.02), 0.045 + k * paso + alto_l / 2),
+                     ((ancho_e - 0.1) / tramos * 0.92, 0.28, alto_l), colores[(j + k) % 5], rot)
     elif t == "cuadro":
         caja("marco", (x, y, float(o.get("z", 1.8))), (1.0 * e, 0.06, 1.3 * e), MADERA, rot)
         caja("lienzo", (x, y - 0.03 if rot == 0 else y, float(o.get("z", 1.8))), (0.85 * e, 0.07, 1.1 * e), ACENTO, rot)
