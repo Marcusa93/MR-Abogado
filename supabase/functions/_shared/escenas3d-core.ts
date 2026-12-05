@@ -309,6 +309,25 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     return { desde: [0, 0, 1.6], hacia: [suj.x, suj.y, suj.z ?? 1.3], hasta: [0, 0, 1.7], hacia_final: [suj.x, suj.y, suj.z ?? 1.3], lente: 28 }
   }
   const tipos = new Map(objetos.filter((o) => o.id).map((o) => [o.id as string, o.tipo as string]))
+  // Dónde está cada personaje en cada momento (cambia cuando camina): nadie termina encimado con otro (se veían dos
+  // caras en una, con cuatro ojos).
+  const posiciones = new Map(objetos.filter((o) => o.id && (o.tipo === 'persona' || o.tipo === 'persona_sentada'))
+    .map((o) => [o.id as string, [o.x, o.y]]))
+  const destinoLibre = (id: string, crudo: unknown): [number, number] => {
+    const h = Array.isArray(crudo) ? crudo : []
+    const desde = posiciones.get(id) ?? [0, 0]
+    let d: [number, number] = [num(h[0], desde[0], -limX, limX), num(h[1], desde[1], -limY, limY)]
+    for (const [otro, q] of posiciones) {
+      if (otro === id) continue
+      let vx = d[0] - q[0], vy = d[1] - q[1]
+      const l = Math.hypot(vx, vy)
+      if (l >= 1) continue
+      if (l < 0.05) { vx = desde[0] - q[0]; vy = desde[1] - q[1] }
+      const n = Math.hypot(vx, vy) || 1
+      d = [num(q[0] + (vx / n) * 1.1, d[0], -limX, limX), num(q[1] + (vy / n) * 1.1, d[1], -limY, limY)]
+    }
+    return d
+  }
   const tomasCrudas = Array.isArray(m.tomas) ? m.tomas : []
   // Dirección: el video lo cuentan las personas. Hasta un tercio de las tomas sobre un objeto, nunca dos seguidas
   // ni la primera; el resto, planos de los personajes (como los explicativos profesionales).
@@ -341,9 +360,10 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
         const camina = (Array.isArray(t.acciones) ? t.acciones : []).map((a) => (a ?? {}) as Record<string, unknown>)
           .find((a) => a.accion === 'mover' && String(a.id ?? '').toLowerCase() === sujeto!.id && Array.isArray(a.hasta))
         if (camina && !sujeto.pared) {
-          const h = camina.hasta as unknown[]
-          const dx = num(h[0], sujeto.x, -limX, limX) - sujeto.x
-          const dy = num(h[1], sujeto.y, -limY, limY) - sujeto.y
+          const ahora = posiciones.get(sujeto.id ?? '') ?? [sujeto.x, sujeto.y]
+          const llega = sujeto.id && posiciones.has(sujeto.id) ? destinoLibre(sujeto.id, camina.hasta) : [num((camina.hasta as unknown[])[0], sujeto.x, -limX, limX), num((camina.hasta as unknown[])[1], sujeto.y, -limY, limY)]
+          const dx = llega[0] - ahora[0]
+          const dy = llega[1] - ahora[1]
           const final = (q: unknown) => { const v = q as number[]; return [v[0] + dx, v[1] + dy, v[2]] }
           c = { ...c, hasta: final(c.hasta), hacia_final: final(c.hacia_final) }
         }
@@ -369,7 +389,12 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       if (!accion || !ids.has(id) || !accionConSentido(accion, tipos.get(id) ?? '')) continue
       const x: Accion3d = { id, accion, en: num(r.en, 0, 0, Math.max(0, segs - 0.8)), dura: num(r.dura, 1, 0.3, 3) }
       if (r.valor != null) x.valor = num(r.valor, 1, accion === 'girar' ? -720 : -60, accion === 'girar' ? 720 : 60)
-      if (accion === 'mover') x.hasta = [num((r.hasta as unknown[])?.[0], 0, -limX, limX), num((r.hasta as unknown[])?.[1], 0, -limY, limY)]
+      if (accion === 'mover') {
+        if (posiciones.has(id)) {
+          x.hasta = destinoLibre(id, r.hasta)
+          posiciones.set(id, x.hasta)
+        } else x.hasta = [num((r.hasta as unknown[])?.[0], 0, -limX, limX), num((r.hasta as unknown[])?.[1], 0, -limY, limY)]
+      }
       acciones.push(x)
     }
     const etiquetas: Etiqueta3d[] = []

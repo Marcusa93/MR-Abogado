@@ -167,3 +167,13 @@ describe('cámara que acompaña', () => {
     expect(m.tomas[0].camara.hacia_final[0]).toBeCloseTo(2, 1)
   })
 })
+
+describe('personajes sin encimarse', () => {
+  it('quien camina hasta otro se frena a un metro', () => {
+    const objetos = [{ id: 'laura', tipo: 'persona', x: 0, y: 0 }, { id: 'abogado', tipo: 'persona', x: 3, y: 0 }]
+    const tomas = [{ camara: { plano: 'medio', sujeto: 'abogado' }, acciones: [{ id: 'abogado', accion: 'mover', hasta: [0, 0], en: 0, dura: 2 }] }]
+    const m = validarMundo3d({ lugar: 'estudio', objetos, tomas }, ['El abogado se acerca.'])!
+    const h = m.tomas[0].acciones[0].hasta!
+    expect(Math.hypot(h[0], h[1])).toBeGreaterThanOrEqual(1)
+  })
+})
