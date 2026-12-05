@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertTriangle, ExternalLink, Loader2, Maximize2, Scissors, Upload, Video, X } from 'lucide-react'
+import { AlertTriangle, Copy, Download, ExternalLink, Loader2, Maximize2, Scissors, Upload, Video, X } from 'lucide-react'
 import { rutaReelEnStorage, useHacerReels, useReelFirmado, type Contenido } from '@/hooks/use-contenidos'
 import { toast } from '@/stores/toast-store'
 import { cn } from '@/lib/utils'
+import { createClient } from '@/lib/supabase/client'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // "Hacer reels": de un video largo (charla, clase, vivo) a 3-5 borradores de Instagram
@@ -212,11 +213,12 @@ function MediaTarjeta({ c, compacto, grande = false }: { c: Contenido; compacto:
     )
   }
   if (c.video_url) {
-    if (!pieza) return <VistaVideo url={c.video_url} portada={c.imagen_url} caja={caja} />
+    if (!pieza) return <><VistaVideo url={c.video_url} portada={c.imagen_url} caja={caja} /><AccionesDescarga c={c} /></>
     return (
       <div className="relative">
         <Etiqueta texto={pieza.Nombre} />
         <VistaVideo url={c.video_url} portada={c.imagen_url} caja={caja} entero />
+        <AccionesDescarga c={c} />
       </div>
     )
   }
@@ -255,6 +257,73 @@ export function TiraCarrusel({ urls, alto = 'h-44', className }: { urls: string[
           ? <img key={`${i}-${u}`} src={src} alt={`Placa ${i + 1}`} loading="lazy" className={cn('aspect-[4/5] shrink-0 snap-start rounded-lg object-cover', alto)} />
           : <div key={`${i}-${u}`} className={cn('aspect-[4/5] shrink-0 animate-pulse rounded-lg bg-zinc-200 dark:bg-white/[0.06]', alto)} />
       })}
+    </div>
+  )
+}
+
+/** Nombre de archivo a partir del título: «A Martín le llegó…» → a-martin-le-llego….mp4 */
+function nombreArchivo(titulo: string | null | undefined, ext: string, n?: number): string {
+  const base = (titulo ?? 'pieza').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'pieza'
+  return `${base}${n ? `-${n}` : ''}.${ext}`
+}
+
+/**
+ * Descarga un archivo de la pieza (para subirlo a mano a TikTok u otra red): URL firmada con descarga forzada. Un link
+ * externo se abre en otra pestaña.
+ */
+async function descargarMedio(url: string, nombre: string) {
+  const ruta = rutaReelEnStorage(url)
+  if (!ruta) { window.open(url, '_blank', 'noreferrer'); return }
+  const { data, error } = await createClient().storage.from('contenidos-media').createSignedUrl(ruta, 600, { download: nombre })
+  if (error || !data?.signedUrl) throw new Error('No se pudo preparar la descarga')
+  const a = document.createElement('a')
+  a.href = data.signedUrl
+  a.download = nombre
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+}
+
+/** «Descargar» (el video, o las placas de un carrusel o la imagen) y «Copiar texto», para TikTok y otras redes. */
+function AccionesDescarga({ c, oscuro = false }: { c: Contenido; oscuro?: boolean }) {
+  const [bajando, setBajando] = useState(false)
+  const archivos = c.video_url
+    ? [{ url: c.video_url, nombre: nombreArchivo(c.titulo, 'mp4') }]
+    : (c.instagram_formato === 'carrusel' && (c.imagenes?.length ?? 0) > 0 ? c.imagenes! : c.imagen_url ? [c.imagen_url] : [])
+      .map((u, i, l) => ({ url: u, nombre: nombreArchivo(c.titulo, 'jpg', l.length > 1 ? i + 1 : undefined) }))
+  const texto = [c.cuerpo?.trim(), c.hashtags?.trim()].filter(Boolean).join('\n\n')
+  if (!archivos.length) return null
+  const bajar = async () => {
+    setBajando(true)
+    try {
+      for (const f of archivos) {
+        await descargarMedio(f.url, f.nombre)
+        if (archivos.length > 1) await new Promise((r) => setTimeout(r, 700))
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'No se pudo descargar')
+    } finally {
+      setBajando(false)
+    }
+  }
+  const copiar = async () => {
+    try { await navigator.clipboard.writeText(texto || c.titulo); toast.success('Texto copiado') } catch { toast.error('No se pudo copiar') }
+  }
+  const boton = oscuro
+    ? 'inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-white/25 disabled:opacity-60'
+    : 'inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--brand-accent)] hover:underline disabled:opacity-60'
+  return (
+    <div className={cn('flex flex-wrap items-center', oscuro ? 'justify-center gap-2' : 'mb-2 gap-3')} onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
+      <button type="button" onClick={bajar} disabled={bajando} className={boton}>
+        {bajando ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+        {c.video_url ? 'Descargar video' : archivos.length > 1 ? `Descargar ${archivos.length} placas` : 'Descargar imagen'}
+      </button>
+      {oscuro && (
+        <button type="button" onClick={copiar} className={boton}>
+          <Copy className="h-3.5 w-3.5" /> Copiar texto
+        </button>
+      )}
     </div>
   )
 }
@@ -368,6 +437,8 @@ function VistaPrevia({ c, onClose }: { c: Contenido; onClose: () => void }) {
             {carrusel.map((_, i) => <span key={i} className={cn('h-1.5 w-1.5 rounded-full', i === actual ? 'bg-white' : 'bg-white/35')} />)}
           </div>
         )}
+
+        <AccionesDescarga c={c} oscuro />
 
         <div className="w-full max-w-md rounded-xl bg-white/[0.06] p-3 text-white">
           <p className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.1em] text-white/60">
