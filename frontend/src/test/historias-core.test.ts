@@ -123,7 +123,14 @@ describe('auxiliares', () => {
   it('aviso de la fábrica con la cantidad de placas', () => {
     const id = '5efc6b45-0000-4000-8000-000000000000'
     expect(leerAvisoPiezas({ tipo: 'piezas', trabajo: 't', piezas: [{ id, estado: 'listo', segundos: 20, placas: 6 }, { id: 'x' }] }))
-      .toEqual({ trabajo: 't', piezas: [{ id, listo: true, error: null, segundos: 20, placas: 6 }] })
+      .toEqual({ trabajo: 't', piezas: [{ id, listo: true, error: null, segundos: 20, placas: 6, voz: null }] })
     expect(leerAvisoPiezas({ tipo: 'clips' })).toBeNull()
+  })
+
+  it('aviso con la voz de Marco (costo de ElevenLabs)', () => {
+    const id = '5efc6b45-0000-4000-8000-000000000000'
+    const voz = { de: 'marco', proveedor: 'elevenlabs', modelo: 'eleven_v4', caracteres: 812 }
+    expect(leerAvisoPiezas({ tipo: 'piezas', trabajo: 't', piezas: [{ id, estado: 'listo', voz }] })?.piezas[0].voz)
+      .toEqual({ proveedor: 'elevenlabs', modelo: 'eleven_v4', caracteres: 812 })
   })
 })

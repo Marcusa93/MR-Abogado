@@ -1,7 +1,11 @@
 # Plan: reels con el avatar de Marco (HeyGen + ElevenLabs)
 
 Decidido por Marco el 30/11/2026: **se va a hacer**. Solo se clona a Marco (por ahora, nadie más del estudio).
-Nada de esto está construido todavía. Investigación hecha el 30/11/2026; los precios cambian seguido.
+Nada de esto está construido todavía.
+
+**Estado (04/12/2026):** voz clonada lista en ElevenLabs (plan Creator, 131.000 créditos/mes), clonación
+profesional «MR System», `voice_id` `31bUNhoYde00h3b5NWzB`, entrenada para `eleven_v4` (multilingual v2 y flash
+en cola). Secreto `ELEVENLABS_API_KEY` cargado en Supabase (clave restringida: texto a voz, voces, modelos, usuario). Investigación hecha el 30/11/2026; los precios cambian seguido.
 
 ## Por qué HeyGen + ElevenLabs
 

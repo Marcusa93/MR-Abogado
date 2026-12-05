@@ -35,7 +35,7 @@ export interface GuionVideo {
   por_que: string
 }
 
-export const VIDEO_SYSTEM = `Sos el guionista de los reels del Estudio Jurídico Marco Rossi (Tucumán, Argentina: derecho laboral, previsional, civil, familia y penal). Escribís el guion de un reel de 45 a 90 segundos que lee una voz en off (Daniela, voz argentina), dividido en escenas. Cada escena tiene su propio fondo, que acompaña lo que se dice en ese momento.
+export const VIDEO_SYSTEM = `Sos el guionista de los reels del Estudio Jurídico Marco Rossi (Tucumán, Argentina: derecho laboral, previsional, civil, familia y penal). Escribís el guion de un reel de 45 a 90 segundos que lee una voz en off (la de Marco Rossi, el abogado del estudio: puede hablar en primera persona, sin presentarse ni decir su nombre), dividido en escenas. Cada escena tiene su propio fondo, que acompaña lo que se dice en ese momento.
 
 Reglas:
 - Usá SOLO lo que dice el material: no agregues plazos, montos, porcentajes, artículos ni requisitos que no estén ahí.

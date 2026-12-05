@@ -715,6 +715,7 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
         fondo_url: fondoUrl,
         fondo_tipo: fondoDibujo || fondo?.tipo === 'foto' ? 'imagen' : undefined,
         voz: conVoz ? { texto: h.locucion } : undefined,
+        voz_de: conVoz ? vozVideos() : undefined,
         // Música del banco del universo institucional, debajo de la voz (sin pistas en el banco, sin música).
         musica: await elegirMusica(admin, 'institucional').catch(() => null) ?? undefined,
         subir_video_a: video,
@@ -859,6 +860,9 @@ async function avisoPiezas(req: Request, admin: Admin, cuerpo: unknown) {
   let listos = 0
 
   for (const p of a.piezas) {
+    if (p.voz?.proveedor === 'elevenlabs' && p.voz.caracteres > 0) {
+      registrarCosto('voz-elevenlabs', p.voz.modelo, { costo_usd: p.voz.caracteres * USD_POR_CARACTER_ELEVENLABS })
+    }
     // Solo las que siguen esperando (si la fábrica repite el aviso, no se duplica nada).
     const { data } = await admin.from('contenidos')
       .select('id, titulo, notas_internas, created_by, instagram_formato, publicar_el, publicar_hora')
@@ -1139,7 +1143,7 @@ async function video(
   const hora = /^\d{2}:\d{2}/.test(String(body.publicar_hora ?? '')) ? String(body.publicar_hora).slice(0, 5) : null
   const { data: fila, error: iErr } = await admin.from('contenidos').insert({
     titulo: g.titulo, categoria: 'instagram', estado: 'borrador', cuerpo: caption, hashtags: g.hashtags || null,
-    notas_internas: [g.por_que, notaAuditoria, notaEstilo, `Guion (voz de Daniela):\n${guionTexto(g)}`].filter(Boolean).join('\n\n'),
+    notas_internas: [g.por_que, notaAuditoria, notaEstilo, `Guion (voz ${vozVideos() === 'marco' ? 'de Marco' : 'de Daniela'}):\n${guionTexto(g)}`].filter(Boolean).join('\n\n'),
     created_by: autorId, reel_estado: 'procesando', instagram_formato: 'reel',
     publicar_el: fecha, publicar_hora: fecha ? hora : null,
   }).select('id').single()
@@ -1175,13 +1179,14 @@ async function video(
     const [subirVideo, subirPortada] = await Promise.all([subida(rutas.video), subida(rutas.portada)])
     await admin.from('contenidos').update({
       fondo_stock: primerStock ? claveFondo(primerStock) : null,
-      notas_internas: [g.por_que, notaAuditoria, notaEstilo, `Guion (voz de Daniela):\n${guionTexto(g)}`,
+      notas_internas: [g.por_que, notaAuditoria, notaEstilo, `Guion (voz ${vozVideos() === 'marco' ? 'de Marco' : 'de Daniela'}):\n${guionTexto(g)}`,
         `Fondos:\n${detalle.map((x, i) => `${i + 1}. ${x}`).join('\n')}`].filter(Boolean).join('\n\n').slice(0, 5000),
     }).eq('id', id)
 
     const pieza: PiezaEscenas = {
       id, tipo: 'escenas', titulo: g.titulo, subtitulos: 'grandes',
       escenas: g.escenas.map((e, i) => ({ texto: e.locucion, visual: visuales[i] ?? undefined })),
+      voz_de: vozVideos(),
       musica: await elegirMusica(admin, universo).catch(() => null) ?? undefined,
       subir_video_a: subirVideo, subir_portada_a: subirPortada,
     }
@@ -1292,7 +1297,7 @@ async function videoEscenario(
     const musica = await elegirMusica(admin, 'escenario').catch(() => null) ?? undefined
     const pieza = {
       id, tipo: 'escenario' as const, titulo: g.titulo, subtitulos: 'grandes' as const,
-      escenas: g.escenas.map((e) => ({ texto: e.locucion })), mundo, musica,
+      escenas: g.escenas.map((e) => ({ texto: e.locucion })), mundo, musica, voz_de: vozVideos(),
       subir_video_a: subirVideo, subir_portada_a: subirPortada,
     }
     await guardarManifiesto(admin, {
@@ -1322,10 +1327,22 @@ async function videoEscenario(
   }
 }
 
+/**
+ * Quién lee los videos: 'marco' (su voz clonada en ElevenLabs, la llama la VPS) o 'daniela' (Piper). Secreto
+ * VOZ_VIDEOS; por defecto Marco desde el 04/12/2026.
+ */
+function vozVideos(): 'marco' | 'daniela' {
+  return (Deno.env.get('VOZ_VIDEOS') ?? '').trim().toLowerCase() === 'daniela' ? 'daniela' : 'marco'
+}
+
+/** ElevenLabs plan Creator: US$ 22 por 131.000 caracteres (04/12/2026). */
+const USD_POR_CARACTER_ELEVENLABS = 22 / 131_000
+
 /** Pedido de un video por escenas para la fábrica de contenidos (pieza tipo 'escenas'). */
 interface PiezaEscenas {
   id: string; tipo: 'escenas'; titulo: string; subtitulos: 'grandes'
   escenas: { texto: string; visual?: VisualVps & { sostener?: boolean } }[]
+  voz_de?: 'marco' | 'daniela'
   musica?: { url: string; volumen: number }
   subir_video_a: string; subir_portada_a: string
 }

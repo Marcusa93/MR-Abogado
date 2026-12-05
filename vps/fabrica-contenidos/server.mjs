@@ -16,7 +16,7 @@
 //       variables: { eyebrow, titulo, cuerpo, fuente, cierre, web },   // ver la plantilla
 //       fondo_url: "https://cdn.pixabay.com/…",   // opcional: video de stock (hosts permitidos abajo)
 //       fondo_tipo: "imagen",                     // opcional: fondo_url es un dibujo; se anima con un acercamiento
-//       voz: { texto: "…" },                      // opcional: locución con Piper (Daniela, es_AR); la pieza
+//       voz: { texto: "…" },                      // opcional: locución; la pieza
 //                                                 //   dura lo que la voz más el cierre (10 a 30 s)
 //       subir_video_a: "https://…",               // URL firmada de subida (PUT)
 //       subir_portada_a: "https://…"              // opcional, JPG
@@ -49,11 +49,15 @@
 //     }
 //     Voz de Daniela por escena, un fondo por escena (video en bucle o imagen con acercamiento lento sobre su propio
 //     desenfoque), subtítulos ASS (Montserrat, como los reels). Solo ffmpeg.
+//   Voz (historias, reels, escenas y escenario): voz_de: 'marco' | 'daniela' en cualquier pieza con locución.
+//     'marco' = su voz clonada en ElevenLabs (ELEVENLABS_API_KEY, ELEVENLABS_VOICE_ID, ELEVENLABS_MODELO en el env;
+//     un reintento y, si falla, la pieza da error: nunca mezcla voces). Sin voz_de o sin clave, Daniela (Piper).
+//     El aviso trae por pieza voz: { de, proveedor: 'elevenlabs' | 'piper', modelo, caracteres } para el costo.
 //   Música (historias, reels y escenas), opcional en cualquier pieza de video:
 //     musica: { url: "https://…supabase.co/…", volumen: 0.2 }   // pista del banco del estudio (banco_medios 'musica')
 //     Va en bucle debajo de todo, entra y sale con fundido, baja sola mientras habla la voz (sidechain) y el total
 //     queda a -14 LUFS (lo que piden Instagram y TikTok). Si la mezcla falla, el video sale sin música.
-//   Aviso: { tipo: 'piezas', trabajo, estado, error?, piezas: [{ id, estado, error?, duracion, segundos, placas }] }
+//   Aviso: { tipo: 'piezas', trabajo, estado, error?, piezas: [{ id, estado, error?, duracion, segundos, placas, voz? }] }
 //   Video en un mundo 3D low-poly (universo «Escenario»), con tipo: 'escenario':
 //     { id, tipo: 'escenario', titulo, escenas: [{ texto }], mundo: { …Mundo3d de _shared/escenas3d-core.ts, con una
 //       toma por escena }, musica?, subir_video_a, subir_portada_a? }
@@ -94,6 +98,10 @@ const DURACION = 10; // las plantillas de historia duran 10 s (con voz, lo que d
 const PIPER_BIN = process.env.PIPER_BIN || '/opt/piper/piper';
 const PIPER_VOZ = process.env.PIPER_VOZ || '/opt/piper/voces/es_AR-daniela-high.onnx';
 const VOZ_RITMO = Number(process.env.VOZ_RITMO || 1.06); // >1 = más lenta
+// Voz de Marco (clonación profesional en ElevenLabs). La clave vive solo en el env del servicio.
+const EL_KEY = process.env.ELEVENLABS_API_KEY || '';
+const EL_VOZ = process.env.ELEVENLABS_VOICE_ID || '';
+const EL_MODELO = process.env.ELEVENLABS_MODELO || 'eleven_v4';
 // Video por escenas: subtítulos con la fuente de la fábrica de reels (Montserrat ExtraBold).
 const FUENTES = process.env.DIR_FUENTES || '/opt/fabrica-reels/fuentes';
 const MAX_ESCENAS = 10;
@@ -171,7 +179,9 @@ function duracionDe(ruta) {
  * Locución con Piper (voz argentina es_AR-daniela-high, local y gratis). Un poco más lenta y con más variación
  * que la configuración de fábrica, para que suene menos robótica; después, cuerpo y volumen parejo.
  */
-async function locucion(texto, dir, salida = join(dir, 'assets', 'voz.wav')) {
+async function locucion(texto, dir, salida = join(dir, 'assets', 'voz.wav'), pieza = null) {
+  if (pieza?.voz_de === 'marco' && EL_KEY && EL_VOZ) return locucionMarco(texto, dir, salida, pieza);
+  if (pieza) pieza._voz = { de: 'daniela', proveedor: 'piper', modelo: 'es_AR-daniela-high', caracteres: 0 };
   const cruda = join(dir, `voz-cruda-${randomUUID().slice(0, 8)}.wav`);
   await correr(PIPER_BIN, [
     '--model', PIPER_VOZ, '--output_file', cruda,
@@ -180,6 +190,41 @@ async function locucion(texto, dir, salida = join(dir, 'assets', 'voz.wav')) {
   await correr('ffmpeg', [
     '-y', '-hide_banner', '-loglevel', 'error', '-i', cruda,
     '-af', 'highpass=f=70,acompressor=threshold=-20dB:ratio=3:attack=5:release=80,loudnorm=I=-16:TP=-1.5:LRA=11',
+    '-ar', '44100', '-ac', '1', salida,
+  ]);
+  rmSync(cruda, { force: true });
+  return duracionDe(salida);
+}
+
+/** Locución con la voz clonada de Marco (ElevenLabs). Un reintento; si vuelve a fallar, error (no se mezcla con Daniela). */
+async function locucionMarco(texto, dir, salida, pieza) {
+  const t = String(texto).slice(0, 1500);
+  const cruda = join(dir, `voz-cruda-${randomUUID().slice(0, 8)}.mp3`);
+  let ultimo = null;
+  for (let intento = 0; intento < 2; intento++) {
+    try {
+      const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${EL_VOZ}?output_format=mp3_44100_128`, {
+        method: 'POST',
+        headers: { 'xi-api-key': EL_KEY, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
+        body: JSON.stringify({ text: t, model_id: EL_MODELO }),
+        signal: AbortSignal.timeout(120_000),
+      });
+      if (!r.ok) throw new Error(`ElevenLabs ${r.status}: ${(await r.text()).slice(0, 200)}`);
+      writeFileSync(cruda, Buffer.from(await r.arrayBuffer()));
+      ultimo = null;
+      break;
+    } catch (e) {
+      ultimo = e;
+    }
+  }
+  if (ultimo) throw new Error(`no pude generar la voz de Marco (${String(ultimo.message || ultimo).slice(0, 220)})`);
+  const v = pieza._voz?.proveedor === 'elevenlabs' ? pieza._voz : { de: 'marco', proveedor: 'elevenlabs', modelo: EL_MODELO, caracteres: 0 };
+  v.caracteres += t.length;
+  pieza._voz = v;
+  // Ya viene limpia: solo graves y volumen parejo (igual nivel que Daniela).
+  await correr('ffmpeg', [
+    '-y', '-hide_banner', '-loglevel', 'error', '-i', cruda,
+    '-af', 'highpass=f=70,loudnorm=I=-16:TP=-1.5:LRA=11',
     '-ar', '44100', '-ac', '1', salida,
   ]);
   rmSync(cruda, { force: true });
@@ -290,7 +335,7 @@ async function hacerPieza(pieza, dirTrabajo) {
   // Con voz, la historia dura lo que la locución más el cierre (entre 10 y 30 s).
   let duracion = DURACION;
   if (pieza.voz?.texto) {
-    const segVoz = await locucion(pieza.voz.texto, dir);
+    const segVoz = await locucion(pieza.voz.texto, dir, undefined, pieza);
     duracion = Math.min(30, Math.max(DURACION, Math.ceil(segVoz + 0.5 + 3)));
     variables.con_voz = true;
     variables.duracion = duracion;
@@ -575,7 +620,7 @@ async function hacerEscenas(pieza, dirTrabajo) {
   for (const [i, e] of pieza.escenas.entries()) {
     // Escenario: la voz ya está hecha (con ella se midió cada toma de Blender).
     const voz = e.voz_lista?.ruta || join(dir, `voz-${i}.wav`);
-    const segVoz = e.voz_lista ? e.voz_lista.seg : await locucion(e.texto, dir, voz);
+    const segVoz = e.voz_lista ? e.voz_lista.seg : await locucion(e.texto, dir, voz, pieza);
     const dur = Math.max(2.5, segVoz + 0.35); // un respiro entre escenas
     const conPausa = join(dir, `voz-${i}-p.wav`);
     await correr('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', voz, '-af', 'apad', '-t', dur.toFixed(2), '-ar', '44100', '-ac', '1', conPausa]);
@@ -644,7 +689,7 @@ async function hacerEscenario(pieza, dirTrabajo) {
   const voces = [];
   for (const [i, e] of pieza.escenas.entries()) {
     const ruta = join(dir, `voz-${i}.wav`);
-    voces.push({ ruta, seg: await locucion(e.texto, dir, ruta) });
+    voces.push({ ruta, seg: await locucion(e.texto, dir, ruta, pieza) });
   }
   // 2. Blender: el mundo entero, una toma por escena (lo que manda MR System ya viene validado; construir.py solo
   //    lee claves conocidas).
@@ -701,6 +746,7 @@ async function procesar(id, pedido) {
       } catch (e) {
         Object.assign(estado, { estado: 'error', error: String(e.message || e).slice(0, 300) });
       }
+      if (pieza?._voz) estado.voz = pieza._voz; // también si falló después: la voz ya se cobró
     }
     trabajo.estado = trabajo.piezas.every((p) => p.estado === 'error') ? 'error' : 'listo';
   } catch (e) {

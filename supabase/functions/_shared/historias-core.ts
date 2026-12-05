@@ -287,6 +287,8 @@ export interface PiezaAviso {
   segundos: number | null
   /** Cantidad de placas que salieron (publicación y carrusel). */
   placas: number | null
+  /** Quién leyó y cuánto (para el costo de ElevenLabs). */
+  voz: { proveedor: string; modelo: string | null; caracteres: number } | null
 }
 
 /** Lee el aviso de la fábrica de contenidos ({ tipo: 'piezas', trabajo, estado, piezas }). */
@@ -304,6 +306,13 @@ export function leerAvisoPiezas(body: unknown): { trabajo: string; piezas: Pieza
       error: p.estado === 'listo' ? null : String(p.error ?? 'error desconocido').slice(0, 300),
       segundos: num(p.segundos),
       placas: num(p.placas),
+      voz: p.voz && typeof p.voz === 'object'
+        ? {
+          proveedor: String((p.voz as Record<string, unknown>).proveedor ?? ''),
+          modelo: typeof (p.voz as Record<string, unknown>).modelo === 'string' ? String((p.voz as Record<string, unknown>).modelo) : null,
+          caracteres: num((p.voz as Record<string, unknown>).caracteres) ?? 0,
+        }
+        : null,
     }))
   return { trabajo: b.trabajo, piezas }
 }
