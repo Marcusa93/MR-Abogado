@@ -79,6 +79,7 @@ import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { cpSync, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -170,31 +171,82 @@ async function leerJson(req, max = 512 * 1024) {
 // del video (sin subtítulos cuando se puede; si el cuadro ya trae texto, desenfocado), oscurecido, con el título en
 // una caja navy en el centro y «MARCO ROSSI · ABOGADO» en mostaza arriba. Instagram muestra en la grilla el centro
 // 3:4 de la portada 9:16: todo va ahí. Sin título, el cuadro solo (como antes). PORTADA_TITULO=no lo apaga.
-async function hacerPortada(video, dir, seg, titulo, { desenfocar = false } = {}) {
+// Portadas del feed (05/12/2026, versión B que eligió Marco: cada formato con su cara, todas con el logo).
+//   'tipografica' (reels cortos e historias): fondo navy liso, título grande con una palabra en mostaza.
+//   'imagen' (videos por escenas y el Escenario 3D): el cuadro nítido, una banda oscura abajo con el título y arriba
+//   «LOS CASOS DE MARTÍN · CAP. N» en la serie o «MARCO ROSSI · ABOGADO». La grilla del perfil muestra el centro 3:4
+//   (y de 240 a 1680): todo lo importante va adentro.
+const NO_DESTACAR = new Set(['para', 'como', 'cuando', 'donde', 'desde', 'hasta', 'sobre', 'entre', 'porque', 'pueden',
+  'puede', 'tenés', 'tiene', 'cosas', 'estas', 'todos', 'todas', 'antes', 'después', 'tenes', 'queda', 'hacer', 'cuánto', 'cuanto']);
+function palabraDestacada(titulo) {
+  const palabras = String(titulo ?? '').split(/\s+/).map((p) => p.replace(/[¿?¡!.,:;«»"()]/g, '')).filter(Boolean);
+  // Una sigla (ART, ANSES, LCT) gana; si no, la palabra más larga que no sea de relleno (la última si empatan).
+  const sigla = palabras.filter((p) => /^[A-ZÁÉÍÓÚÑ]{2,6}$/.test(p)).pop();
+  if (sigla) return sigla;
+  let mejor = '';
+  for (const p of palabras) if (p.length >= 4 && !NO_DESTACAR.has(p.toLowerCase()) && p.length >= mejor.length) mejor = p;
+  return mejor;
+}
+let logoBlanco = null;
+async function logoParaPortada() {
+  if (logoBlanco && existsSync(logoBlanco)) return logoBlanco;
+  const svg = join(PLANTILLAS, 'placa', 'assets', 'mr-logo-blanco.svg');
+  const png = join(tmpdir(), 'mr-logo-blanco-portada.png');
+  if (!existsSync(svg)) return null;
+  await correr('ffmpeg', ['-y', '-loglevel', 'error', '-width', '330', '-i', svg, '-frames:v', '1', png]).catch(() => null);
+  logoBlanco = existsSync(png) ? png : null;
+  return logoBlanco;
+}
+const ass = (s) => String(s ?? '').replace(/[{}\\]/g, '').replace(/\s+/g, ' ').trim();
+
+async function hacerPortada(video, dir, seg, titulo, { estilo = 'imagen', serie = null, capitulo = null } = {}) {
   const portada = join(dir, 'portada.jpg');
-  const limpio = String(titulo ?? '').replace(/[{}\\]/g, '').replace(/\s+/g, ' ').trim();
+  const limpio = ass(titulo);
   if (!limpio || process.env.PORTADA_TITULO === 'no') {
     await correr('ffmpeg', ['-y', '-loglevel', 'error', '-ss', String(seg), '-i', video, '-frames:v', '1', '-q:v', '3', portada]);
     return portada;
   }
-  const ass = join(dir, 'portada.ass');
-  const navy = '&H001E1001';
-  writeFileSync(ass, [
+  const navy = '&H0029190A';
+  const mostaza = '&H0044B5F2';
+  const blanco = '&H00FFFFFF';
+  const estilos = [
+    `Style: Ante,Montserrat ExtraBold,34,${mostaza},${mostaza},&H00000000,&H00000000,-1,0,0,0,100,100,6,0,1,0,0,7,90,90,0,1`,
+    `Style: Pill,Montserrat ExtraBold,36,${navy},${navy},${mostaza},${mostaza},-1,0,0,0,100,100,4,0,3,16,0,7,70,70,0,1`,
+    `Style: Grande,Montserrat ExtraBold,${limpio.length > 46 ? 92 : 108},${blanco},${blanco},&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,4,90,90,0,1`,
+    `Style: Banda,Montserrat ExtraBold,${limpio.length > 46 ? 76 : 88},${blanco},${blanco},&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,0,4,1,80,80,0,1`,
+  ];
+  let eventos;
+  if (estilo === 'tipografica') {
+    const clave = palabraDestacada(limpio);
+    const k = clave ? limpio.indexOf(clave) : -1;
+    const texto = k < 0 ? limpio : `${limpio.slice(0, k)}{\\c${mostaza}&}${clave}{\\c${blanco}&}${limpio.slice(k + clave.length)}`;
+    eventos = [['Ante', '{\\an7\\pos(90,330)}MARCO ROSSI · ABOGADO'], ['Grande', `{\\an4\\pos(90,930)}${texto}`]];
+  } else {
+    const ante = serie === 'martin' ? `LOS CASOS DE MARTÍN${capitulo ? ` · CAP. ${capitulo}` : ''}` : 'MARCO ROSSI · ABOGADO';
+    eventos = [['Pill', `{\\an7\\pos(70,300)}${ante}`], ['Banda', `{\\an1\\pos(80,1600)}${limpio}`]];
+  }
+  const a = join(dir, 'portada.ass');
+  writeFileSync(a, [
     '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 1080', 'PlayResY: 1920', 'WrapStyle: 0', '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Titulo,Montserrat ExtraBold,82,&H00FFFFFF,&H00FFFFFF,${navy},${navy},-1,0,0,0,100,100,0,0,3,30,0,5,120,120,0,1`,
-    'Style: Ante,Montserrat ExtraBold,38,&H0044B5F2,&H0044B5F2,&H00000000,&H96000000,-1,0,0,0,100,100,6,0,1,0,3,5,80,80,0,1',
-    '',
+    ...estilos, '',
     '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
-    `Dialogue: 1,0:00:00.00,0:00:05.00,Ante,,0,0,0,,{\\an5\\pos(540,${limpio.length > 48 ? 650 : 720})}MARCO ROSSI · ABOGADO`,
-    `Dialogue: 0,0:00:00.00,0:00:05.00,Titulo,,0,0,0,,{\\an5\\pos(540,960)}${limpio.toUpperCase()}`,
+    ...eventos.map(([st, tx], i) => `Dialogue: ${i},0:00:00.00,0:00:05.00,${st},,0,0,0,,${tx}`),
   ].join('\n'));
-  const base = desenfocar ? 'gblur=sigma=22,eq=brightness=-0.16:saturation=0.85' : 'eq=brightness=-0.07,vignette=PI/5';
+  const logo = await logoParaPortada();
+  const tipografica = estilo === 'tipografica';
+  const entradas = tipografica ? ['-f', 'lavfi', '-i', 'color=c=0x0a1929:s=1080x1920'] : ['-ss', String(seg), '-i', video];
+  const base = tipografica ? '[0:v]null' : '[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,'
+    + 'eq=contrast=1.08:saturation=1.12,vignette=PI/5,drawbox=y=1180:w=iw:h=740:color=black@0.45:t=fill';
+  // El logo: abajo a la izquierda en la tipográfica, arriba a la derecha sobre la imagen.
+  const pos = tipografica ? 'x=90:y=1480' : 'x=W-w-80:y=290';
+  const grafo = logo
+    ? `${base},ass=${a}:fontsdir=${FUENTES}[b];[1:v]format=rgba[l];[b][l]overlay=${pos}`
+    : `${base},ass=${a}:fontsdir=${FUENTES}`;
   await correr('ffmpeg', [
-    '-y', '-loglevel', 'error', '-ss', String(seg), '-i', video, '-frames:v', '1',
-    '-vf', `scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,${base},ass=${ass}:fontsdir=${FUENTES}`,
-    '-q:v', '3', portada,
+    '-y', '-loglevel', 'error', ...entradas, ...(logo ? ['-i', logo] : []), '-frames:v', '1',
+    '-filter_complex', grafo, '-q:v', '3', portada,
   ]);
   return portada;
 }
@@ -457,8 +509,8 @@ async function hacerPieza(pieza, dirTrabajo) {
   const conMusica = await mezclarMusica(salida, pieza.musica, dir);
   await subir(pieza.subir_video_a, salida, 'video/mp4');
   if (pieza.subir_portada_a) {
-    // El cuadro del reel ya trae los textos de la plantilla: va desenfocado bajo el título.
-    const portada = await hacerPortada(salida, dir, 7, pieza.variables?.titulo ?? pieza.titulo, { desenfocar: true })
+    // Reels cortos e historias: portada tipográfica navy con el logo (el cuadro ya trae los textos de la plantilla).
+    const portada = await hacerPortada(salida, dir, 7, pieza.variables?.titulo ?? pieza.titulo, { estilo: 'tipografica' })
       .catch(async () => hacerPortada(salida, dir, 7, null));
     await subir(pieza.subir_portada_a, portada, 'image/jpeg');
   }
@@ -489,7 +541,7 @@ async function hacerImagenes(pieza, dirTrabajo) {
       await correr('ffmpeg', [
         '-y', '-hide_banner', '-loglevel', 'error', '-rw_timeout', '30000000',
         ...(esFoto ? [] : ['-ss', '1.5']), '-i', pieza.fondo_url, '-frames:v', '1',
-        '-vf', `scale=1080:1350:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1350,setsar=1${esGuia ? '' : ',gblur=sigma=3'}`,
+        '-vf', `scale=1080:1350:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1350,setsar=1`,
         '-q:v', '2', join(dir, 'assets', 'fondo.jpg'),
       ]);
       conFoto = existsSync(join(dir, 'assets', 'fondo.jpg'));
@@ -954,7 +1006,7 @@ async function hacerEscenas(pieza, dirTrabajo) {
   if (pieza.subir_portada_a) {
     // Del video sin subtítulos (mudo), en la mitad de la primera escena: el 3D o el dibujo, limpio, bajo el título.
     const seg = Math.max(0.8, Math.min(4, (pieza.escenas?.[0]?.duracion ?? 3) / 2));
-    const portada = await hacerPortada(mudo, dir, seg, pieza.titulo)
+    const portada = await hacerPortada(mudo, dir, seg, pieza.titulo, { estilo: 'imagen', serie: pieza.serie, capitulo: pieza.capitulo })
       .catch(async () => hacerPortada(salida, dir, 1.2, null));
     await subir(pieza.subir_portada_a, portada, 'image/jpeg');
   }

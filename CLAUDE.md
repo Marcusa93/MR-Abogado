@@ -134,9 +134,14 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   `universo: 'escenario'` y `CONTEXTO_SERIE_MARTIN`; la cola manda uno por vuelta), miércoles carrusel para guardar,
   jueves el reel que graba Marco (guiones de los sábados) y sábado reel corto; el domingo no hay feed (`esDiaSinFeed`,
   que `primerDiaLibre` y `avisoDiaVacio` respetan). `ORDEN_FEED` queda solo para los pedidos a medida (`inicioLote`;
-  pedido a mano en la semana, desde mañana). Columna `contenido_propuestas.serie`. Portada pareja de los reels: la VPS
-  pone el título en una caja navy con «MARCO ROSSI · ABOGADO» sobre un cuadro desenfocado (`hacerPortada`;
-  `PORTADA_TITULO=no` la apaga). Invitaciones (`sumarInvitacion` en `reels-core.ts`): los capítulos invitan a seguir la
+  pedido a mano en la semana, desde mañana). Columna `contenido_propuestas.serie`. Feed versión B (05/12/2026, elegida por Marco: «que no sea
+  soso»; muestras en `docs/redes/muestra-feed-*.jpg`), cada formato con su cara y todas con el logo (`hacerPortada` en
+  la VPS; `PORTADA_TITULO=no` la apaga): reels cortos, portada tipográfica navy con una palabra en mostaza
+  (`palabraDestacada`: la sigla o la palabra más larga) y el logo blanco abajo; videos por escenas y Escenario, el cuadro
+  nítido con banda oscura y título abajo, logo arriba y la etiqueta «LOS CASOS DE MARTÍN · CAP. N» (`capituloMartin`)
+  o «MARCO ROSSI · ABOGADO»; publicación y portada del carrusel, placa crema con la foto 3D recortada arriba, título navy,
+  logo azul y «GUARDALO · 1/N →» (clase `crema` de `vps/plantillas-video/placa`; el resto de las láminas sigue navy).
+  Con la semana tipo, los capítulos caen siempre en la columna del medio del perfil. Invitaciones (`sumarInvitacion` en `reels-core.ts`): los capítulos invitan a seguir la
   cuenta y los carruseles a guardar y compartir; si la palabra `CASO` está activa (creada apagada, link a WhatsApp),
   suman «Comentá CASO». **Historias aparte (02/12/2026):** dos por día, a las 10:00 y
   18:00 (`TURNOS_HISTORIA`, `turnoHistoria`), con su propio lote (`proponer` con `tipo: 'historias'`, cron

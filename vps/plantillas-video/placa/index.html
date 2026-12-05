@@ -22,8 +22,9 @@
     cierre       última lámina: pregunta, texto, llamada a la acción y web
   Lo que va entre [corchetes] se resalta (una vez por placa).
 
-  Fondo: con fondo_imagen=true, assets/fondo.jpg (cuadro del video de stock, ya recortado a 1080×1350) va detrás
-  de la publicación o la portada, con una capa navy. El resto lleva el degradé de la marca. Si no hay foto, la
+  Fondo: con fondo_imagen=true, assets/fondo.jpg (una foto del Escenario 3D del banco, ya recortada a 1080×1350)
+  va arriba de la publicación o la portada, recortada sobre crema, con el título en navy y el logo azul (versión B
+  del feed, 05/12/2026). El resto lleva el degradé de la marca. Si no hay foto, la
   fábrica saca del HTML la imagen fondo-img (HyperFrames revisa los archivos antes de correr la página).
 
   Sin filter: blur() grandes: la VPS no tiene placa de video.
@@ -106,6 +107,23 @@
   .tipo-cierre .cuerpo { margin-top: 36px; max-width: 860px; }
   .tipo-cierre .boton { margin-top: 64px; padding: 26px 40px; border-radius: 999px; background: var(--acento); color: var(--navy); font-weight: 800; font-size: 40px; letter-spacing: .01em; }
   .tipo-cierre .web-grande { margin-top: 28px; font-weight: 600; font-size: 34px; color: var(--hielo); }
+
+  /* Crema (05/12/2026, versión B del feed): la primera placa con foto va sobre crema, con la imagen del Escenario 3D
+     recortada arriba, el título en navy y el logo azul. En la grilla del perfil se distingue de los reels navy. */
+  .crema .fondo-crema { position: absolute; inset: 0; background: #efe3c8; }
+  .crema .fondo-img { left: 72px; top: 72px; width: 936px; height: 560px; border-radius: 28px; }
+  .crema .marco { inset: 680px 80px 70px; }
+  .crema .eyebrow { color: #a8701f; }
+  .crema .eyebrow .raya { background: #a8701f; }
+  .crema .titulo { color: #0a1929; }
+  .crema .cuerpo { color: #1c2633; }
+  .crema .resalto { color: #0a1929; background: linear-gradient(transparent 56%, rgba(242,181,68,.55) 56%, rgba(242,181,68,.55) 92%, transparent 92%); }
+  .crema .fuente { color: #1c2633; border-color: rgba(10,25,41,.3); margin-top: 22px; font-size: 24px; padding: 8px 18px; }
+  .crema .pie .web, .crema .deslizar { color: #0a1929; }
+  .crema .tipo-publicacion .pie .linea, .crema.tipo-publicacion .pie .linea { background: rgba(10,25,41,.2); }
+  .crema .guardalo { display: flex; align-items: center; gap: 14px; padding: 14px 22px; border-radius: 12px; background: #0a1929; color: #fff; font-weight: 800; font-size: 28px; letter-spacing: .08em; }
+  .crema .cta { color: #0a1929; }
+  .crema .contador { color: #0a1929; opacity: .55; }
 </style>
 </head>
 <body>
@@ -160,15 +178,19 @@
     s.innerHTML = '<circle cx="27" cy="27" r="25" fill="none" stroke="#66accc" stroke-width="2.5"/><path d="M20 27h15m-6-7 7 7-7 7" fill="none" stroke="#c7d9e5" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>';
     return s;
   };
-  const logo = () => { const i = el('img'); i.src = 'assets/mr-logo-blanco.svg'; i.alt = 'Estudio Jurídico Marco Rossi'; return i; };
+  const logoDe = (color) => { const i = el('img'); i.src = `assets/mr-logo-${color}.svg`; i.alt = 'Estudio Jurídico Marco Rossi'; return i; };
+  let logo = () => logoDe('blanco');
 
   const secciones = placas.map((p, i) => {
     const tipo = ['publicacion', 'portada', 'punto', 'cierre'].includes(p.tipo) ? p.tipo : 'publicacion';
     const sec = el('section', `placa tipo-${tipo}`);
     // Fondo: la foto solo detrás de la publicación o la portada.
-    if (conFoto && i === 0 && (tipo === 'publicacion' || tipo === 'portada')) {
+    const crema = conFoto && i === 0 && (tipo === 'publicacion' || tipo === 'portada');
+    logo = () => logoDe(crema ? 'azul' : 'blanco');
+    if (crema) {
+      sec.classList.add('crema');
+      sec.appendChild(el('div', 'fondo-crema'));
       sec.appendChild(foto);
-      sec.appendChild(el('div', 'capa'));
     } else {
       sec.appendChild(el('div', 'degrade'));
       sec.appendChild(el('div', 'luz a'));
@@ -236,6 +258,13 @@
       pie.append(logo(), el('div'));
     }
 
+    if (crema) {
+      // Menos alto que en navy (la imagen ocupa la mitad de arriba): letra al 72 %.
+      cont.querySelectorAll('.titulo, .cuerpo').forEach((x) => { if (x.style.fontSize) x.style.fontSize = Math.round(parseInt(x.style.fontSize, 10) * 0.72) + 'px'; });
+      if (tipo === 'portada') {
+        pie.replaceChildren(logo(), el('div', 'guardalo', `GUARDALO · 1/${total} →`));
+      }
+    }
     marco.append(cont, pie);
     sec.appendChild(marco);
     stage.appendChild(sec);

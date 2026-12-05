@@ -1265,9 +1265,9 @@ async function video(
     // El mundo 3D lo escribe la IA en otra llamada (puede tardar un par de minutos y esta ya gastó parte de sus
     // 150 s); el borrador ya está creado y el video llega por el aviso de la fábrica, como cualquier otro.
     const fuentes = [...new Set((auditoria?.normas ?? []).map((n) => `${n.titulo}${n.articulo ? ` art. ${n.articulo}` : ''}`))].slice(0, 12)
-    const ok = await encadenar({ action: 'video', autor_id: autorId, _escenario: { id, g, material, fuentes, frase_central: auditoria?.auditoria?.frase_central } })
+    const ok = await encadenar({ action: 'video', autor_id: autorId, _escenario: { id, g, material, fuentes, frase_central: auditoria?.auditoria?.frase_central, serie: body.serie ?? null } })
     if (!ok) {
-      const tarea = videoEscenario(req, admin, autorId, { id, g, material, apiKey, fuentes, frase_central: auditoria?.auditoria?.frase_central })
+      const tarea = videoEscenario(req, admin, autorId, { id, g, material, apiKey, fuentes, frase_central: auditoria?.auditoria?.frase_central, serie: body.serie ?? null })
         .catch((e) => console.error(`[${FUNCTION_NAME}] escenario ${id}:`, e))
       enSegundoPlano(tarea)
     }
@@ -1404,9 +1404,16 @@ function lugarDeToma(m: Mundo3d, i: number): string {
  * Video del universo Escenario: la IA escribe el mundo y las tomas y la VPS lo hace entero (voz, Blender, armado).
  * Llega por el mismo aviso que cualquier video por escenas.
  */
+/** Número del capítulo de «Los casos de Martín»: los capítulos que ya tienen pieza, más este. */
+async function capituloMartin(admin: Admin, id: string): Promise<number> {
+  const { count } = await admin.from('contenido_propuestas').select('id', { count: 'exact', head: true })
+    .eq('serie', 'martin').not('contenido_id', 'is', null).neq('contenido_id', id)
+  return (count ?? 0) + 1
+}
+
 async function videoEscenario(
   req: Request, admin: Admin, autorId: string,
-  o: { id: string; g: GuionVideo; material: string; apiKey: string; fuentes: string[]; frase_central?: string },
+  o: { id: string; g: GuionVideo; material: string; apiKey: string; fuentes: string[]; frase_central?: string; serie?: string | null },
 ) {
   const { id, g, fuentes } = o
   const fallar = async (motivo: string) => {
@@ -1427,6 +1434,8 @@ async function videoEscenario(
     const musica = await elegirMusica(admin, 'escenario').catch(() => null) ?? undefined
     const pieza = {
       id, tipo: 'escenario' as const, titulo: g.titulo, subtitulos: 'grandes' as const,
+      // Portada de la serie: «LOS CASOS DE MARTÍN · CAP. N» (N cuenta los capítulos ya hechos desde las propuestas).
+      ...(o.serie === 'martin' ? { serie: 'martin', capitulo: await capituloMartin(admin, id) } : {}),
       // Las etiquetas van como gráfico en pantalla (en el 3D flotaban y quedaban cortadas en el borde del cuadro).
       escenas: g.escenas.map((e, i) => ({
         texto: e.locucion, grafico: mundo.tomas[i]?.grafico,
@@ -2405,7 +2414,7 @@ async function atender(req: Request): Promise<Response> {
         // Etapas encadenadas (encadenar): responden enseguida y siguen en segundo plano con sus propios 150 s.
         const b = body as Record<string, unknown>
         if (esSistema && b._escenario) {
-          const e = b._escenario as { id: string; g: GuionVideo; material: string; fuentes: string[]; frase_central?: string }
+          const e = b._escenario as { id: string; g: GuionVideo; material: string; fuentes: string[]; frase_central?: string; serie?: string | null }
           await asignarCostos(e.id)
           const apiKey = Deno.env.get('OPENROUTER_API_KEY') ?? ''
           enSegundoPlano(videoEscenario(req, admin, autor, { ...e, apiKey })
