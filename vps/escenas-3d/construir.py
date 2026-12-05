@@ -470,7 +470,7 @@ def luz_real():
         fondo.inputs["Color"].default_value = (0.75, 0.68, 0.58, 1)
         fondo.inputs["Strength"].default_value = 0.6 * AMBIENTE
         techo = bpy.data.lights.new("techo", "AREA")
-        techo.energy = 60 * ANCHO * LARGO * AMBIENTE
+        techo.energy = 40 * ANCHO * LARGO * AMBIENTE
         techo.size = max(ANCHO, LARGO) * 0.7
         techo.color = (1.0, 0.96, 0.9)
         to = bpy.data.objects.new("techo", techo)

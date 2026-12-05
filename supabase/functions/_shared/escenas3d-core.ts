@@ -45,10 +45,15 @@ const PLANO: Record<typeof PLANOS_3D[number], { dist: number; alto: number; mira
  * movimiento. El frente de cada objeto mira a -y; con "rot" (grados) gira en el sentido de las agujas al revés.
  */
 export function camaraDePlano(
-  sujeto: { x: number; y: number; rot?: number; tipo?: string },
+  sujeto: { x: number; y: number; rot?: number; tipo?: string; z?: number },
   plano: typeof PLANOS_3D[number], lado: typeof LADOS_3D[number], mov: typeof MOVIMIENTOS_3D[number],
+  factor = 1,
 ): Camara3d {
   const p = { ...PLANO[plano] }
+  // Si no entra en el cuarto: más cerca y con un lente más abierto, para que el encuadre sea parecido.
+  p.dist *= factor
+  p.lente = Math.max(18, Math.round(p.lente * factor))
+  if (sujeto.z != null) { p.mira = sujeto.z; p.alto = Math.max(p.alto, sujeto.z - 0.1) }
   if (sujeto.tipo === 'edificio') { p.dist *= 2.6; p.alto += 1.5; p.mira += 3 }
   if (sujeto.tipo === 'persona_sentada') { p.alto -= 0.35; p.mira -= 0.35 }
   const base = ((sujeto.rot ?? 0) * Math.PI) / 180 + (lado === 'izquierda' ? -0.6 : lado === 'derecha' ? 0.6 : 0)
@@ -95,7 +100,13 @@ export interface Camara3d { desde: number[]; hacia: number[]; hasta: number[]; h
 // (en el JSON de la IA, "camara" también puede ser { plano, sujeto, lado, movimiento }: ver camaraDePlano)
 export interface Accion3d { id: string; accion: typeof ACCIONES_3D[number]; en: number; dura: number; valor?: number; hasta?: number[] }
 export interface Etiqueta3d { texto: string; id?: string; pos?: number[]; en: number }
-export interface Toma3d { camara: Camara3d; acciones: Accion3d[]; etiquetas: Etiqueta3d[] }
+/**
+ * Gráfico encima de la toma, como los videos explicativos profesionales: titular con una palabra destacada, cifra
+ * grande con su aclaración y la fuente abajo. Las cifras salen de lo que dice la voz y la fuente, de las normas que
+ * encontró el auditor (nunca inventadas).
+ */
+export interface Grafico3d { titular?: string; destacar?: string; cifra?: string; detalle?: string; fuente?: string }
+export interface Toma3d { camara: Camara3d; acciones: Accion3d[]; etiquetas: Etiqueta3d[]; grafico?: Grafico3d }
 
 export interface Mundo3d {
   lugar: Lugar3d
@@ -142,7 +153,30 @@ export const segundosDe = (locucion: string) => Math.max(2.5, locucion.split(/\s
  * Lo que no está en las listas se descarta, los números se llevan al tamaño del lugar y la cámara queda adentro.
  * Devuelve null si no sirve (sin lugar o sin objetos).
  */
-export function validarMundo3d(crudo: unknown, locuciones: string[]): Mundo3d | null {
+/** Valida el gráfico de una toma: cifras dichas por la voz y fuente solo de la lista. Null si no queda nada. */
+export function validarGrafico(crudo: unknown, locucion: string, fuentes: string[] = []): Grafico3d | null {
+  const r = (crudo ?? {}) as Record<string, unknown>
+  if (!crudo || typeof crudo !== 'object') return null
+  const g: Grafico3d = {}
+  const titular = textoSeguro(r.titular, 42)
+  if (titular && etiquetaFiel(titular, locucion)) {
+    g.titular = titular
+    const destacar = textoSeguro(r.destacar, 24)
+    if (destacar && titular.toLowerCase().includes(destacar.toLowerCase())) g.destacar = destacar
+  }
+  const cifra = textoSeguro(r.cifra, 16)
+  if (cifra && /\d/.test(cifra) && etiquetaFiel(cifra, locucion)) {
+    g.cifra = cifra
+    const detalle = textoSeguro(r.detalle, 34)
+    if (detalle && etiquetaFiel(detalle, locucion)) g.detalle = detalle
+  }
+  const pedida = String(r.fuente ?? '').trim().toLowerCase()
+  const fuente = pedida ? fuentes.find((f) => f.trim().toLowerCase() === pedida) : undefined
+  if (fuente && (g.titular || g.cifra)) g.fuente = textoSeguro(fuente, 60)
+  return g.titular || g.cifra ? g : null
+}
+
+export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: string[] = []): Mundo3d | null {
   if (!crudo || typeof crudo !== 'object') return null
   const m = crudo as Record<string, unknown>
   const lugar = de(LUGARES_3D, m.lugar)
@@ -203,6 +237,28 @@ export function validarMundo3d(crudo: unknown, locuciones: string[]): Mundo3d | 
     return [num(a[0], def[0], -lim.x, lim.x), num(a[1], def[1], -lim.y, lim.y), num(a[2], def[2], lim.zMin, lim.zMax)]
   }
   const limMira = { x: ancho, y: largo, zMin: 0, zMax: afuera ? 60 : alto }
+  // Dónde está de verdad cada objeto (los de pared se cuelgan: "x" es la posición sobre la pared) y hacia dónde mira.
+  const ubicar = (o: Objeto3d) => {
+    if (!o.pared || afuera) return { x: o.x, y: o.y, rot: o.rot ?? 0, tipo: o.tipo, z: undefined as number | undefined }
+    const z = o.z ?? (o.tipo === 'puerta' ? 1.1 : 1.5)
+    if (o.pared === 'oeste') return { x: -ancho / 2 + 0.08, y: o.x, rot: 90, tipo: o.tipo, z }
+    if (o.pared === 'este') return { x: ancho / 2 - 0.08, y: o.x, rot: -90, tipo: o.tipo, z }
+    return { x: o.x, y: largo / 2 - 0.08, rot: 0, tipo: o.tipo, z }
+  }
+  const adentro = (q: number[]) => Math.abs(q[0]) <= limCam.x - 0.25 && Math.abs(q[1]) <= limCam.y - 0.25
+  /** El plano pedido; si la cámara queda fuera del cuarto, prueba los otros lados y después la acerca. */
+  const encuadrar = (o: Objeto3d, plano: typeof PLANOS_3D[number], lado: typeof LADOS_3D[number], mov: typeof MOVIMIENTOS_3D[number]) => {
+    const suj = ubicar(o)
+    const lados = [lado, ...LADOS_3D.filter((l) => l !== lado)]
+    for (const factor of [1, 0.8, 0.65, 0.5]) {
+      for (const l of lados) {
+        const cam = camaraDePlano(suj, plano, l, mov, factor)
+        if (adentro(cam.desde) && adentro(cam.hasta)) return cam
+      }
+    }
+    // Último recurso: desde el centro del cuarto hacia el sujeto.
+    return { desde: [0, 0, 1.6], hacia: [suj.x, suj.y, suj.z ?? 1.3], hasta: [0, 0, 1.7], hacia_final: [suj.x, suj.y, suj.z ?? 1.3], lente: 28 }
+  }
   const tomasCrudas = Array.isArray(m.tomas) ? m.tomas : []
   const tomas: Toma3d[] = locuciones.map((locucion, i) => {
     const t = (tomasCrudas[i] && typeof tomasCrudas[i] === 'object' ? tomasCrudas[i] : {}) as Record<string, unknown>
@@ -213,7 +269,7 @@ export function validarMundo3d(crudo: unknown, locuciones: string[]): Mundo3d | 
       const idSujeto = String(c.sujeto ?? '').toLowerCase()
       const sujeto = objetos.find((o) => o.id === idSujeto && idSujeto) ?? objetos.find((o) => o.tipo === 'persona' || o.tipo === 'persona_sentada')
       if (sujeto) {
-        c = { ...camaraDePlano(sujeto, plano, de(LADOS_3D, c.lado) ?? 'frente', de(MOVIMIENTOS_3D, c.movimiento) ?? 'acercar') }
+        c = { ...encuadrar(sujeto, plano, de(LADOS_3D, c.lado) ?? 'frente', de(MOVIMIENTOS_3D, c.movimiento) ?? 'acercar') }
       }
     }
     const desde = punto(c.desde, [0, -largo / 2 + 1, 1.6], limCam)
@@ -250,7 +306,10 @@ export function validarMundo3d(crudo: unknown, locuciones: string[]): Mundo3d | 
       else et.pos = punto(r.pos, [0, 0, 2], { ...limCam, zMin: 0.3 })
       etiquetas.push(et)
     }
-    return { camara: { desde, hacia, hasta, hacia_final: haciaFinal, lente: num(c.lente, 28, 16, 85) }, acciones, etiquetas }
+    const toma: Toma3d = { camara: { desde, hacia, hasta, hacia_final: haciaFinal, lente: num(c.lente, 28, 16, 85) }, acciones, etiquetas }
+    const grafico = validarGrafico(t.grafico, locucion, fuentes)
+    if (grafico) toma.grafico = grafico
+    return toma
   })
 
   const mundo: Mundo3d = { lugar, ancho, largo, alto, objetos, tomas }
@@ -262,11 +321,11 @@ export function validarMundo3d(crudo: unknown, locuciones: string[]): Mundo3d | 
 }
 
 /** La respuesta entera de la IA (JSON con el mundo). */
-export function leerMundo3d(crudo: string | null, locuciones: string[]): Mundo3d | null {
+export function leerMundo3d(crudo: string | null, locuciones: string[], fuentes: string[] = []): Mundo3d | null {
   if (!crudo) return null
   try {
     const j = JSON.parse(crudo.replace(/^```(?:json)?\s*|\s*```$/g, ''))
-    return validarMundo3d((j as { mundo?: unknown })?.mundo ?? j, locuciones)
+    return validarMundo3d((j as { mundo?: unknown })?.mundo ?? j, locuciones, fuentes)
   } catch {
     return null
   }
@@ -307,6 +366,11 @@ saltar | inclinar (la balanza se inclina; "valor" en grados, + o -) | partir (un
 estar en "objetos" desde el principio (antes de aparecer no se ve).
 "etiquetas" (hasta 2): { "texto" de hasta 26 letras, "id" del objeto sobre el que va, "en": segundo }. Solo palabras o
 cifras que dice la voz en esa escena: nada de números, nombres ni marcas que no estén en el guion.
+"grafico" (en 3 a 5 tomas, las más importantes; es lo que da el aspecto profesional): { "titular": frase de hasta 42
+letras que resume la escena, "destacar": la palabra clave del titular (va en color), "cifra": el número que importa,
+de hasta 16 letras ("30 días", "1 mes por año", "50%"), "detalle": aclaración corta de la cifra, "fuente": una de las
+fuentes recibidas, copiada igual, solo si la escena se apoya en ella }. Cifras solo si las dice la voz en esa escena.
+La primera toma lleva titular (es el gancho). Sin fuentes recibidas, sin "fuente".
 
 Reglas: de 10 a 40 objetos, ordenados con sentido (bancos en filas frente al estrado, estantes contra las paredes,
 edificios en fila detrás de la vereda); nada tapando la cámara; textos de carteles cortos y genéricos (MESA DE ENTRADAS,
@@ -321,4 +385,6 @@ Respondé SOLO JSON: {"lugar":"calle","ancho":40,"largo":60,"cielo":"celeste","o
 "tomas":[{"camara":{"plano":"general","sujeto":"martin","lado":"frente","movimiento":"acercar"},
 "acciones":[{"id":"balanza","accion":"inclinar","valor":15,"en":1,"dura":1.2}],"etiquetas":[{"texto":"Tribunales",
 "id":"tribunales","en":0.5}]}]}
+Una toma con gráfico: {"camara":{...},"acciones":[],"etiquetas":[],"grafico":{"titular":"Te despidieron sin causa",
+"destacar":"sin causa","cifra":"1 mes por año","detalle":"de indemnización","fuente":"Ley 20.744 art. 245"}}.
 Una toma por escena, en el mismo orden.`

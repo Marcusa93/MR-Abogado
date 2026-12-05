@@ -1242,11 +1242,12 @@ async function video(
 // ── Universo «Escenario»: mundo low-poly renderizado entero en Blender (constitución audiovisual art. 4, fase 3) ──
 
 /** La IA describe el mundo 3D y una toma por escena (JSON validado; nunca código). */
-async function escribirMundo3d(apiKey: string, g: GuionVideo, material: string): Promise<Mundo3d | null> {
+async function escribirMundo3d(apiKey: string, g: GuionVideo, material: string, fuentes: string[] = []): Promise<Mundo3d | null> {
   const u = UNIVERSOS.escenario
   const mensaje = [
     `Video: «${g.titulo}». Lugares que vuelven en este universo (preferilos): ${u.lugares.join('; ')}. No entra: ${u.prohibido.join(', ')}.`,
     `Material (para entender el tema, no para copiar cifras): ${material.slice(0, 1500)}`,
+    fuentes.length ? `Fuentes (para "fuente", copiadas igual): ${fuentes.join(' | ')}` : 'Fuentes: ninguna (sin "fuente").',
     ...g.escenas.map((e, i) => `Escena ${i + 1} (${Math.round(e.locucion.split(/\s+/).length / 2.4)} s): dice «${e.locucion}». Idea visual: ${e.prompt_imagen || e.busqueda_en || e.busqueda}`),
   ].join('\n')
   const pedir = async (texto: string) => {
@@ -1265,7 +1266,7 @@ async function escribirMundo3d(apiKey: string, g: GuionVideo, material: string):
     }).catch(() => null)
     if (!res?.ok) return null
     const d = await res.json() as { choices?: { message?: { content?: string } }[] }
-    return leerMundo3d(d.choices?.[0]?.message?.content ?? null, g.escenas.map((e) => e.locucion))
+    return leerMundo3d(d.choices?.[0]?.message?.content ?? null, g.escenas.map((e) => e.locucion), fuentes)
   }
   return await pedir(mensaje) ?? await pedir(`${mensaje}\n\nLa respuesta anterior no se pudo leer: devolvé SOLO el JSON pedido.`)
 }
@@ -1283,7 +1284,8 @@ async function videoEscenario(
     await admin.from('contenidos').update({ reel_estado: 'error' }).eq('id', id)
     return json(req, { error: `${motivo} El guion quedó como borrador.`, contenido: id }, 502)
   }
-  const mundo = await escribirMundo3d(o.apiKey, g, o.material)
+  const fuentes = [...new Set((o.auditoria?.normas ?? []).map((n) => `${n.titulo}${n.articulo ? ` art. ${n.articulo}` : ''}`))].slice(0, 12)
+  const mundo = await escribirMundo3d(o.apiKey, g, o.material, fuentes)
   logLlmCall(admin, autorId, FUNCTION_NAME, estimateBytes(ESCENARIO_SYSTEM + o.material.slice(0, 1500)))
   if (!mundo) return await fallar('La IA no pudo describir el mundo 3D.')
   try {
@@ -1297,7 +1299,7 @@ async function videoEscenario(
     const musica = await elegirMusica(admin, 'escenario').catch(() => null) ?? undefined
     const pieza = {
       id, tipo: 'escenario' as const, titulo: g.titulo, subtitulos: 'grandes' as const,
-      escenas: g.escenas.map((e) => ({ texto: e.locucion })), mundo, musica, voz_de: vozVideos(),
+      escenas: g.escenas.map((e, i) => ({ texto: e.locucion, grafico: mundo.tomas[i]?.grafico })), mundo, musica, voz_de: vozVideos(),
       subir_video_a: subirVideo, subir_portada_a: subirPortada,
     }
     await guardarManifiesto(admin, {

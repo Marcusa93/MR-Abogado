@@ -527,8 +527,36 @@ function trozosGrandes(texto, inicio, fin) {
   return salida;
 }
 
-function assEscenas({ titulo, subtitulos, duracion, cierre, grandes = false }) {
+/**
+ * Gráficos de una escena (Escenario), como los explicativos profesionales: titular arriba en caja navy con la palabra
+ * clave en mostaza, cifra grande con su aclaración y la fuente abajo a la izquierda. Ya vienen validados de MR System
+ * (cifras dichas por la voz, fuente de las normas encontradas).
+ */
+function eventosGrafico(g, inicio, fin) {
+  if (!g || fin - inicio < 1) return [];
+  const ev = [];
+  const MOSTAZA = '&H0032B6F2&';
+  const linea = (capa, desde, estilo, texto) => ev.push(`Dialogue: ${capa},${tiempoAss(desde)},${tiempoAss(fin)},${estilo},,0,0,0,,${texto}`);
+  if (g.titular) {
+    let t = escaparAss(g.titular);
+    const d = g.destacar ? escaparAss(g.destacar) : '';
+    const k = d ? t.toLowerCase().indexOf(d.toLowerCase()) : -1;
+    if (k >= 0) t = `${t.slice(0, k)}{\\c${MOSTAZA}}${t.slice(k, k + d.length)}{\\c&H00FFFFFF&}${t.slice(k + d.length)}`;
+    linea(3, inicio, 'Titular', `{\\fad(200,150)\\move(540,190,540,230,0,260)}${t}`);
+  }
+  if (g.cifra) {
+    const desde = Math.min(fin - 0.6, inicio + 0.35);
+    const y = g.titular ? 560 : 430;
+    linea(3, desde, 'Cifra', `{\\pos(540,${y})\\fad(0,150)\\fscx60\\fscy60\\t(0,140,\\fscx110\\fscy110)\\t(140,240,\\fscx100\\fscy100)}${escaparAss(g.cifra)}`);
+    if (g.detalle) linea(3, desde + 0.15, 'Detalle', `{\\pos(540,${y + 215})\\fad(200,150)}${escaparAss(g.detalle)}`);
+  }
+  if (g.fuente) linea(3, inicio + 0.3, 'Fuente', `{\\fad(250,150)}Fuente: ${escaparAss(g.fuente)}`);
+  return ev;
+}
+
+function assEscenas({ titulo, subtitulos, duracion, cierre, grandes = false, graficos = [] }) {
   const eventos = [];
+  for (const x of graficos) eventos.push(...eventosGrafico(x.grafico, x.inicio, x.fin));
   if (titulo) eventos.push(`Dialogue: 1,${tiempoAss(0)},${tiempoAss(Math.min(4, duracion))},Titulo,,0,0,0,,${escaparAss(titulo)}`);
   // Grandes: aparecen con un saltito (escala de 70 a 105 y vuelve a 100).
   const efecto = grandes ? '{\\fscx70\\fscy70\\t(0,90,\\fscx105\\fscy105)\\t(90,160,\\fscx100\\fscy100)}' : '';
@@ -543,6 +571,11 @@ function assEscenas({ titulo, subtitulos, duracion, cierre, grandes = false }) {
     'Style: Grande,Montserrat ExtraBold,118,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H96000000,-1,0,0,0,100,100,0,0,1,11,4,2,70,70,600,1',
     'Style: Titulo,Montserrat ExtraBold,66,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H0029190A,-1,0,0,0,100,100,0,0,3,22,0,8,80,80,230,1',
     'Style: Cierre,Montserrat ExtraBold,76,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H0029190A,-1,0,0,0,100,100,0,0,3,34,0,5,80,80,0,1',
+    // Gráficos del Escenario: titular en caja navy, cifra mostaza enorme con borde navy, aclaración y fuente chica.
+    'Style: Titular,Montserrat ExtraBold,70,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H0029190A,-1,0,0,0,100,100,0,0,3,26,0,8,90,90,0,1',
+    'Style: Cifra,Montserrat ExtraBold,200,&H0032B6F2,&H0032B6F2,&H0029190A,&H96000000,-1,0,0,0,100,100,-2,0,1,12,6,8,60,60,0,1',
+    'Style: Detalle,Montserrat ExtraBold,66,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H96000000,-1,0,0,0,100,100,0,0,1,7,3,8,80,80,0,1',
+    'Style: Fuente,Montserrat ExtraBold,32,&H00FFFFFF,&H00FFFFFF,&H00000000,&H8C000000,-1,0,0,0,100,100,0,0,3,12,0,1,60,60,140,1',
     '', '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text', ...eventos, '',
   ].join('\n');
 }
@@ -620,6 +653,7 @@ async function hacerEscenas(pieza, dirTrabajo) {
   const segmentos = [];
   const voces = [];
   const subtitulos = [];
+  const graficos = [];
   let t = 0;
   for (const [i, e] of pieza.escenas.entries()) {
     // Escenario: la voz ya está hecha (con ella se midió cada toma de Blender).
@@ -633,6 +667,7 @@ async function hacerEscenas(pieza, dirTrabajo) {
     await fondoEscena(e.visual, dir, i, dur, seg);
     segmentos.push(seg);
     subtitulos.push(...(pieza.subtitulos === 'grandes' ? trozosGrandes(e.texto, t, t + segVoz) : trozosTexto(e.texto, t, t + segVoz)));
+    if (e.grafico) graficos.push({ grafico: e.grafico, inicio: t, fin: t + dur });
     t += dur;
   }
   // Cierre: el logo animado; si no está, texto sobre el fondo de la marca.
@@ -659,7 +694,9 @@ async function hacerEscenas(pieza, dirTrabajo) {
 
   const ass = join(dir, 'subtitulos.ass');
   writeFileSync(ass, assEscenas({
-    titulo: pieza.titulo, subtitulos, duracion: total, grandes: pieza.subtitulos === 'grandes',
+    // Si la primera escena trae su titular, ese es el título (no se pisan).
+    titulo: pieza.escenas[0]?.grafico?.titular ? null : pieza.titulo, subtitulos, duracion: total,
+    grandes: pieza.subtitulos === 'grandes', graficos,
     cierre: logo ? null : (pieza.cierre ? escaparAss(pieza.cierre) : CIERRE_ESCENAS),
   }));
   const salida = join(dir, 'salida.mp4');
@@ -684,6 +721,16 @@ async function hacerEscenas(pieza, dirTrabajo) {
 // ---------------------------------------------------------------------------
 // Escena 3D de guía (Blender)
 // ---------------------------------------------------------------------------
+
+/** Solo las claves conocidas del gráfico, como texto corto. */
+function graficoSeguro(g) {
+  if (!g || typeof g !== 'object') return null;
+  const x = {};
+  for (const [k, max] of [['titular', 42], ['destacar', 24], ['cifra', 16], ['detalle', 34], ['fuente', 60]]) {
+    if (typeof g[k] === 'string' && g[k].trim()) x[k] = g[k].trim().slice(0, max);
+  }
+  return x.titular || x.cifra ? x : null;
+}
 
 async function hacerEscenario(pieza, dirTrabajo) {
   const inicio = Date.now();
@@ -745,7 +792,9 @@ async function hacerEscenario(pieza, dirTrabajo) {
     ...pieza,
     tipo: 'escenas',
     subtitulos: pieza.subtitulos || 'grandes',
-    escenas: pieza.escenas.map((e, i) => ({ texto: e.texto, voz_lista: voces[i], visual: { tipo: 'video', ruta: clips[i], sostener: true } })),
+    escenas: pieza.escenas.map((e, i) => ({
+      texto: e.texto, voz_lista: voces[i], visual: { tipo: 'video', ruta: clips[i], sostener: true }, grafico: graficoSeguro(e.grafico),
+    })),
   }, dirTrabajo);
   return { ...hecho, segundos: Math.round((Date.now() - inicio) / 1000), segundos_3d: segundos3d, motor_3d: motor };
 }

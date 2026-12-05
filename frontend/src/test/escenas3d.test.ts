@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   ESCENARIO_SYSTEM, camaraDePlano, etiquetaFiel, leerMundo3d, textoSeguro, validarMundo3d,
+  validarGrafico,
 } from '../../../supabase/functions/_shared/escenas3d-core'
 
 const locuciones = ['Te despidieron sin causa después de 5 años.', 'La ley te da una indemnización.']
@@ -92,6 +93,23 @@ describe('planos', () => {
   })
 })
 
+describe('encuadre en interiores', () => {
+  it('si de frente la cámara queda fuera del cuarto, busca otro lado o se acerca, pero siempre adentro', () => {
+    const m = validarMundo3d({
+      lugar: 'estudio',
+      objetos: [{ id: 'ana', tipo: 'persona', x: 0, y: -3.2 }, { id: 'cuadro', tipo: 'cuadro', pared: 'oeste', x: 1 }],
+      tomas: [{ camara: { plano: 'medio', sujeto: 'ana' } }, { camara: { plano: 'detalle', sujeto: 'cuadro' } }],
+    }, ['Uno.', 'Dos.'])!
+    for (const t of m.tomas) {
+      expect(Math.abs(t.camara.desde[0])).toBeLessThanOrEqual(2.7)
+      expect(Math.abs(t.camara.desde[1])).toBeLessThanOrEqual(3.2)
+    }
+    // El cuadro está en la pared oeste: la cámara lo mira desde el este, a su altura.
+    expect(m.tomas[1].camara.hacia).toEqual([-2.92, 1, 1.5])
+    expect(m.tomas[1].camara.desde[0]).toBeGreaterThan(-2.92)
+  })
+})
+
 describe('textos', () => {
   it('textoSeguro saca lo que parece código', () => {
     expect(textoSeguro('Mesa <b>de"; entradas')).toBe('Mesa bde entradas')
@@ -101,5 +119,21 @@ describe('textos', () => {
     expect(leerMundo3d(JSON.stringify(base), locuciones)?.lugar).toBe('calle')
     expect(leerMundo3d('no', locuciones)).toBeNull()
     expect(ESCENARIO_SYSTEM).toMatch(/SOLO JSON/)
+  })
+})
+
+describe('validarGrafico', () => {
+  const voz = 'Te corresponde un mes de sueldo por cada año trabajado, según el artículo 245.'
+  const fuentes = ['Ley 20.744 art. 245']
+  it('deja titular, palabra destacada, cifra dicha y fuente de la lista', () => {
+    expect(validarGrafico({ titular: 'Lo que te corresponde', destacar: 'corresponde', cifra: '245', detalle: 'el artículo', fuente: 'ley 20.744 art. 245' }, voz, fuentes))
+      .toEqual({ titular: 'Lo que te corresponde', destacar: 'corresponde', cifra: '245', detalle: 'el artículo', fuente: 'Ley 20.744 art. 245' })
+  })
+  it('descarta cifras que la voz no dice y fuentes inventadas', () => {
+    expect(validarGrafico({ titular: 'Despido', cifra: '30 días', fuente: 'Ley 99.999' }, voz, fuentes)).toEqual({ titular: 'Despido' })
+    expect(validarGrafico({ cifra: '50%' }, voz, fuentes)).toBeNull()
+  })
+  it('la palabra destacada tiene que estar en el titular', () => {
+    expect(validarGrafico({ titular: 'Despido sin causa', destacar: 'preaviso' }, voz)).toEqual({ titular: 'Despido sin causa' })
   })
 })
