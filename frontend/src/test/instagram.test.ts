@@ -235,7 +235,7 @@ describe('textos', () => {
   it('la respuesta automática tiene lo pedido y entra en un mensaje directo (1000 bytes)', () => {
     expect(AUTORESPUESTA_DM).toContain('https://www.marcorossi.com.ar/agendar?utm_source=instagram&utm_medium=dm&utm_campaign=autorespuesta')
     expect(AUTORESPUESTA_DM).toContain('https://wa.me/5493813007791')
-    expect(AUTORESPUESTA_DM).toMatch(/20 minutos/)
+    expect(AUTORESPUESTA_DM).toMatch(/virtual y sin cargo/)
     expect(AUTORESPUESTA_DM).toMatch(/día hábil/)
     expect(new TextEncoder().encode(AUTORESPUESTA_DM).length).toBeLessThanOrEqual(1000)
     expect(RESPUESTA_PUBLICA_COMENTARIO).toBe('¡Te escribimos por privado! 📩')

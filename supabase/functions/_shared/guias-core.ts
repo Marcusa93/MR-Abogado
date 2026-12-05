@@ -90,7 +90,7 @@ export function linkGuia(slug: string, medio: 'dm' | 'web' = 'dm'): string {
 /** El mensaje privado que manda ManyChat. */
 export function mensajeGuia(g: { titulo: string; slug: string }, nombre?: string | null): string {
   const hola = nombre && /^[\p{L} '-]{2,30}$/u.test(nombre.trim()) ? `¡Hola, ${nombre.trim().split(' ')[0]}!` : '¡Hola!'
-  return `${hola} Acá tenés la guía «${g.titulo}»:\n${linkGuia(g.slug)}\n\nAdentro está el PDF para descargar. Si querés ver tu caso, la primera consulta es gratis y dura 20 minutos.`
+  return `${hola} Acá tenés la guía «${g.titulo}»:\n${linkGuia(g.slug)}\n\nAdentro está el PDF para descargar. Si querés ver tu caso, la primera consulta es virtual y sin cargo: te llevás un diagnóstico.`
 }
 
 /** Las páginas que se dibujan, en orden: portada, el medio, cierre y, aparte, la del anuncio en Instagram. */

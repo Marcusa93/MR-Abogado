@@ -53,7 +53,7 @@ describe('mensaje de ManyChat', () => {
     expect(m.startsWith('¡Hola, Ana!')).toBe(true)
     expect(m).toContain(linkGuia('guia-x'))
     expect(linkGuia('guia-x')).toBe('https://www.marcorossi.com.ar/guias/guia-x?utm_source=instagram&utm_medium=dm&utm_campaign=guia-guia-x')
-    expect(m).toContain('la primera consulta es gratis y dura 20 minutos')
+    expect(m).toContain('la primera consulta es virtual y sin cargo')
     expect(mensajeGuia({ titulo: 'G', slug: 'g' }, '<script>').startsWith('¡Hola!')).toBe(true)
   })
 })

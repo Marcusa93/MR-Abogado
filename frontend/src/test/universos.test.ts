@@ -57,7 +57,7 @@ describe('manifiesto', () => {
   it('el carrusel lleva portada, un plano por punto y cierre, sin música', () => {
     const m = manifiestoPieza({
       formato: 'carrusel', eyebrow: 'Laboral', titulo: '3 papeles', cuerpo: 'que no firmes', fuente: 'Art. 1, LCT',
-      cierre: 'Primera consulta gratis · 20 min', locucion: '', caption: '', hashtags: '',
+      cierre: 'Primera consulta virtual sin cargo', locucion: '', caption: '', hashtags: '',
       puntos: [{ titulo: 'Uno', texto: 'a' }, { titulo: 'Dos', texto: 'b' }], pregunta_cierre: 'Dudas', texto_cierre: '',
       busqueda: 'oficina', busqueda_en: 'office', prompt_imagen: '', por_que: '',
     } as never, { pista_id: 'x' })

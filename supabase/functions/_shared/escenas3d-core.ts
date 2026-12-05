@@ -36,7 +36,7 @@ export const GESTOS_3D = [
 ] as const
 export const ACCIONES_3D = ['aparecer', 'desaparecer', 'subir', 'bajar', 'mover', 'girar', 'saltar', 'inclinar', 'partir', ...GESTOS_3D] as const
 /** Qué muestra una cifra además del número: billetes o calendarios que aparecen de a uno, o un contador que sube. */
-export const VISUALES_CIFRA = ['billetes', 'calendarios', 'contador'] as const
+export const VISUALES_CIFRA = ['billetes', 'calendarios', 'contador', 'plata'] as const
 const ES_GESTO = (a: string) => (GESTOS_3D as readonly string[]).includes(a)
 
 export const PLANOS_3D = ['general', 'medio', 'primer_plano', 'detalle'] as const
@@ -177,6 +177,9 @@ export interface Grafico3d {
   titular?: string; destacar?: string; cifra?: string; detalle?: string; fuente?: string
   /** La cifra se ve: billetes o calendarios que aparecen de a uno (cantidad, de 1 a 12) o un contador que sube. */
   visual?: typeof VISUALES_CIFRA[number]; cantidad?: number
+  /** La cuenta que da la cifra, en una o dos líneas («$1.000.000 x 6 años», «+ $1.000.000 x 2 meses»): con visual
+   *  'plata' se ve arriba de la cifra grande. Sus números los dice la voz en esta escena o en las anteriores. */
+  cuenta?: string[]
 }
 export interface Toma3d { camara: Camara3d; acciones: Accion3d[]; etiquetas: Etiqueta3d[]; grafico?: Grafico3d; historia?: string }
 
@@ -219,9 +222,47 @@ export function textoGlobo(v: unknown): string {
 /** Las cifras de un texto, sin separadores (1.500 y 1500 son la misma). */
 const cifras = (s: string) => (s.match(/\d[\d.,]*/g) ?? []).map((c) => c.replace(/[.,]/g, ''))
 
-/** Una etiqueta solo puede mostrar cifras que se dicen en su escena (ninguna inventada). */
+const PALABRAS_NUMERO: Record<string, number> = {
+  cero: 0, un: 1, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10,
+  once: 11, doce: 12, trece: 13, catorce: 14, quince: 15, dieciseis: 16, diecisiete: 17, dieciocho: 18, diecinueve: 19,
+  veinte: 20, veintiun: 21, veintiuno: 21, veintiuna: 21, veintidos: 22, veintitres: 23, veinticuatro: 24,
+  veinticinco: 25, veintiseis: 26, veintisiete: 27, veintiocho: 28, veintinueve: 29, treinta: 30, cuarenta: 40,
+  cincuenta: 50, sesenta: 60, setenta: 70, ochenta: 80, noventa: 90, cien: 100, ciento: 100, doscientos: 200,
+  doscientas: 200, trescientos: 300, trescientas: 300, cuatrocientos: 400, cuatrocientas: 400, quinientos: 500,
+  quinientas: 500, seiscientos: 600, seiscientas: 600, setecientos: 700, setecientas: 700, ochocientos: 800,
+  ochocientas: 800, novecientos: 900, novecientas: 900,
+}
+
+/**
+ * Los números que dice un texto, en cifras o en palabras («un millón», «seis millones», «dos meses»): la voz los lee
+ * en palabras y los gráficos los muestran en cifras.
+ */
+export function numerosDichos(texto: string): Set<string> {
+  const dichos = new Set(cifras(texto))
+  const palabras = texto.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/)
+  let total = 0
+  let actual = 0
+  let hay = false
+  const cerrar = () => {
+    if (hay) dichos.add(String(total + actual))
+    total = actual = 0
+    hay = false
+  }
+  for (const w of palabras) {
+    if (w in PALABRAS_NUMERO) { actual += PALABRAS_NUMERO[w]; hay = true }
+    else if (w === 'mil') { total += (actual || 1) * 1000; actual = 0; hay = true }
+    else if (w === 'millon' || w === 'millones') { total = (total + (actual || 1)) * 1_000_000; actual = 0; hay = true }
+    else if (w === 'y' && hay && actual >= 30 && actual < 100) continue // «treinta y cinco»
+    else if (/^\d+$/.test(w) && hay) { cerrar(); dichos.add(w) }
+    else cerrar()
+  }
+  cerrar()
+  return dichos
+}
+
+/** Una etiqueta solo puede mostrar cifras que se dicen en su escena (ninguna inventada), en cifras o en palabras. */
 export function etiquetaFiel(texto: string, locucion: string): boolean {
-  const dichas = new Set(cifras(locucion))
+  const dichas = numerosDichos(locucion)
   return cifras(texto).every((c) => dichas.has(c))
 }
 
@@ -234,7 +275,7 @@ export const segundosDe = (locucion: string) => Math.max(2.5, locucion.split(/\s
  * Devuelve null si no sirve (sin lugar o sin objetos).
  */
 /** Valida el gráfico de una toma: cifras dichas por la voz y fuente solo de la lista. Null si no queda nada. */
-export function validarGrafico(crudo: unknown, locucion: string, fuentes: string[] = []): Grafico3d | null {
+export function validarGrafico(crudo: unknown, locucion: string, fuentes: string[] = [], anteriores = ''): Grafico3d | null {
   const r = (crudo ?? {}) as Record<string, unknown>
   if (!crudo || typeof crudo !== 'object') return null
   const g: Grafico3d = {}
@@ -245,7 +286,9 @@ export function validarGrafico(crudo: unknown, locucion: string, fuentes: string
     if (destacar && titular.toLowerCase().includes(destacar.toLowerCase())) g.destacar = destacar
   }
   const cifra = textoSeguro(r.cifra, 16)
-  if (cifra && /\d/.test(cifra) && etiquetaFiel(cifra, locucion)) {
+  // Un «1» suelto («1 consulta») no es una cifra que importe: sin montos ni porcentajes, solo números de 2 para arriba.
+  const cifraUtil = /[$%]/.test(cifra) || cifras(cifra).some((c) => Number(c) >= 2)
+  if (cifra && cifraUtil && etiquetaFiel(cifra, locucion)) {
     g.cifra = cifra
     const detalle = textoSeguro(r.detalle, 34)
     if (detalle && etiquetaFiel(detalle, locucion)) g.detalle = detalle
@@ -253,6 +296,15 @@ export function validarGrafico(crudo: unknown, locucion: string, fuentes: string
   const visual = de(VISUALES_CIFRA, r.visual)
   if (visual && g.cifra) {
     if (visual === 'contador') g.visual = visual
+    else if (visual === 'plata') {
+      g.visual = visual
+      // La cuenta: hasta dos líneas, con números dichos en esta escena o en las anteriores (el total de antes).
+      const hasta = `${anteriores} ${locucion}`
+      const cuenta = (Array.isArray(r.cuenta) ? r.cuenta : []).slice(0, 2)
+        .map((x) => textoSeguro(x, 28).replace(/\s[xX*]\s/g, ' x '))
+        .filter((x) => /\d/.test(x) && etiquetaFiel(x, hasta))
+      if (cuenta.length) g.cuenta = cuenta
+    }
     else {
       // Cuántos billetes o calendarios: lo que dice la voz (por defecto, el número de la cifra), de 1 a 12.
       const n = Math.round(Number(r.cantidad ?? cifras(g.cifra)[0]))
@@ -290,7 +342,8 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     const id = String(r.id ?? '').toLowerCase()
     if (/^[a-z][a-z0-9_]{0,19}$/.test(id) && !ids.has(id)) { obj.id = id; ids.add(id) }
     if (r.rot != null) obj.rot = num(r.rot, 0, -180, 180)
-    if (r.escala != null) obj.escala = num(r.escala, 1, 0.4, 3)
+    // La moneda, como mucho de su tamaño: gigante tapaba media pantalla (la plata se ve en el gráfico, no en 3D).
+    if (r.escala != null) obj.escala = num(r.escala, 1, 0.4, tipo === 'moneda' ? 1 : 3)
     const color = de(COLORES_3D, r.color)
     if (color) obj.color = color
     if (EN_PARED.includes(tipo) && !afuera) {
@@ -309,8 +362,10 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       const pelo = de(['oscuro', 'gris', 'castano', 'rubio'] as const, r.pelo)
       if (pelo) obj.pelo = pelo
       if (r.piel === 'oscura') obj.piel = 'oscura'
-      // El abogado del estudio es siempre el mismo (a Marco le gusta porque se le parece): traje navy y pelo gris.
-      if (obj.id === 'abogado') { obj.color = 'navy'; obj.pelo = 'gris'; delete obj.piel }
+      // El abogado del estudio es siempre el mismo (a Marco le gusta porque se le parece): traje navy y rubio, como
+      // Marco (05/12/2026). Nadie más es rubio: el jefe rubio se confundía con él.
+      if (obj.id === 'abogado') { obj.color = 'navy'; obj.pelo = 'rubio'; delete obj.piel }
+      else if (obj.pelo === 'rubio') obj.pelo = 'castano'
     }
     objetos.push(obj)
   }
@@ -491,7 +546,9 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
   // Dirección: el video lo cuentan las personas. Hasta un tercio de las tomas sobre un objeto, nunca dos seguidas
   // ni la primera; el resto, planos de los personajes (como los explicativos profesionales).
   const personas = objetos.filter((o) => o.tipo === 'persona' || o.tipo === 'persona_sentada')
-  const maxObjetos = Math.floor(locuciones.length / 3)
+  // Ninguna toma solo sobre un objeto (05/12/2026): sin personas en cuadro, Marco las vio como tomas vacías. El objeto
+  // se ve igual, al lado de quien lo usa.
+  const maxObjetos = 0
   let tomasObjeto = 0
   let objetoAntes = false
   const tomas: Toma3d[] = locuciones.map((locucion, i) => {
@@ -610,7 +667,7 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       const cortes = cortesDeToma(sujetoToma, planoToma, acciones, segs)
       if (cortes.length) toma.camara.cortes = cortes
     }
-    const grafico = validarGrafico(t.grafico, locucion, fuentes)
+    const grafico = validarGrafico(t.grafico, locucion, fuentes, locuciones.slice(0, i).join(' '))
     if (grafico) toma.grafico = grafico
     const historia = String(t.historia ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
     if (historia) toma.historia = historia
@@ -713,7 +770,7 @@ negar, celebrar o senalar (ej. «¡Estás despedido!», «¿Y mi indemnización?
 por video o dos, en el momento más fuerte. El sistema corta la cámara: al que hace el gesto y a quien lo recibe.
 
 EL ABOGADO DEL ESTUDIO: cuando la historia llega a la consulta, aparece el abogado del estudio con id "abogado" (siempre
-el mismo: traje navy y pelo gris; no lo cambies). Es quien explica y resuelve; la persona del caso es otra.
+el mismo: traje navy y pelo rubio; no lo cambies; nadie más es rubio). Es quien explica y resuelve; la persona del caso es otra.
 
 Coordenadas en metros: x de izquierda a derecha (0 al centro), y en profundidad (el fondo, "norte", está en y = largo/2;
 la entrada en y = -largo/2), z hacia arriba (0 es el piso). Todo se apoya solo en el piso; "rot" gira en grados (0 = de
@@ -753,8 +810,14 @@ letras que resume la escena, "destacar": la palabra clave del titular (va en col
 de hasta 16 letras ("30 días", "1 mes por año", "50%"), "detalle": aclaración corta de la cifra, "fuente": una de las
 fuentes recibidas, copiada igual, solo si la escena se apoya en ella, "visual": cómo se ve la cifra: billetes (dinero:
 aparecen de a uno, "cantidad" de 1 a 12, ej. un sueldo por año con 5 años = 5) | calendarios (plazos, meses o años: de a
-uno, "cantidad" de 1 a 12) | contador (el número sube hasta la cifra) }. Cada vez que la voz da un número, la toma lleva
-gráfico con su "visual". Cifras y cantidades solo si las dice la voz en esa escena.
+uno, "cantidad" de 1 a 12) | contador (el número sube hasta la cifra) | plata (un monto en pesos del ejemplo: la cifra
+sale enorme y sube, llueven billetes y suena la caja; con "cuenta": una o dos líneas cortas con la cuenta que da el
+monto) }. Cada vez que la voz da un número, la toma lleva gráfico con su "visual". Cifras y cantidades solo si las dice
+la voz (los montos, en cifras: «un millón» es "$1.000.000"); la cuenta puede usar montos de escenas anteriores.
+Ejemplo con plata: la voz dice «si cobraba un millón por mes, seis años son seis millones» → {"titular":"Indemnización",
+"cifra":"$6.000.000","visual":"plata","cuenta":["$1.000.000 x 6 años"]}; la escena siguiente dice «más dos meses de
+preaviso: dos millones más, ocho millones» → {"cifra":"$8.000.000","visual":"plata","cuenta":["$6.000.000",
+"+ $1.000.000 x 2 meses"]}.
 La primera toma lleva titular (es el gancho). Sin fuentes recibidas, sin "fuente".
 
 Reglas: de 10 a 40 objetos, ordenados con sentido (bancos en filas frente al estrado, estantes contra las paredes,

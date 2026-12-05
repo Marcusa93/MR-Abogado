@@ -142,12 +142,17 @@ describe('ajustarCaption', () => {
       .toBe('Gancho.\n\nAgendá tu consulta en www.marcorossi.com.ar')
   })
 
-  it('acepta el cierre con la primera consulta gratis de 20 minutos', () => {
-    const t = 'Gancho.\n\nPedí tu primera consulta, gratuita y de 20 minutos, en www.marcorossi.com.ar'
+  it('acepta el cierre con la primera consulta virtual sin cargo', () => {
+    const t = 'Gancho.\n\nPedí tu primera consulta, virtual y sin cargo, en www.marcorossi.com.ar'
     expect(ajustarCaption(t)).toBe(t)
   })
 
-  it('reemplaza un cierre que promete algo gratis sin los 20 minutos', () => {
+  it('reemplaza el cierre viejo de los 20 minutos', () => {
+    expect(ajustarCaption('Gancho.\n\nConsulta virtual gratis de 20 minutos en www.marcorossi.com.ar'))
+      .toBe(`Gancho.\n\n${CTA_CONSULTA}`)
+  })
+
+  it('reemplaza un cierre que promete algo gratis sin decir que es virtual', () => {
     expect(ajustarCaption('Gancho.\n\nConsulta gratis sin límite en www.marcorossi.com.ar'))
       .toBe(`Gancho.\n\n${CTA_CONSULTA}`)
   })

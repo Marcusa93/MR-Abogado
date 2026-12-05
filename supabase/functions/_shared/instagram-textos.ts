@@ -31,7 +31,7 @@ export const LINK_WHATSAPP_DM = 'https://wa.me/5493813007791?text=' + encodeURIC
 // persona cada 24 h, sumando mensajes y comentarios.
 export const AUTORESPUESTA_DM = [
   '¡Hola! Gracias por escribirnos.',
-  'La primera consulta con el estudio es de 20 minutos y sin costo. Podés reservarla acá:',
+  'La primera consulta con el estudio es virtual y sin cargo: te llevás un diagnóstico de tu caso. Podés reservarla acá:',
   LINK_AGENDAR_DM,
   'Si preferís, escribinos por WhatsApp: ' + LINK_WHATSAPP_DM,
   'Te respondemos en el día hábil.',

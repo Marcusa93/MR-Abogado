@@ -303,7 +303,7 @@ const COPY_SYSTEM = `Reescribís el texto de una publicación del Estudio Juríd
 - Castellano argentino (vos), claro, cercano y profesional. Prosa natural, sin fórmulas de posteo automático ni frases hechas.
 - Si la indicación es un cambio puntual, cambiá solo eso y dejá el resto igual. Si pide un enfoque (más humano, más corto, más directo), reescribí todo con ese enfoque sin perder lo que dice.
 - No inventes datos, plazos, montos ni casos que no estén en el texto o en la indicación. Nada de garantías de resultado.
-- Si el texto invita a consultar, mantené que la primera consulta es gratis y dura 20 minutos, y la web marcorossi.com.ar.
+- Si el texto invita a consultar, mantené que la primera consulta es virtual y sin cargo (con un diagnóstico del caso), y la web marcorossi.com.ar.
 - Respetá los saltos de línea y párrafos cortos. Sin emojis salvo que el texto ya los tenga.
 Devolvé SOLO un JSON: {"cuerpo": "el texto nuevo", "hashtags": ["sin el numeral", "hasta 8"]}. Si el texto no trae hashtags y la indicación no los pide, devolvé hashtags vacío.`
 

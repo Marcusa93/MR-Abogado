@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   direccionDeToma,
   ESCENARIO_SYSTEM, camaraDePlano, etiquetaFiel, leerMundo3d, textoSeguro, validarMundo3d,
-  validarGrafico, accionConSentido, validarEscenario3d,
+  validarGrafico, accionConSentido, validarEscenario3d, numerosDichos,
 } from '../../../supabase/functions/_shared/escenas3d-core'
 
 const locuciones = ['Te despidieron sin causa después de 5 años.', 'La ley te da una indemnización.']
@@ -99,9 +99,8 @@ describe('dirección', () => {
     const tomas = ['balanza', 'balanza', 'balanza', 'balanza', 'martin', 'balanza'].map((sujeto) => ({ camara: { plano: 'detalle', sujeto } }))
     const m = validarMundo3d({ ...base, tomas }, ['a.', 'b.', 'c.', 'd.', 'e.', 'f.'])!
     const deObjeto = m.tomas.map((t) => t.camara.hacia[0] === -4) // la balanza está en x = -4
-    expect(deObjeto[0]).toBe(false)
-    expect(deObjeto.filter(Boolean).length).toBeLessThanOrEqual(2)
-    for (let i = 1; i < deObjeto.length; i++) expect(deObjeto[i] && deObjeto[i - 1]).toBe(false)
+    // Desde el 05/12/2026 ninguna toma queda solo sobre un objeto (se veían vacías).
+    expect(deObjeto.filter(Boolean)).toHaveLength(0)
   })
 })
 
@@ -116,9 +115,8 @@ describe('encuadre en interiores', () => {
       expect(Math.abs(t.camara.desde[0])).toBeLessThanOrEqual(2.7)
       expect(Math.abs(t.camara.desde[1])).toBeLessThanOrEqual(3.2)
     }
-    // El cuadro está en la pared oeste: la cámara lo mira desde el este, a su altura.
-    expect(m.tomas[1].camara.hacia).toEqual([-2.92, 1, 1.5])
-    expect(m.tomas[1].camara.desde[0]).toBeGreaterThan(-2.92)
+    // El detalle del cuadro pasa a la persona: ninguna toma queda solo sobre un objeto.
+    expect(m.tomas[1].camara.hacia[1]).toBeCloseTo(-3.2, 0)
   })
 })
 
@@ -215,7 +213,25 @@ describe('gestos, cifras que se ven y cortes', () => {
   })
   it('el abogado del estudio es siempre el mismo', () => {
     const m = validarMundo3d({ lugar: 'oficina', objetos }, [voz])!
-    expect(m.objetos.find((o) => o.id === 'abogado')).toMatchObject({ color: 'navy', pelo: 'gris' })
+    expect(m.objetos.find((o) => o.id === 'abogado')).toMatchObject({ color: 'navy', pelo: 'rubio' })
+  })
+  it('plata: la cifra y la cuenta con montos dichos en palabras', () => {
+    const v1 = 'Si cobraba un millón de pesos por mes, seis años son seis millones.'
+    expect(validarGrafico({ cifra: '$6.000.000', visual: 'plata', cuenta: ['$1.000.000 x 6 años'] }, v1))
+      .toEqual({ cifra: '$6.000.000', visual: 'plata', cuenta: ['$1.000.000 x 6 años'] })
+    const v2 = 'Más dos meses de preaviso: dos millones más. En total, ocho millones.'
+    expect(validarGrafico({ cifra: '$8.000.000', visual: 'plata', cuenta: ['$6.000.000', '+ $1.000.000 x 2 meses'] }, v2, [], v1))
+      .toEqual({ cifra: '$8.000.000', visual: 'plata', cuenta: ['$6.000.000', '+ $1.000.000 x 2 meses'] })
+    // Un monto que nadie dijo no entra.
+    expect(validarGrafico({ cifra: '$9.000.000', visual: 'plata' }, v2, [], v1)).toBeNull()
+    expect(validarGrafico({ cifra: '$8.000.000', visual: 'plata', cuenta: ['$1.500.000 x 2'] }, v2, [], v1)).toEqual({ cifra: '$8.000.000', visual: 'plata' })
+  })
+  it('un 1 suelto no es una cifra', () => {
+    expect(validarGrafico({ titular: 'Escribinos', cifra: '1 consulta' }, 'La primera consulta es virtual y sin cargo, una consulta.')).toEqual({ titular: 'Escribinos' })
+  })
+  it('lee números en palabras', () => {
+    expect([...numerosDichos('treinta y cinco días, dos millones quinientos mil pesos y ciento veinte')])
+      .toEqual(expect.arrayContaining(['35', '2500000', '120']))
   })
   it('billetes: tantos como dice la voz', () => {
     const v = 'Te corresponde un sueldo por cada año: con 5 años, 5 sueldos.'
@@ -269,7 +285,8 @@ describe('validarEscenario3d', () => {
     const m = validarEscenario3d({ partes: [oficina, estudio] }, tres)!
     const enEstudio = m.partes![1].objetos.find((o) => o.id === 'martin')!
     expect(enEstudio.color).toBe('verde')
-    expect(enEstudio.pelo).toBe('rubio')
+    // Rubio es solo el abogado (como Marco): el resto pasa a castaño.
+    expect(enEstudio.pelo).toBe('castano')
   })
   it('ajusta las tomas si no suman las escenas', () => {
     const m = validarEscenario3d({ partes: [oficina, { ...estudio, tomas: [...estudio.tomas, ...estudio.tomas] }] }, tres)!

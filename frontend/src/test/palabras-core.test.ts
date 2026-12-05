@@ -31,7 +31,7 @@ describe('respuestaPalabra', () => {
     const g = respuestaPalabra(activas[0], 'Ana María')
     expect(g.mensaje.startsWith('¡Hola, Ana! Acá tenés la guía «Guía de prueba digital»')).toBe(true)
     expect(g.link).toContain('/guias/guia-prueba-digital?utm_source=instagram')
-    expect(g.mensaje).toContain('la primera consulta es gratis y dura 20 minutos')
+    expect(g.mensaje).toContain('la primera consulta es virtual y sin cargo')
     expect(respuestaPalabra(activas[1]).link).toBe('https://www.marcorossi.com.ar/notas/ia-en-juicio?utm_source=instagram&utm_medium=dm&utm_campaign=palabra-ia')
     expect(respuestaPalabra(activas[2]).mensaje).toContain('«el link para reservar»')
   })

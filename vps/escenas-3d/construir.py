@@ -635,7 +635,10 @@ def edificio(g, o):
         if p == 0:
             parte(g, (0, -fondo / 2 - 0.05, 2.45), (frente + 0.2, 0.15, 0.7), "naranja" if fachada != "naranja" else "navy")
             parte(g, (0, -fondo / 2 - 0.02, 1.1), (frente * 0.7, 0.08, 1.9), "celeste")
-            if o.get("texto"):
+            if es_el_estudio(o):
+                # El estudio jurídico: el logo en una placa blanca sobre la franja, en lugar del texto.
+                placa_logo(g, (0, -fondo / 2 - 0.2, 2.45), min(2.2, frente * 0.45), fondo_placa="blanco")
+            elif o.get("texto"):
                 texto(g, str(o["texto"]).upper(), (0, -fondo / 2 - 0.15, 2.45), 0.5, "blanco", ancho=frente * 0.8)
             continue
         n = max(2, int(frente // 1.8))
@@ -645,6 +648,50 @@ def edificio(g, o):
             parte(g, (x, -fondo / 2 - 0.06, z + 0.85), (1.0, 0.1, 0.1), "blanco")
     parte(g, (0, 0, pisos * 3.0 + 0.15), (frente + 0.3, fondo + 0.3, 0.3), "gris")
     return pisos * 3.0 + 0.5
+
+
+LOGO = os.environ.get("LOGO_3D", "/opt/escenas-3d/marca/mr-logo-azul.png")
+
+
+def placa_logo(padre, centro, ancho, fondo_placa=None):
+    """El logo del estudio (PNG con transparencia) en un plano que mira a -y, como una placa. Sin el archivo, el
+    nombre en letras."""
+    if not os.path.exists(LOGO):
+        texto(padre, "MARCO ROSSI ABOGADO", centro, ancho * 0.08, "navy", plano=True, ancho=ancho)
+        return
+    img = bpy.data.images.load(LOGO, check_existing=True)
+    alto = ancho * img.size[1] / max(1, img.size[0])
+    if fondo_placa:
+        parte(padre, (centro[0], centro[1] + 0.03, centro[2]), (ancho * 1.12, 0.03, alto * 1.35), fondo_placa)
+    bpy.ops.mesh.primitive_plane_add(size=1, location=(0, 0, 0))
+    pl = bpy.context.object
+    pl.name = "logo_estudio"
+    pl.parent = padre
+    pl.location = centro
+    pl.rotation_euler = (math.radians(90), 0, 0)  # de pie, mirando a -y, sin espejar
+    pl.scale = (ancho, alto, 1)
+    m = bpy.data.materials.new("logo_estudio")
+    m.diffuse_color = (0.05, 0.16, 0.36, 1)
+    m.use_nodes = True
+    nt = m.node_tree
+    b = nt.nodes.get("Principled BSDF")
+    tex = nt.nodes.new("ShaderNodeTexImage")
+    tex.image = img
+    if b:
+        nt.links.new(tex.outputs["Color"], b.inputs["Base Color"])
+        nt.links.new(tex.outputs["Alpha"], b.inputs["Alpha"])
+        b.inputs["Roughness"].default_value = 0.45
+    try:
+        m.surface_render_method = "DITHERED"
+    except (AttributeError, TypeError):
+        m.blend_method = "HASHED"
+    pl.data.materials.append(m)
+
+
+def es_el_estudio(o):
+    """Un edificio o cartel que es el estudio jurídico (lleva el logo)."""
+    t = str(o.get("texto", "")).lower()
+    return "estudio" in t or "abogad" in t
 
 
 def pivote(g, ident, pos):
@@ -820,8 +867,11 @@ def objeto(o):
         parte(g, (0.35, -0.11, 1.05), (0.08, 0.04, 0.08), "dorado")
     elif t == "cartel_pared":
         zc = float(o.get("z", 2.2))
-        parte(g, (0, -0.03, zc), (2.4, 0.06, 0.6), color_de(o, "navy"))
-        texto(g, str(o.get("texto", "")).upper(), (0, -0.07, zc), 0.3, "blanco", ancho=2.2)
+        if es_el_estudio(o):  # el cartel del estudio jurídico es el logo, no un texto
+            placa_logo(g, (0, -0.07, min(zc, 2.0)), 1.6, fondo_placa="blanco")
+        else:
+            parte(g, (0, -0.03, zc), (2.4, 0.06, 0.6), color_de(o, "navy"))
+            texto(g, str(o.get("texto", "")).upper(), (0, -0.07, zc), 0.3, "blanco", ancho=2.2)
     elif t == "columna":
         parte(g, (0, 0, ALTO / 2), (0.5, 0.5, ALTO), color_de(o, "blanco"), "cil")
         alto = ALTO
@@ -1183,6 +1233,16 @@ for o in spec.get("objetos", [])[:60]:
     if o.get("id"):
         GRUPOS[o["id"]] = g
 
+# El estudio jurídico lleva el logo en la pared del fondo, donde menos lo tapan los muebles (a la altura de la cabeza
+# de quien está parado, para que entre en los planos medios).
+if lugar == "estudio" and not afuera:
+    cerca = [Vector((gr.location.x, gr.location.y)) for _t, gr, _o in TODOS if gr.location.y > LARGO / 2 - 1.3]
+    ancho_logo = min(1.7, ANCHO * 0.3)
+    xs = [0.0, -ANCHO / 4, ANCHO / 4, -ANCHO / 3, ANCHO / 3]
+    x_logo = max(xs, key=lambda x_: min([abs(v.x - x_) for v in cerca] or [9]) - abs(x_) * 0.05)
+    marca = grupo("marca_estudio", (x_logo, LARGO / 2 - 0.07, 0))
+    placa_logo(marca, (0, 0, 1.95), ancho_logo, fondo_placa="blanco")
+
 
 def unir(padre):
     """Junta las piezas de un objeto en una sola malla (Workbench va mucho más rápido y usa menos memoria)."""
@@ -1428,6 +1488,9 @@ def accion(a, inicio, fin_toma=None):
         clave(g, "location", t1, (g.location.x, g.location.y, g.location.z + d))
     elif tipo == "mover":
         hasta = a.get("hasta") or [g.location.x, g.location.y]
+        if not afuera:  # adentro nadie atraviesa una pared: si «sale», camina hasta cerca de la pared y queda en cuadro
+            hasta = [max(-ANCHO / 2 + 0.7, min(ANCHO / 2 - 0.7, float(hasta[0]))),
+                     max(-LARGO / 2 + 0.7, min(LARGO / 2 - 0.7, float(hasta[1])))]
         dx, dy = float(hasta[0]) - g.location.x, float(hasta[1]) - g.location.y
         A = ANIM.get(a.get("id"))
         if A is not None and math.hypot(dx, dy) > 0.3:
@@ -1583,6 +1646,85 @@ def cuerpo_visible(cam, h):
     return "tapado" if sum(e != "ok" for e in estados) >= 2 else "ok"
 
 
+def cuadro_pegado(cam, hacia):
+    """Un mueble o una pared pegada a la cámara que llena el cuadro (la pizarra de cerca): rayos repartidos por el
+    cuadro; si un cuarto o más choca a menos de 1,3 m, el plano no sirve (una moneda grande tapaba media pantalla)."""
+    adelante = Vector(hacia) - Vector(cam)
+    if adelante.length < 0.1:
+        return False
+    adelante.normalize()
+    der = adelante.cross(Vector((0, 0, 1)))
+    if der.length < 1e-3:
+        return False
+    der.normalize()
+    arriba = der.cross(adelante)
+    medio_alto = 18 / camara.data.lens
+    medio_ancho = medio_alto * ANCHO_PX / ALTO_PX
+    capa_ = bpy.context.evaluated_depsgraph_get()
+    golpes = total = 0
+    for fy in (-0.7, -0.25, 0.25, 0.7):
+        for fx in (-0.7, 0, 0.7):
+            d_ = (adelante + der * fx * medio_ancho + arriba * fy * medio_alto).normalized()
+            total += 1
+            if esc.ray_cast(capa_, Vector(cam) + d_ * 0.02, d_, distance=1.3)[0]:
+                golpes += 1
+    return golpes >= total / 4
+
+
+def en_cuadro(cam, hacia, punto, margen=0.12):
+    """Si el punto cae adentro del cuadro de una cámara en `cam` que mira a `hacia` (con un margen del borde)."""
+    adelante = Vector(hacia) - Vector(cam)
+    if adelante.length < 0.1:
+        return True
+    adelante.normalize()
+    der = adelante.cross(Vector((0, 0, 1)))
+    if der.length < 1e-3:
+        return True
+    der.normalize()
+    arriba = der.cross(adelante)
+    v = Vector(punto) - Vector(cam)
+    z = v.dot(adelante)
+    if z < 0.2:
+        return False
+    medio_alto = 18 / camara.data.lens
+    medio_ancho = medio_alto * ANCHO_PX / ALTO_PX
+    return abs(v.dot(der) / z) < medio_ancho * (1 - margen) and abs(v.dot(arriba) / z) < medio_alto * (1 - margen)
+
+
+def sujeto_de(punto, f):
+    """La persona más cercana al punto al que apunta la cámara (el sujeto del plano), o None."""
+    esc.frame_set(f)
+    mejor, dist = None, 1.6
+    for i in PERSONAS:
+        if i not in GRUPOS:
+            continue
+        pos = GRUPOS[i].matrix_world.translation
+        d_ = math.hypot(pos.x - punto[0], pos.y - punto[1])
+        if d_ < dist:
+            mejor, dist = i, d_
+    return mejor
+
+
+def seguir_sujeto(ident, f0, f1, d0, h0, d1, h1):
+    """P01: si el sujeto camina y se sale del cuadro (la cámara quedaba mirando un cuarto vacío), la mira lo sigue.
+    Devuelve cuántas veces tuvo que corregir."""
+    g_ = GRUPOS[ident]
+    pecho = ALTURAS.get(ident, 1.7) * 0.55
+    correcciones = 0
+    cuadros = list(range(f0 + 10, f1, 10)) + [f1]
+    for f in cuadros:
+        t = (f - f0) / max(1, f1 - f0)
+        s_ = (1 - math.cos(math.pi * t)) / 2  # el mismo arranque y frenado suave de las claves
+        d_ = Vector(d0).lerp(Vector(d1), s_)
+        h_ = Vector(h0).lerp(Vector(h1), s_)
+        esc.frame_set(f)
+        p_ = g_.matrix_world.translation + Vector((0, 0, pecho))
+        if not en_cuadro(d_, h_, p_):
+            clave(mira, "location", f, (p_.x, p_.y, h_.z))
+            correcciones += 1
+    return correcciones
+
+
 def mirar_libre(desde, hacia, f, sujeto=None):
     """P01: si la cámara quedó tapada, adentro de algo o tuvo que pegarse al personaje, gira alrededor del sujeto
     (misma distancia y altura) hasta encontrar un lado libre. Mira el cuerpo del sujeto, no el punto al que apunta la
@@ -1594,6 +1736,8 @@ def mirar_libre(desde, hacia, f, sujeto=None):
     estado = cuerpo_visible(d0, tuple(suj))
     if estado == "ok" and (Vector(d0) - Vector(h0)).length < 0.7 * v.length:
         estado = "acercada"
+    if estado == "ok" and cuadro_pegado(d0, h0):
+        estado = "pegada"
     if estado == "ok":
         return d0, h0, "ok"
     for grados in (25, -25, 45, -45, 70, -70, 100, -100, 135, -135):
@@ -1604,7 +1748,7 @@ def mirar_libre(desde, hacia, f, sujeto=None):
         # Un lado donde la cámara tiene que pegarse al personaje no sirve (el plano medio se volvía un primer plano).
         if (Vector(d1) - Vector(h1)).length < 0.7 * v.length:
             continue
-        if cuerpo_visible(d1, tuple(suj)) == "ok":
+        if cuerpo_visible(d1, tuple(suj)) == "ok" and not cuadro_pegado(d1, h1):
             print(f"  cámara girada {grados}° (estaba {estado})")
             return d1, h1, f"girada {grados}"
     return d0, h0, estado
@@ -1716,6 +1860,15 @@ for k, toma in enumerate(tomas):
         if f1m != f1:
             clave(camara, "location", f1, d1)
             clave(mira, "location", f1, h1)
+        if CAMARA_CINE:
+            quien = sujeto_de(cam.get("_sujeto", hacia_), f0)
+            if quien:
+                n_ = seguir_sujeto(quien, f0, f1m, d0, h0, d1, h1)
+                if n_:
+                    CONTROL["camara"][-1]["sigue"] = n_
+                    if f1m != f1:  # quieta hasta el corte, mirando donde quedó el sujeto
+                        esc.frame_set(f1m)
+                        clave(mira, "location", f1, tuple(mira.location))
     for et in toma.get("etiquetas", [])[:3]:
         if et.get("id") in GRUPOS:
             g = GRUPOS[et["id"]]

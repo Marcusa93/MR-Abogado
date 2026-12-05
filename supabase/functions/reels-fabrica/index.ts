@@ -355,7 +355,7 @@ async function iniciar(req: Request, admin: Admin, userId: string, body: { path?
         body: JSON.stringify({
           video_url: videoUrl,
           clips: pedidoClips,
-          // Sin `cierre`: la fábrica pega el cierre con el logo animado («Primera consulta gratis · 20 min» y la web).
+          // Sin `cierre`: la fábrica pega el cierre con el logo animado («Primera consulta virtual sin cargo», el diagnóstico y la web).
           avisar_a: `${SUPABASE_URL.replace(/\/$/, '')}/functions/v1/${FUNCTION_NAME}`,
           avisar_secreto: secretoAviso,
         }),

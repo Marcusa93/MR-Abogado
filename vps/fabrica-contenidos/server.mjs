@@ -121,7 +121,7 @@ const PYTHON_MODAL = process.env.PYTHON_MODAL || '/opt/modal/bin/python';
 const USAR_MODAL = process.env.MODAL_ESCENARIO !== 'no' && Boolean(process.env.MODAL_TOKEN_ID) && existsSync(PYTHON_MODAL);
 const MAX_OBJETOS_3D = 60;
 const NAVY = '0x0a1929';
-const CIERRE_ESCENAS = 'Primera consulta gratis · 20 min\\Nmarcorossi.com.ar';
+const CIERRE_ESCENAS = 'Primera consulta virtual sin cargo\\NLlevate un diagnóstico de tu caso\\Nmarcorossi.com.ar';
 // Cierre con el logo animado (plantilla vps/plantillas-video/cierre-logo, renderizada una vez). Si no está, cierre de
 // texto sobre el fondo de la marca.
 const CIERRE_LOGO = process.env.CIERRE_LOGO || join(PLANTILLAS, 'cierre-logo', 'cierre.mp4');
@@ -279,21 +279,27 @@ async function sumarEfectos(voz, efectos, dir) {
   if (!lista.length) return;
   const whoosh = join(dir, 'fx-whoosh.wav');
   const pop = join(dir, 'fx-pop.wav');
+  const caja = join(dir, 'fx-caja.wav');
   await correr('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i',
     'anoisesrc=d=0.42:c=pink:a=0.7,highpass=f=350,lowpass=f=4200,afade=t=in:d=0.2,afade=t=out:st=0.2:d=0.22', '-ar', '44100', '-ac', '1', whoosh]);
   await correr('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i',
     "aevalsrc='0.7*sin(2*PI*(500+2600*t)*t)*exp(-38*t)':d=0.14:s=44100", '-ac', '1', pop]);
+  // Caja registradora («ka-ching») cuando aparece un monto: el golpe del cajón y la campanita.
+  await correr('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i',
+    "aevalsrc='if(lt(t,0.09),0.6*(2*random(0)-1)*exp(-25*t),0)+if(gte(t,0.08),0.42*sin(2*PI*2637*(t-0.08))*exp(-4.5*(t-0.08))+0.3*sin(2*PI*3951*(t-0.08))*exp(-5.5*(t-0.08))+0.18*sin(2*PI*5274*(t-0.08))*exp(-7*(t-0.08)),0)':d=1.2:s=44100",
+    '-ac', '1', caja]);
   const salida = join(dir, 'voz-fx.wav');
-  const ws = lista.filter((x) => x.tipo === 'whoosh');
-  const ps = lista.filter((x) => x.tipo === 'pop');
   const partes = [];
   const etiquetas = [];
-  if (ws.length) partes.push(`[1:a]asplit=${ws.length}${ws.map((_, k) => `[w${k}]`).join('')}`);
-  if (ps.length) partes.push(`[2:a]asplit=${ps.length}${ps.map((_, k) => `[p${k}]`).join('')}`);
-  ws.forEach((x, k) => { partes.push(`[w${k}]adelay=${Math.round(x.t * 1000)},volume=0.22[x${etiquetas.length}]`); etiquetas.push(`[x${etiquetas.length}]`); });
-  ps.forEach((x, k) => { partes.push(`[p${k}]adelay=${Math.round(x.t * 1000)},volume=0.3[x${etiquetas.length}]`); etiquetas.push(`[x${etiquetas.length}]`); });
+  // Entrada de cada sonido en ffmpeg y su volumen debajo de la voz.
+  for (const [n, tipo, vol] of [[1, 'whoosh', 0.22], [2, 'pop', 0.3], [3, 'caja', 0.5]]) {
+    const xs = lista.filter((x) => x.tipo === tipo);
+    if (!xs.length) continue;
+    partes.push(`[${n}:a]asplit=${xs.length}${xs.map((_, k) => `[${tipo}${k}]`).join('')}`);
+    xs.forEach((x, k) => { partes.push(`[${tipo}${k}]adelay=${Math.round(x.t * 1000)},volume=${vol}[x${etiquetas.length}]`); etiquetas.push(`[x${etiquetas.length}]`); });
+  }
   partes.push(`[0:a]${etiquetas.join('')}amix=inputs=${etiquetas.length + 1}:duration=first:normalize=0[a]`);
-  await correr('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', voz, '-i', whoosh, '-i', pop,
+  await correr('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', voz, '-i', whoosh, '-i', pop, '-i', caja,
     '-filter_complex', partes.join(';'), '-map', '[a]', '-ar', '44100', '-ac', '1', salida]);
   cpSync(salida, voz);
 }
@@ -570,6 +576,7 @@ function trozosGrandes(texto, inicio, fin) {
  */
 function eventosGrafico(g, inicio, fin) {
   if (!g || fin - inicio < 1) return [];
+  if (g.visual === 'plata' && g.cifra) return eventosPlata(g, inicio, fin);
   const ev = [];
   const MOSTAZA = '&H0032B6F2&';
   const linea = (capa, desde, estilo, texto) => ev.push(`Dialogue: ${capa},${tiempoAss(desde)},${tiempoAss(fin)},${estilo},,0,0,0,,${texto}`);
@@ -590,6 +597,65 @@ function eventosGrafico(g, inicio, fin) {
   if (g.fuente) linea(3, inicio + 0.3, 'Fuente', `{\\fad(250,150)}Fuente: ${escaparAss(g.fuente)}`);
   if (g.visual === 'contador' && g.cifra) ev.splice(0, ev.length, ...ev.filter((x) => !x.includes(',Cifra,')), ...contador(g, inicio, fin));
   if ((g.visual === 'billetes' || g.visual === 'calendarios') && g.cantidad) ev.push(...iconosCifra(g.visual, g.cantidad, inicio, fin));
+  return ev;
+}
+
+/** Segundos desde el inicio de la escena hasta que el monto termina de subir (ahí suena la caja). */
+const PLATA_LISTA = 1.75;
+
+/**
+ * Un monto del ejemplo, para que se vea la plata: el titular arriba, la cuenta en una o dos líneas que entran de a
+ * una, el total ENORME en mostaza que sube desde cero y cierra con un golpe, y billetes que caen por la pantalla.
+ */
+function eventosPlata(g, inicio, fin) {
+  const ev = [];
+  const MOSTAZA = '&H0032B6F2&';
+  const hasta = tiempoAss(fin);
+  if (g.titular) {
+    let t = escaparAss(g.titular);
+    const d = g.destacar ? escaparAss(g.destacar) : '';
+    const k = d ? t.toLowerCase().indexOf(d.toLowerCase()) : -1;
+    if (k >= 0) t = `${t.slice(0, k)}{\\c${MOSTAZA}}${t.slice(k, k + d.length)}{\\c&H00FFFFFF&}${t.slice(k + d.length)}`;
+    ev.push(`Dialogue: 3,${tiempoAss(inicio)},${hasta},Titular,,0,0,0,,{\\fad(200,150)\\move(540,190,540,230,0,260)}${t}`);
+  }
+  let y = g.titular ? 345 : 240;
+  (g.cuenta || []).slice(0, 2).forEach((linea, i) => {
+    const desde = Math.min(fin - 0.6, inicio + 0.2 + i * 0.45);
+    ev.push(`Dialogue: 3,${tiempoAss(desde)},${hasta},Cuenta,,0,0,0,,{\\pos(540,${y})\\fad(150,150)\\fscx85\\fscy85\\t(0,150,\\fscx100\\fscy100)}${escaparAss(linea)}`);
+    y += 92;
+  });
+  // El total sube desde cero (14 pasos) y al llegar da un golpe de escala.
+  const m = g.cifra.match(/\d[\d.]*/);
+  const n = m ? Number(m[0].replace(/\./g, '')) : NaN;
+  const desde = Math.min(fin - 0.8, inicio + 0.55 + (g.cuenta?.length || 0) * 0.3);
+  const pasos = 14;
+  const dur = Math.max(0.4, Math.min(1.2, inicio + PLATA_LISTA - desde));
+  if (Number.isFinite(n) && n >= 2) {
+    for (let k = 1; k <= pasos; k++) {
+      const t0 = desde + ((k - 1) * dur) / pasos;
+      const t1 = k === pasos ? fin : desde + (k * dur) / pasos;
+      // Los pasos, redondeados (de a mil o de a cien mil): un $428.571 en el medio distrae.
+      const r = n >= 1_000_000 ? 100_000 : n >= 10_000 ? 1000 : 1;
+      const v = k === pasos ? n : Math.round((n * k) / pasos / r) * r;
+      const texto = g.cifra.replace(m[0], v.toLocaleString('es-AR'));
+      const golpe = k === pasos ? '\\fscx125\\fscy125\\t(0,180,\\fscx100\\fscy100)' : '';
+      ev.push(`Dialogue: 4,${tiempoAss(t0)},${tiempoAss(t1)},Plata,,0,0,0,,{\\pos(540,${y + 10})${golpe}}${escaparAss(texto)}`);
+    }
+  } else {
+    ev.push(`Dialogue: 4,${tiempoAss(desde)},${hasta},Plata,,0,0,0,,{\\pos(540,${y + 10})\\fad(0,150)}${escaparAss(g.cifra)}`);
+  }
+  if (g.detalle) ev.push(`Dialogue: 3,${tiempoAss(desde + 0.2)},${hasta},Detalle,,0,0,0,,{\\pos(540,${y + 250})\\fad(200,150)}${escaparAss(g.detalle)}`);
+  // Billetes que caen girando, repartidos a lo ancho (siempre los mismos lugares: sin azar, el render se repite igual).
+  const caida = Math.min(1.8, fin - desde);
+  for (let k = 0; k < 16; k++) {
+    const x = 70 + ((k * 397) % 940);
+    const t0 = desde + (k % 8) * 0.09;
+    const giro = ((k * 53) % 70) - 35;
+    const vuelta = giro + (k % 2 ? 160 : -160);
+    const mov = `\\move(${x},${-120 - (k % 3) * 60},${x + ((k * 31) % 120) - 60},2050,0,${Math.round(caida * 1000)})`;
+    ev.push(`Dialogue: 2,${tiempoAss(t0)},${tiempoAss(t0 + caida)},Icono,,0,0,0,,{\\an5${mov}\\frz${giro}\\t(\\frz${vuelta})\\1c&H4F9A2E&\\3c&H1E3A12&\\bord4\\p1}m 0 0 l 130 0 130 66 0 66{\\p0}`);
+    ev.push(`Dialogue: 2,${tiempoAss(t0)},${tiempoAss(t0 + caida)},IconoTexto,,0,0,0,,{\\an5${mov}\\frz${giro}\\t(\\frz${vuelta})}$`);
+  }
   return ev;
 }
 
@@ -667,7 +733,7 @@ function eventosEtiquetas(etiquetas, grafico, inicio, fin) {
   // A la altura del pecho, encima de los subtítulos: arriba tapaban la cara en los primeros planos. Con una cifra en
   // pantalla, una sola (no se amontona texto).
   // Con billetes o calendarios en pantalla, ninguna: ocupan ese lugar.
-  const max = grafico?.cantidad ? 0 : grafico?.cifra ? 1 : 2;
+  const max = grafico?.cantidad || grafico?.visual === 'plata' ? 0 : grafico?.cifra ? 1 : 2;
   let y = 1070;
   for (const et of (etiquetas || []).slice(0, max)) {
     const desde = Math.min(fin - 0.8, inicio + Math.max(0, Number(et.en) || 0));
@@ -696,6 +762,9 @@ function assEscenas({ titulo, subtitulos, duracion, cierre, grandes = false, gra
     'Style: Cierre,Montserrat ExtraBold,76,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H0029190A,-1,0,0,0,100,100,0,0,3,34,0,5,80,80,0,1',
     // Gráficos del Escenario: titular en caja navy, cifra mostaza enorme con borde navy, aclaración y fuente chica.
     'Style: Titular,Montserrat ExtraBold,70,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H0029190A,-1,0,0,0,100,100,0,0,3,26,0,8,90,90,0,1',
+    // Montos del ejemplo (visual plata): la cuenta en blanco y el total enorme en mostaza.
+    'Style: Cuenta,Montserrat ExtraBold,72,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H96000000,-1,0,0,0,100,100,0,0,1,9,4,8,60,60,0,1',
+    'Style: Plata,Montserrat ExtraBold,215,&H0032B6F2,&H0032B6F2,&H0029190A,&H96000000,-1,0,0,0,100,100,-3,0,1,14,8,8,30,30,0,1',
     'Style: Cifra,Montserrat ExtraBold,170,&H0032B6F2,&H0032B6F2,&H0029190A,&H96000000,-1,0,0,0,100,100,-2,0,1,12,6,8,60,60,0,1',
     'Style: Detalle,Montserrat ExtraBold,66,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H96000000,-1,0,0,0,100,100,0,0,1,7,3,8,80,80,0,1',
     'Style: Pildora,Montserrat ExtraBold,52,&H0029190A,&H0029190A,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,1,0,3,20,0,8,80,80,0,1',
@@ -801,7 +870,8 @@ async function hacerEscenas(pieza, dirTrabajo) {
     if (i > 0 && e.cortes) efectos.push({ tipo: 'whoosh', t: t - 0.15 });
     for (const c of e.cortes || []) if (c > 0.5 && c < dur - 0.5) efectos.push({ tipo: 'whoosh', t: t + c - 0.15 });
     if (e.grafico?.titular) efectos.push({ tipo: 'pop', t: t + 0.05 });
-    if (e.grafico?.cifra) efectos.push({ tipo: 'pop', t: t + 0.35 });
+    if (e.grafico?.visual === 'plata' && e.grafico?.cifra) efectos.push({ tipo: 'caja', t: t + PLATA_LISTA - 0.08 });
+    else if (e.grafico?.cifra) efectos.push({ tipo: 'pop', t: t + 0.35 });
     for (const gl of e.globos || []) efectos.push({ tipo: 'pop', t: t + (Number(gl.en) || 0) + 0.15 });
     t += dur;
   }
@@ -865,10 +935,14 @@ function graficoSeguro(g) {
   for (const [k, max] of [['titular', 42], ['destacar', 24], ['cifra', 16], ['detalle', 34], ['fuente', 60]]) {
     if (typeof g[k] === 'string' && g[k].trim()) x[k] = g[k].trim().slice(0, max);
   }
-  if (x.cifra && ['billetes', 'calendarios', 'contador'].includes(g.visual)) {
+  if (x.cifra && ['billetes', 'calendarios', 'contador', 'plata'].includes(g.visual)) {
     x.visual = g.visual;
     const n = Math.round(Number(g.cantidad));
-    if (g.visual !== 'contador') { if (n >= 1 && n <= 12) x.cantidad = n; else delete x.visual; }
+    if (g.visual !== 'contador' && g.visual !== 'plata') { if (n >= 1 && n <= 12) x.cantidad = n; else delete x.visual; }
+  }
+  if (x.visual === 'plata' && Array.isArray(g.cuenta)) {
+    const cuenta = g.cuenta.filter((c) => typeof c === 'string' && c.trim()).slice(0, 2).map((c) => c.trim().slice(0, 28));
+    if (cuenta.length) x.cuenta = cuenta;
   }
   return x.titular || x.cifra ? x : null;
 }

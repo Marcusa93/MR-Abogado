@@ -28,6 +28,7 @@
   .bajada path { opacity: 0.57; }
   .textos { position: absolute; left: 0; top: 1150px; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 34px; }
   .llamada { font-size: 58px; font-weight: 800; color: #fff; letter-spacing: -0.5px; opacity: 0; }
+  .bajada { font-size: 40px; font-weight: 600; color: #e9c46a; margin-top: -6px; opacity: 0; }
   .web { font-size: 36px; font-weight: 600; color: #cfe6f1; padding: 16px 38px; border-radius: 100px; opacity: 0;
     background: rgba(102,172,204,0.14); border: 2px solid rgba(102,172,204,0.45); letter-spacing: 0.5px; }
   .linea { position: absolute; left: 340px; top: 1090px; width: 400px; height: 4px; border-radius: 2px; background: #66accc; transform: scaleX(0); }
@@ -65,7 +66,8 @@
   </svg>
   <div class="linea"></div>
   <div class="textos">
-    <div class="llamada">Primera consulta gratis · 20 min</div>
+    <div class="llamada">Primera consulta virtual sin cargo</div>
+    <div class="bajada">Llevate un diagnóstico de tu caso</div>
     <div class="web">marcorossi.com.ar</div>
   </div>
 </div>
@@ -88,7 +90,8 @@
   // 4. Línea, llamada a la consulta y web.
   tl.to('.linea', { scaleX: 1, duration: 0.5, ease: 'power3.out' }, 2.1);
   tl.fromTo('.llamada', { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.7, ease: 'power3.out' }, 2.3);
-  tl.fromTo('.web', { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.6, ease: 'power3.out' }, 2.65);
+  tl.fromTo('.bajada', { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.6, ease: 'power3.out' }, 2.55);
+  tl.fromTo('.web', { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.6, ease: 'power3.out' }, 2.8);
   tl.to({}, { duration: 4.5 }, 0);
   window.__timelines = window.__timelines || {};
   window.__timelines['cierre-logo'] = tl;

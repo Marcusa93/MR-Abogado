@@ -175,9 +175,11 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   (`_shared/ia-video.ts`, `POST /api/v1/videos`, 720p sin audio, US$ 0,03/s: unos US$ 1,80 por video de 8 escenas).
   `video` guarda el pedido en `video_animaciones` y el cron `video-animaciones` (cada minuto, action `animaciones`)
   junta los clips y manda el video a la VPS (espera máxima 15 min; lo que falta va con el dibujo quieto).
-  `IA_ANIMAR=no` lo apaga. El cierre dice «Primera consulta gratis · 20 min» (02/12/2026, Marco: la primera consulta es gratis y dura 20
-  minutos, como dice la web; antes decía «Consulta presencial y virtual»). Captions, placas, YouTube y prompts dicen lo
-  mismo (`CTA_CONSULTA` en `reels-core.ts`, `CIERRES` en `historias-core.ts`); nada más se ofrece sin costo.
+  `IA_ANIMAR=no` lo apaga. El cierre dice «Primera consulta virtual sin cargo · Llevate un diagnóstico de tu caso» (05/12/2026, Marco: no le
+  gustaba lo de los 20 minutos; antes «Primera consulta gratis · 20 min» y «Consulta presencial y virtual»). Captions,
+  placas, guías, palabras clave, LinkedIn, la respuesta automática de Instagram, el auditor y los prompts dicen lo mismo
+  (`CTA_CONSULTA` en `reels-core.ts`, `CIERRES` en `historias-core.ts`, `cierre-logo` re-renderizado); nada más se ofrece
+  sin costo. La web y los mails a clientes (`mails-clientes.ts`) siguen con los 20 minutos.
   Estilos de dibujo: `_shared/estilos-visuales.ts` (plano, acuarela, 3D, plastilina, cómic, retro, collage, pizarra,
   isométrico; `estilo_visual` o `variar`), con muestras en `frontend/public/estilos/` (action `muestra_estilos`).
   Sin nombrar estudios ni artistas en los prompts. El estilo también sirve en historia, reel, publicación y carrusel:
@@ -337,7 +339,16 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   **Video largo en etapas (05/12/2026):** una function tiene 150 s; con correcciones, tres rondas de auditoría con Opus
   no entraban y el pedido moría con 546 sin crear nada. `video` hace una ronda por llamada (`auditarPaso`) y, si hace
   falta otra, deja el borrador creado y sigue con `encadenar` (llamada a sí misma con x-cron-secret, `_auditoria` y
-  `_contenido`, que responde 202 y trabaja en segundo plano); el director 3D también va en su propia llamada (`_escenario`). Siempre activos: `CONTROL_3D` (cámara
+  `_contenido`, que responde 202 y trabaja en segundo plano); el director 3D también va en su propia llamada (`_escenario`).
+  **Plata, logo y tomas con gente (05/12/2026, pedido de Marco):** cuando hay montos, el guionista hace la cuenta con un
+  ejemplo redondo en palabras («si cobraba un millón por mes, seis años son seis millones…») y el director pone gráficos
+  `visual: 'plata'` con `cuenta` (una o dos líneas); la fábrica muestra el total enorme que sube, billetes que caen y la
+  caja registradora (`eventosPlata`, sonido `caja` sintetizado). `numerosDichos` lee los números en palabras para
+  validar cifras. El auditor acepta ejemplos con montos si la cuenta sigue la norma. Ninguna toma queda solo sobre un
+  objeto (`maxObjetos = 0`), la cámara sigue al sujeto si sale de cuadro (`seguir_sujeto`), un plano con un mueble
+  pegado a la lente se gira (`cuadro_pegado`) y nadie camina a través de una pared. El estudio jurídico lleva el logo
+  (`placa_logo`, `/opt/escenas-3d/marca/mr-logo-azul.png`, también en la imagen de Modal) en la pared del fondo y en
+  la fachada del edificio cuyo texto dice «estudio» o «abogado». Rubio es solo el abogado. Siempre activos: `CONTROL_3D` (cámara
   tapada o adentro, objetos flotantes; la fábrica lo devuelve en `control_3d`/`fallas_3d`), lámpara de pie si no hay
   mesa y documento apoyado sobre la mesa. Manifiesto con `planos[].direccion` (`direccionDeToma`). Toda mejora se
   compara antes en el benchmark de Martín (`vps/escenas-3d/benchmark/`, `correr.sh`, resultados en `RESULTADOS.md`).

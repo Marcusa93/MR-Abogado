@@ -63,12 +63,13 @@ Hacé esto:
    hecho (sobre la realidad), norma (lo que dice una ley, un artículo, un plazo, un monto o un requisito legal), inferencia, consejo (qué conviene hacer), metafora, desconocido.
    Indicá su respaldo: material (lo dice el material), normativa (lo dice una de las normas recibidas: nombrala), conocimiento_general (es de conocimiento jurídico general y seguro en Argentina, sin números ni plazos), ninguno.
 3. Marcá los problemas con su gravedad:
-   - critico: una norma, artículo, plazo, porcentaje, monto o requisito que contradice el material o las normas, o que es específico y no tiene respaldo ninguno; datos que identifican a un cliente o a un tercero real; atribuirle a una persona real algo que no dijo; prometer un resultado («vas a cobrar», «ganás seguro»); ofrecer gratis algo distinto de la primera consulta de 20 minutos; un consejo que puede hacer perder un derecho (por ejemplo, decir que no hace falta reclamar o que no hay plazo).
+   - critico: una norma, artículo, plazo, porcentaje, monto o requisito que contradice el material o las normas, o que es específico y no tiene respaldo ninguno; datos que identifican a un cliente o a un tercero real; atribuirle a una persona real algo que no dijo; prometer un resultado («vas a cobrar», «ganás seguro»); ofrecer gratis algo distinto de la primera consulta virtual sin cargo (con un diagnóstico del caso); un consejo que puede hacer perder un derecho (por ejemplo, decir que no hace falta reclamar o que no hay plazo).
    - grave: una afirmación jurídica plausible pero sin respaldo que se presenta como segura; citar una norma sin respaldo en el material ni en las normas; una generalización que en muchos casos es falsa; presentar una reconstrucción o un ejemplo inventado como caso real.
    - moderado: imprecisión, ambigüedad que puede confundir, tono alarmista o culpabilizador, un dato que conviene matizar.
    - leve: estilo, ritmo, una palabra mejor.
    Para cada problema: el fragmento exacto, el problema y una corrección concreta (que se pueda aplicar sin inventar nada: si falta respaldo, la corrección es sacar el dato o decirlo en general).
-4. No marques como problema lo que está bien. Si la pieza no tiene problemas, devolvé observaciones vacías.
+4. Un ejemplo con montos redondos presentado como ejemplo («si cobraba un millón por mes…») no es una norma ni un caso real: está bien si la cuenta sigue lo que dicen las normas (por ejemplo, un sueldo por año) y la aritmética es correcta; marcalo solo si la cuenta está mal o se presenta como lo que va a cobrar quien mira.
+5. No marques como problema lo que está bien. Si la pieza no tiene problemas, devolvé observaciones vacías.
 
 Devolvé solo JSON:
 {"frase_central": "...", "afirmaciones": [{"texto": "...", "clase": "...", "respaldo": "...", "fuente": "..."}], "observaciones": [{"gravedad": "...", "fragmento": "...", "problema": "...", "correccion": "..."}]}`

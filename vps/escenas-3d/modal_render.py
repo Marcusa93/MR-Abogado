@@ -18,6 +18,7 @@ BLENDER_URL = "https://download.blender.org/release/Blender5.3/blender-5.3.0-lin
 FUENTE = "/opt/fabrica-reels/fuentes/Montserrat-ExtraBold.ttf"  # la misma ruta en la VPS y en el contenedor
 PERSONAJES = "/opt/escenas-3d/quaternius/uacp"
 MUEBLES = "/opt/escenas-3d/polyfork"
+LOGO = "/opt/escenas-3d/marca/mr-logo-azul.png"  # el logo del estudio (placa en el estudio y en su fachada)
 
 imagen = (
     modal.Image.debian_slim(python_version="3.12")
@@ -39,6 +40,7 @@ imagen = (
     .add_local_dir(PERSONAJES, PERSONAJES)
     # Muebles low-poly de Polyfork (uso comercial libre): oficina, estudio, casa.
     .add_local_dir(MUEBLES, MUEBLES)
+    .add_local_file(LOGO, LOGO)
 )
 
 app = modal.App("escenario-3d", image=imagen)

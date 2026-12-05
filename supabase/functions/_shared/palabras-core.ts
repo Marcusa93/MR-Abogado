@@ -29,7 +29,7 @@ export interface RespuestaPalabra {
 }
 
 const SITIO = 'https://www.marcorossi.com.ar'
-const CONSULTA = 'Si querés ver tu caso, la primera consulta es gratis y dura 20 minutos.'
+const CONSULTA = 'Si querés ver tu caso, la primera consulta es virtual y sin cargo: te llevás un diagnóstico.'
 
 export const SIN_RESPUESTA: RespuestaPalabra = { encontrada: false, clave: null, titulo: null, link: '', mensaje: '' }
 
