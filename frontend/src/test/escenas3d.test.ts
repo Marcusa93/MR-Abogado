@@ -62,6 +62,12 @@ describe('validarMundo3d', () => {
     expect(Math.abs(m.tomas[0].camara.hasta[1] - m.tomas[0].camara.desde[1])).toBeGreaterThan(1)
   })
 
+  it('si no hay personas, suma un protagonista', () => {
+    const m = validarMundo3d({ lugar: 'estudio', objetos: [{ tipo: 'mesa', x: 0, y: 2 }] }, ['Hola.'])!
+    expect(m.objetos.filter((o) => o.tipo === 'persona')).toHaveLength(1)
+    expect(validarMundo3d(base, locuciones)!.objetos.filter((o) => o.tipo === 'persona')).toHaveLength(1)
+  })
+
   it('sin objetos no sirve; tomas que faltan van con la cámara por defecto', () => {
     expect(validarMundo3d({ ...base, objetos: [] }, locuciones)).toBeNull()
     expect(validarMundo3d({ ...base, tomas: [] }, locuciones)!.tomas).toHaveLength(2)

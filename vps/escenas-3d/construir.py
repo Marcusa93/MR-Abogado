@@ -40,7 +40,7 @@ esc.render.resolution_y = ALTO_PX
 esc.render.fps = FPS
 esc.render.image_settings.file_format = "PNG"
 esc.view_settings.view_transform = "Standard"
-esc.view_settings.exposure = 0.35
+esc.view_settings.exposure = 0.15
 
 
 def poner(objeto, attr, valor):
@@ -51,7 +51,8 @@ def poner(objeto, attr, valor):
 
 
 sh = esc.display.shading
-poner(sh, "light", "STUDIO")
+poner(esc.view_settings, "look", "Medium High Contrast")  # colores limpios, como el reel de referencia
+poner(sh, "light", "FLAT")
 poner(sh, "color_type", "MATERIAL")
 poner(sh, "show_shadows", True)
 poner(sh, "shadow_intensity", 0.5)
@@ -391,7 +392,7 @@ ALTO = float(spec.get("alto", 3.4))
 
 mundo = bpy.data.worlds.new("mundo")
 esc.world = mundo
-mundo.color = hex_rgb(COLORES.get(spec.get("cielo"), "#b9d6e8") if afuera else "#e9e2d4")
+mundo.color = hex_rgb(COLORES.get(spec.get("cielo"), "#b9d6e8") if afuera else "#d8cdb8")
 poner(sh, "background_type", "WORLD")
 
 if afuera:
@@ -402,9 +403,14 @@ else:
     pisos = {"tribunal": "madera", "oficina": "madera", "biblioteca": "madera_oscura", "estudio": "madera"}
     parte(cuarto, (0, 0, -0.05), (ANCHO, LARGO, 0.1), pisos.get(lugar, "arena"))
     pared = color_de(spec, "crema")
-    parte(cuarto, (0, LARGO / 2, ALTO / 2), (ANCHO, 0.15, ALTO), pared)
-    parte(cuarto, (-ANCHO / 2, 0, ALTO / 2), (0.15, LARGO, ALTO), pared)
-    parte(cuarto, (ANCHO / 2, 0, ALTO / 2), (0.15, LARGO, ALTO), pared)
+    # Cuatro paredes más altas que el cuarto (sin techo: con techo, la sombra de Workbench oscurece todo) para que
+    # la cámara nunca vea el cielo por arriba ni por detrás.
+    alto_p = ALTO + 6
+    parte(cuarto, (0, LARGO / 2, alto_p / 2), (ANCHO, 0.15, alto_p), pared)
+    parte(cuarto, (0, -LARGO / 2, alto_p / 2), (ANCHO, 0.15, alto_p), pared)
+    parte(cuarto, (-ANCHO / 2, 0, alto_p / 2), (0.15, LARGO, alto_p), pared)
+    parte(cuarto, (ANCHO / 2, 0, alto_p / 2), (0.15, LARGO, alto_p), pared)
+    parte(cuarto, (0, 0, ALTO + 0.05), (ANCHO, LARGO, 0.1), "blanco") if spec.get("techo") else None
     parte(cuarto, (0, LARGO / 2 - 0.09, 0.06), (ANCHO, 0.04, 0.12), "madera_oscura")
 
 PAREDES = {

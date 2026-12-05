@@ -67,5 +67,7 @@ Flujo: `video` con `universo: 'escenario'` (en Crear, «Escena 3D») → guion y
 IA escribe el mundo y una toma por escena (`_shared/escenas3d-core.ts`, `ESCENARIO_SYSTEM`; validación con listas
 cerradas y etiquetas que solo muestran cifras dichas en la escena) → la VPS (pieza `escenario`) hace la voz de cada
 escena, renderiza las tomas con la duración de la voz y arma con subtítulos, música y cierre → aviso de siempre.
+Ajustes tras la primera prueba: luz plana con contraste medio-alto, cuarto cerrado sin cielo y un protagonista fijo en
+cada mundo.
 El intento anterior (cuadros grises vestidos con IA y animados con Veo) quedó descartado; queda en `ia-video.ts` el
 soporte de `last_frame`.

@@ -150,6 +150,12 @@ export function validarMundo3d(crudo: unknown, locuciones: string[]): Mundo3d | 
     objetos.push(obj)
   }
   if (!objetos.length) return null
+  // Sin personas el mundo queda vacío: un protagonista frente a la cámara por defecto.
+  if (!objetos.some((o) => o.tipo === 'persona' || o.tipo === 'persona_sentada')) {
+    const id = ids.has('protagonista') ? undefined : 'protagonista'
+    if (id) ids.add(id)
+    objetos.push({ ...(id ? { id } : {}), tipo: 'persona', x: 0, y: num(-largo / 2 + 4, 0, -limY, limY), color: 'azul' })
+  }
 
   const limCam = { x: afuera ? ancho / 2 : limX, y: afuera ? largo / 2 : limY, zMin: 0.4, zMax: afuera ? 40 : alto - 0.3 }
   const punto = (v: unknown, def: number[], lim: typeof limCam) => {
@@ -252,6 +258,9 @@ cifras que dice la voz en esa escena: nada de números, nombres ni marcas que no
 Reglas: de 10 a 40 objetos, ordenados con sentido (bancos en filas frente al estrado, estantes contra las paredes,
 edificios en fila detrás de la vereda); nada tapando la cámara; textos de carteles cortos y genéricos (MESA DE ENTRADAS,
 TRIBUNALES, ESTUDIO JURÍDICO), sin logos ni nombres de empresas o personas reales.
+Personajes: siempre al menos un protagonista (persona con id, por ejemplo "trabajador" o "clienta") que aparece en
+casi todas las tomas y hace lo que cuenta la voz (se mueve, salta, se sienta); la cámara lo sigue. Sumá uno o dos
+secundarios cuando la historia los pide (empleador, abogado, juez), siempre con la misma ropa de toma a toma.
 
 Respondé SOLO JSON: {"lugar":"calle","ancho":40,"largo":60,"cielo":"celeste","objetos":[{"tipo":"calle","x":0,"y":0,
 "rot":90},{"id":"tribunales","tipo":"edificio","x":0,"y":9,"pisos":5,"frente":12,"texto":"Tribunales"},{"id":"martin",

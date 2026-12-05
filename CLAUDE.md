@@ -302,6 +302,8 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   de imagen ni de video). `video` con `universo: 'escenario'` → en segundo plano la IA escribe el mundo y una toma por
   escena (`_shared/escenas3d-core.ts`: listas cerradas, nunca Python; etiquetas solo con cifras que dice la voz) → VPS
   pieza `escenario` (voz por escena → `vps/escenas-3d/construir.py` → armado de `hacerEscenas`). Unos 0,75 s por cuadro.
+  Luz plana con contraste medio-alto (exposición 0.15; la de estudio quedaba gris), cuarto cerrado de cuatro paredes
+  altas (sin cielo adentro) y siempre un protagonista: si la IA no pone personas, `validarMundo3d` suma una.
 - **Antes de pushear algo de `frontend/`**, `cd frontend && npm run build` tiene que pasar. **Después**, verificá que la Action quedó en verde: `gh run list --workflow deploy-frontend-cloudflare.yml -L 1`. Si falla, producción sigue con la versión anterior sin avisar a nadie.
 
 ## Comandos útiles
