@@ -11,8 +11,11 @@
 #
 #   /opt/blender/blender -b --factory-startup -noaudio -P construir.py -- mundo.json salida/
 #
-# Render con Workbench y FXAA (sin placa de video: unos 0,75 s por cuadro a 1080x1920, 1 GB de memoria). Saca salida/toma-N/0001.png…
-# y al final imprime ESCENARIO_LISTO con los cuadros de cada toma.
+# Dos motores (variable MOTOR_3D):
+#   EEVEE: luz real (sol bajo, cielo, sombras suaves, fondo desenfocado). Pide placa de video: corre en Modal
+#          (modal_render.py, una L4, unos 0,75 s por cuadro a 1080x1920).
+#   WORKBENCH (por defecto): sin placa de video, en la VPS (unos 0,75 s por cuadro, 1 GB); queda de respaldo.
+# Saca salida/toma-N/0001.png… y al final imprime ESCENARIO_LISTO con los cuadros de cada toma.
 
 import json
 import math
@@ -30,6 +33,7 @@ salida.mkdir(parents=True, exist_ok=True)
 FPS = 24
 ANCHO_PX, ALTO_PX = 1080, 1920
 FUENTE = os.environ.get("FUENTE_3D", "/opt/fabrica-reels/fuentes/Montserrat-ExtraBold.ttf")
+EEVEE = os.environ.get("MOTOR_3D", "").upper() == "EEVEE"
 
 # ── Escena ───────────────────────────────────────────────────────────────────
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -41,6 +45,17 @@ esc.render.fps = FPS
 esc.render.image_settings.file_format = "PNG"
 esc.view_settings.view_transform = "Standard"
 esc.view_settings.exposure = 0.15
+if EEVEE:
+    esc.render.engine = "BLENDER_EEVEE"
+    esc.eevee.taa_render_samples = int(os.environ.get("MUESTRAS_3D", "32"))
+    esc.view_settings.view_transform = "AgX"
+    esc.view_settings.exposure = float(os.environ.get("EXPOSICION_3D", "0"))
+    try:
+        esc.view_settings.look = os.environ.get("LOOK_3D", "AgX - Punchy")
+    except (TypeError, ValueError):
+        pass
+SOL = float(os.environ.get("SOL_3D", "1"))          # multiplicador de la luz del sol
+AMBIENTE = float(os.environ.get("AMBIENTE_3D", "1"))  # multiplicador del cielo y la luz de techo
 
 
 def poner(objeto, attr, valor):
@@ -87,6 +102,13 @@ def mat(nombre):
         m = bpy.data.materials.new(nombre)
         r, g, b = hex_rgb(COLORES[nombre])
         m.diffuse_color = (r, g, b, 1)
+        if EEVEE:
+            m.use_nodes = True
+            bsdf = m.node_tree.nodes.get("Principled BSDF")
+            if bsdf:
+                lin = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (r, g, b)]
+                bsdf.inputs["Base Color"].default_value = (*lin, 1)
+                bsdf.inputs["Roughness"].default_value = 0.2 if nombre in ("celeste",) else 0.7
         _mats[nombre] = m
     return _mats[nombre]
 
@@ -118,6 +140,22 @@ def parte(padre, centro, medidas, color, forma="caja", rot=(0, 0, 0)):
     o.location = centro
     o.rotation_euler = [math.radians(a) for a in rot]
     o.scale = medidas
+    if EEVEE and forma == "caja" and min(medidas) > 0.05:
+        b = o.modifiers.new("bisel", "BEVEL")
+        b.width = min(0.04, min(medidas) * 0.15)
+        b.segments = 2
+        b.use_clamp_overlap = True
+    return o
+
+
+def bola(padre, centro, radio, color, sub=2, escala=(1, 1, 1)):
+    """Esfera facetada (cabezas, manos, copas de árboles): el look low-poly de la referencia."""
+    bpy.ops.mesh.primitive_ico_sphere_add(radius=radio, subdivisions=sub, location=(0, 0, 0))
+    o = bpy.context.object
+    o.data.materials.append(mat(color))
+    o.parent = padre
+    o.location = centro
+    o.scale = escala
     return o
 
 
@@ -156,25 +194,32 @@ PIVOTES = {}  # id → parte que se inclina (balanza, gancho de la grúa)
 
 
 def persona(g, o):
+    """Personaje low-poly: cabeza facetada con pelo, ojos de punto y boca; saco con solapas, camisa y corbata;
+    manos y zapatos. Nadie reconocible (sin rasgos de una persona real)."""
     ropa = color_de(o, "azul")
     piel = "piel_oscura" if o.get("piel") == "oscura" else "piel"
     pelo = {"gris": "gris_claro", "rubio": "mostaza", "castano": "madera_oscura"}.get(o.get("pelo"), "negro")
+    pantalon = "negro" if ropa not in ("negro", "navy") else "gris"
     for lado in (-0.11, 0.11):
-        parte(g, (lado, 0, 0.42), (0.16, 0.18, 0.84), "negro" if ropa != "negro" else "gris")
-        parte(g, (lado, -0.03, 0.04), (0.17, 0.26, 0.08), "negro")
-    parte(g, (0, 0, 1.13), (0.5, 0.28, 0.62), ropa)
-    parte(g, (0, -0.145, 1.27), (0.14, 0.02, 0.3), "blanco")
-    if o.get("corbata", ropa in ("azul", "navy", "gris", "negro")):
-        parte(g, (0, -0.16, 1.22), (0.06, 0.02, 0.24), "celeste")
-    for lado in (-0.32, 0.32):
-        parte(g, (lado, 0, 1.1), (0.13, 0.16, 0.6), ropa)
-        parte(g, (lado, 0, 0.75), (0.11, 0.13, 0.12), piel)
-    parte(g, (0, 0, 1.6), (0.3, 0.3, 0.32), piel)
-    parte(g, (0, 0.02, 1.79), (0.33, 0.33, 0.08), pelo)
-    parte(g, (0, 0.15, 1.68), (0.33, 0.04, 0.2), pelo)
-    for lado in (-0.065, 0.065):  # dos puntos por ojos: nadie reconocible
-        parte(g, (lado, -0.151, 1.63), (0.035, 0.01, 0.035), "negro")
-    return 1.9
+        parte(g, (lado, 0, 0.42), (0.16, 0.18, 0.74), pantalon)
+        parte(g, (lado, -0.04, 0.05), (0.17, 0.28, 0.1), "negro")
+    parte(g, (0, 0, 1.1), (0.52, 0.3, 0.66), ropa)
+    parte(g, (0, -0.151, 1.22), (0.16, 0.01, 0.4), "blanco")
+    if o.get("corbata", ropa in ("azul", "navy", "gris", "negro", "bordo")):
+        parte(g, (0, -0.158, 1.18), (0.06, 0.01, 0.32), "bordo" if ropa != "bordo" else "celeste")
+    for lado in (-1, 1):
+        parte(g, (0.075 * lado, -0.16, 1.26), (0.07, 0.012, 0.3), ropa, rot=(0, -14 * lado, 0))
+        parte(g, (0.33 * lado, 0, 1.08), (0.14, 0.15, 0.58), ropa)
+        bola(g, (0.33 * lado, 0, 0.74), 0.07, piel, 1)
+    parte(g, (0, 0, 1.47), (0.13, 0.13, 0.12), piel, "cil")
+    bola(g, (0, 0, 1.68), 0.2, piel, 2, (1, 0.95, 1.1))
+    bola(g, (0, 0.03, 1.79), 0.205, pelo, 2, (1.03, 1.0, 0.62))
+    parte(g, (0, 0.1, 1.7), (0.4, 0.18, 0.2), pelo)
+    for lado in (-1, 1):
+        bola(g, (0.07 * lado, -0.185, 1.7), 0.022, "negro", 1)
+        parte(g, (0.07 * lado, -0.19, 1.76), (0.07, 0.01, 0.015), pelo)
+    parte(g, (0, -0.195, 1.61), (0.08, 0.01, 0.014), "bordo")
+    return 1.95
 
 
 def edificio(g, o):
@@ -395,9 +440,61 @@ esc.world = mundo
 mundo.color = hex_rgb(COLORES.get(spec.get("cielo"), "#b9d6e8") if afuera else "#d8cdb8")
 poner(sh, "background_type", "WORLD")
 
+
+def luz_real():
+    """Sol bajo de la tarde (sombras largas y suaves) y cielo en degradé; adentro, además, luz de techo."""
+    sol = bpy.data.lights.new("sol", "SUN")
+    sol.energy = (4.5 if afuera else 3.0) * SOL
+    sol.angle = math.radians(8)
+    sol.color = (1.0, 0.95, 0.86)
+    so = bpy.data.objects.new("sol", sol)
+    bpy.context.collection.objects.link(so)
+    so.rotation_euler = (math.radians(55 if afuera else 30), 0, math.radians(-35))
+    mundo.use_nodes = True
+    nt = mundo.node_tree
+    fondo = nt.nodes["Background"]
+    if afuera:
+        grad = nt.nodes.new("ShaderNodeTexGradient")
+        coord = nt.nodes.new("ShaderNodeTexCoord")
+        mapa = nt.nodes.new("ShaderNodeMapping")
+        mapa.inputs["Rotation"].default_value = (0, math.radians(-90), 0)
+        rampa = nt.nodes.new("ShaderNodeValToRGB")
+        rampa.color_ramp.elements[0].color = (0.62, 0.78, 0.9, 1)
+        rampa.color_ramp.elements[1].color = (0.16, 0.38, 0.68, 1)
+        nt.links.new(coord.outputs["Generated"], mapa.inputs["Vector"])
+        nt.links.new(mapa.outputs["Vector"], grad.inputs["Vector"])
+        nt.links.new(grad.outputs["Fac"], rampa.inputs["Fac"])
+        nt.links.new(rampa.outputs["Color"], fondo.inputs["Color"])
+        fondo.inputs["Strength"].default_value = 1.0 * AMBIENTE
+    else:
+        fondo.inputs["Color"].default_value = (0.75, 0.68, 0.58, 1)
+        fondo.inputs["Strength"].default_value = 0.6 * AMBIENTE
+        techo = bpy.data.lights.new("techo", "AREA")
+        techo.energy = 60 * ANCHO * LARGO * AMBIENTE
+        techo.size = max(ANCHO, LARGO) * 0.7
+        techo.color = (1.0, 0.96, 0.9)
+        to = bpy.data.objects.new("techo", techo)
+        bpy.context.collection.objects.link(to)
+        to.location = (0, 0, ALTO - 0.05)
+
+
+if EEVEE:
+    luz_real()
+
 if afuera:
     piso = grupo("suelo", (0, 0, 0))
     parte(piso, (0, 0, -0.05), (max(ANCHO, 80), max(LARGO, 120), 0.1), "arena" if lugar == "obra" else "gris_claro")
+    if EEVEE:
+        # Ciudad de fondo: torres en dos filas detrás del lugar, para que el cielo nunca quede vacío.
+        fondo_c = grupo("ciudad", (0, 0, 0))
+        tonos = ["gris_claro", "celeste", "crema", "gris"]
+        for fila, (y0, alto0) in enumerate(((LARGO / 2 + 14, 20), (LARGO / 2 + 30, 34))):
+            for i in range(-6, 7):
+                alto_t = alto0 + ((i * 7 + fila * 5) % 5) * 4
+                x = i * 11 + fila * 5
+                parte(fondo_c, (x, y0, alto_t / 2), (9, 9, alto_t), tonos[(i + fila) % len(tonos)])
+                for p in range(2, int(alto_t // 3.2)):
+                    parte(fondo_c, (x, y0 - 4.55, p * 3.2), (7.2, 0.1, 1.1), "celeste" if (i + p) % 4 else "mostaza")
 else:
     cuarto = grupo("cuarto", (0, 0, 0))
     pisos = {"tribunal": "madera", "oficina": "madera", "biblioteca": "madera_oscura", "estudio": "madera"}
@@ -441,7 +538,7 @@ def unir(padre):
 
 # Lo que se parte en la animación conserva sus piezas; el resto se une.
 partidos = {a.get("id") for t in spec.get("tomas", []) for a in t.get("acciones", []) if a.get("accion") == "partir"}
-for ob in [o for o in bpy.data.objects if o.type == "EMPTY" and o.parent is None]:
+for ob in [] if EEVEE else [o for o in bpy.data.objects if o.type == "EMPTY" and o.parent is None]:
     if ob.name in partidos:
         continue
     unir(ob)
@@ -461,6 +558,11 @@ seguir = camara.constraints.new("TRACK_TO")
 seguir.target = mira
 seguir.track_axis = "TRACK_NEGATIVE_Z"
 seguir.up_axis = "UP_Y"
+if EEVEE:
+    # Foco en lo que se mira: el fondo se desenfoca como en la referencia.
+    camara.data.dof.use_dof = True
+    camara.data.dof.focus_object = mira
+    camara.data.dof.aperture_fstop = float(os.environ.get("DIAFRAGMA_3D", "2.8"))
 
 
 def clave(obj, ruta, cuadro, valor=None):
@@ -604,6 +706,8 @@ for k, ini, fin in rangos:
     if solo and k + 1 != int(solo):
         continue
     esc.frame_start, esc.frame_end = ini, fin
+    if os.environ.get("CUADRO_3D") == "medio":  # pruebas: un solo cuadro por toma
+        esc.frame_start = esc.frame_end = (ini + fin) // 2
     carpeta = salida / f"toma-{k + 1}"
     carpeta.mkdir(exist_ok=True)
     esc.render.filepath = str(carpeta) + "/"

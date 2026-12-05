@@ -107,6 +107,10 @@ const FUENTES = process.env.DIR_FUENTES || '/opt/fabrica-reels/fuentes';
 const MAX_ESCENAS = 10;
 const BLENDER = process.env.BLENDER_BIN || '/opt/blender/blender';
 const CONSTRUIR_3D = process.env.CONSTRUIR_3D || '/opt/escenas-3d/construir.py';
+// Render con placa de video en Modal (luz real); si falla o no está configurado, Workbench en la VPS.
+const RENDER_MODAL = process.env.RENDER_MODAL || '/opt/escenas-3d/render_modal.py';
+const PYTHON_MODAL = process.env.PYTHON_MODAL || '/opt/modal/bin/python';
+const USAR_MODAL = process.env.MODAL_ESCENARIO !== 'no' && Boolean(process.env.MODAL_TOKEN_ID) && existsSync(PYTHON_MODAL);
 const MAX_OBJETOS_3D = 60;
 const NAVY = '0x0a1929';
 const CIERRE_ESCENAS = 'Primera consulta gratis · 20 min\\Nmarcorossi.com.ar';
@@ -701,13 +705,31 @@ async function hacerEscenario(pieza, dirTrabajo) {
   writeFileSync(spec, JSON.stringify(mundo));
   const cuadros = join(dir, 'cuadros');
   const t3d = Date.now();
-  await correr(BLENDER, ['-b', '--factory-startup', '-noaudio', '-t', '2', '-P', CONSTRUIR_3D, '--', spec, cuadros], {
-    env: { ...process.env, HOME: dir }, timeout: 45 * 60_000,
-  });
+  const clips = [];
+  let motor = 'workbench';
+  if (USAR_MODAL) {
+    // 2a. Modal: cada toma en paralelo en una placa de video; vuelven los clips toma-N.mp4 ya armados.
+    const clipsModal = join(dir, 'modal');
+    try {
+      await correr(PYTHON_MODAL, [RENDER_MODAL, CONSTRUIR_3D, spec, clipsModal], {
+        env: { ...process.env, HOME: dir }, timeout: 40 * 60_000,
+      });
+      for (let k = 1; k <= pieza.escenas.length; k++) clips.push(join(clipsModal, `toma-${k}.mp4`));
+      if (!clips.every((c) => existsSync(c))) throw new Error('Modal no devolvió todas las tomas');
+      motor = 'eevee';
+    } catch (e) {
+      console.warn(`[contenidos] Modal falló, sigo con Workbench en la VPS: ${String(e.message || e).slice(0, 300)}`);
+      clips.length = 0;
+    }
+  }
+  if (!clips.length) {
+    await correr(BLENDER, ['-b', '--factory-startup', '-noaudio', '-t', '2', '-P', CONSTRUIR_3D, '--', spec, cuadros], {
+      env: { ...process.env, HOME: dir }, timeout: 45 * 60_000,
+    });
+  }
   const segundos3d = Math.round((Date.now() - t3d) / 1000);
   // 3. Cada toma a un clip (24 cuadros por segundo; el armado lo pasa a 30).
-  const clips = [];
-  for (let k = 1; k <= pieza.escenas.length; k++) {
+  for (let k = 1; k <= pieza.escenas.length && motor === 'workbench'; k++) {
     const carpeta = join(cuadros, `toma-${k}`);
     if (!existsSync(carpeta)) throw new Error(`Blender no sacó la toma ${k}`);
     const clip = join(dir, `toma-${k}.mp4`);
@@ -725,7 +747,7 @@ async function hacerEscenario(pieza, dirTrabajo) {
     subtitulos: pieza.subtitulos || 'grandes',
     escenas: pieza.escenas.map((e, i) => ({ texto: e.texto, voz_lista: voces[i], visual: { tipo: 'video', ruta: clips[i], sostener: true } })),
   }, dirTrabajo);
-  return { ...hecho, segundos: Math.round((Date.now() - inicio) / 1000), segundos_3d: segundos3d };
+  return { ...hecho, segundos: Math.round((Date.now() - inicio) / 1000), segundos_3d: segundos3d, motor_3d: motor };
 }
 
 async function procesar(id, pedido) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  ESCENARIO_SYSTEM, etiquetaFiel, leerMundo3d, textoSeguro, validarMundo3d,
+  ESCENARIO_SYSTEM, camaraDePlano, etiquetaFiel, leerMundo3d, textoSeguro, validarMundo3d,
 } from '../../../supabase/functions/_shared/escenas3d-core'
 
 const locuciones = ['Te despidieron sin causa después de 5 años.', 'La ley te da una indemnización.']
@@ -71,6 +71,24 @@ describe('validarMundo3d', () => {
   it('sin objetos no sirve; tomas que faltan van con la cámara por defecto', () => {
     expect(validarMundo3d({ ...base, objetos: [] }, locuciones)).toBeNull()
     expect(validarMundo3d({ ...base, tomas: [] }, locuciones)!.tomas).toHaveLength(2)
+  })
+})
+
+describe('planos', () => {
+  it('primer plano de frente: la cámara queda delante del personaje, a la altura de la cara', () => {
+    const c = camaraDePlano({ x: 1, y: 5 }, 'primer_plano', 'frente', 'acercar')
+    expect(c.hacia).toEqual([1, 5, 1.62])
+    expect(c.desde[1]).toBeLessThan(5)
+    expect(Math.abs(c.desde[0] - 1)).toBeLessThan(0.01)
+    expect(c.lente).toBe(50)
+    expect(Math.hypot(c.hasta[0] - 1, c.hasta[1] - 5)).toBeLessThan(Math.hypot(c.desde[0] - 1, c.desde[1] - 5))
+  })
+  it('la IA puede pedir planos y el mundo los convierte en coordenadas', () => {
+    const tomas = [{ camara: { plano: 'medio', sujeto: 'martin', lado: 'izquierda', movimiento: 'lateral' } }, { camara: { plano: 'detalle', sujeto: 'balanza' } }]
+    const m = validarMundo3d({ ...base, tomas }, locuciones)!
+    expect(m.tomas[0].camara.hacia).toEqual([-1.5, 4.6, 1.3])
+    expect(m.tomas[0].camara.lente).toBe(35)
+    expect(m.tomas[1].camara.hacia[2]).toBe(0.95)
   })
 })
 

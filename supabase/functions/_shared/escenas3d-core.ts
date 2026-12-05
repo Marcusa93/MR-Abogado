@@ -28,6 +28,45 @@ export const COLORES_3D = [
 ] as const
 export const ACCIONES_3D = ['aparecer', 'desaparecer', 'subir', 'bajar', 'mover', 'girar', 'saltar', 'inclinar', 'partir'] as const
 
+export const PLANOS_3D = ['general', 'medio', 'primer_plano', 'detalle'] as const
+export const LADOS_3D = ['frente', 'izquierda', 'derecha'] as const
+export const MOVIMIENTOS_3D = ['acercar', 'alejar', 'lateral', 'subir', 'orbitar'] as const
+
+/** Distancia, altura de la cámara, altura a la que mira y lente de cada plano (sujeto de 1,9 m). */
+const PLANO: Record<typeof PLANOS_3D[number], { dist: number; alto: number; mira: number; lente: number }> = {
+  general: { dist: 8.5, alto: 2.6, mira: 1.4, lente: 28 },
+  medio: { dist: 3.1, alto: 1.45, mira: 1.3, lente: 35 },
+  primer_plano: { dist: 1.7, alto: 1.62, mira: 1.62, lente: 50 },
+  detalle: { dist: 1.5, alto: 1.25, mira: 0.95, lente: 50 },
+}
+
+/**
+ * Cámara de un plano: se para frente al sujeto (o a 35° de un lado), a la distancia del plano, y hace un solo
+ * movimiento. El frente de cada objeto mira a -y; con "rot" (grados) gira en el sentido de las agujas al revés.
+ */
+export function camaraDePlano(
+  sujeto: { x: number; y: number; rot?: number; tipo?: string },
+  plano: typeof PLANOS_3D[number], lado: typeof LADOS_3D[number], mov: typeof MOVIMIENTOS_3D[number],
+): Camara3d {
+  const p = { ...PLANO[plano] }
+  if (sujeto.tipo === 'edificio') { p.dist *= 2.6; p.alto += 1.5; p.mira += 3 }
+  if (sujeto.tipo === 'persona_sentada') { p.alto -= 0.35; p.mira -= 0.35 }
+  const base = ((sujeto.rot ?? 0) * Math.PI) / 180 + (lado === 'izquierda' ? -0.6 : lado === 'derecha' ? 0.6 : 0)
+  const punto = (ang: number, dist: number, alto: number) =>
+    [sujeto.x + Math.sin(ang) * dist, sujeto.y - Math.cos(ang) * dist, alto]
+  const mira = [sujeto.x, sujeto.y, p.mira]
+  let a0 = base, a1 = base, d0 = p.dist, d1 = p.dist, h0 = p.alto, h1 = p.alto
+  if (mov === 'acercar') { d0 = p.dist * 1.35; d1 = p.dist * 0.92 }
+  else if (mov === 'alejar') { d0 = p.dist * 0.92; d1 = p.dist * 1.35 }
+  else if (mov === 'lateral') { a0 = base - 0.22; a1 = base + 0.22 }
+  else if (mov === 'orbitar') { a0 = base - 0.45; a1 = base + 0.45 }
+  else if (mov === 'subir') { h1 = p.alto + 1.1 }
+  return {
+    desde: punto(a0, d0, h0), hacia: mira, hasta: punto(a1, d1, h1),
+    hacia_final: [mira[0], mira[1], mira[2] + (mov === 'subir' ? 0.25 : 0)], lente: p.lente,
+  }
+}
+
 const EN_PARED = ['cuadro', 'ventana', 'puerta', 'estante', 'cartel_pared']
 const CON_TEXTO = ['cartel', 'cartel_pared', 'edificio']
 const PAREDES = ['norte', 'oeste', 'este'] as const
@@ -53,6 +92,7 @@ export interface Objeto3d {
 }
 
 export interface Camara3d { desde: number[]; hacia: number[]; hasta: number[]; hacia_final: number[]; lente: number }
+// (en el JSON de la IA, "camara" también puede ser { plano, sujeto, lado, movimiento }: ver camaraDePlano)
 export interface Accion3d { id: string; accion: typeof ACCIONES_3D[number]; en: number; dura: number; valor?: number; hasta?: number[] }
 export interface Etiqueta3d { texto: string; id?: string; pos?: number[]; en: number }
 export interface Toma3d { camara: Camara3d; acciones: Accion3d[]; etiquetas: Etiqueta3d[] }
@@ -166,7 +206,16 @@ export function validarMundo3d(crudo: unknown, locuciones: string[]): Mundo3d | 
   const tomasCrudas = Array.isArray(m.tomas) ? m.tomas : []
   const tomas: Toma3d[] = locuciones.map((locucion, i) => {
     const t = (tomasCrudas[i] && typeof tomasCrudas[i] === 'object' ? tomasCrudas[i] : {}) as Record<string, unknown>
-    const c = (t.camara && typeof t.camara === 'object' ? t.camara : {}) as Record<string, unknown>
+    let c = (t.camara && typeof t.camara === 'object' ? t.camara : {}) as Record<string, unknown>
+    // Planos: la IA elige qué se ve y el sistema calcula dónde va la cámara (más confiable que coordenadas sueltas).
+    const plano = de(PLANOS_3D, c.plano)
+    if (plano) {
+      const idSujeto = String(c.sujeto ?? '').toLowerCase()
+      const sujeto = objetos.find((o) => o.id === idSujeto && idSujeto) ?? objetos.find((o) => o.tipo === 'persona' || o.tipo === 'persona_sentada')
+      if (sujeto) {
+        c = { ...camaraDePlano(sujeto, plano, de(LADOS_3D, c.lado) ?? 'frente', de(MOVIMIENTOS_3D, c.movimiento) ?? 'acercar') }
+      }
+    }
     const desde = punto(c.desde, [0, -largo / 2 + 1, 1.6], limCam)
     const hacia = punto(c.hacia, [0, largo / 2, 1.4], limMira)
     const hasta = punto(c.hasta, desde, limCam)
@@ -245,9 +294,13 @@ castano | rubio), papeles, documento, balanza, moneda, martillo, caja.
 arena, madera, madera_oscura, negro, dorado, violeta, rosa. "escala" de 0.4 a 3. Poné "id" (minúsculas, sin espacios) a
 lo que actúa o lleva etiqueta.
 
-Cada toma: "camara" con "desde" y "hacia" (punto que mira) al empezar y "hasta" y "hacia_final" al terminar, "lente" en
-mm (24 a 35 para mostrar el lugar, 50 para un detalle). Un solo movimiento lento y continuo (acercarse, alejarse, pasar
-al costado, subir), que se note. Ojos a 1.5-1.7 de altura; afuera se puede subir más para ver edificios.
+Cada toma: "camara" como un plano de cine: { "plano": general | medio | primer_plano | detalle, "sujeto": id de lo que
+se ve, "lado": frente | izquierda | derecha, "movimiento": acercar | alejar | lateral | subir | orbitar }. El sistema
+calcula la cámara. Dirigí como un video profesional: la primera toma, plano general del lugar con el protagonista
+(sujeto: el protagonista o el edificio principal); después, sobre todo planos medios y primeros planos del protagonista
+y de quien habla con él, y detalles de los objetos que importan (la caja, el documento, la balanza, las monedas).
+Nunca dos tomas seguidas con el mismo plano y el mismo lado. Los personajes miran a la cámara si "rot" es 0; para una
+charla, ponelos frente a frente y cerca (1,2 a 1,8 m): el de la izquierda con rot 35, el de la derecha con rot -35.
 "acciones" (hasta 8): { "id", "accion": aparecer | desaparecer | subir | bajar | mover (con "hasta": [x, y]) | girar |
 saltar | inclinar (la balanza se inclina; "valor" en grados, + o -) | partir (un edificio o una caja se separa en partes),
 "en": segundo de la toma en que empieza, "dura": segundos, "valor" opcional }. Lo que aparece en una toma tiene que
@@ -265,7 +318,7 @@ secundarios cuando la historia los pide (empleador, abogado, juez), siempre con 
 Respondé SOLO JSON: {"lugar":"calle","ancho":40,"largo":60,"cielo":"celeste","objetos":[{"tipo":"calle","x":0,"y":0,
 "rot":90},{"id":"tribunales","tipo":"edificio","x":0,"y":9,"pisos":5,"frente":12,"texto":"Tribunales"},{"id":"martin",
 "tipo":"persona","x":-1.5,"y":4.6,"color":"azul"},{"id":"balanza","tipo":"balanza","x":-4,"y":4.5,"escala":1.4}],
-"tomas":[{"camara":{"desde":[0,-12,3],"hacia":[0,8,5],"hasta":[0,-4,2],"hacia_final":[0,6,3],"lente":28},
+"tomas":[{"camara":{"plano":"general","sujeto":"martin","lado":"frente","movimiento":"acercar"},
 "acciones":[{"id":"balanza","accion":"inclinar","valor":15,"en":1,"dura":1.2}],"etiquetas":[{"texto":"Tribunales",
 "id":"tribunales","en":0.5}]}]}
 Una toma por escena, en el mismo orden.`
