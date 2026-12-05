@@ -313,6 +313,13 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   la cámara adentro y busca otro lado si choca) y pone **gráficos** en 3 a 5 tomas (`validarGrafico`: titular con palabra
   destacada en mostaza, cifra grande con aclaración y fuente; cifras solo las que dice la voz, fuente solo de las normas
   del auditor), que la fábrica dibuja en ASS (`eventosGrafico`).
+  **Personajes con esqueleto (05/12/2026):** con Eevee, cada persona del Escenario es un modelo CC0 de Quaternius
+  (Ultimate Animated Character Pack, `/opt/escenas-3d/quaternius/uacp`, montado en la imagen de Modal): el abogado es
+  `Suit_Male` con traje navy y pelo gris (fijo, se parece a Marco); el resto, traje, clásico o informal según ropa y pelo.
+  `construir.py` arma por personaje una pista NLA de base (Idle, Walk/Walk_Carry al caminar girando hacia donde va,
+  Victory al celebrar, Defeat cabizbajo, RecieveHit a quien le gritan) y una de gestos (tabla `G`, girando torso,
+  cuello y brazos con influencia animada). Si el modelo falla, o con Workbench, sale el personaje de bloques;
+  `MODELOS_3D=no` lo apaga.
 - **Voz de Marco en los videos (04/12/2026):** historias y reels con voz, videos por escenas y escenario los lee Marco con
   su voz clonada en ElevenLabs (clonación profesional, `voice_id` `31bUNhoYde00h3b5NWzB`, modelo `eleven_v4`, plan
   Creator). `reels-fabrica` manda `voz_de` (`vozVideos()`, secreto `VOZ_VIDEOS=daniela` vuelve a Piper) y la VPS llama a

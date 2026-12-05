@@ -16,6 +16,7 @@ import modal
 
 BLENDER_URL = "https://download.blender.org/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz"
 FUENTE = "/opt/fabrica-reels/fuentes/Montserrat-ExtraBold.ttf"  # la misma ruta en la VPS y en el contenedor
+PERSONAJES = "/opt/escenas-3d/quaternius/uacp"
 
 imagen = (
     modal.Image.debian_slim(python_version="3.12")
@@ -33,6 +34,8 @@ imagen = (
     )
     .env({"NVIDIA_DRIVER_CAPABILITIES": "all", "FUENTE_3D": FUENTE})
     .add_local_file(FUENTE, FUENTE)
+    # Personajes con esqueleto (Quaternius, CC0): la misma ruta que en la VPS.
+    .add_local_dir(PERSONAJES, PERSONAJES)
 )
 
 app = modal.App("escenario-3d", image=imagen)

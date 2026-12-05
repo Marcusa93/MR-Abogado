@@ -340,7 +340,7 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
    */
   const RADIO: Record<string, number> = {
     mesa: 1, escritorio: 1, estrado: 1.4, banco: 0.9, silla: 0.45, lampara: 0.45, planta: 0.5, balanza: 0.9, columna: 0.45,
-    caja: 0.45, persona: 0.45, persona_sentada: 0.5, auto: 2.2, arbol: 1,
+    caja: 0.45, persona: 0.55, persona_sentada: 0.6, auto: 2.2, arbol: 1,
   }
   const ALTOS = ['lampara', 'planta', 'balanza', 'columna', 'arbol', 'persona', 'persona_sentada']
   const despejada = (cam: Camara3d, sujeto: Objeto3d, suj: { x: number; y: number }) => {
@@ -353,12 +353,13 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       for (const c of [cam.desde, cam.hasta]) {
         if (Math.hypot(c[0] - q[0], c[1] - q[1]) < r + 0.25) return false
         if (ALTOS.includes(ob.tipo)) {
-          // Distancia de lo que está en el medio a la línea cámara → sujeto.
+          // Distancia de lo que está en el medio a la línea cámara → sujeto (los personajes con esqueleto tienen la
+          // cabeza grande: a menos de 45 cm de la línea tapan media pantalla).
           const vx = suj.x - c[0], vy = suj.y - c[1]
           const l2 = vx * vx + vy * vy || 1
           const t = Math.max(0, Math.min(1, ((q[0] - c[0]) * vx + (q[1] - c[1]) * vy) / l2))
           const d = Math.hypot(c[0] + t * vx - q[0], c[1] + t * vy - q[1])
-          if (t > 0.05 && t < 0.9 && d < (ob.tipo.startsWith('persona') ? 0.3 : r * 0.8)) return false
+          if (t > 0.05 && t < 0.9 && d < (ob.tipo.startsWith('persona') ? 0.45 : r * 0.8)) return false
         }
       }
     }

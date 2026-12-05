@@ -197,6 +197,11 @@ PIVOTES = {}  # id → parte que se inclina (balanza, gancho de la grúa)
 def persona(g, o):
     """Personaje low-poly: cabeza facetada con pelo, ojos de punto y boca; saco con solapas, camisa y corbata;
     manos y zapatos. Nadie reconocible (sin rasgos de una persona real)."""
+    if USAR_MODELOS:
+        try:
+            return persona_modelo(g, o)
+        except Exception as e:  # un modelo roto no frena el video: sale el personaje de bloques
+            print(f"  modelo de personaje con error ({e}); uso el de bloques")
     ropa = color_de(o, "azul")
     piel = "piel_oscura" if o.get("piel") == "oscura" else "piel"
     pelo = {"gris": "gris_claro", "rubio": "mostaza", "castano": "madera_oscura"}.get(o.get("pelo"), "negro")
@@ -258,6 +263,279 @@ def articulacion(g, pos, partes):
         o_.parent = piv
         o_.location = (o_.location.x - pos[0], o_.location.y - pos[1], o_.location.z - pos[2])
     return piv
+
+
+# ── Personajes con esqueleto (solo Eevee) ────────────────────────────────────
+# Modelos CC0 de Quaternius (Ultimate Animated Character Pack): ropa distinta y movimientos de verdad (caminar,
+# festejar, abatido, recibir un golpe). Los gestos sin movimiento propio (gritar, señalar, firmar…) se arman con la
+# misma tabla G de poses, girando torso, cabeza y brazos encima del movimiento de base.
+MODELOS_DIR = Path(os.environ.get("PERSONAJES_3D", "/opt/escenas-3d/quaternius/uacp"))
+USAR_MODELOS = EEVEE and MODELOS_DIR.exists() and os.environ.get("MODELOS_3D", "") != "no"
+ESCALA_MODELO = 0.56  # 3,28 unidades del modelo → 1,84 m
+ANIM = {}  # id → {arm, acts, huesos, seg: [(desde, hasta, clip, modo)], gestos: [(desde, hasta)], ...}
+PIEL = {"clara": (0.80, 0.58, 0.45, 1), "oscura": (0.42, 0.27, 0.18, 1)}
+PELO_RGB = {"gris": (0.42, 0.42, 0.44, 1), "rubio": (0.78, 0.6, 0.3, 1), "castano": (0.25, 0.15, 0.08, 1), "negro": (0.04, 0.035, 0.03, 1)}
+HUESOS_GESTO = {"cadera": "Torso", "cuello": "Neck", "hd": "UpperArm.L", "hi": "UpperArm.R"}
+
+
+def rgba(nombre):
+    if nombre == "navy":
+        return (0.012, 0.02, 0.055, 1)  # el traje del abogado del estudio (como en la prueba que le gustó a Marco)
+    c = COLORES.get(nombre)
+    if c is None:
+        return None
+    return tuple(v ** 2.2 for v in hex_rgb(c)) + (1,)
+
+
+def elegir_modelo(o):
+    ident = str(o.get("id") or "")
+    ropa = color_de(o, "azul")
+    mujer = o.get("genero") == "mujer" or (o.get("genero") != "hombre" and ident.rstrip("0123456789_").endswith("a")
+                                             and not ident.startswith(("abogado", "cliente_")))
+    if ident.startswith("abogado") and not mujer:
+        return "Suit_Male", "navy"
+    sufijo = "Female" if mujer else "Male"
+    if o.get("pelo") == "gris":
+        return f"OldClassy_{sufijo}", ropa
+    if ropa in ("navy", "negro", "gris", "azul", "bordo") or o.get("corbata"):
+        return f"Suit_{sufijo}", ropa
+    return (f"Casual_{sufijo}" if sum(map(ord, ident)) % 2 else f"Casual2_{sufijo}"), ropa
+
+
+def persona_modelo(g, o):
+    nombre, ropa = elegir_modelo(o)
+    antes = set(bpy.data.objects)
+    acts0 = set(bpy.data.actions)
+    bpy.ops.import_scene.gltf(filepath=str(MODELOS_DIR / f"{nombre}.gltf"))
+    for ob in [x for x in bpy.data.objects if x not in antes and x.name.startswith("Icosphere")]:
+        bpy.data.objects.remove(ob)
+    nuevos = [x for x in bpy.data.objects if x not in antes]
+    arm = next(x for x in nuevos if x.type == "ARMATURE")
+    arm.parent = g
+    arm.location = (0, 0, 0)
+    arm.scale = (ESCALA_MODELO,) * 3
+    acts = {a.name.split(".")[0]: a for a in bpy.data.actions if a not in acts0}
+    piel = PIEL["oscura" if o.get("piel") == "oscura" else "clara"]
+    pelo = PELO_RGB.get("gris" if str(o.get("id", "")).startswith("abogado") else o.get("pelo"), None)
+    traje = rgba(ropa)
+    vistos = set()
+    for ob in nuevos:
+        if ob.type != "MESH":
+            continue
+        ob.data = ob.data.copy() if ob.data.users > 1 else ob.data
+        for i, m in enumerate(ob.data.materials):
+            if m is None:
+                continue
+            base = m.name.split(".")[0]
+            color = None
+            if base.startswith("Skin"):
+                color = piel
+            elif base.startswith("Hair") and pelo:
+                color = pelo
+            elif base in ("Black", "Suit") and traje:
+                color = traje
+            elif base.startswith("Face"):
+                color = (0.018, 0.016, 0.02, 1)  # ojos y cejas oscuros (en blanco parecían lágrimas)
+            if color is None:
+                continue
+            m2 = m.copy()
+            nodo = m2.node_tree.nodes.get("Principled BSDF") if m2.use_nodes else None
+            if nodo is not None:
+                nodo.inputs["Base Color"].default_value = color
+                if "Roughness" in nodo.inputs:
+                    nodo.inputs["Roughness"].default_value = 0.75
+            ob.data.materials[i] = m2
+            vistos.add(base)
+    arm.animation_data_create()
+    for pista in list(arm.animation_data.nla_tracks):
+        arm.animation_data.nla_tracks.remove(pista)
+    ident = o.get("id") or f"_p{len(ANIM)}"
+    ANIM[ident] = {"arm": arm, "acts": acts, "seg": [], "gestos": [], "grupo": g, "sentado": o.get("tipo") == "persona_sentada"}
+    preparar_gestos(ANIM[ident])
+    if o.get("id"):
+        PERSONAS[o["id"]] = {"modelo": ident}
+    print(f"  personaje {ident}: {nombre} ({ropa})")
+    return 1.85
+
+
+def clip_largo(act):
+    a, b = act.frame_range
+    return max(1.0, b - a)
+
+
+def poner_accion(arm, act):
+    arm.animation_data.action = act
+    if act is not None and getattr(act, "slots", None) and len(act.slots):
+        arm.animation_data.action_slot = act.slots[0]
+
+
+def preparar_gestos(A):
+    """Pose de reposo (Idle, primer cuadro) de los huesos que giran los gestos y de sus padres, en el espacio del
+    esqueleto. Se toma al crear el personaje, cuando todavía no hay nada animado (frame_set no pisa nada)."""
+    arm = A["arm"]
+    poner_accion(arm, A["acts"].get("Idle"))
+    esc.frame_set(1)
+    bpy.context.view_layer.update()
+    pose = {}
+    for h in set(HUESOS_GESTO.values()) | {"Abdomen", "Shoulder.L", "Shoulder.R", "Torso"}:
+        if h in arm.pose.bones:
+            pose[h] = arm.pose.bones[h].matrix.copy()
+    A["idle"] = pose
+    poner_accion(arm, None)
+
+
+def pose_modelo(A, f, pose):
+    """Clave de la pose (grados en el espacio del personaje, como en G) en la acción de gestos del personaje.
+    Cuenta a mano (sin frame_set ni depsgraph): girar el reposo alrededor de la cadera y de cada articulación, y pasar
+    de la matriz del hueso a su rotación local."""
+    from mathutils import Euler, Matrix
+    arm, idle = A["arm"], A["idle"]
+    C = arm.matrix_basis.to_3x3().normalized()
+    Ci = C.inverted()
+
+    def rot(k):
+        x, y, z = pose.get(k, (0, 0, 0))
+        return (Ci @ Euler((math.radians(x), math.radians(y), math.radians(z))).to_matrix() @ C).to_4x4()
+
+    def girar(M, R, centro):
+        return Matrix.Translation(centro) @ R @ Matrix.Translation(-centro) @ M
+
+    centro = idle["Torso"].translation.copy()
+    Rc = rot("cadera")
+    obj = {h: girar(M, Rc, centro) for h, M in idle.items() if h != "Abdomen"}
+    obj["Abdomen"] = idle["Abdomen"]
+    n = obj["Neck"]
+    obj["Neck"] = girar(n, rot("cuello"), n.translation.copy())
+    for k in ("hd", "hi"):
+        h = HUESOS_GESTO[k]
+        obj[h] = girar(obj[h], rot(k), obj[h].translation.copy())
+    acc = A.get("accion_gestos")
+    if acc is None:
+        acc = bpy.data.actions.new(f"gestos_{A['grupo'].name}")
+        A["accion_gestos"] = acc
+    for k, h in HUESOS_GESTO.items():
+        b = arm.data.bones[h]
+        padre = b.parent
+        local = padre.matrix_local.inverted() @ b.matrix_local
+        base = obj.get(padre.name, idle.get(padre.name)) @ local
+        q = (base.inverted() @ obj[h]).to_quaternion()
+        ruta = f'pose.bones["{h}"].rotation_quaternion'
+        for i_ in range(4):
+            fc = curva_de(acc, arm, ruta, i_)
+            fc.keyframe_points.insert(f, q[i_], options={"FAST"})
+
+
+def curva_de(acc, arm, ruta, indice):
+    """Curva de la acción de gestos sin asignarla al esqueleto (Blender 5: acciones por capas y ranuras)."""
+    if hasattr(acc, "layers"):
+        if not len(acc.slots):
+            acc.slots.new(id_type="OBJECT", name=arm.name)
+        if not len(acc.layers):
+            acc.layers.new("gestos").strips.new(type="KEYFRAME")
+        bolsa = acc.layers[0].strips[0].channelbag(acc.slots[0], ensure=True)
+        fc = bolsa.fcurves.find(ruta, index=indice)
+        return fc or bolsa.fcurves.new(ruta, index=indice)
+    fc = acc.fcurves.find(ruta, index=indice)
+    return fc or acc.fcurves.new(ruta, index=indice)
+
+
+def segmento(A, desde, hasta, clip, modo="loop"):
+    if clip in A["acts"] and hasta > desde:
+        A["seg"].append((int(desde), int(hasta), clip, modo))
+
+
+def tramo_nla(base, d, h, clip, modo, act, fase):
+    """Un tramo de la pista de base: en bucle, una vez y queda en el final, o quieto en el último cuadro."""
+    a0, a1 = act.frame_range
+    largo = max(1.0, a1 - a0)
+    dur = h - d + 1
+    tiras = []
+    if modo == "fin":
+        tira = base.strips.new(f"{clip}_{d}", d, act)
+        tira.action_frame_start, tira.action_frame_end = a1 - 1, a1
+        tira.scale = dur
+        tiras.append(tira)
+    elif modo == "una":
+        tira = base.strips.new(f"{clip}_{d}", d, act)
+        tiras.append(tira)
+        if dur < largo:
+            tira.action_frame_end = a0 + dur
+        elif dur > largo + 1:
+            ini = int(math.ceil(tira.frame_end))
+            resto = base.strips.new(f"{clip}_{d}_q", ini, act)
+            resto.action_frame_start, resto.action_frame_end = a1 - 1, a1
+            resto.scale = max(1, h + 1 - ini)
+            tiras.append(resto)
+    else:
+        tira = base.strips.new(f"{clip}_{d}", d, act)
+        if clip == "Idle" and largo > 4:
+            tira.action_frame_start = a0 + fase % int(largo - 2)
+            tira.action_frame_end = a1
+        tira.repeat = max(0.05, dur / max(1.0, tira.action_frame_end - tira.action_frame_start))
+        tiras.append(tira)
+    for t_ in tiras:
+        if getattr(act, "slots", None) and len(act.slots):
+            try:
+                t_.action_slot = act.slots[0]
+            except (AttributeError, TypeError):
+                pass
+    return tiras
+
+
+def armar_animaciones(total):
+    """Pista de base (Idle entre movimientos, o sentado) y pista de gestos con influencia animada."""
+    for ident, A in ANIM.items():
+        arm, acts = A["arm"], A["acts"]
+        ad = arm.animation_data
+        ad.action = None
+        base = ad.nla_tracks.new()
+        base.name = "base"
+        fondo = ("SitDown", "fin") if A["sentado"] else ("Idle", "loop")
+        segs = sorted(A["seg"])
+        tramos = []
+        f = 1
+        for d, h, clip, modo in segs:
+            d = max(d, f)
+            if d > f:
+                tramos.append((f, d - 1, *fondo))
+            if h >= d:
+                tramos.append((d, h, clip, modo))
+                f = h + 1
+        if f <= total:
+            tramos.append((f, total, *fondo))
+        fase = sum(map(ord, ident)) % 40  # cada uno respira a su ritmo
+        for d, h, clip, modo in tramos:
+            act = acts.get(clip)
+            if act is None:
+                continue
+            try:
+                tramo_nla(base, d, h, clip, modo, act, fase)
+            except RuntimeError as e:
+                print(f"  {ident}: tramo {clip} {d}-{h} no entra ({e})")
+
+        for t_ in base.strips:
+            t_.blend_in = t_.blend_out = 0
+            t_.extrapolation = "NOTHING" if t_ != base.strips[-1] else "HOLD_FORWARD"
+            t_.use_auto_blend = False
+        acc = A.get("accion_gestos")
+        if acc is not None and A["gestos"]:
+            pista = ad.nla_tracks.new()
+            pista.name = "gestos"
+            tira = pista.strips.new("gestos", 1, acc)
+            if getattr(acc, "slots", None) and len(acc.slots):
+                tira.action_slot = acc.slots[0]
+            tira.action_frame_start = 1
+            tira.action_frame_end = max(2, total)
+            tira.extrapolation = "HOLD"
+            tira.blend_type = "REPLACE"
+            tira.use_animated_influence = True
+            tira.influence = 0
+            tira.keyframe_insert("influence", frame=1)
+            for d, h in sorted(A["gestos"]):
+                for f_, v in ((d, 0.0), (d + 5, 1.0), (max(d + 6, h - 5), 1.0), (h, 0.0)):
+                    tira.influence = v
+                    tira.keyframe_insert("influence", frame=f_)
+        print(f"  {ident}: {len(tramos)} tramos de movimiento, {len(A['gestos'])} gestos")
 
 
 def dar_vida(total):
@@ -707,6 +985,8 @@ G = {
     "llevar": [(6, {"cadera": (3, 0, 0), "hd": (-62, 0, 8), "hi": (-62, 0, -8)})],
 }
 PIVOTES_CUERPO = ("cadera", "cuello", "hd", "hi")
+# Con los personajes con esqueleto, estos gestos usan el movimiento del modelo en lugar de la pose armada.
+CLIP_GESTO = {"celebrar": ("Victory", "loop"), "cabizbajo": ("Defeat", "una")}
 LLEVA = {}  # id del personaje → grupo que lleva en brazos
 LLEVA_FIN = []  # (id, cuadro): al terminar la toma deja lo que lleva en el piso, al lado (si no, quedaba flotando)
 
@@ -723,6 +1003,9 @@ def dejar_lo_que_lleva():
 
 
 def poner_pose(P, f, pose):
+    if "modelo" in P:
+        pose_modelo(ANIM[P["modelo"]], f, pose)
+        return
     for k in PIVOTES_CUERPO:
         x, y, z = pose.get(k, (0, 0, 0))
         clave(P[k], "rotation_euler", f, (math.radians(x), math.radians(y), math.radians(z)))
@@ -730,6 +1013,8 @@ def poner_pose(P, f, pose):
 
 def cara(P, t0, t1, tipo):
     """Cejas y boca: enojo (cejas en V, boca grande), triste (cejas caídas hacia afuera), alegre (boca ancha), serio."""
+    if "modelo" in P:
+        return
     boca, cejas = P["boca"], P["cejas"]
     base_boca = tuple(boca.scale)
     giro = {"enojo": 24, "triste": -22, "serio": 10, "alegre": -6}.get(tipo, 0)
@@ -759,6 +1044,17 @@ def gesto(a, g, t0, t1, fin_toma):
         r = g.rotation_euler.copy()
         r.z = ang
         clave(g, "rotation_euler", t0 + 6, r)
+    if "modelo" in P:
+        A = ANIM[P["modelo"]]
+        if tipo in CLIP_GESTO:
+            clip, modo = CLIP_GESTO[tipo]
+            segmento(A, t0, t1, clip, modo)
+            return
+        A["gestos"].append((t0, fin_toma if tipo == "llevar" else t1))
+        if tipo == "gritar" and a.get("a") in PERSONAS and "modelo" in PERSONAS[a["a"]]:
+            # Quien recibe el grito se encoge (y después queda abatido si el gesto sigue).
+            B = ANIM[PERSONAS[a["a"]]["modelo"]]
+            segmento(B, t0 + 4, t0 + 22, "RecieveHit", "una")
     if tipo == "llevar":
         t1 = fin_toma
         caja = GRUPOS.get(a.get("objeto"))
@@ -767,7 +1063,7 @@ def gesto(a, g, t0, t1, fin_toma):
             frente = (math.sin(g.rotation_euler.z) * 0.45, -math.cos(g.rotation_euler.z) * 0.45)
             clave(caja, "location", max(1, t0 - 1))
             clave(caja, "location", t0 + 6, (g.location.x + frente[0], g.location.y + frente[1], 0.75))
-    for piv in PIVOTES_CUERPO:
+    for piv in PIVOTES_CUERPO if "modelo" not in P else ():
         OCUPADO.setdefault(P[piv].name, []).append((t0, t1))
     poner_pose(P, t0, {})
     pose = {}
@@ -799,12 +1095,12 @@ def gesto(a, g, t0, t1, fin_toma):
                     p2["cuello"] = (12 if sig > 0 else -4, 0, 0)
                 elif paso == "explicar":
                     p2["hd"] = (pose["hd"][0] + 14 * sig, 0, pose["hd"][2] + 6 * sig)
-                elif paso == "rebotar":
+                elif paso == "rebotar" and "modelo" not in P:
                     clave(g, "location", f, (g.location.x, g.location.y, 0.12 if sig > 0 else 0))
                 poner_pose(P, f, p2)
                 f += 5 if paso in ("temblar", "no", "si") else 6
                 k += 1
-            if paso == "rebotar":
+            if paso == "rebotar" and "modelo" not in P:
                 clave(g, "location", f, (g.location.x, g.location.y, 0))
             poner_pose(P, max(ultimo + 1, t1 - 6), pose)
     poner_pose(P, max(ultimo + 2, t1 - 6), pose)
@@ -840,6 +1136,24 @@ def accion(a, inicio, fin_toma=None):
     elif tipo == "mover":
         hasta = a.get("hasta") or [g.location.x, g.location.y]
         dx, dy = float(hasta[0]) - g.location.x, float(hasta[1]) - g.location.y
+        A = ANIM.get(a.get("id"))
+        if A is not None and math.hypot(dx, dy) > 0.3:
+            rapido = math.hypot(dx, dy) / max(0.1, (t1 - t0) / FPS) > 2.2
+            lleva_ = a.get("id") in LLEVA
+            segmento(A, t0, t1, ("Run_Carry" if lleva_ else "Run") if rapido else ("Walk_Carry" if lleva_ else "Walk"))
+            antes = g.rotation_euler.copy()
+            ang = math.atan2(dx, -dy)
+            while ang - antes.z > math.pi:
+                ang -= 2 * math.pi
+            while ang - antes.z < -math.pi:
+                ang += 2 * math.pi
+            clave(g, "rotation_euler", max(1, t0 - 1), antes)
+            r = antes.copy()
+            r.z = ang
+            clave(g, "rotation_euler", t0 + 5, r)
+            clave(g, "rotation_euler", t1, r)
+            clave(g, "rotation_euler", t1 + 8, antes)
+            g.rotation_euler = antes
         clave(g, "location", t0)
         clave(g, "location", t1, (float(hasta[0]), float(hasta[1]), g.location.z))
         lleva = LLEVA.get(a.get("id"))
@@ -959,6 +1273,7 @@ for k, toma in enumerate(tomas):
 
 dejar_lo_que_lleva()
 dar_vida(cuadro)
+armar_animaciones(cuadro)
 
 
 # Cada movimiento arranca y frena suave, sin mirar al anterior ni al siguiente (entre tomas hay corte seco).
