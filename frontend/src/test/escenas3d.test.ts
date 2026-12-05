@@ -97,7 +97,7 @@ describe('dirección', () => {
   it('el video lo cuentan las personas: nunca dos tomas seguidas de objetos ni la primera', () => {
     const tomas = ['balanza', 'balanza', 'balanza', 'balanza', 'martin', 'balanza'].map((sujeto) => ({ camara: { plano: 'detalle', sujeto } }))
     const m = validarMundo3d({ ...base, tomas }, ['a.', 'b.', 'c.', 'd.', 'e.', 'f.'])!
-    const deObjeto = m.tomas.map((t) => t.camara.hacia[2] === 1.3) // la balanza se mira a 1,3 m
+    const deObjeto = m.tomas.map((t) => t.camara.hacia[0] === -4) // la balanza está en x = -4
     expect(deObjeto[0]).toBe(false)
     expect(deObjeto.filter(Boolean).length).toBeLessThanOrEqual(2)
     for (let i = 1; i < deObjeto.length; i++) expect(deObjeto[i] && deObjeto[i - 1]).toBe(false)
