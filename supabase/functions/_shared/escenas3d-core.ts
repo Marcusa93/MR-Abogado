@@ -289,6 +289,12 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     return { desde: [0, 0, 1.6], hacia: [suj.x, suj.y, suj.z ?? 1.3], hasta: [0, 0, 1.7], hacia_final: [suj.x, suj.y, suj.z ?? 1.3], lente: 28 }
   }
   const tomasCrudas = Array.isArray(m.tomas) ? m.tomas : []
+  // Dirección: el video lo cuentan las personas. Hasta un tercio de las tomas sobre un objeto, nunca dos seguidas
+  // ni la primera; el resto, planos de los personajes (como los explicativos profesionales).
+  const personas = objetos.filter((o) => o.tipo === 'persona' || o.tipo === 'persona_sentada')
+  const maxObjetos = Math.floor(locuciones.length / 3)
+  let tomasObjeto = 0
+  let objetoAntes = false
   const tomas: Toma3d[] = locuciones.map((locucion, i) => {
     const t = (tomasCrudas[i] && typeof tomasCrudas[i] === 'object' ? tomasCrudas[i] : {}) as Record<string, unknown>
     let c = (t.camara && typeof t.camara === 'object' ? t.camara : {}) as Record<string, unknown>
@@ -296,9 +302,20 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     const plano = de(PLANOS_3D, c.plano)
     if (plano) {
       const idSujeto = String(c.sujeto ?? '').toLowerCase()
-      const sujeto = objetos.find((o) => o.id === idSujeto && idSujeto) ?? objetos.find((o) => o.tipo === 'persona' || o.tipo === 'persona_sentada')
+      let sujeto = objetos.find((o) => o.id === idSujeto && idSujeto) ?? personas[0]
+      let planoFinal: typeof PLANOS_3D[number] = plano
+      const esPersona = (o?: Objeto3d) => o?.tipo === 'persona' || o?.tipo === 'persona_sentada'
+      if (sujeto && !esPersona(sujeto) && sujeto.tipo !== 'edificio' && personas.length &&
+        (i === 0 || objetoAntes || tomasObjeto >= maxObjetos)) {
+        // Se cambia por un personaje: el protagonista o, para variar, el que lo acompaña.
+        sujeto = personas[i % 2 === 1 && personas[1] ? 1 : 0]
+        planoFinal = i === 0 ? 'general' : i % 2 ? 'medio' : 'primer_plano'
+      }
+      const deObjeto = !!sujeto && !esPersona(sujeto) && sujeto.tipo !== 'edificio'
+      if (deObjeto) tomasObjeto++
+      objetoAntes = deObjeto
       if (sujeto) {
-        c = { ...encuadrar(sujeto, plano, de(LADOS_3D, c.lado) ?? 'frente', de(MOVIMIENTOS_3D, c.movimiento) ?? 'acercar') }
+        c = { ...encuadrar(sujeto, planoFinal, de(LADOS_3D, c.lado) ?? 'frente', de(MOVIMIENTOS_3D, c.movimiento) ?? 'acercar') }
       }
     }
     const desde = punto(c.desde, [0, -largo / 2 + 1, 1.6], limCam)

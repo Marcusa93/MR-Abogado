@@ -86,10 +86,21 @@ describe('planos', () => {
   })
   it('la IA puede pedir planos y el mundo los convierte en coordenadas', () => {
     const tomas = [{ camara: { plano: 'medio', sujeto: 'martin', lado: 'izquierda', movimiento: 'lateral' } }, { camara: { plano: 'detalle', sujeto: 'balanza' } }]
-    const m = validarMundo3d({ ...base, tomas }, locuciones)!
+    const m = validarMundo3d({ ...base, tomas }, ['Uno.', 'Dos.', 'Tres.'])!
     expect(m.tomas[0].camara.hacia).toEqual([-1.5, 4.6, 1.3])
     expect(m.tomas[0].camara.lente).toBe(35)
     expect(m.tomas[1].camara.hacia[2]).toBe(0.75) // detalle de la balanza: a su altura
+  })
+})
+
+describe('dirección', () => {
+  it('el video lo cuentan las personas: nunca dos tomas seguidas de objetos ni la primera', () => {
+    const tomas = ['balanza', 'balanza', 'balanza', 'balanza', 'martin', 'balanza'].map((sujeto) => ({ camara: { plano: 'detalle', sujeto } }))
+    const m = validarMundo3d({ ...base, tomas }, ['a.', 'b.', 'c.', 'd.', 'e.', 'f.'])!
+    const deObjeto = m.tomas.map((t) => t.camara.hacia[2] === 0.75) // la balanza se mira a 0,75 m
+    expect(deObjeto[0]).toBe(false)
+    expect(deObjeto.filter(Boolean).length).toBeLessThanOrEqual(2)
+    for (let i = 1; i < deObjeto.length; i++) expect(deObjeto[i] && deObjeto[i - 1]).toBe(false)
   })
 })
 
@@ -99,7 +110,7 @@ describe('encuadre en interiores', () => {
       lugar: 'estudio',
       objetos: [{ id: 'ana', tipo: 'persona', x: 0, y: -3.2 }, { id: 'cuadro', tipo: 'cuadro', pared: 'oeste', x: 1 }],
       tomas: [{ camara: { plano: 'medio', sujeto: 'ana' } }, { camara: { plano: 'detalle', sujeto: 'cuadro' } }],
-    }, ['Uno.', 'Dos.'])!
+    }, ['Uno.', 'Dos.', 'Tres.'])!
     for (const t of m.tomas) {
       expect(Math.abs(t.camara.desde[0])).toBeLessThanOrEqual(2.7)
       expect(Math.abs(t.camara.desde[1])).toBeLessThanOrEqual(3.2)

@@ -783,7 +783,11 @@ def huella(ruta):
 
 
 def saturacion(h):
-    return sum(max(p) - min(p) for p in h) / len(h)
+    """Color más contraste del cuadro reducido: el velo gris baja los dos (en escenas claras, sobre todo el contraste)."""
+    lum = [0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2] for p in h]
+    media = sum(lum) / len(lum)
+    desvio = (sum((v - media) ** 2 for v in lum) / len(lum)) ** 0.5
+    return sum(max(p) - min(p) for p in h) / len(h) + desvio
 
 
 def render_con_control(carpeta):
@@ -812,7 +816,7 @@ def render_con_control(carpeta):
                     break
                 else:
                     primero = max(primero, s_)
-            elif s_ >= previo * 0.85 or intento == 4:
+            elif s_ >= previo * 0.88 or intento == 4:
                 break
             repetidos += 1
             if previo is not None or intento > 0:
