@@ -105,7 +105,7 @@ import { continuidadImagen, IDS_UNIVERSOS, reglasGuion, UNIVERSOS, universoDe, t
 import { elegirMusica } from '../_shared/musica-banco.ts'
 import {
   DIAS_VENCE_PROPUESTA, diasDelLote, describirMezcla, diaCorto, type FuentesPropuestas, horaDefecto, MEZCLA_HISTORIAS, MEZCLA_LOTE, mezclaDePlan, type TipoLote, turnoHistoria,
-  capitulosDePlan, CONTEXTO_SERIE_MARTIN, planLote, propuestasMensaje, bloquePedido, leerPedido, pedidoSystem, planDePedido, type PedidoPropuestas, resumenPedido, propuestasSystem, rankingResultados, textoTelegramPropuesta, validarPropuestas,
+  capitulosDePlan, CONTEXTO_SERIE_MARTIN, FICCION_SERIE_MARTIN, planLote, propuestasMensaje, bloquePedido, leerPedido, pedidoSystem, planDePedido, type PedidoPropuestas, resumenPedido, propuestasSystem, rankingResultados, textoTelegramPropuesta, validarPropuestas,
 } from '../_shared/propuestas-core.ts'
 import { generarGuion, type Guion, guionAContenidoRow } from '../_shared/guion-reel-core.ts'
 import { DIAS_SIN_REPETIR_FUENTE, GUIONES_POR_SEMANA, textoGuionParaGrabar } from '../_shared/grabaciones.ts'
@@ -1196,7 +1196,7 @@ async function video(
   let auditoria: ResultadoAuditoria<GuionVideo> | null = null
   if (auditoriaActiva()) {
     const paso = await auditarPaso(admin, apiKey, sigue?.estado ?? { pieza: g, rondas: [] }, {
-      material,
+      material: body.serie === 'martin' ? `${material}\n\n${FICCION_SERIE_MARTIN}` : material,
       textos: textosGuion,
       reescribir: async (pedido) => {
         const otra = validarGuionVideo(await pedirGuion(`${mensaje}\n\n${pedido}`))

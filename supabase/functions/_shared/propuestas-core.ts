@@ -16,7 +16,16 @@ export const SERIE_MARTIN = 'Los casos de Martín'
 export const CONTEXTO_SERIE_MARTIN = `Capítulo de la serie «${SERIE_MARTIN}». El protagonista es siempre Martín, un tucumano de unos 40 años, ` +
   'con trabajo, familia y padres grandes: cada capítulo le pasa algo distinto (trabajo, familia, alquiler, jubilación ' +
   'de su mamá, un choque). Contalo como un capítulo: arranca con lo que le pasa a Martín, va al estudio y termina ' +
-  'resuelto. El cierre invita a seguir la cuenta para ver el próximo caso.'
+  'resuelto. El cierre invita a seguir la cuenta para ver el próximo caso. Martín es un personaje de ficción: nunca ' +
+  'digas que es un caso real ni un cliente del estudio.'
+
+/**
+ * Para el auditor (05/12/2026: frenó el primer capítulo por «reconstrucción inventada presentada como caso real»):
+ * la serie es ficción declarada, como un ejemplo.
+ */
+export const FICCION_SERIE_MARTIN = `NOTA PARA LA AUDITORÍA: la pieza es un capítulo de la serie de ficción «${SERIE_MARTIN}». ` +
+  'Martín es un personaje inventado que se presenta como tal (no es un cliente ni un caso real del estudio). Que ' +
+  'consulte al estudio y haga lo que la norma le permite es parte del ejemplo, no un hecho que el material tenga que registrar.'
 
 /** Un día de la semana tipo: una pieza del feed (y si es de la serie), el reel que graba Marco o nada. */
 export type SlotFeed = { formato: FormatoPieza; serie?: Serie } | 'grabado' | null

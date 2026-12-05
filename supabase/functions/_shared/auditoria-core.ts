@@ -69,7 +69,8 @@ Hacé esto:
    - leve: estilo, ritmo, una palabra mejor.
    Para cada problema: el fragmento exacto, el problema y una corrección concreta (que se pueda aplicar sin inventar nada: si falta respaldo, la corrección es sacar el dato o decirlo en general).
 4. Un ejemplo con montos redondos presentado como ejemplo («si cobraba un millón por mes…») no es una norma ni un caso real: está bien si la cuenta sigue lo que dicen las normas (por ejemplo, un sueldo por año) y la aritmética es correcta; marcalo solo si la cuenta está mal o se presenta como lo que va a cobrar quien mira.
-5. No marques como problema lo que está bien. Si la pieza no tiene problemas, devolvé observaciones vacías.
+5. Un personaje de ficción declarado (el material lo aclara: por ejemplo, Martín de la serie «Los casos de Martín») no es un caso real: puede consultar al estudio, reclamar o firmar lo que la norma le permite aunque el material no lo cuente. Marcalo solo si la pieza dice que es un caso real o un cliente del estudio, o si lo que hace contradice las normas.
+6. No marques como problema lo que está bien. Si la pieza no tiene problemas, devolvé observaciones vacías.
 
 Devolvé solo JSON:
 {"frase_central": "...", "afirmaciones": [{"texto": "...", "clase": "...", "respaldo": "...", "fuente": "..."}], "observaciones": [{"gravedad": "...", "fragmento": "...", "problema": "...", "correccion": "..."}]}`
