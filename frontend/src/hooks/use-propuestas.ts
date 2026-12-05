@@ -155,8 +155,11 @@ export function usePedirPropuestas() {
   const qc = useQueryClient()
   return useMutation({
     // tipo: el lote del feed o el de historias; indicaciones: a pedido («para el 5 y el 6 a las 10, que hablen de…»).
-    mutationFn: async (arg: 'feed' | 'historias' | { indicaciones: string } = 'feed') => {
-      const body = typeof arg === 'string' ? { action: 'proponer', tipo: arg } : { action: 'proponer', indicaciones: arg.indicaciones }
+    // temporada: capítulos de «Los casos de Martín» para los próximos martes y viernes libres.
+    mutationFn: async (arg: 'feed' | 'historias' | { indicaciones: string } | { temporada: number; temas?: string } = 'feed') => {
+      const body = typeof arg === 'string' ? { action: 'proponer', tipo: arg }
+        : 'temporada' in arg ? { action: 'proponer', temporada: arg.temporada, temas: arg.temas ?? '' }
+        : { action: 'proponer', indicaciones: arg.indicaciones }
       const { data, error } = await supabase.functions.invoke('reels-fabrica', { body })
       if (error) throw await fnErr(error)
       if ((data as { error?: string })?.error) throw new Error((data as { error: string }).error)

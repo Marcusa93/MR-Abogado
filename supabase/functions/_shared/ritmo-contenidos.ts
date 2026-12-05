@@ -7,7 +7,7 @@
 
 import { ahoraEnArgentina, sumarDias } from './instagram.ts'
 import { esFormato, type FormatoPieza, NOMBRE_FORMATO } from './historias-core.ts'
-import { diaCorto, esDiaSinFeed, horaDefecto, TURNOS_HISTORIA, turnoHistoria } from './propuestas-core.ts'
+import { diaCorto, diaSemana, esDiaSinFeed, horaDefecto, SEMANA_FEED, TURNOS_HISTORIA, turnoHistoria } from './propuestas-core.ts'
 
 // deno-lint-ignore no-explicit-any
 type Admin = any
@@ -20,16 +20,34 @@ export function esHistoria(formato: string | null | undefined): boolean {
   return formato === 'historia'
 }
 
+/** Martes y viernes: los días de «Los casos de Martín» en la semana tipo (SEMANA_FEED). */
+export function esDiaDeSerie(fecha: string): boolean {
+  const slot = SEMANA_FEED[diaSemana(fecha.slice(0, 10))]
+  return !!(slot && slot !== 'grabado' && slot.serie)
+}
+
 /**
  * El primer día del feed desde `desde` (incluido si `incluirDesde`) que no está en `ocupados`, hasta 30 días adelante.
- * Salta los días sin feed de la semana tipo (el domingo).
+ * Salta los días sin feed de la semana tipo (el domingo). Desde el 05/12/2026 respeta la grilla: un capítulo de la
+ * serie (`capitulo` true) solo va martes o viernes, y lo demás (false) deja esos días para los capítulos; con null, el
+ * primer día libre cualquiera (lo que Marco pide para un día puntual). Si en 30 días no hay lugar así, el primero libre.
  */
-export function primerDiaLibre(ocupados: Set<string>, desde: string, incluirDesde = false): string {
+export function primerDiaLibre(ocupados: Set<string>, desde: string, incluirDesde = false, capitulo: boolean | null = null): string {
+  for (let i = incluirDesde ? 0 : 1; i <= 30 && capitulo !== null; i++) {
+    const f = sumarDias(desde, i)
+    if (!ocupados.has(f) && !esDiaSinFeed(f) && esDiaDeSerie(f) === capitulo) return f
+  }
   for (let i = incluirDesde ? 0 : 1; i <= 30; i++) {
     const f = sumarDias(desde, i)
     if (!ocupados.has(f) && !esDiaSinFeed(f)) return f
   }
   return sumarDias(desde, 1)
+}
+
+/** ¿La pieza es un capítulo de «Los casos de Martín»? (salió de una propuesta de la serie) */
+export async function esCapituloPieza(admin: Admin, id: string): Promise<boolean> {
+  const { data } = await admin.from('contenido_propuestas').select('id').eq('contenido_id', id).eq('serie', 'martin').limit(1)
+  return (data ?? []).length > 0
 }
 
 /**
@@ -77,7 +95,7 @@ export async function diasConPieza(admin: Admin, historia: boolean, desde: strin
  * a la hora de su formato; si no, el mismo día y hora. Así dos piezas del feed no salen el mismo día.
  */
 export async function diaSinChoque(
-  admin: Admin, id: string, formato: string | null | undefined, fecha: string, hora: string,
+  admin: Admin, id: string, formato: string | null | undefined, fecha: string, hora: string, capitulo: boolean | null = null,
 ): Promise<{ fecha: string; hora: string; movida: boolean }> {
   if (esHistoria(formato)) {
     const turnos = await turnosConHistoria(admin, fecha.slice(0, 10), id)
@@ -85,9 +103,10 @@ export async function diaSinChoque(
     return { ...primerTurnoLibre(turnos, fecha.slice(0, 10), turnoHistoria(hora), true), movida: true }
   }
   const ocupados = await diasConPieza(admin, esHistoria(formato), fecha.slice(0, 10), id)
-  if (!ocupados.has(fecha.slice(0, 10))) return { fecha: fecha.slice(0, 10), hora, movida: false }
+  // Un capítulo, además, tiene que caer martes o viernes.
+  if (!ocupados.has(fecha.slice(0, 10)) && (capitulo !== true || esDiaDeSerie(fecha))) return { fecha: fecha.slice(0, 10), hora, movida: false }
   return {
-    fecha: primerDiaLibre(ocupados, fecha.slice(0, 10)),
+    fecha: primerDiaLibre(ocupados, fecha.slice(0, 10), false, capitulo),
     hora: esFormato(formato) ? horaDefecto(formato) : hora,
     movida: true,
   }
@@ -99,7 +118,7 @@ export async function diaSinChoque(
  * Solo toma borradores (no pisa lo que alguien ya programó o sacó).
  */
 export async function programarPieza(
-  admin: Admin, id: string, formato: FormatoPieza, fecha: string | null, hora: string | null,
+  admin: Admin, id: string, formato: FormatoPieza, fecha: string | null, hora: string | null, capitulo: boolean | null = null,
 ): Promise<{ fecha: string; hora: string } | null> {
   const ahora = ahoraEnArgentina(new Date())
   let f = fecha?.slice(0, 10) ?? null
@@ -108,11 +127,11 @@ export async function programarPieza(
     if (esHistoria(formato)) {
       ;({ fecha: f, hora: h } = primerTurnoLibre(await turnosConHistoria(admin, ahora.fecha, id), ahora.fecha, ahora.hora, true))
     } else {
-      f = primerDiaLibre(await diasConPieza(admin, false, ahora.fecha, id), ahora.fecha)
+      f = primerDiaLibre(await diasConPieza(admin, false, ahora.fecha, id), ahora.fecha, false, capitulo)
       h = horaDefecto(formato)
     }
   } else {
-    ;({ fecha: f, hora: h } = await diaSinChoque(admin, id, formato, f, h))
+    ;({ fecha: f, hora: h } = await diaSinChoque(admin, id, formato, f, h, capitulo))
   }
   const { data, error } = await admin.from('contenidos')
     .update({ estado: 'aprobado', publicar_el: f, publicar_hora: h, instagram_error: null })

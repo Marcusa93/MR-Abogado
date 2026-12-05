@@ -277,6 +277,45 @@ function PedirConIndicaciones() {
   )
 }
 
+/** Temporada de «Los casos de Martín»: varios capítulos de una vez, uno por cada martes y viernes libre. */
+function PedirTemporada() {
+  const pedir = usePedirPropuestas()
+  const [cantidad, setCantidad] = useState(8)
+  const [temas, setTemas] = useState('')
+  const enviar = () => {
+    pedir.mutate({ temporada: cantidad, temas: temas.trim() }, {
+      onSuccess: (r) => {
+        if (!r.propuestas) { toast.info(r.motivo ?? 'No salió ningún capítulo'); return }
+        toast.success(`${r.propuestas} capítulos nuevos para aprobar. Están abajo y en Telegram.`)
+        setTemas('')
+      },
+      onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudieron pedir'),
+    })
+  }
+  return (
+    <div className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/[0.04] p-3">
+      <p className="text-[12px] font-bold text-zinc-900 dark:text-white">Temporada de «Los casos de Martín»</p>
+      <p className="text-[11.5px] text-zinc-600 dark:text-zinc-400">
+        Propone varios capítulos de una vez, uno por cada martes y viernes libre. Los aprobás juntos, se fabrican de a dos
+        y cada uno queda programado para su día. Salen también en YouTube Shorts (tienen prioridad en el cupo del mes).
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <select value={cantidad} onChange={(e) => setCantidad(Number(e.target.value))} disabled={pedir.isPending} className="field w-auto text-[13px]">
+          {[4, 8, 12].map((n) => <option key={n} value={n}>{n} capítulos ({n / 2} semanas)</option>)}
+        </select>
+        <input
+          value={temas} onChange={(e) => setTemas(e.target.value)} disabled={pedir.isPending} className="field min-w-[200px] flex-1 text-[13px]"
+          placeholder="Temas (opcional): despido, alquiler, herencia de su papá…"
+        />
+        <button type="button" onClick={enviar} disabled={pedir.isPending} className="btn btn-primary btn-sm">
+          {pedir.isPending ? <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Pensando…</> : <><Sparkles className="h-3.5 w-3.5" /> Armar capítulos</>}
+        </button>
+      </div>
+      <p className="text-[11px] text-zinc-500">También por Telegram: /temporada 8 (y los temas, si querés).</p>
+    </div>
+  )
+}
+
 export function PropuestasPanel() {
   const { data: propuestas = [], isLoading } = usePropuestasContenido()
   const [open, setOpen] = useState(true)
@@ -308,6 +347,7 @@ export function PropuestasPanel() {
             <p className="flex items-center gap-2 text-xs text-zinc-500"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Cargando…</p>
           ) : (
             <>
+              <PedirTemporada />
               <PedirConIndicaciones />
               <GrupoPropuestas tipo="feed" propuestas={feed} />
               <GrupoPropuestas tipo="historias" propuestas={historias} />

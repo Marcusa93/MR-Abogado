@@ -239,6 +239,34 @@ export function diasDesde(inicio: string, cantidad: number): string[] {
 }
 
 /**
+ * Temporada de «Los casos de Martín» (05/12/2026): varios capítulos de una vez, uno por cada martes y viernes libre
+ * desde mañana (`conCapitulo`: días que ya tienen capítulo programado o propuesto). Se aprueban juntos y la cola los
+ * fabrica y los programa solos para su día.
+ */
+export const TEMPORADA_MAX = 12
+export function diasDeTemporada(hoy: string, cantidad: number, conCapitulo: Set<string> = new Set()): string[] {
+  const n = Math.max(1, Math.min(TEMPORADA_MAX, Math.floor(cantidad) || 1))
+  const out: string[] = []
+  for (let i = 1; i <= 120 && out.length < n; i++) {
+    const f = sumarDias(hoy, i)
+    const slot = SEMANA_FEED[diaSemana(f)]
+    if (slot && slot !== 'grabado' && slot.serie && !conCapitulo.has(f)) out.push(f)
+  }
+  return out
+}
+export function planTemporada(dias: string[]): PlanLote {
+  return { feed: dias.map((fecha) => ({ fecha, formato: 'reel' as FormatoPieza, serie: 'martin' as Serie })), historias: [] }
+}
+/** Lo que se agrega al mensaje de la IA en una temporada. */
+export function bloqueTemporada(capitulosHechos: string[], temas = ''): string {
+  return ['', `TEMPORADA DE «${SERIE_MARTIN}»: todas las piezas son capítulos (formato "serie3d"), uno por día de la lista.`,
+    'Cada capítulo, un problema distinto de Martín y de áreas variadas (laboral, previsional, familia con sus hijos y sus padres grandes, consumidor, alquileres, tránsito, sucesiones, penal). Que se entiendan en cualquier orden y sin repetir los temas de los capítulos ya hechos.',
+    capitulosHechos.length ? `Capítulos ya hechos o propuestos (no repetir):\n${capitulosHechos.map((t) => `- ${t}`).join('\n')}` : '',
+    temas ? `Temas que pidió Marco (respetalos primero):\n${temas}` : '',
+  ].filter(Boolean).join('\n')
+}
+
+/**
  * Días del lote. El del fin de semana (cron del sábado, o pedido un sábado o domingo) cubre la semana que viene, de
  * lunes a domingo, así Marco revisa todo junto el fin de semana. Pedido en la semana, de mañana al domingo.
  */

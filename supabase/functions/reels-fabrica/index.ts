@@ -51,6 +51,7 @@
 //    Banco del estudio (_shared/banco-propio.ts, tabla banco_medios): crea la fila y el link de subida; después la VPS
 //    saca la miniatura y una IA etiqueta el archivo. La fábrica busca ahí antes que en el stock.
 //  POST { action: 'proponer' }   (cron de los sábados con x-cron-secret, o "Pedir propuestas" con el JWT)
+//    { temporada: N, temas? }: N capítulos de «Los casos de Martín» (hasta 12), uno por martes y viernes libre.
 //    Propuestas de piezas como las de Editorial (_shared/propuestas-core.ts): el lote de la semana que viene (de lunes
 //    a domingo, para revisarlo el fin de semana; pedido en la semana, desde mañana), una del feed y una historia por día (4 reels, 2 carruseles, 1 publicación y 7 historias), con material real (artículos
 //    aprobados, notas de la web, áreas de las consultas, ideas del equipo) y 4 fondos para elegir en cada una.
@@ -105,7 +106,7 @@ import { continuidadImagen, IDS_UNIVERSOS, reglasGuion, UNIVERSOS, universoDe, t
 import { elegirMusica } from '../_shared/musica-banco.ts'
 import {
   DIAS_VENCE_PROPUESTA, diasDelLote, describirMezcla, diaCorto, type FuentesPropuestas, horaDefecto, MEZCLA_HISTORIAS, MEZCLA_LOTE, mezclaDePlan, type TipoLote, turnoHistoria,
-  capitulosDePlan, CONTEXTO_SERIE_MARTIN, FICCION_SERIE_MARTIN, planLote, propuestasMensaje, bloquePedido, leerPedido, pedidoSystem, planDePedido, type PedidoPropuestas, resumenPedido, propuestasSystem, rankingResultados, textoTelegramPropuesta, validarPropuestas,
+  bloqueTemporada, capitulosDePlan, CONTEXTO_SERIE_MARTIN, diasDeTemporada, type PlanLote, planTemporada, FICCION_SERIE_MARTIN, planLote, propuestasMensaje, bloquePedido, leerPedido, pedidoSystem, planDePedido, type PedidoPropuestas, resumenPedido, propuestasSystem, rankingResultados, textoTelegramPropuesta, validarPropuestas,
 } from '../_shared/propuestas-core.ts'
 import { generarGuion, type Guion, guionAContenidoRow } from '../_shared/guion-reel-core.ts'
 import { DIAS_SIN_REPETIR_FUENTE, GUIONES_POR_SEMANA, textoGuionParaGrabar } from '../_shared/grabaciones.ts'
@@ -912,10 +913,12 @@ async function avisoPiezas(req: Request, admin: Admin, cuerpo: unknown) {
     }
 
     // Si salió de una propuesta (Marco ya la confirmó), se programa sola para su día; si no, queda para programar.
-    const { data: deProp } = await admin.from('contenido_propuestas').select('id')
+    const { data: deProp } = await admin.from('contenido_propuestas').select('id, serie')
       .eq('contenido_id', p.id).eq('estado', 'en_fabrica').limit(1)
+    // Un capítulo de la serie va siempre martes o viernes (la columna del medio de la grilla).
+    const esCap = ((deProp ?? []) as { serie: string | null }[]).some((x) => x.serie === 'martin')
     const programada = listo && (deProp ?? []).length
-      ? await programarPieza(admin, p.id, formato, c.publicar_el, c.publicar_hora).catch((e) => {
+      ? await programarPieza(admin, p.id, formato, c.publicar_el, c.publicar_hora, esCap).catch((e) => {
         console.error(`[${FUNCTION_NAME}] programar ${p.id}:`, e instanceof Error ? e.message : e)
         return null
       })
@@ -1848,7 +1851,26 @@ async function leerPedidoIA(apiKey: string, hoy: string, indicaciones: string): 
   return leerPedido(d.choices?.[0]?.message?.content ?? null, hoy)
 }
 
-async function proponer(req: Request, admin: Admin, autorId: string, origen: 'auto' | 'manual', tipo: TipoLote = 'feed', indicaciones?: string) {
+/** Días con capítulo de la serie (propuesto, en fabricación o programado) desde hoy, y los títulos de los capítulos. */
+async function capitulosOcupados(admin: Admin, hoy: string): Promise<{ dias: Set<string>; titulos: string[] }> {
+  const { data } = await admin.from('contenido_propuestas').select('titulo, estado, publicar_el, contenido_id')
+    .eq('serie', 'martin').neq('estado', 'descartada').limit(200)
+  const filas = (data ?? []) as { titulo: string; estado: string; publicar_el: string | null; contenido_id: string | null }[]
+  const dias = new Set<string>()
+  for (const f of filas) if (['propuesta', 'en_cola', 'en_fabrica'].includes(f.estado) && f.publicar_el && f.publicar_el >= hoy) dias.add(f.publicar_el.slice(0, 10))
+  const ids = filas.map((f) => f.contenido_id).filter(Boolean)
+  if (ids.length) {
+    const { data: cont } = await admin.from('contenidos').select('publicar_el').in('id', ids)
+      .in('estado', ['aprobado', 'publicado']).gte('publicar_el', hoy)
+    for (const c of (cont ?? []) as { publicar_el: string }[]) dias.add(c.publicar_el.slice(0, 10))
+  }
+  return { dias, titulos: [...new Set(filas.map((f) => f.titulo))].slice(0, 60) }
+}
+
+async function proponer(
+  req: Request, admin: Admin, autorId: string, origen: 'auto' | 'manual', tipo: TipoLote = 'feed', indicaciones?: string,
+  temporada?: { cantidad: number; temas?: string },
+) {
   const apiKey = Deno.env.get('OPENROUTER_API_KEY')
   if (!apiKey) return json(req, { error: 'OPENROUTER_API_KEY no configurada' }, 500)
   const ahora = new Date()
@@ -1871,6 +1893,16 @@ async function proponer(req: Request, admin: Admin, autorId: string, origen: 'au
   // ya haya algo esos días. Si no: el lote del sábado (o pedido el fin de semana) cubre la semana que viene, de lunes a
   // domingo; pedido en la semana, de mañana al domingo. Sin los días que ya tienen pieza o propuesta pendiente.
   let pedido: PedidoPropuestas | null = null
+  // Temporada de «Los casos de Martín»: N capítulos, uno por martes y viernes libre.
+  const capsHechos = temporada ? await capitulosOcupados(admin, hoy) : null
+  if (temporada && capsHechos) {
+    const diasT = diasDeTemporada(hoy, temporada.cantidad, capsHechos.dias)
+    if (!diasT.length) return json(req, { ok: true, lote: null, propuestas: 0, motivo: 'No hay martes ni viernes libres' })
+    const planT = planTemporada(diasT)
+    return await proponerConPlan(req, admin, autorId, apiKey, hoy, ahora, origen, diasT, planT,
+      bloqueTemporada(capsHechos.titulos, temporada.temas ?? ''), capsHechos.titulos,
+      `Temporada de «Los casos de Martín»: ${diasT.length} capítulos, ${diasT.map((d) => diaCorto(d)).join(', ')}`)
+  }
   if (indicaciones) {
     pedido = await leerPedidoIA(apiKey, hoy, indicaciones)
     if (!pedido) return json(req, { error: 'No entendí para qué días son. Probá así: «para el 5 y el 6 a las 10 y a las 18, que hablen de despidos».' }, 422)
@@ -1878,11 +1910,23 @@ async function proponer(req: Request, admin: Admin, autorId: string, origen: 'au
   const dias = pedido ? [...new Set(pedido.piezas.map((x) => x.fecha))].sort() : diasDelLote(hoy, origen === 'auto')
   const ocupados = pedido ? { feed: new Set<string>(), historias: new Set<string>() } : await diasOcupadosLote(admin, dias)
   const plan = pedido ? planDePedido(pedido) : planLote(dias, ocupados.feed, ocupados.historias, tipo)
+  const extra = pedido && indicaciones ? `\n${bloquePedido(indicaciones, pedido.temas)}` : ''
+  return await proponerConPlan(req, admin, autorId, apiKey, hoy, ahora, origen, dias, plan, extra, pedido ? [] : null,
+    pedido ? resumenPedido(pedido) : undefined)
+}
+
+/** El resto de 'proponer' con el plan ya armado: la IA, la validación, los fondos, guardar y avisar. */
+async function proponerConPlan(
+  req: Request, admin: Admin, autorId: string, apiKey: string, hoy: string, ahora: Date, origen: 'auto' | 'manual',
+  dias: string[], plan: PlanLote, extra: string,
+  /** Lo que no se repite: null = lo reciente y lo descartado (lote normal); [] = nada (pedido a medida). */
+  evitarDado: string[] | null, entendido?: string,
+) {
   const mezcla = mezclaDePlan(plan)
   if (!mezcla.length) return json(req, { ok: true, lote: null, propuestas: 0, motivo: 'Esos días ya tienen piezas o propuestas' })
   const fuentes = await juntarFuentes(admin, hoy)
   const system = propuestasSystem(mezcla, capitulosDePlan(plan))
-  const mensaje = propuestasMensaje(fuentes, dias) + (pedido && indicaciones ? `\n${bloquePedido(indicaciones, pedido.temas)}` : '')
+  const mensaje = propuestasMensaje(fuentes, dias) + extra
   const inputBytes = estimateBytes(system + mensaje)
   const guard = await checkLlmGuard(admin, autorId, FUNCTION_NAME, inputBytes)
   if (!guard.ok) return json(req, { error: guard.error }, guard.status)
@@ -1907,7 +1951,7 @@ async function proponer(req: Request, admin: Admin, autorId: string, origen: 'au
   }
   const d = await res.json() as { choices?: { message?: { content?: string } }[] }
   // Lo que habla de un tema reciente (o descartado por el tema) se saca; lo que Marco pide a medida, no.
-  const evitar = pedido && indicaciones ? [] : [
+  const evitar = evitarDado ?? [
     ...fuentes.recientes,
     ...(fuentes.descartes ?? []).filter((x) => x.motivo === 'tema' || x.motivo === 'repetido').map((x) => x.titulo),
   ]
@@ -1938,9 +1982,9 @@ async function proponer(req: Request, admin: Admin, autorId: string, origen: 'au
     .select('id, formato, titulo, material, por_que, fuente, con_voz, publicar_el, publicar_hora, fondos, fondo, estado, serie')
   if (error) return json(req, { error: `No se pudieron guardar las propuestas: ${error.message}` }, 500)
   const lista = (guardadas ?? []) as PropuestaFila[]
-  await avisarPropuestas(lista, lote, pedido ? resumenPedido(pedido) : undefined)
-  console.log(`[${FUNCTION_NAME}] propuestas ${origen}${pedido ? ' a pedido' : ''}: ${lista.length} (lote ${lote})`)
-  return json(req, { ok: true, lote, propuestas: lista.length, entendido: pedido ? resumenPedido(pedido) : null })
+  await avisarPropuestas(lista, lote, entendido)
+  console.log(`[${FUNCTION_NAME}] propuestas ${origen}${entendido ? ` (${entendido.slice(0, 60)})` : ''}: ${lista.length} (lote ${lote})`)
+  return json(req, { ok: true, lote, propuestas: lista.length, entendido: entendido ?? null })
 }
 
 /**
@@ -2402,6 +2446,12 @@ async function atender(req: Request): Promise<Response> {
       if (body.action === 'proponer') {
         const tipo: TipoLote = (body as { tipo?: string }).tipo === 'historias' ? 'historias' : 'feed'
         const indicaciones = String((body as { indicaciones?: string }).indicaciones ?? '').trim().slice(0, 3000)
+        // { temporada: 8, temas?: '…' }: capítulos de «Los casos de Martín» para los próximos martes y viernes libres.
+        const t = Number((body as { temporada?: unknown }).temporada)
+        if (t > 0) {
+          const temas = String((body as { temas?: string }).temas ?? '').trim().slice(0, 1500)
+          return await proponer(req, admin, autor, 'manual', 'feed', undefined, { cantidad: t, temas })
+        }
         return await proponer(req, admin, autor, userId || (body as { manual?: boolean }).manual === true || indicaciones ? 'manual' : 'auto', tipo, indicaciones || undefined)
       }
       if (body.action === 'guiones_semana') {

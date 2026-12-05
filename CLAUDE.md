@@ -147,7 +147,12 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   `redes_publicaciones` trae sin `contenido_id`), con «No publicar» (`pz_borr`); los domingos, la semana que viene
   entera (las propuestas sin aprobar ocupan su día). A mano: `{ "grilla": "semana" | "dia", "sin_enviar": true }`. El
   reel que graba Marco lleva portada versión B (`hacerPortadaReel` en `vps/fabrica-reels`: cuadro limpio de la fuente,
-  banda, título, «MARCO ROSSI · ABOGADO» y logo). Invitaciones (`sumarInvitacion` en `reels-core.ts`): los capítulos invitan a seguir la
+  banda, título, «MARCO ROSSI · ABOGADO» y logo). **Temporadas de Martín (05/12/2026):** `proponer` con
+  `{ temporada: N, temas? }` (hasta 12; Telegram `/temporada 8 …`; recuadro en Contenidos › Ideas) propone N capítulos
+  para los próximos martes y viernes sin capítulo (`diasDeTemporada`, `capitulosOcupados`), sin repetir los hechos. Un
+  capítulo se programa siempre martes o viernes y lo demás deja esos días libres (`primerDiaLibre`/`diaSinChoque`/
+  `programarPieza` con `capitulo`; `esCapituloPieza` = tiene propuesta con `serie`). En Shorts los capítulos van
+  primero: otro video solo usa el cupo que sobra después de los capítulos del mes (`capitulosPorSubir`). Invitaciones (`sumarInvitacion` en `reels-core.ts`): los capítulos invitan a seguir la
   cuenta y los carruseles a guardar y compartir; si la palabra `CASO` está activa (creada apagada, link a WhatsApp),
   suman «Comentá CASO». **Historias aparte (02/12/2026):** dos por día, a las 10:00 y
   18:00 (`TURNOS_HISTORIA`, `turnoHistoria`), con su propio lote (`proponer` con `tipo: 'historias'`, cron

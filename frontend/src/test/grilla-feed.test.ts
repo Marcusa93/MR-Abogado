@@ -80,3 +80,24 @@ describe('grilla del feed', () => {
     expect(textoGrilla('t', r)).toContain('(propuesta)')
   })
 })
+
+import { diasDeTemporada, planTemporada } from '../../../supabase/functions/_shared/propuestas-core'
+import { esDiaDeSerie, primerDiaLibre } from '../../../supabase/functions/_shared/ritmo-contenidos'
+
+describe('capítulos en martes y viernes', () => {
+  it('esDiaDeSerie: martes y viernes', () => {
+    expect(['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-11', '2026-12-13'].map(esDiaDeSerie)).toEqual([false, true, false, true, false])
+  })
+  it('un capítulo va al próximo martes o viernes libre; lo demás deja esos días', () => {
+    const ocupados = new Set(['2026-12-08'])
+    expect(primerDiaLibre(ocupados, '2026-12-05', false, true)).toBe('2026-12-11')
+    expect(primerDiaLibre(new Set(), '2026-12-07', false, false)).toBe('2026-12-09')
+    expect(primerDiaLibre(new Set(), '2026-12-07')).toBe('2026-12-08')
+  })
+  it('la temporada toma los martes y viernes libres desde mañana, hasta 12', () => {
+    const dias = diasDeTemporada('2026-12-05', 4, new Set(['2026-12-11']))
+    expect(dias).toEqual(['2026-12-08', '2026-12-15', '2026-12-18', '2026-12-22'])
+    expect(diasDeTemporada('2026-12-05', 50)).toHaveLength(12)
+    expect(planTemporada(dias).feed.every((x) => x.serie === 'martin' && x.formato === 'reel')).toBe(true)
+  })
+})

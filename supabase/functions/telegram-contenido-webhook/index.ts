@@ -29,7 +29,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { transcribeAudio, extraerDeUrl, generarGuion, guionAContenidoRow, guionACuerpo, materialDeCuerpo } from '../_shared/guion-reel-core.ts'
 import { ahoraEnArgentina } from '../_shared/instagram.ts'
 import { diaCorto, horaDefecto, proximosHabiles } from '../_shared/propuestas-core.ts'
-import { diaSinChoque, diasConPieza, primerDiaLibre, primerTurnoLibre, turnosConHistoria } from '../_shared/ritmo-contenidos.ts'
+import { diaSinChoque, diasConPieza, esCapituloPieza, primerDiaLibre, primerTurnoLibre, turnosConHistoria } from '../_shared/ritmo-contenidos.ts'
 import { esFormato } from '../_shared/historias-core.ts'
 import { contextoDeGuion, esVideoTelegram, MAX_MB_TELEGRAM, textoVideoGrande } from '../_shared/grabaciones.ts'
 import { callbackLinkedin, mensajeLinkedin } from '../_shared/linkedin-diario.ts'
@@ -230,6 +230,26 @@ async function pedirPropuestas(token: string, admin: any, chatId: number, indica
   })())
 }
 
+/** '/temporada 8 temas…': reels-fabrica 'proponer' con { temporada, temas }. Sin número, 8 (un mes). */
+// deno-lint-ignore no-explicit-any
+async function pedirTemporada(token: string, admin: any, chatId: number, resto: string) {
+  const m = resto.match(/^(\d{1,2})\b\s*(.*)$/s)
+  const cantidad = Math.min(12, Math.max(1, m ? Number(m[1]) : 8))
+  const temas = (m ? m[2] : resto).trim()
+  await tgSend(token, chatId, `Armo ${cantidad} capítulos de «Los casos de Martín» para los próximos martes y viernes libres. Te llegan acá en un par de minutos para aprobarlos juntos.`)
+  // @ts-ignore EdgeRuntime existe en Supabase Edge Functions
+  EdgeRuntime.waitUntil((async () => {
+    const res = await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/reels-fabrica`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cron-secret': Deno.env.get('CRON_SECRET') ?? '' },
+      body: JSON.stringify({ action: 'proponer', temporada: cantidad, temas, autor_id: await directorId(admin) }),
+    }).catch(() => null)
+    const out = await res?.json().catch(() => ({})) as { propuestas?: number; error?: string; motivo?: string } | undefined
+    if (!res?.ok) await tgSend(token, chatId, `No pude armarlos: ${out?.error ?? 'la fábrica no respondió'}.`)
+    else if (!out?.propuestas) await tgSend(token, chatId, `No salió ningún capítulo${out?.motivo ? `: ${out.motivo}` : ''}.`)
+  })())
+}
+
 /** Motivos de descarte en un toque (contenido_propuestas / contenidos.motivo_descarte). Las propuestas nuevas los leen. */
 const MOTIVOS_DESCARTE: [string, string][] = [
   ['tema', 'El tema'], ['texto', 'El texto'], ['imagen', 'La imagen'],
@@ -351,7 +371,7 @@ async function callbackInstagram(token: string, callbackId: string, chatId: numb
     const { data: f } = await admin.from('contenidos').select('instagram_formato').eq('id', id).maybeSingle()
     const formato = (f as { instagram_formato?: string } | null)?.instagram_formato
     const { fecha: hoy } = ahoraEnArgentina(new Date())
-    const fecha = primerDiaLibre(await diasConPieza(admin, false, hoy, id), hoy)
+    const fecha = primerDiaLibre(await diasConPieza(admin, false, hoy, id), hoy, false, (await esCapituloPieza(admin, id)) || null)
     const hora = esFormato(formato) ? horaDefecto(formato) : '12:00'
     const { error } = await admin.from('contenidos').update({
       estado: 'aprobado', publicar_el: fecha, publicar_hora: hora, instagram_error: null,
@@ -377,17 +397,18 @@ async function callbackInstagram(token: string, callbackId: string, chatId: numb
   const formato = (fmt as { instagram_formato?: string } | null)?.instagram_formato
   let fecha = cont.publicar_el
   let hora = cont.publicar_hora?.slice(0, 5) ?? null
+  const capitulo = await esCapituloPieza(admin, id)
   if (!fecha || fecha < dosDiasAtras) {
     // Sin fecha (p. ej. un reel cortado de un video): el primer día libre de su tipo desde mañana, a la hora de su formato.
     if (formato === 'historia') {
       ;({ fecha, hora } = primerTurnoLibre(await turnosConHistoria(admin, hoy, id), hoy, ahoraEnArgentina(new Date()).hora, true))
     } else if (esFormato(formato)) {
-      fecha = primerDiaLibre(await diasConPieza(admin, false, hoy, id), hoy)
+      fecha = primerDiaLibre(await diasConPieza(admin, false, hoy, id), hoy, false, capitulo)
       hora = horaDefecto(formato)
     } else { fecha = proximosHabiles(hoy, 1)[0]; hora = '10:00' }
   }
   // Si su día ya tiene otra pieza del feed (o, si es historia, otra historia), va al primer día libre desde ahí.
-  if (fecha >= hoy) ({ fecha, hora } = await diaSinChoque(admin, id, formato, fecha, hora ?? '10:00'))
+  if (fecha >= hoy) ({ fecha, hora } = await diaSinChoque(admin, id, formato, fecha, hora ?? '10:00', capitulo))
   const { error } = await admin.from('contenidos').update({
     estado: 'aprobado', publicar_el: fecha, publicar_hora: hora, instagram_error: null,
   }).eq('id', id)
@@ -497,8 +518,14 @@ Deno.serve(async (req) => {
     // Un video grabado (suelto o respondiendo a un guion para grabar) se corta en reels.
     if (esVideoTelegram(msg)) { await recibirGrabacion(token, admin, msg); return new Response('ok') }
 
-    // Propuestas a pedido: '/propuestas para el 5 y el 6 a las 10 y a las 18, que hablen de …' (o «propuestas para …»).
     const textoPedido = (msg.text ?? '').trim()
+    // Temporada de «Los casos de Martín»: '/temporada 8' (o '/temporada 8 despidos, alquileres…'): capítulos para los
+    // próximos martes y viernes libres, para aprobar todos juntos.
+    if (/^\/?temporada\b/i.test(textoPedido)) {
+      await pedirTemporada(token, admin, chatId, textoPedido.replace(/^\/?temporada(@\w+)?/i, '').trim())
+      return new Response('ok')
+    }
+    // Propuestas a pedido: '/propuestas para el 5 y el 6 a las 10 y a las 18, que hablen de …' (o «propuestas para …»).
     if (/^\/?propuestas?\b/i.test(textoPedido)) {
       await pedirPropuestas(token, admin, chatId, textoPedido.replace(/^\/propuestas?(@\w+)?/i, '').trim())
       return new Response('ok')

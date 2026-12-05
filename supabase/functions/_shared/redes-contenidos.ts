@@ -149,11 +149,38 @@ async function publicarEn(admin: Admin, supabaseUrl: string, ctx: Contexto, c: C
   if ((count ?? 0) >= tope) {
     return { estado: 'omitido', motivo: `Ya se subieron ${tope} videos este mes, el máximo del plan gratis de Upload-Post.` }
   }
+  // Los capítulos de «Los casos de Martín» van primero (05/12/2026): un video que no es capítulo solo usa el cupo que
+  // sobra después de reservar los capítulos programados que faltan este mes.
+  const reserva = await capitulosPorSubir(admin, c.id)
+  if (reserva !== null && (count ?? 0) + reserva >= tope) {
+    return { estado: 'omitido', motivo: `El cupo de Shorts del mes queda para los ${reserva} capítulos de Los casos de Martín que faltan.` }
+  }
   const descripcion = [armarCaption(c.cuerpo, c.hashtags), 'Primera consulta virtual sin cargo, con un diagnóstico de tu caso: marcorossi.com.ar'].filter(Boolean).join('\n\n')
   const requestId = await subirAYoutube(ctx.up, {
     videoUrl: video, titulo: c.titulo, descripcion, tags: hashtagsSueltos(c.hashtags),
   })
   return { estado: 'procesando', procesoId: requestId }
+}
+
+/**
+ * Capítulos de la serie que faltan subir a YouTube este mes (programados o publicados en Instagram, sin fila en
+ * contenido_redes). null si `id` es un capítulo: ese va sin reserva.
+ */
+async function capitulosPorSubir(admin: Admin, id: string): Promise<number | null> {
+  const { data: caps } = await admin.from('contenido_propuestas').select('contenido_id')
+    .eq('serie', 'martin').not('contenido_id', 'is', null).limit(300)
+  const ids = ((caps ?? []) as { contenido_id: string }[]).map((x) => x.contenido_id)
+  if (ids.includes(id)) return null
+  if (!ids.length) return 0
+  const hoy = new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 10)
+  const finMes = new Date(Date.UTC(Number(hoy.slice(0, 4)), Number(hoy.slice(5, 7)), 0)).toISOString().slice(0, 10)
+  const { data: delMes } = await admin.from('contenidos').select('id').in('id', ids)
+    .in('estado', ['aprobado', 'publicado']).gte('publicar_el', `${hoy.slice(0, 7)}-01`).lte('publicar_el', finMes)
+  const delMesIds = ((delMes ?? []) as { id: string }[]).map((x) => x.id)
+  if (!delMesIds.length) return 0
+  const { data: subidos } = await admin.from('contenido_redes').select('contenido_id')
+    .eq('red', 'youtube').in('contenido_id', delMesIds).in('estado', ['publicado', 'procesando'])
+  return delMesIds.length - new Set(((subidos ?? []) as { contenido_id: string }[]).map((x) => x.contenido_id)).size
 }
 
 /** Revisa un video en proceso: null si sigue. */
