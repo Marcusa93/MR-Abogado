@@ -128,7 +128,7 @@ accidente, se ve el accidente (el choque de los autos, la caída de la persona).
 
 Respondé SOLO JSON: {"escenas":[{"objetos":[...],"acciones":[...]}, ...]}, una entrada por escena, en orden.
 
-"objetos" (hasta 6 por escena; solo cosas, no personas): { "tipo", "nombre", "en_caja"?: true, "piezas"? }.
+"objetos" (hasta 6 por escena; solo cosas físicas que se ven y se pueden tocar, no personas, lugares ni ideas: «la consulta virtual», «la garantía» o «el comercio» no son objetos): { "tipo", "nombre", "en_caja"?: true, "piezas"? }.
 - "tipo": uno de la lista que recibís si alguno sirve; si no, "libre".
 - "nombre": cómo lo llama la historia, una o dos palabras («heladera», «microondas», «bicicleta»).
 - "en_caja": true si llega embalado y lo sacan de la caja en la historia.

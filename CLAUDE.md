@@ -421,6 +421,29 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   (`EMPUJA`). Quien actúa sobre un objeto sale en plano de dos con él (`companero`). Un corte que queda tapado de punta a
   punta se descarta (`descartado` en `control_3d`). Prueba: `benchmark/historia.mts` (fixture
   `frontend/src/test/fixtures/historia-heladera.ts`).
+  **Cada cosa en su lugar (06/12/2026, capítulo de la heladera, tests en `desglose3d.test.ts`):** toda caja con
+  `contiene` va a la medida de lo que tiene (`medirCajas`); lugares y público no son personas (`NO_SON_PERSONAS`); el
+  desglose no agrega carteles; el abogado no está en la casa (`sala`) y heladera, cocina, lavarropas, televisor y cama
+  solo van en `sala` u `oficina` (`DOMESTICOS`). La cámara va a quien actúa en la toma, no a alguien quieto; cada
+  corte encuadra a las personas donde están en ese momento (`posicionEn`), y una caminata termina dentro de su toma.
+  Monitor, escritorio, pizarra y televisor cuentan como lo que tapa la cámara. Etiquetas: solo con una palabra que dice
+  la voz en esa escena (`etiquetaDicha`), ninguna con gráfico, una por toma, nunca seguidas y hasta tres por video
+  (`racionarEtiquetas`). Martín lleva su camisa también en los modelos informales y los papeles en la mano, al costado.
+  Quien camina se ve de frente: la cámara va adelante y al costado del destino (`camaraDeCaminata`; si empuja una
+  caja, de costado y lejos de la caja). Con un mostrador o escritorio entre dos, la cámara mira por encima del mueble
+  desde el lado del protagonista (`porEncimaDelMueble`); en un plano con un objeto, del lado de la persona (`delLadoDe`).
+  Si el director llama `protagonista` a Martín, `protagonistaEsMartin` le pone el id `martin` (y su camisa celeste).
+  En Blender, `sin_parpadeo` reemplaza los cuadros oscuros sueltos de Eevee por el bueno que sigue, y la heladera o el
+  lavarropas rotos no echan humo (temblor, rajadura y charco).
+  **Control de caras (06/12/2026, v8–v11):** al final de cada toma, `controlDeCara` revisa cada plano: si la persona
+  enfocada da la espalda a la cámara (más de 110° de su mirada, `rotaciones`) o algo alto o alguien queda en el medio
+  (`tapadoEntre`), la cámara gira alrededor de ella hasta verle la cara. Hacia dónde mira cada uno lo sigue el sistema:
+  al terminar de caminar, hacia donde iba o a quien vino a ver; al mirar o señalar un objeto, hacia el objeto (donde
+  quedó si se movió: `movidos`, que también corre su obstáculo). Se saca el `girar` de quien en la toma mira o le hablan.
+  Cada caminata siguiente de una toma tiene su corte (`camaraDeCaminata`, de costado y en paralelo si pasa de 6 m) y el
+  gesto al llegar, otro. Lo embalado no se abre ni se rompe antes de desembalar; quien se acerca a hablar queda a la
+  distancia del gesto aunque haya un mueble; las acciones se procesan en orden de tiempo; la gente sin id (los que
+  esperan en el banco) cuenta para no pegarles la cámara.
 - **Voz de Marco en los videos (04/12/2026):** historias y reels con voz, videos por escenas y escenario los lee Marco con
   su voz clonada en ElevenLabs (clonación profesional, `voice_id` `31bUNhoYde00h3b5NWzB`, modelo `eleven_v4`, plan
   Creator). `reels-fabrica` manda `voz_de` (`vozVideos()`, secreto `VOZ_VIDEOS=daniela` vuelve a Piper) y la VPS llama a

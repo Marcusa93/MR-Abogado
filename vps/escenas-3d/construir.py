@@ -20,6 +20,7 @@
 import json
 import math
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -284,7 +285,7 @@ USAR_MODELOS = EEVEE and MODELOS_DIR.exists() and os.environ.get("MODELOS_3D", "
 ESCALA_MODELO = 0.56  # 3,28 unidades del modelo → 1,84 m
 ANIM = {}  # id → {arm, acts, huesos, seg: [(desde, hasta, clip, modo)], gestos: [(desde, hasta)], ...}
 PIEL = {"clara": (0.80, 0.58, 0.45, 1), "oscura": (0.42, 0.27, 0.18, 1)}
-PELO_RGB = {"gris": (0.42, 0.42, 0.44, 1), "rubio": (0.78, 0.6, 0.3, 1), "rubio_marco": (0.62, 0.45, 0.2, 1), "castano": (0.25, 0.15, 0.08, 1), "negro": (0.04, 0.035, 0.03, 1)}
+PELO_RGB = {"gris": (0.42, 0.42, 0.44, 1), "rubio": (0.78, 0.6, 0.3, 1), "rubio_marco": (0.62, 0.45, 0.2, 1), "castano": (0.075, 0.038, 0.016, 1), "negro": (0.04, 0.035, 0.03, 1)}
 HUESOS_GESTO = {"cadera": "Torso", "cuello": "Neck", "hd": "UpperArm.L", "hi": "UpperArm.R"}
 ANTEBRAZOS = {"hd": "LowerArm.L", "hi": "LowerArm.R"}  # con el brazo levantado, el antebrazo se estira (si no, colgaba)
 
@@ -374,6 +375,8 @@ def persona_modelo(g, o):
                 color = pelo
             elif base in ("Black", "Suit") and traje:
                 color = traje
+            elif base == "Shirt" and traje and nombre.startswith(("Casual", "Worker")):
+                color = traje  # la ropa de los informales es la camisa (Martín: celeste); antes quedaba la gris del modelo
             elif base.startswith("Face"):
                 color = (0.018, 0.016, 0.02, 1)  # ojos y cejas oscuros (en blanco parecían lágrimas)
             if color is None:
@@ -381,6 +384,11 @@ def persona_modelo(g, o):
             m2 = m.copy()
             nodo = m2.node_tree.nodes.get("Principled BSDF") if m2.use_nodes else None
             if nodo is not None:
+                # Si el color venía de una textura, se corta el enlace: si no, el color nuevo no se veía (06/12/2026:
+                # Martín salía con el pelo claro y la camisa gris del modelo).
+                if not base.startswith(("Skin", "Face")):
+                    for enlace in list(nodo.inputs["Base Color"].links):
+                        m2.node_tree.links.remove(enlace)
                 nodo.inputs["Base Color"].default_value = color
                 if "Roughness" in nodo.inputs:
                     nodo.inputs["Roughness"].default_value = 0.75
@@ -1559,9 +1567,20 @@ def gesto(a, g, t0, t1, fin_toma):
                 GRANDES.add(a.get("id"))  # una caja grande va por el piso, delante: la empuja por su camino (mover)
                 EMPUJA[a.get("id")] = a.get("objeto")
             else:
-                frente = (math.sin(g.rotation_euler.z) * 0.45, -math.cos(g.rotation_euler.z) * 0.45)
-                clave(caja, "location", max(1, t0 - 1))
-                clave(caja, "location", t0 + 6, (g.location.x + frente[0], g.location.y + frente[1], 0.75))
+                tipo_obj = next((t_ for t_, gg, _o in TODOS if gg is caja), "")
+                if tipo_obj in ("documento", "papeles"):
+                    # Un papel se lleva en la mano, al costado y a la altura de la cintura (06/12/2026: el documento
+                    # símbolo, de 85 cm, iba delante del pecho y le tapaba la cara).
+                    rz = g.rotation_euler.z
+                    lado = (math.cos(rz) * 0.32 + math.sin(rz) * 0.12, math.sin(rz) * 0.32 - math.cos(rz) * 0.12)
+                    clave(caja, "location", max(1, t0 - 1))
+                    clave(caja, "scale", max(1, t0 - 1))
+                    clave(caja, "location", t0 + 6, (g.location.x + lado[0], g.location.y + lado[1], 0.55))
+                    clave(caja, "scale", t0 + 6, (0.42, 0.42, 0.42))
+                else:
+                    frente = (math.sin(g.rotation_euler.z) * 0.45, -math.cos(g.rotation_euler.z) * 0.45)
+                    clave(caja, "location", max(1, t0 - 1))
+                    clave(caja, "location", t0 + 6, (g.location.x + frente[0], g.location.y + frente[1], 0.75))
     for piv in PIVOTES_CUERPO if "modelo" not in P else ():
         OCUPADO.setdefault(P[piv].name, []).append((t0, t1))
     poner_pose(P, t0, {})
@@ -1665,10 +1684,13 @@ def romper(ident, g, t0, t1):
         f = t0 + k * 3
         clave(g, "location", f, (base.x + (0.03 if k % 2 else -0.03), base.y, base.z))
     clave(g, "location", t0 + 18, tuple(base))
-    for k in range(5):  # humo gris que sube
+    # Heladera y lavarropas sin humo ni chispas (06/12/2026): el humo low-poly parecía una piedra flotando; se nota roto
+    # por la rajadura, el temblor y el charco.
+    de_agua = any(t == "heladera" or t == "lavarropas" for t, gg, _ in TODOS if gg is g)
+    for k in range(0 if de_agua else 5):  # humo gris que sube
         f = t0 + 4 + k * 6
         efecto((w.x + (k - 2) * 0.08, w.y, w.z + alto + 0.05), 0.12 + 0.03 * k, "gris", f, f + 30, subir=0.7)
-    for k in range(6):  # chispas
+    for k in range(0 if de_agua else 6):  # chispas
         f = t0 + 2 + k * 3
         ang = k * 1.05
         efecto((w.x, w.y - 0.3, w.z + alto * 0.7), 0.03, "mostaza", f, f + 8, subir=0.25, desvio=(math.cos(ang) * 0.3, -0.15))
@@ -1681,7 +1703,7 @@ def romper(ident, g, t0, t1):
     clave(raja, "scale", 1, (0, 0, 0))
     clave(raja, "scale", max(1, t0 + 3), (0, 0, 0))
     clave(raja, "scale", t0 + 6, (1, 1, 1))
-    if any(t == "heladera" or t == "lavarropas" for t, gg, _ in TODOS if gg is g):
+    if de_agua:
         bpy.ops.mesh.primitive_cylinder_add(radius=0.5, depth=0.01, vertices=16, location=(w.x + 0.1, w.y - 0.6, 0.006))
         charco = bpy.context.object
         charco.data.materials.append(mat("celeste"))
@@ -2298,6 +2320,34 @@ def saturacion(h):
     return sum(max(p) - min(p) for p in h) / len(h) + desvio
 
 
+
+
+def brillo(h):
+    return sum(0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2] for p in h) / max(1, len(h))
+
+
+def sin_parpadeo(carpeta, cuadros):
+    """Eevee a veces saca uno a tres cuadros mucho más oscuros en medio de un plano o justo en un corte (en el video,
+    un parpadeo). Un tramo así, con cuadros normales de los dos lados, se reemplaza por el cuadro bueno siguiente. Un
+    corte a un plano más oscuro no se toca: ahí los cuadros siguientes también son oscuros."""
+    lista = [f for f in cuadros if (carpeta / f"{f:04d}.png").exists()]
+    b = [brillo(huella(carpeta / f"{f:04d}.png")) for f in lista]
+    arreglados, i = 0, 1
+    while i < len(lista):
+        ref = b[i - 1]
+        if ref > 0.02 and b[i] < 0.85 * ref:
+            j = next((k for k in range(i + 1, min(i + 4, len(lista))) if b[k] >= 0.85 * ref), None)
+            if j is not None:
+                for k in range(i, j):
+                    shutil.copyfile(carpeta / f"{lista[j]:04d}.png", carpeta / f"{lista[k]:04d}.png")
+                    b[k] = b[j]
+                    arreglados += 1
+                i = j
+        i += 1
+    if arreglados:
+        print(f"  cuadros oscuros reemplazados: {arreglados}")
+
+
 def render_con_control(carpeta):
     """Eevee sin pantalla a veces saca un cuadro antes de terminar de compilar los materiales: sale con un velo gris
     encima. Cada cuadro se compara con el anterior; si perdió el color de golpe, se vuelve a sacar (hasta 4 veces)."""
@@ -2335,6 +2385,7 @@ def render_con_control(carpeta):
         n += 1
     if repetidos:
         print(f"  cuadros repetidos por velo gris: {repetidos}")
+    sin_parpadeo(carpeta, range(esc.frame_start, esc.frame_end + 1, esc.frame_step))
     return n
 
 

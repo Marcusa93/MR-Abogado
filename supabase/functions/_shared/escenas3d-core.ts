@@ -39,6 +39,14 @@ export type Objeto3dTipo = typeof OBJETOS_3D[number]
  */
 export const MARTIN_3D = { color: 'celeste', pelo: 'castano' } as const
 
+/** Acciones del desglose cuyo «a» es otra persona. */
+/** Lo de una casa: solo en la casa (sala) o en una oficina, que puede ser el comercio que los vende. */
+const DOMESTICOS = ['heladera', 'cocina', 'lavarropas', 'televisor', 'cama']
+const LUGAR_DOMESTICO: string[] = ['sala', 'oficina']
+const A_PERSONA = new Set(['entregar', 'dar_la_mano', 'hablar', 'gritar'])
+/** Nombres que el desglose pone como «quien» o «a» y no son una persona del cuadro (lugares, el público). */
+const NO_SON_PERSONAS = /^(casa|hogar|estudio|calle|comercio|negocio|tienda|local|oficina|tribunal|juzgado|sala|banco|empresa|defensa|organismo|publico|camara|gente|todos|nadie|espectador|audiencia|telefono|celular)/
+
 /** Si el video es un capítulo de la serie (el guion o el material nombran a Martín). */
 export function esCapituloMartin(textos: string[]): boolean {
   return textos.some((t) => /\bMart[ií]n\b/.test(t))
@@ -317,6 +325,56 @@ export function etiquetaFiel(texto: string, locucion: string): boolean {
   return cifras(texto).every((c) => dichas.has(c))
 }
 
+/** Dónde está una persona en el segundo t de la toma: desde donde arrancó, siguiendo sus caminatas (ruta incluida). */
+export function posicionEn(id: string, t: number, acciones: Accion3d[], inicio: Map<string, number[]>): number[] {
+  const movs = acciones.filter((a) => a.accion === 'mover' && a.id === id && a.hasta).sort((a, b) => a.en - b.en)
+  let p = inicio.get(id) ?? movs[0]?.hasta ?? [0, 0]
+  for (const m of movs) {
+    if (t < m.en) break
+    const puntos = [p, ...((m.ruta ?? [m.hasta!]) as number[][])]
+    const frac = m.salto || m.dura <= 0 ? 1 : Math.min(1, (t - m.en) / m.dura)
+    if (frac >= 1) { p = puntos[puntos.length - 1]; continue }
+    const tramos = puntos.slice(1).map((q, k) => Math.hypot(q[0] - puntos[k][0], q[1] - puntos[k][1]))
+    let falta = frac * tramos.reduce((s, x) => s + x, 0)
+    for (const [k, l] of tramos.entries()) {
+      if (falta <= l || k === tramos.length - 1) {
+        const f = l > 0 ? Math.min(1, falta / l) : 1
+        const a = puntos[k], b = puntos[k + 1]
+        return [Math.round((a[0] + (b[0] - a[0]) * f) * 100) / 100, Math.round((a[1] + (b[1] - a[1]) * f) * 100) / 100]
+      }
+      falta -= l
+    }
+  }
+  return [p[0], p[1]]
+}
+
+/**
+ * Una etiqueta repite algo que la voz dice en esa escena (una palabra de cinco letras o más, o una cifra): «REPARACIÓN»
+ * aparecía en tomas que hablaban de otra cosa (06/12/2026).
+ */
+export function etiquetaDicha(texto: string, locucion: string): boolean {
+  const norm = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const dichas = new Set(norm(locucion).split(/[^a-z0-9]+/).filter(Boolean))
+  const claves = norm(texto).split(/[^a-z0-9]+/).filter((w) => w.length >= 5 || /\d/.test(w))
+  return claves.length > 0 && claves.some((w) => dichas.has(w))
+}
+
+/**
+ * Pocas etiquetas en todo el video (06/12/2026, Marco: sobraban): como mucho una por toma, nunca en dos tomas
+ * seguidas, sin repetir un texto y hasta tres en total.
+ */
+export function racionarEtiquetas(tomas: { etiquetas: { texto: string }[] }[], maximo = 3): void {
+  const usadas = new Set<string>()
+  let antes = false
+  for (const t of tomas) {
+    const et = t.etiquetas.find((x) => !usadas.has(x.texto.toLowerCase()))
+    if (!et || antes || usadas.size >= maximo) { t.etiquetas = []; antes = false; continue }
+    t.etiquetas = [et]
+    usadas.add(et.texto.toLowerCase())
+    antes = true
+  }
+}
+
 /** Segundos aproximados de una escena (unas 2,4 palabras por segundo). */
 export const segundosDe = (locucion: string) => Math.max(2.5, locucion.split(/\s+/).filter(Boolean).length / 2.4 + 0.35)
 
@@ -429,6 +487,19 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     }
     objetos.push(obj)
   }
+  // Cada cosa en su lugar (06/12/2026): el abogado no está en la casa del protagonista (aparecía parado en el living
+  // mientras Martín abría la caja) y una heladera, una cocina o una cama no van en el estudio, el tribunal o una
+  // oficina de atención (la heladera de la historia quedaba en un rincón del estudio).
+  const fueraDeLugar = (o: Objeto3d) =>
+    (lugar === 'sala' && o.id === 'abogado' && objetos.some((p) => p !== o && (p.tipo === 'persona' || p.tipo === 'persona_sentada'))) ||
+    (!LUGAR_DOMESTICO.includes(lugar) && DOMESTICOS.includes(o.tipo))
+  for (let k = objetos.length - 1; k >= 0; k--) {
+    const o = objetos[k]
+    if (!fueraDeLugar(o)) continue
+    objetos.splice(k, 1)
+    if (o.id) ids.delete(o.id)
+    for (const c of objetos) if (c.contiene && c.contiene === o.id) delete c.contiene
+  }
   if (!objetos.length) return null
   // Sin personas el mundo queda vacío: un protagonista frente a la cámara por defecto.
   if (!objetos.some((o) => o.tipo === 'persona' || o.tipo === 'persona_sentada')) {
@@ -479,7 +550,9 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     const personaDe = (quien: string): Objeto3d | undefined => {
       if (quienEs.has(quien)) return objetos.find((o) => o.id === quienEs.get(quien))
       let p = quien === 'protagonista' ? prota : objetos.find((o) => (o.tipo === 'persona' || o.tipo === 'persona_sentada') && o.id === quien)
-      if (!p && /^[a-z][a-z_]{2,17}$/.test(quien)) {
+      // En la casa del protagonista no aparece el abogado (la llamada al estudio se ve del lado de quien llama).
+      if (quien === 'abogado' && lugar === 'sala') return undefined
+      if (!p && /^[a-z][a-z_]{2,17}$/.test(quien) && !NO_SON_PERSONAS.test(quien)) {
         // Un rol que la historia necesita y el director no puso (el vendedor, el chofer): una persona más, cerca.
         const id = idNuevo(quien)
         const l = lugarParaObjeto('silla', [prota.x, prota.y], obstaculos(), lim, gente.map((o) => [o.x, o.y]), afuera)
@@ -497,6 +570,9 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       let ob = buscar(o.nombre) ?? (o.tipo !== 'libre' ? buscar(o.tipo) : undefined)
       if (!ob) {
         if (o.tipo !== 'libre' && !permitidos.has(o.tipo)) continue
+        if (DOMESTICOS.includes(o.tipo) && !LUGAR_DOMESTICO.includes(lugar)) continue
+        // Carteles y edificios no se agregan sueltos: «consulta virtual» quedó como un cartel parado delante de todos.
+        if (['cartel', 'cartel_pared', 'edificio', 'calle', 'puerta', 'ventana'].includes(o.tipo)) continue
         const huella = o.piezas ? huellaPiezas(o.piezas) : undefined
         const l = lugarParaObjeto(o.tipo, [prota.x, prota.y], obstaculos(), lim, gente.map((g) => [g.x, g.y]), afuera, huella)
         if (!l) continue
@@ -519,7 +595,9 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     for (const [i, e] of desglose.entries()) {
       for (const a of e.acciones) {
         const p = personaDe(a.quien)
-        if (a.a && !buscar(a.a)) personaDe(a.a)
+        // «a» es una persona solo en lo que se hace con otro (hablar, entregar, dar la mano, gritar); «entrar a casa» o
+        // «hablarle al público» no suman a nadie (06/12/2026: aparecían personas llamadas casa, estudio y publico).
+        if (a.a && A_PERSONA.has(a.accion) && !NO_SON_PERSONAS.test(a.a) && !buscar(a.a)) personaDe(a.a)
         if (i === 0 && a.accion === 'entrar' && p && !afuera) {
           if (!objetos.some((o) => o.tipo === 'puerta')) objetos.push({ tipo: 'puerta', pared: 'oeste', x: 0, y: 0 })
           const [px, py] = puertaDe()
@@ -549,12 +627,27 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     const dentroDe = objetos.find((o) => o.id === caja.contiene)
     if (dentroDe) { dentroDe.x = caja.x; dentroDe.y = caja.y; dentroDe.rot = caja.rot ?? 0 }
   }
-  const acomodarCajas = () => { for (const c of objetos) if (c.contiene) mudarContenido(c) }
+  /**
+   * Toda caja con algo adentro va a la medida de lo que tiene (06/12/2026: la caja que ponía el director venía sin
+   * medidas, Blender ponía la caja chica de 60 cm y la heladera quedaba a la vista, levantada en el aire al llevarla).
+   */
+  const medirCajas = () => {
+    for (const c of objetos) {
+      if (c.tipo !== 'caja' || !c.contiene || c.medidas) continue
+      const ob = objetos.find((o) => o.id === c.contiene)
+      if (!ob) { delete c.contiene; continue }
+      const h = huellaDe(ob) ?? HUELLA[ob.tipo] ?? [0.6, 0.6]
+      const altoObj = ob.piezas ? altoPiezas(ob.piezas) : ALTO_OBJETO[ob.tipo] ?? 0.8
+      c.medidas = [Math.round((h[0] + 0.12) * 100) / 100, Math.round((h[1] + 0.12) * 100) / 100, Math.round((altoObj + 0.1) * 100) / 100]
+    }
+  }
+  const acomodarCajas = () => { medirCajas(); for (const c of objetos) if (c.contiene) mudarContenido(c) }
   {
     const gente = objetos.filter((o) => o.tipo === 'persona' || o.tipo === 'persona_sentada')
     const prota = gente.find((o) => o.id === 'martin') ?? gente.find((o) => o.id && o.id !== 'abogado') ?? gente[0]
     for (const tipo of objetosDeLaVoz(locuciones)) {
       if (!permitidos.has(tipo) || objetos.some((o) => o.tipo === tipo) || ids.has(tipo) || !prota) continue
+      if (DOMESTICOS.includes(tipo) && !LUGAR_DOMESTICO.includes(lugar)) continue
       if (tipo === 'notebook') {
         const mesa = objetos.find((o) => o.tipo === 'mesa') ?? objetos.find((o) => o.tipo === 'escritorio')
         if (!mesa) continue
@@ -566,11 +659,15 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       const lugarObj = lugarParaObjeto(tipo, [prota.x, prota.y], obstaculos(), lim, gente.map((o) => [o.x, o.y]), afuera)
       if (lugarObj) { objetos.push({ tipo: tipo as Objeto3dTipo, id: tipo, ...lugarObj }); ids.add(tipo) }
     }
+    medirCajas()
     completarConDesglose(gente, prota)
     acomodarPersonas(gente, obstaculos(), lim)
     acomodarCajas()
   }
   const OBST = obstaculos()
+  /** Gente sin nombre (los que esperan en el banco): no actúa, pero la cámara no puede quedar pegada a su cabeza
+   * (06/12/2026, v10: una nuca ocupaba el cuadro en la sala de espera). */
+  const extras = objetos.filter((o) => !o.id && (o.tipo === 'persona' || o.tipo === 'persona_sentada')).map((o) => [o.x, o.y] as [number, number])
 
   const limCam = { x: afuera ? ancho / 2 : limX, y: afuera ? largo / 2 : limY, zMin: 0.4, zMax: afuera ? 40 : alto - 0.3 }
   const punto = (v: unknown, def: number[], lim: typeof limCam) => {
@@ -583,6 +680,8 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
   const rotaciones = new Map<string, number>()
   /** Dónde quedó lo que alguien llevó (la caja con la heladera): para acercarse a desembalarla y para la cámara. */
   const movidos = new Map<string, number[]>()
+  /** Lo que ya salió de su caja (se puede abrir, romper, mover). */
+  const desembalados = new Set<string>()
   const ubicar = (o: Objeto3d) => {
     if (!o.pared || afuera) {
       const q = o.id ? posiciones.get(o.id) ?? movidos.get(o.id) : undefined
@@ -602,8 +701,10 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     mesa: 1, escritorio: 1, estrado: 1.4, banco: 0.9, silla: 0.45, lampara: 0.45, planta: 0.5, balanza: 0.9, columna: 0.45,
     caja: 0.45, persona: 0.55, persona_sentada: 0.6, auto: 2.2, arbol: 1, impresora: 0.5, archivero: 0.4, sofa: 1.1,
     pizarra: 0.5, mostrador: 0.9, heladera: 0.5, cocina: 0.4, lavarropas: 0.4, televisor: 0.7, cama: 1.2, sillon: 0.55,
+    computadora: 0.35, notebook: 0.25,
   }
-  const ALTOS = ['lampara', 'planta', 'balanza', 'columna', 'arbol', 'persona', 'persona_sentada', 'heladera']
+  // Lo que tapa si queda entre la cámara y el sujeto (06/12/2026: el monitor del mostrador ocupaba medio cuadro).
+  const ALTOS = ['lampara', 'planta', 'balanza', 'columna', 'arbol', 'persona', 'persona_sentada', 'heladera', 'computadora', 'pizarra', 'televisor', 'escritorio']
   const despejada = (cam: Camara3d, sujeto: Objeto3d, suj: { x: number; y: number }, soloCuerpos = false, nadaEnMedio = true) => {
     for (const ob of objetos) {
       if (ob === sujeto || ob.pared || !RADIO[ob.tipo]) continue
@@ -699,7 +800,22 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       d = [num(q[0] + (vx / n) * minimo, d[0], -limX, limX), num(q[1] + (vy / n) * minimo, d[1], -limY, limY)]
     }
     const otros = [...posiciones].filter(([o]) => o !== id && o !== cerca?.id).map(([, q]) => q as [number, number])
-    return puntoLibre({ obstaculos: OBST, lim, personas: otros, separacion: 1.0 }, d[0], d[1])
+    const mapa = { obstaculos: OBST, lim, personas: otros, separacion: 1.0 }
+    const libre = puntoLibre(mapa, d[0], d[1])
+    // Si salir del mueble lo dejó pegado a quien vino a ver (06/12/2026, v9: el abogado quedó a medio metro de Martín y
+    // las cabezas se pisaban), se busca un punto libre a la distancia del gesto, alrededor de esa persona.
+    const q = cerca && posiciones.get(cerca.id)
+    if (q && cerca && Math.hypot(libre[0] - q[0], libre[1] - q[1]) < cerca.dist - 0.15) {
+      const a0 = Math.atan2(d[1] - q[1], d[0] - q[0])
+      for (const giro of [0, 25, -25, 50, -50, 75, -75, 100, -100, 135, -135, 180]) {
+        const a = a0 + (giro * Math.PI) / 180
+        const c: [number, number] = [q[0] + Math.cos(a) * cerca.dist, q[1] + Math.sin(a) * cerca.dist]
+        if (Math.abs(c[0]) > limX || Math.abs(c[1]) > limY) continue
+        const l = puntoLibre(mapa, c[0], c[1])
+        if (Math.hypot(l[0] - c[0], l[1] - c[1]) < 0.05) return l
+      }
+    }
+    return libre
   }
   /** El camino de quien camina (puntos de paso) esquivando muebles y a los demás; null si va derecho. */
   const rutaDe = (id: string, hasta: [number, number], cerca?: string, ignorar: string[] = []): [number, number][] | null => {
@@ -720,7 +836,10 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
    * Un sujeto virtual entre dos personas que interactúan en la toma, girado para que la cámara las vea de costado y con
    * la escala justa para que entren las dos (ancho visible de un 35 mm en vertical: 0,58 × distancia).
    */
+  let ultimaPareja: [number[], number[]] | undefined
+  let parejaConObjeto = false
   const companero = (sujeto: Objeto3d, pedido: string, crudas: unknown[]): Objeto3d | undefined => {
+    parejaConObjeto = false
     let otroId = pedido && pedido !== sujeto.id && posiciones.has(pedido) ? pedido : ''
     if (!otroId) {
       for (const a of crudas.map((x) => (x ?? {}) as Record<string, unknown>)) {
@@ -742,10 +861,11 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
         const cand = [a.id, a.objeto, a.a].map((v) => String(v ?? '').toLowerCase())
         if (!cand.includes(sujeto.id ?? '') && !['desembalar', 'romper', 'abrir', 'caer'].includes(String(a.accion))) continue
         const c = cand.find((k) => k && k !== sujeto.id && delObjeto(k))
-        if (c) { otroId = c; p1 = delObjeto(c); break }
+        if (c) { otroId = c; p1 = delObjeto(c); parejaConObjeto = true; break }
       }
     }
     const p0 = posiciones.get(sujeto.id ?? '')
+    ultimaPareja = p0 && p1 ? [p0, p1] : undefined
     if (!otroId || !p0 || !p1) return undefined
     const dx = p1[0] - p0[0], dy = p1[1] - p0[1]
     const sep = Math.hypot(dx, dy)
@@ -763,8 +883,156 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
    * gesto, se corta a él cuando lo hace y después a la reacción de a quién se dirige; si no, al otro personaje
    * (reacción) o a otro ángulo del mismo.
    */
-  const cortesDeToma = (sujeto: Objeto3d, plano: typeof PLANOS_3D[number], acciones: Accion3d[], segs: number) => {
+  /**
+   * Cámara para quien camina (06/12/2026: la cámara quedaba quieta, giraba para seguirlo y se le veía la nuca): adelante
+   * y al costado de adonde va, así camina hacia ella y se le ve la cara. Si empuja una caja grande, de costado y
+   * acompañándolo (de frente la caja lo tapa). Null si el recorrido es corto o no hay lugar.
+   */
+  const camaraDeCaminata = (p0: number[], p1: number[], empuja: boolean): Record<string, unknown> | null => {
+    const d = Math.hypot(p1[0] - p0[0], p1[1] - p0[1])
+    if (d < 1.2) return null
+    const ux = (p1[0] - p0[0]) / d, uy = (p1[1] - p0[1]) / d, nx = -uy, ny = ux
+    const libreEn = (q: number[]) => adentro(q) && !OBST.some((o) => dentro(o, q[0], q[1], 0.25)) &&
+      ![...extras, ...posiciones.values()].some((e) => Math.hypot(e[0] - q[0], e[1] - q[1]) < 1.2)
+    const r2 = (v: number) => Math.round(v * 100) / 100
+    // En un cuarto chico, con el protagonista contra la pared, las dos primeras no entraban y la cámara caía en el
+    // camino de la caja (06/12/2026, v8): se prueban más distancias antes de rendirse, siempre de costado.
+    const deCostado = [3.2, 2.6, 2.0, 1.7].flatMap((lado) => [0.35, 0.55, 0.15].map((al) => ({ al, ah: Math.min(0.9, al + 0.4), lado, adel: 0 })))
+    const formas = empuja ? deCostado
+      // Bien al costado y lejos: con la cámara cerca, a mitad de camino pasaba por al lado y salía del cuadro.
+      : [{ al: 1.6, ah: 1.3, lado: 3.0, adel: 1 }, { al: 1.2, ah: 1.0, lado: 2.4, adel: 1 }, { al: 1.0, ah: 0.8, lado: 1.8, adel: 1 }, ...deCostado]
+    // Recorrido largo (la calle, 20 m): la cámara lo acompaña en paralelo, a la misma altura del camino. Desde el
+    // destino se lo veía diminuto a lo lejos (06/12/2026, v8).
+    if (d > 6) {
+      for (const lado of [3.5, 2.6, 4.5]) {
+        for (const s of [1, -1]) {
+          const desde = [p0[0] + ux * 1.2 + nx * s * lado, p0[1] + uy * 1.2 + ny * s * lado, 1.5]
+          const hasta = [p1[0] - ux * 0.6 + nx * s * lado, p1[1] - uy * 0.6 + ny * s * lado, 1.5]
+          if (!libreEn(desde) || !libreEn(hasta)) continue
+          return { desde: desde.map(r2), hacia: [r2(p0[0]), r2(p0[1]), 1.3], hasta: hasta.map(r2), hacia_final: [r2(p1[0]), r2(p1[1]), 1.3], lente: 28 }
+        }
+      }
+    }
+    for (const f of formas) {
+      for (const s of [1, -1]) {
+        const desde = f.adel ? [p1[0] + ux * f.al + nx * s * f.lado, p1[1] + uy * f.al + ny * s * f.lado, 1.5]
+          : [p0[0] + ux * d * f.al + nx * s * f.lado, p0[1] + uy * d * f.al + ny * s * f.lado, 1.5]
+        const hasta = f.adel ? [p1[0] + ux * f.ah + nx * s * f.lado * 0.9, p1[1] + uy * f.ah + ny * s * f.lado * 0.9, 1.5]
+          : [p0[0] + ux * d * f.ah + nx * s * f.lado, p0[1] + uy * d * f.ah + ny * s * f.lado, 1.5]
+        if (!libreEn(desde) || !libreEn(hasta)) continue
+        return { desde: desde.map(r2), hacia: [r2(p0[0]), r2(p0[1]), 1.3], hasta: hasta.map(r2), hacia_final: [r2(p1[0]), r2(p1[1]), 1.3], lente: 24 }
+      }
+    }
+    return null
+  }
+  /**
+   * Si la cámara quedó más cerca del objeto que de la persona (el objeto en el medio), pasa al lado opuesto, girando
+   * media vuelta alrededor del centro de los dos. Si del otro lado no hay lugar, queda como estaba.
+   */
+  const delLadoDe = (cam: Record<string, unknown>, persona: number[], objeto: number[]): Record<string, unknown> => {
+    const d = cam.desde as number[] | undefined
+    if (!d) return cam
+    if (Math.hypot(d[0] - persona[0], d[1] - persona[1]) <= Math.hypot(d[0] - objeto[0], d[1] - objeto[1])) return cam
+    const cx = (persona[0] + objeto[0]) / 2, cy = (persona[1] + objeto[1]) / 2
+    const r2 = (v: number) => Math.round(v * 100) / 100
+    const girar = (q?: unknown) => { const v = q as number[] | undefined; return v ? [r2(2 * cx - v[0]), r2(2 * cy - v[1]), v[2]] : v }
+    const nueva = { ...cam, desde: girar(cam.desde), hasta: girar(cam.hasta ?? cam.desde) }
+    const ok = [nueva.desde, nueva.hasta].every((q) => q && adentro(q as number[]) && !OBST.some((o) => dentro(o, (q as number[])[0], (q as number[])[1], 0.25)))
+    return ok ? nueva : cam
+  }
+  /** Algo alto o alguien entre la cámara y la persona (en planta). */
+  const tapadoEntre = (c: number[], p: number[], gente: number[][]) => {
+    for (let t = 0.15; t <= 0.86; t += 0.1) {
+      const x = c[0] + (p[0] - c[0]) * t, y = c[1] + (p[1] - c[1]) * t
+      if (OBST.some((o) => ALTOS.includes(o.tipo) && dentro(o, x, y, 0.05))) return true
+      if (gente.some((g) => Math.hypot(g[0] - x, g[1] - y) < 0.35)) return true
+    }
+    return false
+  }
+  /**
+   * Si la persona que la cámara mira le da la espalda (más de 110° entre hacia dónde mira y la cámara) o algo la tapa,
+   * la cámara gira alrededor de ella, a la misma distancia, hasta un lugar libre desde donde se le ve la cara. Exportado
+   * el resultado en el mundo: Blender recibe la cámara ya corregida.
+   */
+  const controlDeCara = (cam: Camara3d, dondeEsta: (id: string) => number[], rots: Map<string, number>, camina: (id: string) => boolean) => {
+    const c = cam.desde, h = cam.hacia
+    if (!c || !h) return
+    // La persona enfocada: la más cercana a donde mira la cámara (los planos de dos miran al medio y no se tocan).
+    let id = '', p: number[] | undefined, mejor = 0.9
+    for (const k of posiciones.keys()) {
+      const q = dondeEsta(k)
+      const d = Math.hypot(q[0] - h[0], q[1] - h[1])
+      if (d < mejor) { mejor = d; id = k; p = q }
+    }
+    if (!p || camina(id)) return
+    const gente = [...[...posiciones.keys()].filter((k) => k !== id).map(dondeEsta), ...extras]
+    const r = ((rots.get(id) ?? objetos.find((o) => o.id === id)?.rot ?? 0) * Math.PI) / 180
+    const mira = Math.atan2(-Math.cos(r), Math.sin(r))
+    const ang = Math.atan2(c[1] - p[1], c[0] - p[0])
+    const dif = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)))
+    if (dif(ang, mira) <= (110 * Math.PI) / 180 && !tapadoEntre(c, p, gente)) return
+    const dist = Math.max(1.3, Math.hypot(c[0] - p[0], c[1] - p[1]))
+    for (const largo of [dist, dist * 0.85, dist * 1.2, 1.6]) {
+      for (const giro of [0, 30, -30, 55, -55, 80, -80]) {
+        const a = mira + (giro * Math.PI) / 180
+        const n = [p[0] + Math.cos(a) * largo, p[1] + Math.sin(a) * largo]
+        if (!adentro(n) || OBST.some((o) => dentro(o, n[0], n[1], 0.25)) || gente.some((g) => Math.hypot(g[0] - n[0], g[1] - n[1]) < 0.8) || tapadoEntre(n, p, gente)) continue
+        // El recorrido de la cámara gira lo mismo alrededor de la persona.
+        const rot = a - ang, cs = Math.cos(rot), sn = Math.sin(rot), esc = largo / Math.hypot(c[0] - p[0], c[1] - p[1])
+        const mover = (q: number[]) => {
+          const vx = (q[0] - p[0]) * esc, vy = (q[1] - p[1]) * esc
+          return [Math.round((p[0] + vx * cs - vy * sn) * 100) / 100, Math.round((p[1] + vx * sn + vy * cs) * 100) / 100, q[2]]
+        }
+        const hasta = cam.hasta ? mover(cam.hasta) : undefined
+        if (hasta && (!adentro(hasta) || OBST.some((o) => dentro(o, hasta[0], hasta[1], 0.25)))) { cam.hasta = [Math.round(n[0] * 100) / 100, Math.round(n[1] * 100) / 100, c[2]] }
+        else if (hasta) cam.hasta = hasta
+        cam.desde = [Math.round(n[0] * 100) / 100, Math.round(n[1] * 100) / 100, c[2]]
+        return
+      }
+    }
+  }
+  /**
+   * Plano de dos con un mostrador o un escritorio en el medio (06/12/2026: de costado se miraba a lo largo del mostrador
+   * y los tapaba): desde el lado de quien llega, en diagonal y un poco más alto, mirando a quien atiende.
+   */
+  const porEncimaDelMueble = (p0: number[], p1: number[]): Record<string, unknown> | null => {
+    const d = Math.hypot(p1[0] - p0[0], p1[1] - p0[1])
+    if (d < 0.8) return null
+    const entre = OBST.some((o) => ['mostrador', 'escritorio', 'mesa'].includes(o.tipo) &&
+      [0.3, 0.5, 0.7].some((t) => dentro(o, p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t, 0)))
+    if (!entre) return null
+    const ux = (p1[0] - p0[0]) / d, uy = (p1[1] - p0[1]) / d, nx = -uy, ny = ux
+    const r2 = (v: number) => Math.round(v * 100) / 100
+    const mira = [r2(p0[0] + ux * d * 0.7), r2(p0[1] + uy * d * 0.7), 1.3]
+    // Quien llega no puede quedar entre la cámara y quien atiende: su nuca tapaba al abogado (06/12/2026, v8).
+    const tapaQuienLlega = (c: number[]) => {
+      const vx = mira[0] - c[0], vy = mira[1] - c[1], l2 = vx * vx + vy * vy || 1
+      const t = Math.max(0, Math.min(1, ((p0[0] - c[0]) * vx + (p0[1] - c[1]) * vy) / l2))
+      return Math.hypot(c[0] + t * vx - p0[0], c[1] + t * vy - p0[1]) < 0.7
+    }
+    for (const [atras, lado] of [[1.4, 2.0], [1.0, 1.6], [0.6, 2.4], [0.2, 2.6], [0.6, 3.0], [-0.2, 2.4]]) {
+      for (const s of [1, -1]) {
+        const desde = [p0[0] - ux * atras + nx * s * lado, p0[1] - uy * atras + ny * s * lado, 1.75]
+        if (!adentro(desde) || OBST.some((o) => dentro(o, desde[0], desde[1], 0.25)) || tapaQuienLlega(desde)) continue
+        const hasta = [desde[0] + (mira[0] - desde[0]) * 0.1, desde[1] + (mira[1] - desde[1]) * 0.1, 1.72]
+        return { desde: desde.map(r2), hacia: mira, hasta: hasta.map(r2), hacia_final: mira, lente: 30 }
+      }
+    }
+    return null
+  }
+  const cortesDeToma = (sujeto: Objeto3d, plano: typeof PLANOS_3D[number], acciones: Accion3d[], segs: number, inicio: Map<string, number[]>) => {
     if (segs < 3.6) return []
+    // Cada corte encuadra a cada persona donde está en ese momento (06/12/2026: apuntaba adonde terminaba de caminar y
+    // el corte mostraba un rincón vacío del estudio mientras el abogado todavía iba para allá).
+    const finales = new Map(posiciones)
+    const enMomento = (t: number) => { for (const id of finales.keys()) posiciones.set(id, posicionEn(id, t, acciones, inicio)) }
+    try {
+      return cortesEn(sujeto, plano, acciones, segs, enMomento)
+    } finally {
+      for (const [id, q] of finales) posiciones.set(id, q)
+    }
+  }
+  const cortesEn = (sujeto: Objeto3d, plano: typeof PLANOS_3D[number], acciones: Accion3d[], segs: number, enMomento: (t: number) => void) => {
     // La reacción es de quien está cerca (a menos de 3,5 m), no de alguien que quedó en otra parte de la historia.
     const otro = (o: Objeto3d) => {
       const q0 = posiciones.get(o.id ?? '') ?? [o.x, o.y]
@@ -783,7 +1051,8 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       planes.push({ en: corte1, suj: actor, plano: actor === sujeto ? alterno(plano) : 'primer_plano', lado: 'izquierda' })
       const destino = gesto.a ? objetos.find((o) => o.id === gesto.a) : undefined
       const corte2 = corte1 + Math.max(1.5, (segs - corte1) / 2)
-      if (destino && segs - corte2 >= 1.4) planes.push({ en: corte2, suj: destino, plano: 'medio', lado: 'derecha' })
+      // El corte a la reacción es a una persona: a un objeto quedaba mirando una pared (la heladera no estaba ahí).
+      if (destino && esPersonaO(destino) && segs - corte2 >= 1.4) planes.push({ en: corte2, suj: destino, plano: 'medio', lado: 'derecha' })
     } else {
       // Si el sujeto camina, la cámara se queda con él (otro ángulo); si no, la reacción de quien está cerca.
       const reaccion = camina ? undefined : esPersonaO(sujeto) ? otro(sujeto) : personas[0]
@@ -791,7 +1060,11 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       const corte2 = corte1 + Math.max(1.6, (segs - corte1) / 2)
       if (segs >= 6.5 && segs - corte2 >= 1.5) planes.push({ en: corte2, suj: sujeto, plano: alterno(plano), lado: 'izquierda' })
     }
-    return planes.filter((p) => segs - p.en >= 1.3).map((p) => {
+    // Mientras alguien camina no se corta a él: la cámara de la caminata ya lo acompaña (los cortes quedaban de espaldas).
+    const caminando = (o: Objeto3d, t: number) => acciones.some((a) => a.accion === 'mover' && a.id === o.id && t >= a.en && t < a.en + a.dura)
+    return planes.filter((p) => segs - p.en >= 1.3 && !caminando(p.suj, p.en + 0.5)).map((p) => {
+      // Medio segundo después del corte: lo que ve el espectador apenas cambia el plano.
+      enMomento(p.en + 0.5)
       let cam = encuadrar(p.suj, p.plano, p.lado, p.plano === 'primer_plano' ? 'acercar' : 'lateral')
       // Si desde ningún lado se lo ve sin que el otro le tape la cara, el corte es el plano de dos.
       if (esPersonaO(p.suj) && !despejada(cam, p.suj, ubicar(p.suj))) {
@@ -833,9 +1106,18 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
   const fueraDelPaso = (cam: Camara3d, pasos: [number, number][]) => {
     const cerca = (c: number[]) => pasos.some((p) => Math.hypot(p[0] - c[0], p[1] - c[1]) < 1.0)
     const metida = (c: number[]) => OBST.some((o) => dentro(o, c[0], c[1], 0.15))
+    // Alguien entre la cámara y lo que mira (06/12/2026: la nuca de Martín ocupaba todo el cuadro al mirar las cuotas).
+    const tapa = (c: number[], h: number[]) => {
+      const vx = h[0] - c[0], vy = h[1] - c[1], l2 = vx * vx + vy * vy || 1
+      return pasos.some((p) => {
+        if (Math.hypot(p[0] - h[0], p[1] - h[1]) < 0.6) return false
+        const t = ((p[0] - c[0]) * vx + (p[1] - c[1]) * vy) / l2
+        return t > 0.05 && t < 0.85 && Math.hypot(c[0] + t * vx - p[0], c[1] + t * vy - p[1]) < 0.5
+      })
+    }
     for (const [clave, mira] of [['desde', 'hacia'], ['hasta', 'hacia_final']] as const) {
       const c = cam[clave], h = cam[mira]
-      if (!c || !h || !cerca(c)) continue
+      if (!c || !h || (!cerca(c) && !tapa(c, h))) continue
       const dx = c[0] - h[0], dy = c[1] - h[1], d = Math.hypot(dx, dy) || 1, a0 = Math.atan2(dy, dx)
       let puesta = false
       for (const largo of [Math.max(d, 2), Math.max(d, 2) * 1.3, Math.max(d, 2) * 1.6, Math.max(d * 0.8, 1.5)]) {
@@ -843,7 +1125,7 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
           const a = a0 + (giro * Math.PI) / 180
           const x = h[0] + Math.cos(a) * largo, y = h[1] + Math.sin(a) * largo
           const nuevo = [x, y, c[2]]
-          if (Math.abs(x) > limCam.x || Math.abs(y) > limCam.y || cerca(nuevo) || metida(nuevo)) continue
+          if (Math.abs(x) > limCam.x || Math.abs(y) > limCam.y || cerca(nuevo) || metida(nuevo) || tapa(nuevo, h)) continue
           cam[clave] = [Math.round(x * 100) / 100, Math.round(y * 100) / 100, c[2]]
           puesta = true
           break
@@ -975,7 +1257,9 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
   const tomasCrudas = Array.isArray(m.tomas) ? m.tomas : []
   // Dirección: el video lo cuentan las personas. Hasta un tercio de las tomas sobre un objeto, nunca dos seguidas
   // ni la primera; el resto, planos de los personajes (como los explicativos profesionales).
+  // El protagonista primero (Martín en la serie): es el sujeto por defecto y el del cierre.
   const personas = objetos.filter((o) => o.tipo === 'persona' || o.tipo === 'persona_sentada')
+    .sort((a, b) => Number(b.id === 'martin') - Number(a.id === 'martin'))
   // Ninguna toma solo sobre un objeto (05/12/2026): sin personas en cuadro, Marco las vio como tomas vacías. El objeto
   // se ve igual, al lado de quien lo usa.
   const maxObjetos = 0
@@ -983,25 +1267,41 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
   let objetoAntes = false
   const tomas: Toma3d[] = locuciones.map((locucion, i) => {
     const t0 = (tomasCrudas[i] && typeof tomasCrudas[i] === 'object' ? tomasCrudas[i] : {}) as Record<string, unknown>
-    const crudas0 = Array.isArray(t0.acciones) ? t0.acciones : []
+    // En orden de tiempo: con dos caminatas en desorden, la posición final quedaba en la primera y la toma siguiente
+    // apuntaba a un rincón vacío (06/12/2026, v9).
+    const crudas0 = (Array.isArray(t0.acciones) ? [...t0.acciones] : [])
+      .sort((a, b) => Number((a as Record<string, unknown>)?.en ?? 0) - Number((b as Record<string, unknown>)?.en ?? 0))
     const t: Record<string, unknown> = { ...t0, acciones: acercarParaGestos([...crudas0, ...faltantes(i, crudas0, segundosDe(locucion))].slice(0, 10), segundosDe(locucion)) }
     let c = (t.camara && typeof t.camara === 'object' ? t.camara : {}) as Record<string, unknown>
     // Planos: la IA elige qué se ve y el sistema calcula dónde va la cámara (más confiable que coordenadas sueltas).
-    const plano = de(PLANOS_3D, c.plano)
+    // Sin plano (la IA dio menos tomas que escenas o coordenadas sueltas), plano medio del protagonista: la última toma
+    // quedaba con la cámara por defecto, a 20 m en la calle, mirando una pared (06/12/2026).
+    const plano = de(PLANOS_3D, c.plano) ?? (personas.length ? 'medio' : undefined)
     let sujetoToma: Objeto3d | undefined
+    /** La cámara acompaña una caminata: ya va de costado al recorrido, no se corrige por quien camina. */
+    let camDeCaminata = false
     let planoToma: typeof PLANOS_3D[number] = plano ?? 'medio'
     if (plano) {
       const idSujeto = String(c.sujeto ?? '').toLowerCase()
       let sujeto = objetos.find((o) => o.id === idSujeto && idSujeto) ?? personas[0]
       let planoFinal: typeof PLANOS_3D[number] = plano
       const esPersona = (o?: Objeto3d) => o?.tipo === 'persona' || o?.tipo === 'persona_sentada'
+      // Quién actúa en esta toma (06/12/2026: mientras Martín abría la caja, la cámara mostraba al abogado parado).
+      const crudasToma = (Array.isArray(t.acciones) ? t.acciones : []).map((a) => (a ?? {}) as Record<string, unknown>)
+      const actores = personas.filter((p) => p.id && crudasToma.some((a) => String(a.id ?? '').toLowerCase() === p.id))
+      const sobre = (ob: Objeto3d) => actores.find((p) => crudasToma.some((a) => String(a.id ?? '').toLowerCase() === p.id &&
+        [a.a, a.objeto].some((v) => String(v ?? '').toLowerCase() === ob.id)))
       if (sujeto && !esPersona(sujeto) && sujeto.tipo !== 'edificio' && personas.length &&
         (i === 0 || i === locuciones.length - 1 || objetoAntes || tomasObjeto >= maxObjetos)) {
-        // Se cambia por un personaje: el protagonista o, para variar, el que lo acompaña.
+        // Se cambia por un personaje: quien hace algo con ese objeto, o quien actúa, o el protagonista.
         // El cierre es del protagonista (el remate de la historia), en plano medio.
         const ultima = i === locuciones.length - 1
-        sujeto = personas[!ultima && i % 2 === 1 && personas[1] ? 1 : 0]
+        sujeto = (!ultima && (sobre(sujeto) ?? actores[0])) || personas[0]
         planoFinal = i === 0 ? 'general' : ultima || i % 2 ? 'medio' : 'primer_plano'
+      } else if (esPersona(sujeto) && actores.length && !actores.includes(sujeto)) {
+        // Una persona que no hace nada en la toma no es el sujeto si otro está actuando (salvo que le hablen a ella).
+        const leHablan = crudasToma.some((a) => String(a.a ?? '').toLowerCase() === sujeto!.id)
+        if (!leHablan) sujeto = actores.find((p) => p.id === 'martin') ?? actores[0]
       }
       sujetoToma = sujeto
       planoToma = planoFinal
@@ -1012,18 +1312,36 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       // se ven los dos de costado, como en una película; si no, se veía a uno solo hablando y no se entendía con quién.
       const pareja = sujeto && esPersona(sujeto) && planoFinal !== 'primer_plano' && planoFinal !== 'detalle'
         ? companero(sujeto, String(c.con ?? '').toLowerCase(), Array.isArray(t.acciones) ? t.acciones : []) : undefined
-      if (sujeto && pareja) {
-        c = { ...encuadrar(pareja, 'medio', 'frente', 'acercar', true) }
+      // Si el sujeto camina en esta toma, la cámara acompaña la caminata (06/12/2026: con la caja, el plano de dos con
+      // la caja dejaba la cámara pegada a su nuca); si no, plano de dos o el plano pedido.
+      const camina = sujeto && esPersona(sujeto) && !sujeto.pared ? crudasToma
+        .find((a) => a.accion === 'mover' && String(a.id ?? '').toLowerCase() === sujeto!.id && Array.isArray(a.hasta)) : undefined
+      let deCaminata: Record<string, unknown> | null = null
+      let llega: number[] | undefined
+      const ahora = sujeto ? posiciones.get(sujeto.id ?? '') ?? [sujeto.x, sujeto.y] : [0, 0]
+      // Si solo se acerca a otro para un gesto (entregar, dar la mano), va el plano de dos: se entiende mejor.
+      if (sujeto && camina && !(pareja && camina._cerca)) {
+        llega = sujeto.id && posiciones.has(sujeto.id) ? destinoLibre(sujeto.id, camina.hasta, camina._cerca as { id: string; dist: number } | undefined) : [num((camina.hasta as unknown[])[0], sujeto.x, -limX, limX), num((camina.hasta as unknown[])[1], sujeto.y, -limY, limY)]
+        const empuja = crudasToma.some((a) => a.accion === 'llevar' && String(a.id ?? '').toLowerCase() === sujeto!.id &&
+          objetos.some((o) => o.id === String(a.objeto ?? '').toLowerCase() && o.tipo === 'caja'))
+        deCaminata = camaraDeCaminata(ahora, llega, empuja)
+      }
+      if (deCaminata) {
+        camDeCaminata = true
+        c = deCaminata
+      } else if (sujeto && pareja) {
+        // Desde el lado del protagonista (el que llega al mostrador), no desde atrás de quien atiende.
+        const prota = posiciones.get(personas[0]?.id ?? '')
+        const conObjeto = parejaConObjeto
+        const par = ultimaPareja && prota && ultimaPareja[1][0] === prota[0] && ultimaPareja[1][1] === prota[1]
+          ? [ultimaPareja[1], ultimaPareja[0]] : ultimaPareja
+        c = (par && porEncimaDelMueble(par[0], par[1])) || { ...encuadrar(pareja, 'medio', 'frente', 'acercar', true) }
+        // Con un objeto alto (la heladera, la caja), la cámara del lado de la persona: del otro, el objeto la tapaba.
+        if (conObjeto && ultimaPareja) c = delLadoDe(c, ultimaPareja[0], ultimaPareja[1])
       } else if (sujeto) {
         c = { ...encuadrar(sujeto, planoFinal, de(LADOS_3D, c.lado) ?? 'frente', de(MOVIMIENTOS_3D, c.movimiento) ?? 'acercar') }
-        // Si el sujeto camina en esta toma, la cámara lo acompaña hasta donde llega (si no, se iba del cuadro).
-        const camina = (Array.isArray(t.acciones) ? t.acciones : []).map((a) => (a ?? {}) as Record<string, unknown>)
-          .find((a) => a.accion === 'mover' && String(a.id ?? '').toLowerCase() === sujeto!.id && Array.isArray(a.hasta))
-        if (camina && !sujeto.pared) {
-          const ahora = posiciones.get(sujeto.id ?? '') ?? [sujeto.x, sujeto.y]
-          const llega = sujeto.id && posiciones.has(sujeto.id) ? destinoLibre(sujeto.id, camina.hasta, camina._cerca as { id: string; dist: number } | undefined) : [num((camina.hasta as unknown[])[0], sujeto.x, -limX, limX), num((camina.hasta as unknown[])[1], sujeto.y, -limY, limY)]
-          const dx = llega[0] - ahora[0]
-          const dy = llega[1] - ahora[1]
+        if (camina && llega) {
+          const dx = llega[0] - ahora[0], dy = llega[1] - ahora[1]
           const final = (q: unknown) => { const v = q as number[]; return [v[0] + dx, v[1] + dy, v[2]] }
           c = { ...c, hasta: final(c.hasta), hacia_final: final(c.hacia_final) }
         }
@@ -1042,6 +1360,7 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     }
     const segs = segundosDe(locucion)
     const inicioToma = new Map(posiciones)
+    const rotInicio = new Map(rotaciones)
     const acciones: Accion3d[] = []
     /** Quien empuja una caja grande en esta toma (la de la heladera): camina sin esquivarla. */
     const cajaQueLleva = new Map<string, Objeto3d>()
@@ -1069,8 +1388,12 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
             rotaciones.set(a, Math.round((Math.atan2(p0[0] - p1[0], -(p0[1] - p1[1])) * 180) / Math.PI))
           }
         } else if (a !== id && ids.has(a) && ['pensar', 'negar', 'senalar', 'cabizbajo', 'celebrar'].includes(accion)) {
-          // Mira o señala un objeto (la heladera rota): Blender lo gira hacia él.
+          // Mira o señala un objeto (la heladera rota): Blender lo gira hacia él. La cámara lo sabe, para tomarlo de
+          // frente y no de nuca (06/12/2026, v8).
           x.a = a
+          const p0 = posiciones.get(id), ob = objetos.find((o) => o.id === a)
+          const p1 = ob ? movidos.get(a) ?? [ob.x, ob.y] : undefined
+          if (p0 && p1 && Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) > 0.2) rotaciones.set(id, Math.round((Math.atan2(p1[0] - p0[0], -(p1[1] - p0[1])) * 180) / Math.PI))
         }
         const dice = textoGlobo(r.dice)
         if (dice && etiquetaFiel(dice, locucion) && ['gritar', 'hablar', 'negar', 'celebrar', 'senalar'].includes(accion)) x.dice = dice
@@ -1102,10 +1425,42 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
           if (ruta) x.ruta = ruta
           if (cerca) x.mira = cerca.id
           x.dura = Math.round(Math.min(Math.max(x.dura, largoCamino / PASO), Math.max(x.dura, segs - x.en)) * 100) / 100
+          // La caminata termina dentro de la toma (06/12/2026: seguía en la siguiente y la cámara de esa toma apuntaba
+          // adonde todavía no había llegado): si no entra, arranca antes y, si hace falta, camina más rápido.
+          if (x.en + x.dura > segs) {
+            x.en = Math.round(Math.max(0, segs - x.dura) * 100) / 100
+            x.dura = Math.round(Math.max(0.6, Math.min(x.dura, segs - x.en)) * 100) / 100
+          }
+          // Al llegar mira hacia donde caminaba (o a quien vino a ver): la cámara del corte siguiente lo toma de frente.
+          const tramo = [(posiciones.get(id) ?? x.hasta) as number[], ...((x.ruta ?? []) as number[][])]
+          const previo = tramo.length > 1 ? tramo[tramo.length - 2] : tramo[0]
+          const vista = (cerca && posiciones.get(cerca.id)) || previo
+          const vx = (cerca ? vista[0] - x.hasta[0] : x.hasta[0] - previo[0]), vy = (cerca ? vista[1] - x.hasta[1] : x.hasta[1] - previo[1])
+          if (Math.hypot(vx, vy) > 0.1) rotaciones.set(id, Math.round((Math.atan2(vx, -vy) * 180) / Math.PI))
           posiciones.set(id, x.hasta)
         } else x.hasta = [num((r.hasta as unknown[])?.[0], 0, -limX, limX), num((r.hasta as unknown[])?.[1], 0, -limY, limY)]
       }
       acciones.push(x)
+    }
+    // Lo embalado no se abre ni se rompe antes de sacarlo de la caja (06/12/2026, v8: la heladera se abría adentro de
+    // la caja): pasa a después de desembalar o, si todavía no se desembaló, se saca.
+    for (let k = acciones.length - 1; k >= 0; k--) {
+      const a = acciones[k]
+      const caja = objetos.find((o) => o.tipo === 'caja' && o.contiene === a.id)
+      if (!caja || desembalados.has(a.id) || !['abrir', 'romper', 'caer', 'mover'].includes(a.accion)) continue
+      const des = acciones.find((b) => b.accion === 'desembalar' && b.id === caja.id)
+      const fin = des ? des.en + des.dura : Infinity
+      if (a.en >= fin) continue
+      if (fin + 0.4 < segs) { a.en = Math.round(fin * 100) / 100; a.dura = Math.min(a.dura, Math.round((segs - fin) * 100) / 100) }
+      else acciones.splice(k, 1)
+    }
+    for (const b of acciones) if (b.accion === 'desembalar') { const c = objetos.find((o) => o.id === b.id); if (c?.contiene) desembalados.add(c.contiene) }
+    // Un giro de quien en la misma toma mira o le habla a algo lo dejaba de espaldas (06/12/2026, v8: «Ahí lo ve» con
+    // Martín de nuca): Blender ya lo gira hacia lo que mira, así que el giro se saca.
+    for (let k = acciones.length - 1; k >= 0; k--) {
+      const g = acciones[k]
+      // También quien escucha: alguien le habla y se gira hacia él.
+      if (g.accion === 'girar' && acciones.some((b) => (b.id === g.id || b.a === g.id) && b.a && ES_GESTO(b.accion))) acciones.splice(k, 1)
     }
     // Quien lleva algo en brazos lo lleva mientras camina (se iba con los brazos estirados y la caja quedaba atrás).
     for (const l of acciones.filter((a) => a.accion === 'llevar')) {
@@ -1121,6 +1476,12 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
         const delante = 0.45 + (caja?.medidas?.[1] ?? 0) / 2
         if (l.objeto) movidos.set(l.objeto, [Math.round((fin[0] + ((fin[0] - previo[0]) / d) * delante) * 100) / 100, Math.round((fin[1] + ((fin[1] - previo[1]) / d) * delante) * 100) / 100])
         if (caja?.contiene && l.objeto) movidos.set(caja.contiene, movidos.get(l.objeto)!)
+        // Los muebles que se mueven tapan donde quedan, no donde estaban (06/12/2026, v9: la heladera desembalada quedó
+        // entre la cámara del corte y Martín, y Blender acercó la cámara hasta su cabeza).
+        for (const id of [l.objeto, caja?.contiene]) {
+          const q = id ? movidos.get(id) : undefined
+          if (q) for (const o of OBST) if (o.id === id) { o.x = q[0]; o.y = q[1] }
+        }
       }
     }
     // Primero los gestos (giran al personaje y le dan lo que lleva), después lo que se mueve; pero el gesto que se hace
@@ -1132,7 +1493,7 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     for (const e of Array.isArray(t.etiquetas) ? t.etiquetas.slice(0, 4) : []) {
       const r = (e ?? {}) as Record<string, unknown>
       const texto = textoSeguro(r.texto, 26)
-      if (!texto || !etiquetaFiel(texto, locucion) || etiquetas.length >= 2) continue
+      if (!texto || !etiquetaFiel(texto, locucion) || !etiquetaDicha(texto, locucion) || etiquetas.length >= 1) continue
       const id = String(r.id ?? '').toLowerCase()
       const et: Etiqueta3d = { texto, en: num(r.en, 0.4, 0, Math.max(0, segs - 1)) }
       if (ids.has(id)) et.id = id
@@ -1141,11 +1502,31 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     }
     const toma: Toma3d = { camara: { desde, hacia, hasta, hacia_final: haciaFinal, lente: num(c.lente, 28, 16, 85) }, acciones, etiquetas }
     if (sujetoToma && plano) {
-      const cortes = cortesDeToma(sujetoToma, planoToma, acciones, segs)
+      const cortes = cortesDeToma(sujetoToma, planoToma, acciones, segs, inicioToma)
+      // Más de una caminata en la toma (06/12/2026, v11: cruzaba al mostrador y entregaba el reclamo de espaldas, con
+      // la cámara de la primera caminata): un corte que acompaña cada caminata siguiente y otro al gesto que hace al
+      // llegar, que el control de caras deja de frente.
+      const r2 = (v: number) => Math.round(v * 100) / 100
+      const caminatas = acciones.filter((a) => a.accion === 'mover' && !a.salto && a.hasta && posiciones.has(a.id))
+      for (const [n, w] of caminatas.entries()) {
+        if (n === 0 && camDeCaminata) continue
+        const p0 = posicionEn(w.id, w.en, acciones, inicioToma), p1 = w.hasta as number[]
+        const cam = camaraDeCaminata(p0, p1, !!cajaQueLleva.get(w.id))
+        if (cam && !cortes.some((k) => Math.abs(k.en - w.en) < 0.8)) cortes.push({ ...(cam as unknown as Camara3d), en: r2(Math.max(0.3, w.en)), _caminata: true } as Camara3d & { en: number })
+        const gesto = acciones.find((g) => g.id === w.id && ES_GESTO(g.accion) && g.accion !== 'llevar' && g.en >= w.en + w.dura - 0.3)
+        if (!gesto || cortes.some((k) => k.en > w.en + w.dura - 0.3 && k.en <= gesto.en + 0.6)) continue
+        const otro = gesto.a ? posicionEn(gesto.a, gesto.en, acciones, inicioToma) : undefined
+        const dir = otro ? Math.atan2(otro[1] - p1[1], otro[0] - p1[0]) : Math.atan2(p1[1] - p0[1], p1[0] - p0[0])
+        const a = dir + (50 * Math.PI) / 180
+        const desde = [r2(p1[0] + Math.cos(a) * 2.2), r2(p1[1] + Math.sin(a) * 2.2), 1.6]
+        const mira = otro ? [r2((p1[0] * 2 + otro[0]) / 3), r2((p1[1] * 2 + otro[1]) / 3), 1.4] : [r2(p1[0]), r2(p1[1]), 1.45]
+        if (gesto.en < segs - 0.6) cortes.push({ desde, hacia: mira, hasta: desde, hacia_final: mira, lente: 32, en: r2(gesto.en) } as Camara3d & { en: number })
+      }
+      cortes.sort((x, y) => x.en - y.en)
       if (cortes.length) toma.camara.cortes = cortes
     }
     // La cámara nunca queda donde pasa o está una persona en esta toma (se metía adentro del que caminaba hacia ella).
-    const pasos: [number, number][] = [...inicioToma.values(), ...posiciones.values()] as [number, number][]
+    const pasos: [number, number][] = [...inicioToma.values(), ...posiciones.values(), ...extras] as [number, number][]
     for (const a of acciones) {
       if (a.accion !== 'mover') continue
       let p = (inicioToma.get(a.id) ?? a.hasta) as [number, number]
@@ -1155,7 +1536,11 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
         p = q
       }
     }
-    for (const cam of [toma.camara, ...(toma.camara.cortes ?? [])]) fueraDelPaso(cam, pasos)
+    // La cámara de una caminata ya va de costado al recorrido: el paso del propio caminante la sacaba de ahí y la dejaba
+    // en el camino de la caja (06/12/2026, v8).
+    const deCaminar = (k: Camara3d) => !!(k as Camara3d & { _caminata?: boolean })._caminata
+    for (const cam of [...(camDeCaminata ? [] : [toma.camara]), ...(toma.camara.cortes ?? []).filter((k) => !deCaminar(k))]) fueraDelPaso(cam, pasos)
+    for (const k of toma.camara.cortes ?? []) delete (k as Camara3d & { _caminata?: boolean })._caminata
     // Un corte a la misma cámara no es un corte: se saca.
     if (toma.camara.cortes) {
       const igual = (p: Camara3d, q: Camara3d) => JSON.stringify([p.desde, p.hacia]) === JSON.stringify([q.desde, q.hacia])
@@ -1163,13 +1548,24 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       if (quedan.length) toma.camara.cortes = quedan
       else delete toma.camara.cortes
     }
+    // Control final de caras (06/12/2026, pedido de Marco: en cada corrida aparecían nucas y heladeras tapando, según
+    // el mundo que armaba la IA): en cada plano, si la persona enfocada da la espalda a la cámara o algo alto queda en el
+    // medio, la cámara gira alrededor de ella hasta verle la cara. La cámara de una caminata ya va bien y no se toca.
+    for (const [k, cam] of [toma.camara, ...(toma.camara.cortes ?? [])].entries()) {
+      if (k === 0 && camDeCaminata) continue
+      const en = k === 0 ? 0 : (cam as Camara3d & { en?: number }).en ?? 0
+      controlDeCara(cam, (id) => posicionEn(id, en + 0.4, acciones, inicioToma), k === 0 ? rotInicio : rotaciones,
+        (id) => acciones.some((a) => a.id === id && a.accion === 'mover' && a.en <= en + 0.4 && a.en + a.dura >= en + 0.4))
+    }
     const grafico = validarGrafico(t.grafico, locucion, fuentes, locuciones.slice(0, i).join(' '))
-    if (grafico) toma.grafico = grafico
+    // Con un gráfico en pantalla, ninguna etiqueta: se amontonaban dos textos.
+    if (grafico) { toma.grafico = grafico; toma.etiquetas = [] }
     const historia = String(t.historia ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
     if (historia) toma.historia = historia
     return toma
   })
 
+  racionarEtiquetas(tomas)
   const mundo: Mundo3d = { lugar, ancho, largo, alto, objetos, tomas }
   const cielo = de(COLORES_3D, m.cielo)
   if (afuera && cielo) mundo.cielo = cielo
@@ -1216,7 +1612,33 @@ export function validarEscenario3d(crudo: unknown, locuciones: string[], fuentes
     partes.push(parte)
     desde += cuantas[i]
   }
-  return { ...partes[0], tomas: partes.flatMap((x) => x.tomas), partes }
+  const todas = partes.flatMap((x) => x.tomas)
+  racionarEtiquetas(todas)
+  return { ...partes[0], tomas: todas, partes }
+}
+
+/**
+ * En un capítulo de la serie, el protagonista es «martin» aunque el director lo llame de otra forma (06/12/2026: lo
+ * llamó «protagonista» y salió con otra ropa). Renombra la primera persona que no es el abogado en todo el mundo.
+ */
+export function protagonistaEsMartin(mundo: unknown): void {
+  const partes = ((mundo as { partes?: unknown[] })?.partes ?? [mundo]) as Record<string, unknown>[]
+  const personas = partes.flatMap((p) => (Array.isArray(p?.objetos) ? p.objetos : []) as Record<string, unknown>[])
+    .filter((o) => o && (o.tipo === 'persona' || o.tipo === 'persona_sentada'))
+  if (personas.some((o) => String(o.id ?? '').toLowerCase() === 'martin')) return
+  const viejo = String((personas.find((o) => String(o.id ?? '').toLowerCase() === 'protagonista') ??
+    personas.find((o) => o.id && String(o.id).toLowerCase() !== 'abogado'))?.id ?? '')
+  if (!viejo) return
+  const CLAVES = new Set(['id', 'a', 'sujeto', 'con', 'objeto', 'mira'])
+  const cambiar = (v: unknown): void => {
+    if (Array.isArray(v)) { v.forEach(cambiar); return }
+    if (!v || typeof v !== 'object') return
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      if (CLAVES.has(k) && typeof x === 'string' && x.toLowerCase() === viejo.toLowerCase()) (v as Record<string, unknown>)[k] = 'martin'
+      else cambiar(x)
+    }
+  }
+  cambiar(mundo)
 }
 
 /** La respuesta entera de la IA (JSON con el mundo). */
@@ -1224,7 +1646,9 @@ export function leerMundo3d(crudo: string | null, locuciones: string[], fuentes:
   if (!crudo) return null
   try {
     const j = JSON.parse(crudo.replace(/^```(?:json)?\s*|\s*```$/g, ''))
-    return validarEscenario3d((j as { mundo?: unknown })?.mundo ?? j, locuciones, fuentes, desglose)
+    const mundo = (j as { mundo?: unknown })?.mundo ?? j
+    if (esCapituloMartin(locuciones)) protagonistaEsMartin(mundo)
+    return validarEscenario3d(mundo, locuciones, fuentes, desglose)
   } catch {
     return null
   }
