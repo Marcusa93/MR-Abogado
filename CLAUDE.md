@@ -166,7 +166,7 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   Telegram (bot de contenidos, callbacks `cp_*`, `cp_todas` al final del lote). «Aprobar todas» (`aprobar_lote`) las deja
   `en_cola` y el cron `contenido-cola` (cada 2 min, action `cola`) las manda a la fábrica de a dos. **Lo confirmado se
   programa solo**: al terminar, la pieza queda aprobada para su día (`_shared/ritmo-contenidos.ts`, `programarPieza`;
-  si su hora pasó, el primer día libre) y llega por Telegram con «No publicar» (`pz_borr`) / «Descartar». Las piezas
+  si su hora pasó, el primer día libre) y llega por Telegram con «Publicar ya» (`pz_ya`), «Otro día» u «Otro turno» si es historia (`pz_otro`: el primer libre después del que tenía), «No publicar» (`pz_borr`) y «Descartar» (`botonesPiezaProgramada`, 05/12/2026). Las piezas
   hechas a mano siguen con Programar / Descartar (`pz_prog`); cada una se descarga desde Contenidos (video o placas, «Copiar
   texto», `AccionesDescarga` en `reels.tsx`) para subirla a mano a TikTok. A las 18:00 AR, `instagram-programados` avisa si mañana no
   hay nada del feed, con las piezas listas para programar (`pz_vacio`) o «Pedir propuestas» (`cp_pedir`). Fondos:

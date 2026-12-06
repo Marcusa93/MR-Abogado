@@ -140,12 +140,20 @@ export async function programarPieza(
   return { fecha: f, hora: h }
 }
 
+/** Botones de una pieza ya programada (Telegram): publicarla ya, moverla, sacarla o descartarla. */
+export function botonesPiezaProgramada(id: string, formato: string | null | undefined): { text: string; callback_data: string }[][] {
+  return [
+    [{ text: 'Publicar ya', callback_data: `pz_ya:${id}` }, { text: esHistoria(formato) ? 'Otro turno' : 'Otro día', callback_data: `pz_otro:${id}` }],
+    [{ text: 'No publicar', callback_data: `pz_borr:${id}` }, { text: 'Descartar', callback_data: `pz_no:${id}` }],
+  ]
+}
+
 /** Mensaje de la pieza que quedó programada sola. */
 export function textoPiezaProgramada(formato: FormatoPieza, titulo: string, fecha: string, hora: string, extra = ''): string {
   const n = NOMBRE_FORMATO[formato]
   const Nombre = n.nombre[0].toUpperCase() + n.nombre.slice(1)
   const programada = n.articulo === 'la' ? 'programada' : 'programado'
-  return `${Nombre} ${n.listo}${extra} y ${programada} para el ${diaCorto(fecha, hora)}: «${titulo}». Sale sola a esa hora. Si no querés que salga, tocá «No publicar».`
+  return `${Nombre} ${n.listo}${extra} y ${programada} para el ${diaCorto(fecha, hora)}: «${titulo}». Sale sola a esa hora; podés publicarla ya, pasarla ${n.nombre === 'historia' ? 'al turno siguiente' : 'a otro día'} o sacarla con «No publicar».`
 }
 
 export interface BorradorListo { id: string; titulo: string; formato: FormatoPieza }

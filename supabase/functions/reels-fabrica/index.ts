@@ -111,7 +111,7 @@ import {
 } from '../_shared/propuestas-core.ts'
 import { generarGuion, type Guion, guionAContenidoRow } from '../_shared/guion-reel-core.ts'
 import { DIAS_SIN_REPETIR_FUENTE, GUIONES_POR_SEMANA, textoGuionParaGrabar } from '../_shared/grabaciones.ts'
-import { programarPieza, textoPiezaProgramada } from '../_shared/ritmo-contenidos.ts'
+import { botonesPiezaProgramada, programarPieza, textoPiezaProgramada } from '../_shared/ritmo-contenidos.ts'
 import {
   auditarConCorreccion, auditarPaso, auditoriaActiva, guardarExpediente, guardarManifiesto, type EstadoAuditoria,
   type ResultadoAuditoria,
@@ -944,16 +944,13 @@ async function avisoPiezas(req: Request, admin: Admin, cuerpo: unknown) {
     const teclado: TgButton[][] = !listo || !bot?.botones
       ? [[BOTON_CONTENIDOS]]
       : programada
-      ? [
-        [{ text: 'No publicar', callback_data: `pz_borr:${p.id}` }, { text: 'Descartar', callback_data: `pz_no:${p.id}` }],
-        [BOTON_CONTENIDOS],
-      ]
+      ? [...botonesPiezaProgramada(p.id, formato), [BOTON_CONTENIDOS]]
       : [
         [
           { text: cuando ? `Programar ${cuando}` : 'Programar (próximo día hábil)', callback_data: `pz_prog:${p.id}` },
-          { text: 'Descartar', callback_data: `pz_no:${p.id}` },
+          { text: 'Publicar ya', callback_data: `pz_ya:${p.id}` },
         ],
-        [BOTON_CONTENIDOS],
+        [{ text: 'Descartar', callback_data: `pz_no:${p.id}` }, BOTON_CONTENIDOS],
       ]
     if (bot) {
       const medio: { video?: string; fotos?: string[] } = {}

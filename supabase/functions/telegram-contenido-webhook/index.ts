@@ -29,7 +29,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { transcribeAudio, extraerDeUrl, generarGuion, guionAContenidoRow, guionACuerpo, materialDeCuerpo } from '../_shared/guion-reel-core.ts'
 import { ahoraEnArgentina } from '../_shared/instagram.ts'
 import { diaCorto, horaDefecto, proximosHabiles } from '../_shared/propuestas-core.ts'
-import { diaSinChoque, diasConPieza, esCapituloPieza, primerDiaLibre, primerTurnoLibre, turnosConHistoria } from '../_shared/ritmo-contenidos.ts'
+import { botonesPiezaProgramada, diaSinChoque, diasConPieza, esCapituloPieza, primerDiaLibre, primerTurnoLibre, turnosConHistoria } from '../_shared/ritmo-contenidos.ts'
 import { esFormato } from '../_shared/historias-core.ts'
 import { contextoDeGuion, esVideoTelegram, MAX_MB_TELEGRAM, textoVideoGrande } from '../_shared/grabaciones.ts'
 import { callbackLinkedin, mensajeLinkedin } from '../_shared/linkedin-diario.ts'
@@ -203,6 +203,8 @@ async function recibirGrabacion(token: string, admin: any, msg: NonNullable<TgUp
  *                       instagram-programados la publica a su hora
  *   pz_no:<contenido>  Descartar la pieza (queda archivada)
  *   pz_borr:<contenido> No publicar: la pieza que se programó sola vuelve a borrador
+ *   pz_ya:<contenido>  Publicar ya: queda aprobada para ahora y instagram-programados la publica en su próxima vuelta
+ *   pz_otro:<contenido> Otro día (historias: otro turno): el primer día o turno libre después del que tenía
  *   pz_vacio:<contenido> Programar mañana (aviso de día vacío): al primer día sin feed desde mañana
  *   cp_todas:<lote ms> Aprobar todas: las propuestas del lote que siguen esperando van a la cola de la fábrica
  *   cp_pedir:lote      Pedir propuestas (aviso de día vacío sin piezas listas)
@@ -272,7 +274,7 @@ async function callbackInstagram(token: string, callbackId: string, chatId: numb
     if (!error) await tgSinBotones(token, chatId, messageId)
     return true
   }
-  if (!['cp_si', 'cp_no', 'cp_todas', 'cp_pedir', 'pz_prog', 'pz_no', 'pz_borr', 'pz_vacio', 'tt_ok'].includes(accion)) return false
+  if (!['cp_si', 'cp_no', 'cp_todas', 'cp_pedir', 'pz_prog', 'pz_no', 'pz_borr', 'pz_ya', 'pz_otro', 'pz_vacio', 'tt_ok'].includes(accion)) return false
   const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
   const ahoraIso = new Date().toISOString()
   const fabrica = (cuerpo: Record<string, unknown>) => fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/reels-fabrica`, {
@@ -364,6 +366,42 @@ async function callbackInstagram(token: string, callbackId: string, chatId: numb
     await tgAnswerCallback(token, callbackId, (data ?? []).length ? 'No se publica' : 'Ya no estaba programada')
     await tgSinBotones(token, chatId, messageId)
     if ((data ?? []).length) await tgSend(token, chatId, `No se publica: «${cont.titulo}». Queda como borrador en Contenidos; para que salga, programala desde ahí.`)
+    return true
+  }
+
+  if (accion === 'pz_ya') {
+    // Para ahora: el cron de lo programado la toma en su próxima vuelta (la grilla de un día no la frena: es decisión de Marco).
+    const ahora = ahoraEnArgentina(new Date())
+    const { error } = await admin.from('contenidos').update({
+      estado: 'aprobado', publicar_el: ahora.fecha, publicar_hora: ahora.hora.slice(0, 5), instagram_error: null,
+    }).eq('id', id)
+    await tgAnswerCallback(token, callbackId, error ? 'No se pudo' : 'Sale ya')
+    if (error) return true
+    await tgSinBotones(token, chatId, messageId)
+    await tgSend(token, chatId, `Sale ya: «${cont.titulo}». Se publica en los próximos 15 minutos.`)
+    return true
+  }
+
+  if (accion === 'pz_otro') {
+    const { data: f } = await admin.from('contenidos').select('instagram_formato').eq('id', id).maybeSingle()
+    const formato = (f as { instagram_formato?: string } | null)?.instagram_formato
+    const { fecha: hoy, hora: horaAhora } = ahoraEnArgentina(new Date())
+    const desde = cont.publicar_el && cont.publicar_el >= hoy ? cont.publicar_el : hoy
+    const horaDesde = cont.publicar_el && cont.publicar_el >= hoy ? (cont.publicar_hora ?? '10:00').slice(0, 5) : horaAhora
+    let fecha: string, hora: string
+    if (formato === 'historia') {
+      ;({ fecha, hora } = primerTurnoLibre(await turnosConHistoria(admin, desde, id), desde, horaDesde, true))
+    } else {
+      fecha = primerDiaLibre(await diasConPieza(admin, false, desde, id), desde, false, (await esCapituloPieza(admin, id)) || null)
+      hora = esFormato(formato) ? horaDefecto(formato) : horaDesde
+    }
+    const { error } = await admin.from('contenidos').update({
+      estado: 'aprobado', publicar_el: fecha, publicar_hora: hora, instagram_error: null,
+    }).eq('id', id)
+    await tgAnswerCallback(token, callbackId, error ? 'No se pudo mover' : 'Movida')
+    if (error) return true
+    await tgSinBotones(token, chatId, messageId)
+    await tgSend(token, chatId, `Movida: «${cont.titulo}». Ahora sale sola el ${diaCorto(fecha, hora)}.`, botonesPiezaProgramada(id, formato))
     return true
   }
 
