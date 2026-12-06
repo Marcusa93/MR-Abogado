@@ -108,14 +108,14 @@ import { continuidadImagen, IDS_UNIVERSOS, reglasGuion, UNIVERSOS, universoDe, t
 import { elegirMusica } from '../_shared/musica-banco.ts'
 import {
   DIAS_VENCE_PROPUESTA, diasDelLote, describirMezcla, diaCorto, type FuentesPropuestas, horaDefecto, MEZCLA_HISTORIAS, MEZCLA_LOTE, mezclaDePlan, type TipoLote, turnoHistoria,
-  bloqueTemporada, capitulosDePlan, CONTEXTO_SERIE_MARTIN, diasDeTemporada, type PlanLote, planTemporada, FICCION_SERIE_MARTIN, planLote, propuestasMensaje, bloquePedido, leerPedido, pedidoSystem, planDePedido, type PedidoPropuestas, resumenPedido, propuestasSystem, rankingResultados, textoTelegramPropuesta, validarPropuestas,
+  bloqueTemporada, capitulosDePlan, CONTEXTO_SERIE_MARTIN, pasosDeCapitulo, diasDeTemporada, type PlanLote, planTemporada, FICCION_SERIE_MARTIN, planLote, propuestasMensaje, bloquePedido, leerPedido, pedidoSystem, planDePedido, type PedidoPropuestas, resumenPedido, propuestasSystem, rankingResultados, textoTelegramPropuesta, validarPropuestas,
 } from '../_shared/propuestas-core.ts'
 import { generarGuion, type Guion, guionAContenidoRow } from '../_shared/guion-reel-core.ts'
 import { DIAS_SIN_REPETIR_FUENTE, GUIONES_POR_SEMANA, textoGuionParaGrabar } from '../_shared/grabaciones.ts'
 import { botonesPiezaProgramada, programarPieza } from '../_shared/ritmo-contenidos.ts'
 import { avisar, type Aviso, cabecera, codigo, costoPieza, llevaPush, pushDeAviso, pushMarco, teclado, textoAviso, urlPieza } from '../_shared/avisos.ts'
 import {
-  auditarConCorreccion, auditarPaso, auditoriaActiva, guardarExpediente, guardarManifiesto, type EstadoAuditoria,
+  auditarConCorreccion, auditarPaso, auditoriaActiva, guardarExpediente, guardarManifiesto, revisarCitas, type EstadoAuditoria,
   type ResultadoAuditoria,
 } from '../_shared/auditoria-contenidos.ts'
 import { manifiestoEscenas, manifiestoPieza } from '../_shared/manifiesto.ts'
@@ -896,6 +896,17 @@ async function avisoPiezas(req: Request, admin: Admin, cuerpo: unknown) {
       if (error) { console.error(`[${FUNCTION_NAME}] ${formato} ${p.id}:`, error.message); listo = false }
       else listos++
     }
+    // Lo que se crea queda en el banco (06/12/2026, Marco): los cuadros del capítulo sirven de fondo a historias y placas.
+    if (listo && p.cuadros.length) {
+      const filas = p.cuadros.map((q, i) => ({
+        tipo: 'foto', ruta: q.ruta, miniatura: q.miniatura, estado: 'listo', apto: true, ancho: 1080, alto: 1920,
+        nombre: `escenario-3d:${p.id.slice(0, 8)}-${q.toma ?? i + 1}`,
+        descripcion: `Cuadro del capítulo «${c.titulo}»`.slice(0, 300),
+        etiquetas: [FONDOS_FEED, '3d', 'ilustracion', 'capitulo'], subido_por: c.created_by,
+      }))
+      const { error: bErr } = await admin.from('banco_medios').insert(filas)
+      if (bErr) console.error(`[${FUNCTION_NAME}] banco ${p.id}:`, bErr.message)
+    }
     if (!listo) {
       await admin.from('contenidos').update({
         reel_estado: 'error',
@@ -1296,6 +1307,11 @@ async function video(
     _guion?: string
     /** Interno: cambio que pidió Marco sobre el guion que esperaba su OK. */
     _corregir?: { guion_id: string; contenido_id: string; cambio: string; actual: GuionVideo }
+    /**
+     * Interno: capítulo que Marco aprobó leyendo sus seis pasos (la propuesta): el guion sigue esos pasos y se produce
+     * sin pedir otro OK, salvo que el auditor lo frene (06/12/2026: antes eran dos aprobaciones por capítulo).
+     */
+    _ok_propuesta?: boolean
   },
 ) {
   const universo = universoDe('escenas', body.universo)
@@ -1427,7 +1443,7 @@ async function video(
     }
   }
   // Antes de gastar en voz, 3D y render, el guion espera el OK de Marco (06/12/2026). GUION_CON_OK=no lo saltea.
-  if (!aprobado && guionConOk()) {
+  if (!aprobado && guionConOk() && !body._ok_propuesta) {
     return await esperarOk(req, admin, autorId, { g, auditoria, body, material, contenidoId: previo, cambio: corrige?.cambio ?? null })
   }
   const notaAuditoria = auditoria ? resumenAuditoria(auditoria.auditoria, auditoria.rondas.length) : ''
@@ -1663,6 +1679,14 @@ async function videoEscenario(
       return data.signedUrl
     }
     const [subirVideo, subirPortada] = await Promise.all([subida(rutas.video), subida(rutas.portada)])
+    // Tres cuadros limpios del capítulo (sin subtítulos ni gráficos) van al banco: fondos 3D para historias y placas.
+    const cuadrosBanco = (await Promise.all([0, 1, 2].map(async () => {
+      const base = `${BANCO_CARPETA}/${crypto.randomUUID()}`
+      const [a, b] = await Promise.all([`${base}.jpg`, `${base}-mini.jpg`].map((r) =>
+        admin.storage.from(BANCO_BUCKET).createSignedUploadUrl(r, { upsert: true })))
+      if (!a.data?.signedUrl || !b.data?.signedUrl) return null
+      return { ruta: `${base}.jpg`, miniatura: `${base}-mini.jpg`, subir_a: a.data.signedUrl, subir_mini_a: b.data.signedUrl }
+    }))).filter((x) => x !== null)
     const musica = await elegirMusica(admin, 'escenario').catch(() => null) ?? undefined
     const pieza = {
       id, tipo: 'escenario' as const, titulo: g.titulo, subtitulos: 'grandes' as const,
@@ -1679,7 +1703,7 @@ async function videoEscenario(
         ...sinEtiquetas(mundo),
         ...(mundo.partes ? { partes: mundo.partes.map(sinEtiquetas) } : {}),
       }, musica, voz_de: vozVideos(),
-      subir_video_a: subirVideo, subir_portada_a: subirPortada,
+      subir_video_a: subirVideo, subir_portada_a: subirPortada, cuadros_banco: cuadrosBanco,
     }
     await guardarManifiesto(admin, {
       contenido_id: id, formato: 'video', universo: 'escenario', material: o.material,
@@ -1851,7 +1875,9 @@ async function juntarFuentes(admin: Admin, hoy: string): Promise<FuentesPropuest
       .is('deleted_at', null).is('imagen_url', null).is('video_url', null).is('reel_estado', null)
       .not('cuerpo', 'is', null).order('updated_at', { ascending: false }).limit(6),
     admin.from('consultas').select('areas_derecho, tipo_asunto').gte('created_at', hace(30)).limit(500),
+    // Lo archivado sin motivo (pruebas del desarrollo) no cuenta como tema ya hecho.
     admin.from('contenidos').select('titulo').eq('categoria', 'instagram').is('deleted_at', null)
+      .or('estado.neq.archivado,motivo_descarte.not.is.null')
       .gte('created_at', hace(45)).order('created_at', { ascending: false }).limit(40),
     admin.from('contenido_propuestas').select('titulo').gte('created_at', hace(30)).neq('estado', 'error').limit(40),
     admin.from('redes_resultados')
@@ -1921,6 +1947,8 @@ interface PropuestaFila {
   estado: string
   /** Capítulo de «Los casos de Martín»: se fabrica como video 3D del Escenario. */
   serie: string | null
+  /** Lo que la revisión de citas encontró antes del OK (revisarCitas): null si está bien. */
+  aviso_juridico?: string | null
 }
 
 /**
@@ -1943,8 +1971,9 @@ async function avisarPropuestas(filas: PropuestaFila[], lote: string, aPedido?: 
     await avisar({
       tipo: 'propuesta', formato: 'Historias de la semana', titulo: aPedido ? `Lo que pediste: ${aPedido}` : null,
       estado: `Espera tu OK · ${filas.length} historias, dos por día (10:00 y 18:00)`,
-      lineas: [filas.map((f) => `${codigo(f.id)} ${diaCorto(f.publicar_el, f.publicar_hora)} · ${f.titulo}`).join('\n'),
-        'Aprobadas, se arman de a poco y cada una sale en su turno. Se corrigen en Contenidos › Para revisar.'],
+      lineas: [filas.map((f) => `${codigo(f.id)} ${diaCorto(f.publicar_el, f.publicar_hora)} · ${f.titulo}${f.aviso_juridico ? ' (cita a revisar)' : ''}`).join('\n'),
+        ...filas.filter((f) => f.aviso_juridico).map((f) => `${codigo(f.id)} Cita a revisar: ${f.aviso_juridico}`),
+        'Aprobadas, se arman de a poco y cada una sale en su turno. Se corrigen en Contenidos › Pendientes.'],
     }, { admin, esperaOk: true, botones: todas(filas.length, 'las historias') })
     return
   }
@@ -1956,7 +1985,7 @@ async function avisarPropuestas(filas: PropuestaFila[], lote: string, aPedido?: 
       'Lo que aprobás se arma y se programa solo; cada pieza te llega antes de salir.'],
   }, { admin, esperaOk: true })
   for (const [i, f] of filas.entries()) {
-    const texto = textoTelegramPropuesta({ ...f, id: f.id, por_que: f.por_que ?? '', fuente: f.fuente ?? '', publicar_el: f.publicar_el ?? '', publicar_hora: f.publicar_hora ?? '' }, i + 1, filas.length)
+    const texto = textoTelegramPropuesta({ ...f, id: f.id, por_que: f.por_que ?? '', fuente: f.fuente ?? '', publicar_el: f.publicar_el ?? '', publicar_hora: f.publicar_hora ?? '', aviso_juridico: f.aviso_juridico ?? null }, i + 1, filas.length)
     const kb = teclado(f.id, [[{ text: 'Aprobar', callback_data: `cp_si:${f.id}` }, { text: 'Descartar', callback_data: `cp_no:${f.id}` }]])
     const foto = f.fondos[0]?.vista || f.fondos[0]?.miniatura
     const ok = foto && await fetch(`https://api.telegram.org/bot${bot.token}/sendPhoto`, {
@@ -2212,9 +2241,36 @@ async function proponerConPlan(
     .select('id, formato, titulo, material, por_que, fuente, con_voz, publicar_el, publicar_hora, fondos, fondo, estado, serie')
   if (error) return json(req, { error: `No se pudieron guardar las propuestas: ${error.message}` }, 500)
   const lista = (guardadas ?? []) as PropuestaFila[]
-  await avisarPropuestas(lista, lote, entendido)
+  // Las citas se revisan en otra llamada (con sus propios 150 s) y recién ahí sale el aviso, con lo que haya que mirar.
+  const encadenado = await encadenar({ action: 'revisar_propuestas', lote, entendido: entendido ?? null })
+  if (!encadenado) await avisarPropuestas(lista, lote, entendido)
   console.log(`[${FUNCTION_NAME}] propuestas ${origen}${entendido ? ` (${entendido.slice(0, 60)})` : ''}: ${lista.length} (lote ${lote})`)
   return json(req, { ok: true, lote, propuestas: lista.length, entendido: entendido ?? null })
+}
+
+/**
+ * 'revisar_propuestas' (encadenada desde proponer): lee las citas de cada propuesta del lote contra la normativa
+ * (revisarCitas), anota lo que no cierra en aviso_juridico y manda el aviso del lote. Si la revisión falla, el aviso
+ * sale igual.
+ */
+async function revisarPropuestas(req: Request, admin: Admin, body: { lote?: string; entendido?: string | null }) {
+  const lote = String(body.lote ?? '')
+  const { data } = await admin.from('contenido_propuestas')
+    .select('id, formato, titulo, material, por_que, fuente, con_voz, publicar_el, publicar_hora, fondos, fondo, estado, serie')
+    .eq('lote', lote).eq('estado', 'propuesta').order('publicar_el').order('publicar_hora')
+  const lista = (data ?? []) as PropuestaFila[]
+  const apiKey = Deno.env.get('OPENROUTER_API_KEY')
+  if (apiKey && lista.length) {
+    const notas = await Promise.all(lista.map((p) => revisarCitas(admin, apiKey, p.titulo, p.material).catch(() => null)))
+    for (const [i, nota] of notas.entries()) {
+      if (!nota) continue
+      lista[i].aviso_juridico = nota
+      await admin.from('contenido_propuestas').update({ aviso_juridico: nota }).eq('id', lista[i].id)
+    }
+    console.log(`[${FUNCTION_NAME}] citas del lote ${lote}: ${notas.filter(Boolean).length}/${lista.length} a revisar`)
+  }
+  await avisarPropuestas(lista, lote, body.entendido ?? undefined)
+  return json(req, { ok: true, revisadas: lista.length, a_revisar: lista.filter((p) => p.aviso_juridico).length })
 }
 
 /**
@@ -2249,6 +2305,8 @@ async function hacerPropuesta(
   const r = p.serie ? await video(req, admin, autorId, {
     texto: p.material, universo: 'escenario', contexto: CONTEXTO_SERIE_MARTIN, serie: p.serie,
     publicar_el: p.publicar_el, publicar_hora: p.publicar_hora,
+    // Con los seis pasos, aprobar la propuesta ya es aprobar el capítulo: no se pide el OK del guion.
+    _ok_propuesta: !!pasosDeCapitulo(p.material),
   }) : await pieza(req, admin, autorId, {
     propuesta_id: p.id,
     texto: p.material, formato: p.formato, con_voz: p.con_voz,
@@ -2629,6 +2687,11 @@ async function atender(req: Request): Promise<Response> {
     }
     if (body?.action === 'animaciones' && esSistema) return await animaciones(req, admin)
     if (body?.action === 'cola' && esSistema) return await cola(req, admin)
+    if (body?.action === 'revisar_propuestas' && esSistema) {
+      enSegundoPlano(revisarPropuestas(req, admin, body as { lote?: string; entendido?: string | null })
+        .catch((e) => console.error(`[${FUNCTION_NAME}] revisar_propuestas:`, e)))
+      return json(req, { ok: true, en_curso: true }, 202)
+    }
     if (body?.action === 'refrescar_fondos' && esSistema) return await refrescarFondos(req, admin)
     if (body?.action === 'avisar_pieza' && esSistema) return await avisarPieza(req, admin, body as { contenido_id?: string; publicar_el?: string; publicar_hora?: string })
     if (body?.action === 'banco_importar' && esSistema) {

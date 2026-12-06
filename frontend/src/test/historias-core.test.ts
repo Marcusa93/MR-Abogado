@@ -123,7 +123,7 @@ describe('auxiliares', () => {
   it('aviso de la fábrica con la cantidad de placas', () => {
     const id = '5efc6b45-0000-4000-8000-000000000000'
     expect(leerAvisoPiezas({ tipo: 'piezas', trabajo: 't', piezas: [{ id, estado: 'listo', segundos: 20, placas: 6 }, { id: 'x' }] }))
-      .toEqual({ trabajo: 't', piezas: [{ id, listo: true, error: null, segundos: 20, placas: 6, voz: null, gpu: null }] })
+      .toEqual({ trabajo: 't', piezas: [{ id, listo: true, error: null, segundos: 20, placas: 6, voz: null, gpu: null, cuadros: [] }] })
     expect(leerAvisoPiezas({ tipo: 'clips' })).toBeNull()
   })
 

@@ -1157,6 +1157,28 @@ async function hacerEscenario(pieza, dirTrabajo) {
     ...c.flotantes.map((x) => `lugar ${k + 1}: ${x.id} flota ${x.hueco_m} m`),
   ] : []);
   if (fallas3d.length) console.warn(`[contenidos] control del Escenario: ${fallas3d.join('; ')}`);
+  // 3b. Cuadros para el banco (06/12/2026, Marco: «las creaciones van quedando como banco»): un cuadro limpio (sin
+  //     subtítulos ni gráficos) del medio de algunas tomas, repartidas en el video, para los fondos de las historias y
+  //     las placas. Si algo falla, el video sigue igual.
+  const cuadros = [];
+  const pedidos = Array.isArray(pieza.cuadros_banco) ? pieza.cuadros_banco.slice(0, 4) : [];
+  for (const [k, c] of pedidos.entries()) {
+    try {
+      if (!/^https:\/\//.test(c.subir_a || '') || !/^https:\/\//.test(c.subir_mini_a || '')) continue;
+      const i = Math.min(clips.length - 1, Math.floor(((k + 0.5) * clips.length) / pedidos.length));
+      const seg = Math.max(0.1, (await duracionDe(clips[i])) / 2);
+      const jpg = join(dir, `banco-${k}.jpg`);
+      const mini = join(dir, `banco-${k}-mini.jpg`);
+      await correr('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-ss', String(seg), '-i', clips[i], '-frames:v', '1',
+        '-vf', 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920', '-q:v', '2', jpg]);
+      await correr('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', jpg, '-vf', 'scale=640:-2', '-q:v', '3', mini]);
+      await subir(c.subir_a, jpg, 'image/jpeg');
+      await subir(c.subir_mini_a, mini, 'image/jpeg');
+      cuadros.push({ ruta: c.ruta, miniatura: c.miniatura, toma: i + 1 });
+    } catch (e) {
+      console.warn(`[contenidos] cuadro para el banco ${k + 1}: ${String(e.message || e).slice(0, 200)}`);
+    }
+  }
   // 4. Armado de siempre, con las voces ya hechas y los clips de Blender como fondo.
   const hecho = await hacerEscenas({
     ...pieza,
@@ -1171,7 +1193,7 @@ async function hacerEscenario(pieza, dirTrabajo) {
         .slice(0, 1).map((x) => ({ texto: x.texto.trim().slice(0, 30), en: Math.max(0, Math.min(30, Number(x.en) || 0)) })),
     })),
   }, dirTrabajo);
-  return { ...hecho, segundos: Math.round((Date.now() - inicio) / 1000), segundos_3d: segundos3d, motor_3d: motor, control_3d: control3d, fallas_3d: fallas3d };
+  return { ...hecho, segundos: Math.round((Date.now() - inicio) / 1000), segundos_3d: segundos3d, motor_3d: motor, control_3d: control3d, fallas_3d: fallas3d, cuadros };
 }
 
 async function procesar(id, pedido) {

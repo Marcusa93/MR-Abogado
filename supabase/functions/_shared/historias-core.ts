@@ -296,6 +296,8 @@ export interface PiezaAviso {
   voz: { proveedor: string; modelo: string | null; caracteres: number } | null
   /** Segundos de placa de video en Modal (para el costo del Escenario). */
   gpu: { tomas: number; segundos: number } | null
+  /** Cuadros del capítulo que la fábrica subió al banco (escenario): ruta, miniatura y número de toma. */
+  cuadros: { ruta: string; miniatura: string | null; toma: number | null }[]
 }
 
 /** Lee el aviso de la fábrica de contenidos ({ tipo: 'piezas', trabajo, estado, piezas }). */
@@ -326,6 +328,14 @@ export function leerAvisoPiezas(body: unknown): { trabajo: string; piezas: Pieza
           segundos: Math.min(100_000, num((p.gpu as Record<string, unknown>).segundos) ?? 0),
         }
         : null,
+      cuadros: (Array.isArray(p.cuadros) ? (p.cuadros as unknown[]) : [])
+        .filter((c): c is Record<string, unknown> => !!c && typeof c === 'object' && /^banco\/[\w-]+\.jpg$/.test(String((c as { ruta?: unknown }).ruta ?? '')))
+        .slice(0, 6)
+        .map((c) => ({
+          ruta: String(c.ruta),
+          miniatura: /^banco\/[\w-]+\.jpg$/.test(String(c.miniatura ?? '')) ? String(c.miniatura) : null,
+          toma: num(c.toma),
+        })),
     }))
   return { trabajo: b.trabajo, piezas }
 }

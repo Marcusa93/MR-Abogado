@@ -40,6 +40,8 @@ export interface PropuestaContenido {
   estado: EstadoPropuesta
   contenido_id: string | null
   error: string | null
+  /** Revisión de citas antes del OK: lo que no cierra contra la normativa (null si está bien). */
+  aviso_juridico?: string | null
   created_at: string
 }
 
@@ -62,7 +64,7 @@ export function usePropuestasContenido() {
     queryFn: async () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { data, error } = await (supabase.from as any)('contenido_propuestas')
-        .select('id, lote, origen, formato, titulo, material, por_que, fuente, con_voz, serie, publicar_el, publicar_hora, fondos, fondo, estado, contenido_id, error, created_at')
+        .select('id, lote, origen, formato, titulo, material, por_que, fuente, con_voz, serie, publicar_el, publicar_hora, fondos, fondo, estado, contenido_id, error, aviso_juridico, created_at')
         .in('estado', ['propuesta', 'en_cola', 'en_fabrica', 'error'])
         .order('publicar_el', { ascending: true, nullsFirst: false })
         .order('publicar_hora', { ascending: true, nullsFirst: false })

@@ -198,12 +198,16 @@ export async function candidatosFondo(
   },
 ): Promise<FondoStock[]> {
   const usados = p.usados ?? await fondosUsados(admin).catch(() => new Set<string>())
-  if (p.preferirEtiqueta && p.tipo === 'foto') {
+  // Historias, reels, placas y carruseles con los fondos del Escenario 3D (06/12/2026, Marco: «que las historias
+  // también tengan un fondo como los de Martín, así unificamos»). Todos los lugares, no uno menos; primero los que no
+  // se usaron en 45 días y, si no alcanzan, los menos usados (el banco 3D es chico y crece con cada capítulo).
+  if (p.preferirEtiqueta && (p.tipo === 'foto' || p.conFotos)) {
     const cantidad = p.cantidad ?? 4
     const { preferirEtiqueta, ...resto } = p
     const propias = (await mediosPropios(admin, 'foto').catch(() => [] as FondoStock[]))
-      .filter((f) => f.etiquetas.split(', ').includes(preferirEtiqueta) && !usados.has(claveFondo(f)))
-    const elegidas = propias.slice(0, cantidad > 1 ? cantidad - 1 : 1)
+      .filter((f) => f.etiquetas.split(', ').includes(preferirEtiqueta))
+    const elegidas = [...propias.filter((f) => !usados.has(claveFondo(f))), ...propias.filter((f) => usados.has(claveFondo(f)))]
+      .slice(0, cantidad)
     if (elegidas.length >= cantidad) return elegidas
     const vistos = new Set(elegidas.map(claveFondo))
     const otras = (await candidatosFondo(admin, { ...resto, usados, cantidad: cantidad + elegidas.length }))
@@ -211,6 +215,9 @@ export async function candidatosFondo(
     return [...elegidas, ...otras].slice(0, cantidad)
   }
   const buscar = async (tipo: TipoFondo): Promise<FondoStock[]> => {
+    // Pixabay en vivo, apagado (06/12/2026, Marco: personas que no parecen argentinas y fotos muy armadas). Solo el
+    // banco del estudio; STOCK_PIXABAY=si lo vuelve a prender.
+    if ((Deno.env.get('STOCK_PIXABAY') ?? '').toLowerCase() !== 'si') return []
     const pedidos: Promise<FondoStock[]>[] = []
     const q = (s?: string) => (s ?? '').trim()
     for (const [texto, idioma] of [[q(p.busquedaEn), 'en'], [q(p.busqueda), 'es']] as const) {

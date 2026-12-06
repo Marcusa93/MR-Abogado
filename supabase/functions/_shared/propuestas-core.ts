@@ -16,9 +16,36 @@ export const SERIE_MARTIN = 'Los casos de Martín'
 /** Lo que va al guionista del video 3D en cada capítulo (reels-fabrica, action 'video' con universo 'escenario'). */
 export const CONTEXTO_SERIE_MARTIN = `Capítulo de la serie «${SERIE_MARTIN}». El protagonista es siempre Martín, un tucumano de unos 40 años, ` +
   'con trabajo, familia y padres grandes: cada capítulo le pasa algo distinto (trabajo, familia, alquiler, jubilación ' +
-  'de su mamá, un choque). Contalo como un capítulo: arranca con lo que le pasa a Martín, va al estudio y termina ' +
-  'resuelto. El cierre invita a seguir la cuenta para ver el próximo caso. Martín es un personaje de ficción: nunca ' +
-  'digas que es un caso real ni un cliente del estudio.'
+  'de su mamá, un choque). Contalo con los seis pasos del capítulo, en ese orden. El cierre invita a seguir la cuenta ' +
+  'para ver el próximo caso. Martín es un personaje de ficción: nunca digas que es un caso real ni un cliente del estudio.'
+
+/**
+ * Los seis pasos de un capítulo (06/12/2026, sacados de la corrección de Marco al capítulo del alquiler: el guion iba
+ * del problema a la explicación y a un final de victoria; le faltaban la duda, el paso práctico y el matiz).
+ */
+export const PASOS_CAPITULO = [
+  'Lo que le pasa a Martín, concreto: dónde, con quién y qué le dicen o le hacen.',
+  'Lo que se lo complica: le piden algo (firmar un papel, aceptar, pagar, ir solo) o le dicen algo que lo confunde.',
+  'La duda: qué siente o qué teme (no quiere quedar mal, tiene miedo de perder el trabajo, no sabe a quién creerle). Todavía no hace nada.',
+  'Va al estudio: el abogado le pide la documentación, analiza su caso y le indica un paso práctico (pedirlo por escrito, no firmar, guardar los mensajes).',
+  'La regla y su matiz: qué dice la norma, con los datos de la fuente, y la recomendación realista (el diálogo, un acuerdo, cuidar la relación, los plazos). Sin prometer resultados.',
+  'Cierre: «Si te pasa algo parecido a Martín…» y la invitación a la primera consulta.',
+] as const
+
+/** Los pasos numerados de un material («1- …», «2) …», «3. …»), si tiene al menos cinco en orden; si no, null. */
+export function pasosDeCapitulo(material: string): string[] | null {
+  const pasos: string[] = []
+  for (const linea of material.split('\n')) {
+    const m = /^\s*(\d{1,2})\s*[-.)–:]\s*(.+)$/.exec(linea)
+    if (m && Number(m[1]) === pasos.length + 1 && m[2].trim().length >= 8) pasos.push(m[2].trim())
+  }
+  return pasos.length >= 5 ? pasos : null
+}
+
+/** Texto de los pasos para la IA (el que propone y el guionista). */
+export function reglaPasosCapitulo(): string {
+  return PASOS_CAPITULO.map((p, i) => `${i + 1}- ${p}`).join('\n')
+}
 
 /**
  * Para el auditor (05/12/2026: frenó el primer capítulo por «reconstrucción inventada presentada como caso real»):
@@ -137,6 +164,20 @@ const VACIAS = new Set(('a al ante con de del el en es la las lo los mas mi no o
 export function palabrasTema(t: string): Set<string> {
   return new Set(t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9ñ ]+/g, ' ')
     .split(/\s+/).filter((w) => w.length > 2 && !VACIAS.has(w)).map((w) => w.slice(0, 6)))
+}
+
+/** Dos temas cortos («mediación», «despido sin causa») son el mismo si las palabras de uno están en el otro. */
+export function mismoTemaCorto(a: string, b: string): boolean {
+  const x = palabrasTema(a), y = palabrasTema(b)
+  if (x.size === 0 || y.size === 0) return false
+  const [chico, grande] = x.size <= y.size ? [x, y] : [y, x]
+  return [...chico].every((w) => grande.has(w))
+}
+
+/** Relleno: una pieza que solo recuerda que pueden escribir o consultar, sin nada concreto. */
+export function esRelleno(material: string): boolean {
+  const t = material.toLowerCase()
+  return /^\s*(te recordamos|record(á|a)\s+que|no te olvides)/.test(t) && /escrib|consult|mensaje/.test(t) && t.length < 260
 }
 
 /** Dos títulos hablan de lo mismo si comparten la mitad o más de sus palabras con peso (al menos dos). */
@@ -329,7 +370,7 @@ Formatos:
 - reel: un dato o aviso corto en video vertical; con voz si una locución suma.
 - publicacion: una placa con un solo dato o aviso.
 - historia: aviso corto, recordatorio o servicio del estudio; dura 24 horas.
-- serie3d: capítulo de la serie «${SERIE_MARTIN}», video 3D de 45 a 90 segundos con voz. Martín es siempre el mismo: un tucumano de unos 40 años con trabajo, familia y padres grandes, y en cada capítulo le pasa algo distinto. El "material" cuenta el capítulo en 300 a 800 caracteres: qué le pasa a Martín (concreto: dónde, con quién, qué le dicen o le hacen), lo que tiene que saber según la fuente (los datos copiados tal cual) y cómo termina. Es la pieza más vista de la semana: elegí temas que le pasan a mucha gente y se entienden con una historia. "busqueda" no se usa.
+- serie3d: capítulo de la serie «${SERIE_MARTIN}», video 3D de 45 a 90 segundos con voz. Martín es siempre el mismo: un tucumano de unos 40 años con trabajo, familia y padres grandes, y en cada capítulo le pasa algo distinto. El "material" es el capítulo en SEIS PASOS NUMERADOS, uno por línea («1- …» a «6- …»), en 400 a 850 caracteres, con esta estructura:\n${reglaPasosCapitulo()}\nMarco aprueba el capítulo leyendo esos pasos y el video se hace con ellos sin otra aprobación: que cada paso diga exactamente lo que va a pasar y decir, con los datos de la fuente copiados tal cual en el paso 5. Es la pieza más vista de la semana: elegí temas que le pasan a mucha gente y se entienden con una historia. "busqueda" no se usa.
 
 Este lote lleva: ${lista}.
 
@@ -338,6 +379,9 @@ Reglas:
 - No repitas temas de la lista de publicaciones recientes ni entre las propuestas del lote, ni con otras palabras: si el tema es el mismo (despido sin causa, indemnización por despido), es repetido. Variá las áreas a lo largo de la semana.
 - Si el mensaje trae lo que Marco descartó, hacé lo que dice cada motivo.
 - Cada propuesta arranca de una forma distinta (campo "gancho"). Formas: ${Object.entries(GANCHOS).map(([k, v]) => `${k} (${v})`).join('; ')}. En el feed no repitas una forma mientras queden otras sin usar; "pregunta", como mucho una vez en todo el lote. En "arranque" escribí la primera frase de la pieza con esa forma (hasta 10 palabras), que no repita el título.
+- Cada propuesta habla de una situación que le pasa a una persona (la despidieron, le llegó una citación, le aumentaron el alquiler), no de una institución o una doctrina: nada de temas abstractos o técnicos (tutela urgente, medidas cautelares en general, plazos procesales, doctrina); eso va a LinkedIn, no a Instagram.
+- Un tema, una sola pieza: en el lote, cada tema aparece una vez (dos historias sobre mediación, o una historia y un reel sobre despido, son el mismo tema). El campo "tema" lo nombra en 1 a 3 palabras ("mediación", "despido sin causa", "alquiler").
+- Nada de relleno: ninguna pieza que solo recuerde que pueden escribirnos o pedir una consulta. Una historia de servicio del estudio, como mucho una por lote y con algo concreto (cómo es la primera consulta, qué traer, los días de la feria).
 - Los reels y los carruseles son los que llegan a gente nueva: que den ganas de mandárselos a alguien ("esto le sirve a quien lo despidieron"). Las historias acompañan a quien ya sigue la cuenta: avisos cortos, recordatorios, un dato útil, servicio del estudio, detrás de escena o una pregunta para la caja de preguntas. Las de la mañana, más informativas; las de la tarde, más cercanas (pregunta, recordatorio, servicio).
 - Nada de casos de clientes ni datos de personas. Tono claro, cercano y profesional, en castellano argentino (vos).
 - Usá el calendario argentino cuando venga al caso (aguinaldo, vacaciones, feria judicial de enero, fin de año, aumentos de jubilaciones), sin inventar fechas exactas que no estén en el material.
@@ -349,7 +393,8 @@ Reglas:
 Devolvé SOLO un JSON: {"propuestas": [{
   "formato": "carrusel" | "reel" | "publicacion" | "historia" | "serie3d",
   "titulo": "el tema en hasta 8 palabras",
-  "material": "40 a 700 caracteres: lo que tiene que decir la pieza, con los datos de la fuente. En un carrusel, un punto por línea",
+  "tema": "el tema en 1 a 3 palabras, para no repetirlo en el lote",
+  "material": "40 a 700 caracteres (en serie3d, los seis pasos numerados): lo que tiene que decir la pieza, con los datos de la fuente. En un carrusel, un punto por línea",
   "por_que": "una línea para Marco: por qué conviene publicarla ahora",
   "fuente": "Artículo: <título>" | "Nota web: <título>" | "Consultas: <tema>" | "Idea del equipo: <título>" | "Fecha: <cuál>" | "Servicio del estudio",
   "con_voz": true | false,
@@ -422,6 +467,7 @@ export function validarPropuestas(
   const maxHistorias = mezcla.length - maxFeed - maxCapitulos
   const capitulos: Omit<PropuestaIA, 'publicar_el'>[] = []
   const titulos = new Set<string>()
+  const temas: string[] = []
   const feed: Omit<PropuestaIA, 'publicar_el'>[] = []
   const historias: Omit<PropuestaIA, 'publicar_el'>[] = []
 
@@ -440,6 +486,11 @@ export function validarPropuestas(
     const clave = titulo.toLowerCase()
     if (titulos.has(clave)) continue
     if ([...titulos, ...evitar].some((t) => mismoTema(titulo, t))) continue
+    if (esRelleno(material)) continue
+    // Un tema, una pieza (06/12/2026: dos historias sobre mediación y dos sobre medidas urgentes en el mismo lote).
+    const tema = sinEmojis(String(o.tema ?? '')).slice(0, 40)
+    if (tema && temas.some((t) => mismoTemaCorto(tema, t))) continue
+    if (tema) temas.push(tema)
     titulos.add(clave)
     const ganchoCrudo = String(o.gancho ?? '').toLowerCase().trim()
     const gancho = (ganchoCrudo in GANCHOS ? ganchoCrudo : null) as Gancho | null
@@ -489,7 +540,7 @@ export function validarPropuestas(
 
 /** Texto de una propuesta para Telegram (cabe en el pie de una foto: hasta 1024 caracteres). */
 export function textoTelegramPropuesta(
-  p: Pick<PropuestaIA, 'formato' | 'titulo' | 'material' | 'por_que' | 'fuente' | 'con_voz' | 'publicar_el' | 'publicar_hora'> & { serie?: string | null; id?: string | null },
+  p: Pick<PropuestaIA, 'formato' | 'titulo' | 'material' | 'por_que' | 'fuente' | 'con_voz' | 'publicar_el' | 'publicar_hora'> & { serie?: string | null; id?: string | null; aviso_juridico?: string | null },
   i: number, total: number,
 ): string {
   // Formato único de los avisos (aviso-core.ts): PROPUESTA · Reel · #A1B2 / título / estado / detalle.
@@ -497,7 +548,7 @@ export function textoTelegramPropuesta(
   const cuerpo = textoAviso({
     tipo: 'propuesta', formato, id: p.id, titulo: p.titulo,
     estado: `Espera tu OK · ${i}/${total} · para el ${diaCorto(p.publicar_el, p.publicar_hora)}`,
-    lineas: [p.material, p.por_que ? `Por qué: ${p.por_que}` : '', `Fuente: ${p.fuente}`],
+    lineas: [p.aviso_juridico ? `CITA A REVISAR: ${p.aviso_juridico}` : '', p.material, p.por_que ? `Por qué: ${p.por_que}` : '', `Fuente: ${p.fuente}`],
   })
   return cuerpo.length <= 1000 ? cuerpo : `${cuerpo.slice(0, 997)}…`
 }

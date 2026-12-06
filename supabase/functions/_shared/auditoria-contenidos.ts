@@ -228,3 +228,49 @@ export async function guardarManifiesto(admin: Admin, fila: {
   })
   if (e2) console.warn('[auditoria] manifiesto:', e2.message)
 }
+
+// ── Citas de las propuestas, antes del OK (06/12/2026) ──────────────────────────────────────────────────────────
+// El auditor corre recién al fabricar, cuando Marco ya aprobó. Una propuesta citaba el art. 106 de la Ley 6204
+// («Casos especiales») como la lista general de rubros de un despido. Ahora cada propuesta que nombra una norma o una
+// cifra pasa por una lectura corta contra la normativa cargada, y si algo no cierra la tarjeta lo dice.
+
+/** Si el texto nombra una norma, un artículo o una cifra que valga la pena controlar. */
+export function tieneCitas(texto: string): boolean {
+  return /\b(art(\.|[íi]culo)s?|ley(es)?|decreto|c[óo]digo|inc(\.|iso))\b/i.test(texto) || /\b\d{1,3}(\.\d{3})+\b|\b\d+\s*%/.test(texto)
+}
+
+const CITAS_SYSTEM = `Sos un abogado argentino que revisa un texto corto para redes de un estudio jurídico de Tucumán antes de que el titular lo apruebe. Controlás SOLO las citas: que cada norma o artículo nombrado diga lo que el texto le atribuye y se aplique a ese caso, y que las cifras, plazos y porcentajes coincidan con los pasajes. Te llegan los pasajes de la normativa del estudio que se encontraron.
+- Si la cita está bien respaldada por los pasajes: ok true.
+- Si el pasaje dice otra cosa, es de otro supuesto o de otra ley (por ejemplo, un artículo procesal usado como regla de fondo): ok false y en "nota" lo que está mal y qué norma parece la correcta, en una o dos frases.
+- Si no encontrás en los pasajes la norma citada: ok false y "nota": "No encuentro <la cita> en la normativa cargada: revisala."
+No opines del estilo ni del tema. Devolvé SOLO un JSON: {"ok": true|false, "nota": "hasta 280 caracteres o vacío"}.`
+
+/** Lee la propuesta contra la normativa: null si está bien o si no se pudo revisar; si no, la nota para Marco. */
+export async function revisarCitas(admin: Admin, apiKey: string, titulo: string, material: string): Promise<string | null> {
+  if (!tieneCitas(material)) return null
+  const { texto: normas } = await normasPara(admin, `${titulo}\n${material}`, apiKey)
+  const res = await fetchOpenRouter('propuestas-citas', `${OPENROUTER}/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, 'X-Title': 'MR Abogado citas' },
+    body: JSON.stringify({
+      model: MODELO.equilibrado,
+      messages: [{ role: 'system', content: CITAS_SYSTEM }, {
+        role: 'user',
+        content: `Texto:\n«${titulo}»\n${material.slice(0, 1500)}\n\nPasajes de la normativa del estudio:\n${normas || '(no se encontró ninguno)'}`,
+      }],
+      max_tokens: 1500,
+      reasoning: { effort: 'low', exclude: true },
+      response_format: { type: 'json_object' },
+    }),
+    signal: AbortSignal.timeout(60_000),
+  }).catch(() => null)
+  if (!res?.ok) return null
+  const d = await res.json().catch(() => null) as { choices?: { message?: { content?: string } }[] } | null
+  try {
+    const j = JSON.parse((d?.choices?.[0]?.message?.content ?? '').replace(/^```(?:json)?\s*|\s*```$/g, '')) as { ok?: boolean; nota?: string }
+    if (j.ok !== false) return null
+    return String(j.nota ?? '').trim().slice(0, 300) || 'Revisá la cita: no la encontré bien respaldada.'
+  } catch {
+    return null
+  }
+}

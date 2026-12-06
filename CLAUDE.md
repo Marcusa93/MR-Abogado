@@ -471,6 +471,20 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   Hasta el OK se gasta solo el texto (unos US$ 0,10). `GUION_CON_OK=no` lo apaga. Es temporal, «hasta que el sistema
   vaya aprendiendo más derecho»: el guionista recibe las correcciones de Marco de 90 días como criterio del estudio
   (`criterioGuiones` → `criterioDeCorrecciones`).
+- **Aprobaciones más firmes (06/12/2026, Marco: «venimos produciendo mal o guionando mal»):** cada capítulo de Martín
+  se propone en seis pasos numerados (`PASOS_CAPITULO`, `pasosDeCapitulo` en `propuestas-core.ts`: qué pasa, qué lo
+  complica, la duda, va al estudio, la regla con su matiz, cierre «Si te pasa algo parecido a Martín…») y el guionista
+  los sigue en orden (`universos.ts`). Si la propuesta trae los pasos, aprobarla ya aprueba el guion: `video` con
+  `_ok_propuesta` no para en `esperarOk` (un solo OK por capítulo; las de prosa siguen con dos). Antes de avisar el
+  lote, `revisar_propuestas` (encadenado, `revisarCitas` en `auditoria-contenidos.ts`, `MODELO.equilibrado`) mira las
+  citas de normas contra `normativa_chunks` y deja `contenido_propuestas.aviso_juridico` («Cita a revisar» en Telegram y
+  en la tarjeta). Un tema por lote (campo `tema`, `mismoTemaCorto`), sin relleno (`esRelleno`) y nada de temas
+  abstractos (van a LinkedIn). El aprendizaje no cuenta lo archivado sin motivo (pruebas del desarrollo).
+  **Fondos (06/12/2026):** se sacó el banco de Pixabay (`banco_medios` `pixabay:%` con `deleted_at`; Marco va a subir
+  fotos propias) y la búsqueda en vivo quedó apagada (`STOCK_PIXABAY=si` la vuelve a prender). Historias, placas y
+  carruseles usan las fotos del Escenario (`preferirEtiqueta` `escenario-3d`). Lo creado vuelve al banco: cada capítulo
+  manda `cuadros_banco` (3 subidas firmadas) y la VPS sube cuadros limpios de las tomas (paso 3b de `hacerEscenario`);
+  `avisoPiezas` los guarda en `banco_medios` con las etiquetas `escenario-3d`, `capitulo`.
 - **Voz de Marco en los videos (04/12/2026):** historias y reels con voz, videos por escenas y escenario los lee Marco con
   su voz clonada en ElevenLabs (clonación profesional, `voice_id` `31bUNhoYde00h3b5NWzB`, modelo `eleven_v4`, plan
   Creator). `reels-fabrica` manda `voz_de` (`vozVideos()`, secreto `VOZ_VIDEOS=daniela` vuelve a Piper) y la VPS llama a
