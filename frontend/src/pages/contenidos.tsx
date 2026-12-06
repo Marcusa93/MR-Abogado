@@ -46,7 +46,7 @@ import { EmptyState } from '@/components/shared/empty-state'
 import { PageHeader } from '@/components/shared/page-header'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { toast } from '@/stores/toast-store'
-import { formatDate } from '@/lib/utils/date-helpers'
+import { formatDate, hoyISO } from '@/lib/utils/date-helpers'
 import { cn } from '@/lib/utils'
 
 const CATEGORIA_LABEL: Record<string, string> = Object.fromEntries(
@@ -261,6 +261,7 @@ export default function ContenidosPage() {
   const [piezaOpen, setPiezaOpen] = useState(false)
   const [viewingGuion, setViewingGuion] = useState<Contenido | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+  const [verPublicadas, setVerPublicadas] = useState(false)
   // Dentro de Calendario: calendario o lista; dentro de Todo: tablero o lista.
   const [vistaCalendario, setVistaCalendario] = useState<VistaCalendario>(tabUrl === 'todo' ? 'tablero'
     : typeof window !== 'undefined' && window.matchMedia('(max-width: 639px)').matches ? 'agenda' : 'calendario')
@@ -569,15 +570,32 @@ export default function ContenidosPage() {
                 setDialogOpen(true)
               }}
             />
-          ) : vistaCalendario === 'agenda' ? (
-            <ListaContenidos
-              contenidos={contenidos.filter((c) => c.publicar_el && c.estado !== 'archivado').sort((a, b) => (a.publicar_el ?? '').localeCompare(b.publicar_el ?? ''))}
-              onAbrir={abrirContenido}
-              onEliminar={(id) => setConfirmDelete(id)}
-              seleccion={seleccion}
-              onToggle={toggleSel}
-            />
-          ) : vistaCalendario === 'grilla' ? (
+          ) : vistaCalendario === 'agenda' ? (() => {
+            // La agenda es lo que viene (06/12/2026, Marco: lo ya publicado seguía arriba de todo y confundía). Lo
+            // publicado queda abajo, plegado, del más nuevo al más viejo.
+            const hoy = hoyISO()
+            const agendadas = contenidos.filter((c) => c.publicar_el && c.estado !== 'archivado')
+            const yaSalieron = agendadas.filter((c) => c.estado === 'publicado' || (c.publicar_el! < hoy && !!c.publicado_at))
+            const vienen = agendadas.filter((c) => !yaSalieron.includes(c)).sort((a, b) => (a.publicar_el ?? '').localeCompare(b.publicar_el ?? ''))
+            return (
+              <div className="space-y-4">
+                {vienen.length ? (
+                  <ListaContenidos contenidos={vienen} onAbrir={abrirContenido} onEliminar={(id) => setConfirmDelete(id)} seleccion={seleccion} onToggle={toggleSel} />
+                ) : <p className="text-sm text-zinc-500">No hay nada programado para los próximos días.</p>}
+                {yaSalieron.length > 0 && (
+                  <div className="space-y-3">
+                    <button type="button" onClick={() => setVerPublicadas((v) => !v)} aria-expanded={verPublicadas} className="chip">
+                      {verPublicadas ? 'Ocultar lo ya publicado' : `Ya publicado (${yaSalieron.length})`}
+                    </button>
+                    {verPublicadas && (
+                      <ListaContenidos contenidos={[...yaSalieron].sort((a, b) => (b.publicar_el ?? '').localeCompare(a.publicar_el ?? ''))}
+                        onAbrir={abrirContenido} onEliminar={(id) => setConfirmDelete(id)} seleccion={seleccion} onToggle={toggleSel} />
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })() : vistaCalendario === 'grilla' ? (
             <GrillaPerfil contenidos={contenidos} onAbrir={abrirContenido} />
           ) : vistaCalendario === 'tablero' ? (
             <ContenidoBoard contenidos={contenidos} onEdit={abrirContenido} onDelete={(id) => setConfirmDelete(id)} />
