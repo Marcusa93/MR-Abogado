@@ -111,7 +111,7 @@ import {
   bloqueTemporada, capitulosDePlan, CONTEXTO_SERIE_MARTIN, pasosDeCapitulo, diasDeTemporada, type PlanLote, planTemporada, FICCION_SERIE_MARTIN, planLote, propuestasMensaje, bloquePedido, leerPedido, pedidoSystem, planDePedido, type PedidoPropuestas, resumenPedido, propuestasSystem, rankingResultados, textoTelegramPropuesta, validarPropuestas,
 } from '../_shared/propuestas-core.ts'
 import { generarGuion, type Guion, guionAContenidoRow } from '../_shared/guion-reel-core.ts'
-import { DIAS_SIN_REPETIR_FUENTE, GUIONES_POR_SEMANA, textoGuionParaGrabar } from '../_shared/grabaciones.ts'
+import { contextoDeGuion, DIAS_SIN_REPETIR_FUENTE, GUIONES_POR_SEMANA, hojaDeRodaje, textoGuionParaGrabar } from '../_shared/grabaciones.ts'
 import { botonesPiezaProgramada, programarPieza } from '../_shared/ritmo-contenidos.ts'
 import { avisar, type Aviso, cabecera, codigo, costoPieza, llevaPush, pushDeAviso, pushMarco, teclado, textoAviso, urlPieza } from '../_shared/avisos.ts'
 import {
@@ -126,7 +126,7 @@ import {
 } from '../_shared/historias-core.ts'
 import {
   avisoAutorizado, leerAviso, leerJsonClips, mensajeUsuario, mmss, REELS_BUCKET,
-  REELS_SYSTEM, resultadosDelAviso, rutasReel, subtitulosDelClip, sumarInvitacion, tituloDelVideo, urlStorage, validarClips,
+  REELS_DURACION_DESCARTE, REELS_SYSTEM, resultadosDelAviso, rutasReel, subtitulosDelClip, sumarInvitacion, tituloDelVideo, ubicarApoyos, urlStorage, validarClips,
   type ClipElegido, type Descartado,
 } from '../_shared/reels-core.ts'
 
@@ -198,7 +198,11 @@ async function pedirClips(apiKey: string, mensaje: string): Promise<string | nul
 
 // ── 'iniciar' ───────────────────────────────────────────────────────────────
 
-async function iniciar(req: Request, admin: Admin, userId: string, body: { path?: string; contexto?: string; nombre?: string }) {
+/** Reel armado por tomas: el video ya viene unido (armar_tomas → fábrica /unir) y se corta entero, con las de apoyo. */
+interface ModoTomas { guion_id: string; apoyos: string[] }
+
+async function iniciar(req: Request, admin: Admin, userId: string, body: { path?: string; contexto?: string; nombre?: string; tomas?: ModoTomas }) {
+  const modoTomas = body.tomas && Array.isArray(body.tomas.apoyos) ? body.tomas : null
   const t0 = Date.now()
   const path = body.path?.trim()
   if (!path) return json(req, { error: 'Falta path (el video subido)' }, 400)
@@ -240,7 +244,9 @@ async function iniciar(req: Request, admin: Admin, userId: string, body: { path?
     )
     console.log(`[${FUNCTION_NAME}] ${(tamano / 1048576).toFixed(0)} MB, ${mmss(t.duracion)} de video, ${t.segmentos.length} segmentos (${Date.now() - t0} ms)`)
     if (!t.segmentos.length) throw new ErrorVisible('No se obtuvo texto del video (¿tiene audio hablado?)', 422)
-    if (t.duracion < 20) throw new ErrorVisible('El video es demasiado corto para sacar reels (mínimo 20 segundos).', 422)
+    if (t.duracion < (modoTomas ? REELS_DURACION_DESCARTE : 20)) {
+      throw new ErrorVisible(`El video es demasiado corto para sacar reels (mínimo ${modoTomas ? REELS_DURACION_DESCARTE : 20} segundos).`, 422)
+    }
 
     // 3) IA: momentos, títulos y captions
     const { mensaje, hasta } = mensajeUsuario({
@@ -256,8 +262,10 @@ async function iniciar(req: Request, admin: Admin, userId: string, body: { path?
       if (intento > 0 && Date.now() - t0 > REINTENTO_HASTA_MS) break
       const salida = await pedirClips(apiKey, mensaje)
       logLlmCall(admin, userId, FUNCTION_NAME, inputBytes)
-      const crudos = leerJsonClips(salida)
+      let crudos = leerJsonClips(salida)
       if (!crudos) { console.warn(`[${FUNCTION_NAME}] la IA no devolvió JSON (intento ${intento + 1})`); continue }
+      // Armado por tomas: un solo reel, el video entero (la IA pone título, texto, efectos y dónde van las de apoyo).
+      if (modoTomas && crudos[0] && typeof crudos[0] === 'object') crudos = [{ ...(crudos[0] as object), inicio: 0, fin: t.duracion }]
       ;({ clips, descartados } = validarClips(crudos, { duracion: Math.min(t.duracion, hasta), segmentos: t.segmentos }))
       if (descartados.length) console.log(`[${FUNCTION_NAME}] descartados:`, JSON.stringify(descartados))
     }
@@ -307,7 +315,19 @@ async function iniciar(req: Request, admin: Admin, userId: string, body: { path?
     // clips (el stock no acompañaba). Si no hay nada que coincida, esa toma no va y se ve a Marco.
     const usadosApoyo = await fondosUsados(admin).catch(() => new Set<string>())
     const apoyos: { inicio: number; fin: number; video_url: string }[][] = []
-    for (const c of clips) {
+    // Armado por tomas: las de apoyo que grabó Marco, donde la IA marcó inserciones o repartidas en los huecos.
+    if (modoTomas) {
+      const c = clips[0]
+      const propias = modoTomas.apoyos.filter((p) => p.startsWith(`${userId}/`) && !p.includes('..'))
+      const tramos = ubicarApoyos(c.inserciones, propias.length, c.inicio, c.fin, c.efectos?.palabras ?? [])
+      const lista: { inicio: number; fin: number; video_url: string }[] = []
+      for (let k = 0; k < tramos.length; k++) {
+        const { data: f } = await admin.storage.from(REELS_BUCKET).createSignedUrl(propias[k], FIRMA_FUENTE_SEG)
+        if (f?.signedUrl) lista.push({ ...tramos[k], video_url: f.signedUrl })
+      }
+      apoyos.push(lista)
+    }
+    for (const c of modoTomas ? [] : clips) {
       const lista: { inicio: number; fin: number; video_url: string }[] = []
       for (const ins of c.inserciones) {
         const [v] = await candidatosFondo(admin, {
@@ -392,6 +412,107 @@ async function iniciar(req: Request, admin: Admin, userId: string, body: { path?
   }
 }
 
+// ── Armado por tomas ────────────────────────────────────────────────────────
+// Marco responde al guion para grabar con cada toma (telegram-contenido-webhook, tabla grabacion_tomas). Con las que
+// hablan, armar_tomas pide a la fábrica de reels que las una (/unir: saca los silencios del principio y del final de
+// cada una); al volver (aviso tipo 'unido'), 'iniciar' en modo tomas corta el video entero como un solo reel con la
+// edición de siempre (efectos, subtítulos, cierre) y las tomas de apoyo de Marco encima.
+
+interface RefUnido { guion_id: string; autor: string; path: string; apoyos: string[] }
+interface AvisoUnido { estado?: string; error?: string; duracion?: number; ref?: RefUnido | null }
+
+async function armarTomas(req: Request, admin: Admin, body: { guion_id?: string }) {
+  const guionId = String(body.guion_id ?? '')
+  if (!/^[0-9a-f-]{36}$/i.test(guionId)) return json(req, { error: 'Falta guion_id' }, 400)
+  const fabricaUrl = (Deno.env.get('FABRICA_REELS_URL') || FABRICA_DEFAULT).replace(/\/$/, '')
+  const fabricaToken = Deno.env.get('FABRICA_REELS_TOKEN')
+  const secretoAviso = Deno.env.get('FABRICA_REELS_CALLBACK_SECRET')
+  if (!fabricaToken || !secretoAviso) return json(req, { error: 'La fábrica de reels no está configurada' }, 500)
+
+  const { data: g } = await admin.from('contenidos').select('id, titulo, cuerpo').eq('id', guionId).maybeSingle()
+  if (!g) return json(req, { error: 'Ese guion ya no está' }, 404)
+  // Se reserva el armado: si dos tomas terminan juntas, arma una sola vez (una toma repetida vuelve a habilitarlo).
+  const { data: tomadas } = await admin.from('grabacion_tomas').update({ armado_at: new Date().toISOString() })
+    .eq('guion_id', guionId).is('armado_at', null).neq('path', '').select('id')
+  if (!tomadas?.length) return json(req, { ok: true, ya_armado: true })
+  const { data: filas } = await admin.from('grabacion_tomas').select('numero, tipo, path')
+    .eq('guion_id', guionId).neq('path', '').order('numero')
+  const tomas = (filas ?? []) as { numero: number; tipo: string; path: string }[]
+  const habladas = tomas.filter((t) => t.tipo !== 'apoyo')
+  const liberar = () => admin.from('grabacion_tomas').update({ armado_at: null }).eq('guion_id', guionId)
+  if (!habladas.length) { await liberar(); return json(req, { error: 'Todavía no llegó ninguna toma hablada' }, 422) }
+  const autor = habladas[0].path.split('/')[0]
+
+  try {
+    const urls: { id: string; video_url: string }[] = []
+    for (const t of habladas) {
+      const { data: f, error } = await admin.storage.from(REELS_BUCKET).createSignedUrl(t.path, FIRMA_FUENTE_SEG)
+      if (error || !f?.signedUrl) throw new Error(`no encontré la toma ${t.numero}`)
+      urls.push({ id: String(t.numero), video_url: f.signedUrl })
+    }
+    const path = `${autor}/${crypto.randomUUID()}-tomas.mp4`
+    const { data: sub, error: sErr } = await admin.storage.from(REELS_BUCKET).createSignedUploadUrl(path, { upsert: true })
+    if (sErr || !sub?.signedUrl) throw new Error(`no se pudo preparar la subida (${sErr?.message ?? 'sin link'})`)
+    const ref: RefUnido = { guion_id: guionId, autor, path, apoyos: tomas.filter((t) => t.tipo === 'apoyo').map((t) => t.path) }
+    const r = await fetch(`${fabricaUrl}/unir`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${fabricaToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tomas: urls, subir_a: sub.signedUrl, ref,
+        avisar_a: `${Deno.env.get('SUPABASE_URL')!.replace(/\/$/, '')}/functions/v1/${FUNCTION_NAME}`,
+        avisar_secreto: secretoAviso,
+      }),
+      signal: AbortSignal.timeout(20_000),
+    })
+    const j = await r.json().catch(() => ({})) as { trabajo?: string; error?: string }
+    if (r.status !== 202 || !j.trabajo) throw new Error(`la fábrica rechazó el pedido (${r.status}${j.error ? `: ${j.error}` : ''})`)
+    console.log(`[${FUNCTION_NAME}] armar_tomas ${guionId}: ${habladas.length} tomas habladas, ${ref.apoyos.length} de apoyo (trabajo ${j.trabajo})`)
+    return json(req, { ok: true, trabajo: j.trabajo, tomas: habladas.length, apoyos: ref.apoyos.length })
+  } catch (e) {
+    await liberar()
+    return json(req, { error: e instanceof Error ? e.message : 'Error interno' }, 502)
+  }
+}
+
+async function avisoUnido(req: Request, admin: Admin, a: AvisoUnido) {
+  const ref = a.ref
+  if (!ref?.guion_id || !ref.path || !ref.autor) return json(req, { error: 'Aviso inválido' }, 400)
+  const { data: g } = await admin.from('contenidos').select('titulo, cuerpo').eq('id', ref.guion_id).maybeSingle()
+  const titulo = (g as { titulo?: string } | null)?.titulo ?? 'Reel por tomas'
+  const fallo = async (motivo: string) => {
+    await admin.from('grabacion_tomas').update({ armado_at: null }).eq('guion_id', ref.guion_id)
+    await avisar({ tipo: 'error', formato: 'reel', titulo, estado: 'No se pudo armar el reel con las tomas',
+      lineas: [motivo, 'Las tomas siguen guardadas: mandá de nuevo la que quieras cambiar (con su número) o tocá «Armar el reel».'] },
+    { admin, sinVer: true, sinCosto: true, botones: [[{ text: 'Armar el reel', callback_data: `gt_armar:${ref.guion_id}` }]] }).catch(() => null)
+  }
+  if (a.estado !== 'listo') { await fallo(a.error || 'la fábrica no pudo unir las tomas'); return json(req, { ok: true }) }
+
+  let guion: Record<string, unknown> | null = null
+  try { guion = JSON.parse((g as { cuerpo?: string } | null)?.cuerpo ?? '') } catch { guion = null }
+  const orden = guion ? hojaDeRodaje(guion as Parameters<typeof hojaDeRodaje>[0]).filter((t) => t.tipo !== 'apoyo').map((t) => `${t.n}. ${t.dice}`).join('\n') : ''
+  const contexto = [
+    contextoDeGuion(guion as Parameters<typeof contextoDeGuion>[0]),
+    'ARMADO POR TOMAS: el video ya está editado en orden (gancho, explicación y cierre). Devolvé UN solo momento, del principio al final, con título, caption, hashtags, efectos e inserciones (las inserciones van donde se nombra algo que se pueda mostrar).',
+    orden ? `Tomas:\n${orden}` : '',
+  ].filter(Boolean).join('\n').slice(0, 2500)
+  const secreto = Deno.env.get('CRON_SECRET') ?? ''
+  enSegundoPlano((async () => {
+    try {
+      const r = await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/${FUNCTION_NAME}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-cron-secret': secreto },
+        body: JSON.stringify({ action: 'iniciar', autor_id: ref.autor, path: ref.path, nombre: titulo, contexto,
+          tomas: { guion_id: ref.guion_id, apoyos: ref.apoyos ?? [] } }),
+      })
+      const j = await r.json().catch(() => ({})) as { error?: string }
+      if (!r.ok) await fallo(j.error ?? `error ${r.status}`)
+    } catch (e) {
+      await fallo(e instanceof Error ? e.message : 'error interno')
+    }
+  })())
+  return json(req, { ok: true })
+}
+
 // ── Aviso de la fábrica ─────────────────────────────────────────────────────
 
 interface TrabajoRow {
@@ -410,6 +531,7 @@ async function aviso(req: Request, admin: Admin) {
   const cuerpo = await req.json().catch(() => null)
   // La fábrica de contenidos (historias) avisa con tipo 'piezas'; la de reels, con clips.
   if ((cuerpo as { tipo?: unknown } | null)?.tipo === 'piezas') return await avisoPiezas(req, admin, cuerpo)
+  if ((cuerpo as { tipo?: unknown } | null)?.tipo === 'unido') return await avisoUnido(req, admin, cuerpo as AvisoUnido)
   const a = leerAviso(cuerpo)
   if (!a) return json(req, { error: 'Aviso inválido' }, 400)
 
@@ -2694,6 +2816,7 @@ async function atender(req: Request): Promise<Response> {
       return json(req, { ok: true, en_curso: true }, 202)
     }
     if (body?.action === 'refrescar_fondos' && esSistema) return await refrescarFondos(req, admin)
+    if (body?.action === 'armar_tomas' && esSistema) return await armarTomas(req, admin, body as { guion_id?: string })
     if (body?.action === 'avisar_pieza' && esSistema) return await avisarPieza(req, admin, body as { contenido_id?: string; publicar_el?: string; publicar_hora?: string })
     if (body?.action === 'banco_importar' && esSistema) {
       const { data: dir } = await admin.from('profiles').select('id').eq('rol', 'DIRECTOR').eq('activo', true)

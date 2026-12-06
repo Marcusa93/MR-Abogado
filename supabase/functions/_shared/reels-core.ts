@@ -590,3 +590,36 @@ export function sumarInvitacion(caption: string, tipo: TipoInvitacion, palabra?:
   // Tope de Instagram: 2200 caracteres (queda margen para los hashtags).
   return cuerpo.length <= 2000 ? cuerpo : caption
 }
+
+/**
+ * Reel armado por tomas (06/12/2026): dónde van las tomas de apoyo que grabó Marco. Primero donde la IA puso
+ * inserciones (ya validadas); las que sobran, repartidas en los huecos del clip (4 s después del inicio, 3 s antes del
+ * fin), 3 s cada una, sin pisar otra toma ni una palabra grande. Devuelve como mucho `cantidad` tramos, en orden.
+ */
+export function ubicarApoyos(
+  inserciones: { inicio: number; fin: number }[],
+  cantidad: number,
+  inicio: number,
+  fin: number,
+  ocupado: { inicio: number; fin: number }[] = [],
+): { inicio: number; fin: number }[] {
+  const DURA = 3
+  const salida = inserciones.slice(0, Math.max(0, cantidad)).map((i) => ({ inicio: i.inicio, fin: i.fin }))
+  const desde = inicio + 4
+  const hasta = fin - 3
+  const libre = (a: number, b: number) =>
+    [...salida, ...ocupado].every((o) => b + 0.5 <= o.inicio || a >= o.fin + 0.5)
+  const faltan = cantidad - salida.length
+  for (let k = 0; k < faltan; k++) {
+    // Candidatos repartidos parejo en el tramo; el primero libre.
+    const pasos = 12
+    for (let j = 0; j <= pasos; j++) {
+      const orden = (k + 1) / (faltan + 1)
+      const centro = desde + (hasta - desde) * ((orden + (j % 2 ? -1 : 1) * Math.ceil(j / 2) / pasos + 1) % 1)
+      const a = redondear(Math.max(desde, Math.min(centro - DURA / 2, hasta - DURA)))
+      const b = redondear(a + DURA)
+      if (b - a >= DURA - 0.01 && a >= desde && b <= hasta && libre(a, b)) { salida.push({ inicio: a, fin: b }); break }
+    }
+  }
+  return salida.sort((x, y) => x.inicio - y.inicio)
+}

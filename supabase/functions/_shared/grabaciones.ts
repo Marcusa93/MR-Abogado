@@ -1,4 +1,4 @@
-// Guiones para que Marco grabe con el celular (desde 02/12/2026): lo que más confianza da en un estudio es ver al
+// Guiones para que Marco grabe con el celular (desde 02/12/2026; por tomas desde 06/12/2026, ver hojaDeRodaje): lo que más confianza da en un estudio es ver al
 // abogado. Los sábados reels-fabrica (action 'guiones_semana', cron contenido-guiones) arma GUIONES_POR_SEMANA guiones
 // con el material de la semana y se los manda por el bot de contenidos. Marco graba y responde al mensaje con el
 // video: telegram-contenido-webhook lo baja, lo sube a contenidos-media y llama a reels-fabrica 'iniciar' (corta los
@@ -14,7 +14,7 @@ export interface GuionParaGrabar {
   titulo: string
   duracion_estimada: string
   hooks: string[]
-  escenas: { a_camara: string }[]
+  escenas: { a_camara: string; visual?: string }[]
   cierre: string
   cta: string
 }
@@ -25,20 +25,127 @@ export const MAX_MB_TELEGRAM = 20
 /** Un guion usado de una fuente no se repite en este lapso. */
 export const DIAS_SIN_REPETIR_FUENTE = 60
 
-/** Texto del guion para leer en el teléfono antes de grabar (Telegram corta en 4096 caracteres). */
+// ── Hoja de rodaje (06/12/2026, pedido de Marco: «que diga el tiempo y me indique, así al que me grabe le doy todo») ──
+// Cada guion llega partido en tomas cortas, numeradas, con lo que dice, el plano y los segundos. Se mandan en orden
+// respondiendo al guion y la fábrica las une (sin los silencios del principio y el final de cada una) con la edición
+// Impacto: la toma 1 lleva la palabra grande detrás, las de apoyo van encima de la voz. Guía: docs/contenidos/guia-grabacion.md
+
+export type TipoToma = 'gancho' | 'explicacion' | 'cierre' | 'apoyo'
+export interface TomaHoja {
+  n: number
+  tipo: TipoToma
+  /** Lo que dice (vacío en las de apoyo). */
+  dice: string
+  segundos: number
+  /** Cómo se graba: plano, movimiento, dónde mirar. */
+  como: string
+}
+
+/** Un guion no lleva más tomas de explicación que estas (lo que sobra se suma a la última). */
+export const MAX_TOMAS_EXPLICACION = 4
+export const MAX_TOMAS_APOYO = 3
+/** Una toma que pasa de esto, respondiendo a un guion sin tomas, es un video entero: se corta como siempre. */
+export const SEGUNDOS_VIDEO_ENTERO = 40
+
+const PALABRAS_POR_SEGUNDO = 2.5
+export function segundosDe(texto: string): number {
+  const palabras = texto.trim().split(/\s+/).filter(Boolean).length
+  return Math.max(3, Math.ceil(palabras / PALABRAS_POR_SEGUNDO) + 1)
+}
+
+const APOYO_POR_DEFECTO = [
+  'Firmando un papel en el escritorio: las manos y la cara de perfil.',
+  'Sentado, leyendo un expediente o un documento.',
+  'Caminando de perfil por el estudio, sin mirar a la cámara.',
+]
+
+/** Las tomas del guion, en el orden en que se mandan: gancho, explicación, cierre y, al final, las de apoyo. */
+export function hojaDeRodaje(g: { hooks?: string[]; escenas?: { a_camara?: string; visual?: string }[]; cierre?: string; cta?: string }): TomaHoja[] {
+  const tomas: TomaHoja[] = []
+  const gancho = (g.hooks?.[0] ?? '').trim()
+  if (gancho) {
+    tomas.push({
+      n: 0, tipo: 'gancho', dice: gancho, segundos: segundosDe(gancho),
+      como: 'Plano medio (de la cintura para arriba), de frente. Caminá dos pasos hacia la cámara mientras lo decís. Arriba de la cabeza, un tercio del cuadro libre: ahí va la palabra grande detrás tuyo.',
+    })
+  }
+  const frases = (g.escenas ?? []).map((e) => (e.a_camara ?? '').trim()).filter(Boolean)
+  const grupos: string[] = []
+  for (const f of frases) {
+    if (grupos.length < MAX_TOMAS_EXPLICACION) grupos.push(f)
+    else grupos[grupos.length - 1] = `${grupos[grupos.length - 1]} ${f}`
+  }
+  for (const f of grupos) {
+    tomas.push({
+      n: 0, tipo: 'explicacion', dice: f, segundos: segundosDe(f),
+      como: 'Plano medio, de frente y quieto, mirando a la lente. Una sola idea; si te equivocás, grabala de nuevo entera.',
+    })
+  }
+  const cierre = [g.cierre, g.cta].map((x) => (x ?? '').trim()).filter(Boolean).join(' ')
+  if (cierre) {
+    tomas.push({
+      n: 0, tipo: 'cierre', dice: cierre, segundos: segundosDe(cierre),
+      como: 'Más cerca (pecho y cara), mirando a la lente. Al terminar, quedate dos segundos quieto.',
+    })
+  }
+  const visuales = (g.escenas ?? []).map((e) => (e.visual ?? '').trim()).filter((v) => v.length > 3)
+  const apoyos = [...new Set(visuales)].slice(0, MAX_TOMAS_APOYO)
+  for (const d of APOYO_POR_DEFECTO) if (apoyos.length < MAX_TOMAS_APOYO) apoyos.push(d)
+  for (const a of apoyos) {
+    const txt = a.replace(/\.?$/, '.')
+    tomas.push({ n: 0, tipo: 'apoyo', dice: '', segundos: 4, como: `${txt.charAt(0).toUpperCase()}${txt.slice(1)} Sin hablar, cámara quieta.` })
+  }
+  return tomas.map((t, i) => ({ ...t, n: i + 1 }))
+}
+
+const NOMBRE_TOMA: Record<TipoToma, string> = { gancho: 'Gancho', explicacion: 'Explicación', cierre: 'Cierre', apoyo: 'Apoyo' }
+export const nombreToma = (t: TomaHoja) => `TOMA ${t.n} · ${NOMBRE_TOMA[t.tipo]} · ${t.segundos} s${t.tipo === 'apoyo' ? ' · sin hablar' : ''}`
+
+export const PARA_QUIEN_GRABA = 'PARA QUIEN GRABA\nCelular vertical, 1080p a 30 cuadros, lente 1x (sin gran angular ni modo Cine). En trípode, a 1,5 o 2 m y a la altura de los ojos. Luz de frente (una ventana adelante, nunca atrás), micrófono corbatero y 3 m de fondo detrás. Cada toma por separado: grabá, cortá y pasá a la siguiente.'
+export const COMO_MANDARLO = 'CÓMO MANDARLO\nRespondé a este mensaje con cada toma, una por mensaje y en orden. Mejor como archivo (sin comprimir), hasta 20 MB cada una. Si repetís una, escribí su número en el texto del video. Las de apoyo son opcionales. También sirve un solo video con todo seguido: lo corto como siempre.'
+
+/** Segundos del reel: lo que se habla (las de apoyo van encima de la voz). */
+export const segundosHoja = (tomas: TomaHoja[]) => tomas.filter((t) => t.tipo !== 'apoyo').reduce((a, t) => a + t.segundos, 0)
+
+/** Texto del guion para leer en el teléfono antes de grabar: la hoja de rodaje (Telegram corta en 4096 caracteres). */
 export function textoGuionParaGrabar(g: GuionParaGrabar, i?: number, total?: number, id?: string | null): string {
-  // Formato único (aviso-core.ts): GUION · #A1B2 / título / estado.
-  const cab = [cabecera({ tipo: 'guion', id }), `«${g.titulo}»`, `Para grabar${i && total ? ` · ${i}/${total}` : ''}${g.duracion_estimada ? ` · ${g.duracion_estimada}` : ''}`].join('\n')
-  const gancho = g.hooks[0] ? `Arrancá con: ${g.hooks[0]}` : ''
-  const escenas = g.escenas
-    .filter((e) => e.a_camara)
-    .map((e, k) => `${k + 1}. ${e.a_camara}`)
-    .join('\n')
-  const cierre = [g.cierre, g.cta].filter(Boolean).join(' ')
-  const pie = 'Grabalo en vertical, de 30 a 60 segundos, y mandame el video respondiendo a este mensaje: lo corto en reels con subtítulos y te los mando para programar.'
-  const cuerpo = [cab, gancho, escenas ? `Qué decir:\n${escenas}` : '', cierre ? `Cierre: ${cierre}` : '', pie]
-    .filter(Boolean).join('\n\n')
-  return cuerpo.length <= 4000 ? cuerpo : `${cuerpo.slice(0, 3999 - pie.length - 3)}…\n\n${pie}`
+  const tomas = hojaDeRodaje(g)
+  const habla = tomas.filter((t) => t.tipo !== 'apoyo').length
+  const apoyo = tomas.length - habla
+  const estado = `Para grabar${i && total ? ` · ${i}/${total}` : ''} · unos ${segundosHoja(tomas)} s · ${habla} tomas + ${apoyo} de apoyo`
+  const cab = [cabecera({ tipo: 'guion', id }), `«${g.titulo}»`, estado].join('\n')
+  const bloques = tomas.map((t) => [nombreToma(t), t.como, t.dice ? `Dice: «${t.dice}»` : ''].filter(Boolean).join('\n'))
+  const armar = (b: string[]) => [cab, PARA_QUIEN_GRABA, ...b, COMO_MANDARLO].join('\n\n')
+  let cuerpo = armar(bloques)
+  // Si no entra, se acortan las indicaciones de cómo grabar (lo que dice no se toca).
+  if (cuerpo.length > 4000) cuerpo = armar(tomas.map((t) => [nombreToma(t), t.dice ? `Dice: «${t.dice}»` : t.como].join('\n')))
+  return cuerpo.length <= 4000 ? cuerpo : `${cuerpo.slice(0, 3996 - COMO_MANDARLO.length)}…\n\n${COMO_MANDARLO}`
+}
+
+/** El número de toma escrito en el texto del video («2», «toma 2»), o null. */
+export function numeroDeToma(texto: string | null | undefined): number | null {
+  const m = /^\s*(?:toma\s*)?(\d{1,2})\b/i.exec(texto ?? '')
+  return m ? Number(m[1]) : null
+}
+
+/** La toma que es este video: la del número escrito o la primera que falta. Null si ya están todas. */
+export function tomaQueSigue(tomas: TomaHoja[], recibidas: number[], escrita: number | null): TomaHoja | null {
+  if (escrita != null) return tomas.find((t) => t.n === escrita) ?? null
+  return tomas.find((t) => !recibidas.includes(t.n)) ?? null
+}
+
+/** Faltan las que hablan (las de apoyo son opcionales). */
+export const faltanHablar = (tomas: TomaHoja[], recibidas: number[]) =>
+  tomas.filter((t) => t.tipo !== 'apoyo' && !recibidas.includes(t.n)).map((t) => t.n)
+
+/** Respuesta a cada toma recibida. */
+export function textoTomaRecibida(toma: TomaHoja, tomas: TomaHoja[], recibidas: number[]): string {
+  const faltan = tomas.filter((t) => !recibidas.includes(t.n))
+  const habla = faltanHablar(tomas, recibidas)
+  const linea = `Recibí la toma ${toma.n} (${NOMBRE_TOMA[toma.tipo].toLowerCase()}) · ${recibidas.length}/${tomas.length}.`
+  if (!faltan.length) return `${linea} Están todas: armo el reel y te lo mando para programar.`
+  if (!habla.length) return `${linea} Ya están las que hablan. Faltan las de apoyo ${faltan.map((t) => t.n).join(', ')} (opcionales): mandalas o tocá «Armar el reel».`
+  return `${linea} Faltan: ${habla.join(', ')}${faltan.length > habla.length ? ` y las de apoyo ${faltan.filter((t) => t.tipo === 'apoyo').map((t) => t.n).join(', ')}` : ''}.`
 }
 
 /** Contexto para la IA que corta el video: lo que se quiso decir (ayuda a elegir los momentos y el título). */

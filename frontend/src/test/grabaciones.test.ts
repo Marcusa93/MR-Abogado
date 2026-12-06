@@ -1,7 +1,8 @@
 // Guiones para grabar y videos que llegan por el bot de contenidos (_shared/grabaciones.ts). Sin APIs de Deno.
 import { describe, expect, it } from 'vitest'
 import {
-  contextoDeGuion, esVideoTelegram, MAX_MB_TELEGRAM, textoGuionParaGrabar, textoVideoGrande,
+  contextoDeGuion, esVideoTelegram, faltanHablar, hojaDeRodaje, MAX_MB_TELEGRAM, MAX_TOMAS_EXPLICACION, numeroDeToma,
+  segundosDe, segundosHoja, textoGuionParaGrabar, textoTomaRecibida, textoVideoGrande, tomaQueSigue,
 } from '../../../supabase/functions/_shared/grabaciones.ts'
 
 const guion = {
@@ -15,21 +16,63 @@ const guion = {
   cierre: 'Con eso ya tenés por dónde empezar.', cta: 'Consultanos en marcorossi.com.ar', notas_edicion: '',
 }
 
-describe('textoGuionParaGrabar', () => {
-  it('trae el gancho, lo que hay que decir y cómo mandarlo', () => {
-    const t = textoGuionParaGrabar(guion, 1, 2, 'a1b2c3d4')
-    expect(t.startsWith('GUION · #A1B2\n«Te despidieron: los primeros tres pasos»\nPara grabar · 1/2 · 45 s')).toBe(true)
-    expect(t).toContain('Arrancá con: Si te despidieron hoy, no firmes nada todavía.')
-    expect(t).toContain('Qué decir:\n1. No firmes nada que no entiendas.\n2. Pedí el telegrama por escrito.')
-    expect(t).not.toContain('toma de documentos')
-    expect(t).toContain('Cierre: Con eso ya tenés por dónde empezar. Consultanos en marcorossi.com.ar')
-    expect(t).toContain('respondiendo a este mensaje')
+describe('hoja de rodaje', () => {
+  it('parte el guion en tomas numeradas: gancho, explicación, cierre y apoyo al final', () => {
+    const h = hojaDeRodaje(guion)
+    expect(h.map((t) => `${t.n}:${t.tipo}`)).toEqual(['1:gancho', '2:explicacion', '3:explicacion', '4:cierre', '5:apoyo', '6:apoyo', '7:apoyo'])
+    expect(h[0].dice).toBe('Si te despidieron hoy, no firmes nada todavía.')
+    expect(h[0].como).toContain('tercio')
+    // La escena sin texto a cámara es una toma de apoyo con su visual.
+    expect(h[4].como).toMatch(/^Toma de documentos\. Sin hablar/)
+    expect(h[3].dice).toBe('Con eso ya tenés por dónde empezar. Consultanos en marcorossi.com.ar')
+    expect(segundosHoja(h)).toBe(h.slice(0, 4).reduce((a, t) => a + t.segundos, 0))
   })
-  it('no pasa el tope de Telegram y conserva el pie', () => {
+  it('junta en la cuarta toma lo que sobra de explicación', () => {
+    const muchas = { ...guion, escenas: Array.from({ length: 6 }, (_, i) => ({ n: i, a_camara: `Idea ${i + 1}.`, visual: '', texto_pantalla: '' })) }
+    const ex = hojaDeRodaje(muchas).filter((t) => t.tipo === 'explicacion')
+    expect(ex).toHaveLength(MAX_TOMAS_EXPLICACION)
+    expect(ex[3].dice).toBe('Idea 4. Idea 5. Idea 6.')
+  })
+  it('estima los segundos por palabras', () => {
+    expect(segundosDe('una dos')).toBe(3)
+    expect(segundosDe(Array.from({ length: 25 }, () => 'palabra').join(' '))).toBe(11)
+  })
+})
+
+describe('textoGuionParaGrabar', () => {
+  it('trae la hoja con las tomas, quién graba y cómo mandarlo', () => {
+    const t = textoGuionParaGrabar(guion, 1, 2, 'a1b2c3d4')
+    expect(t.startsWith('GUION · #A1B2\n«Te despidieron: los primeros tres pasos»\nPara grabar · 1/2 · unos ')).toBe(true)
+    expect(t).toContain('4 tomas + 3 de apoyo')
+    expect(t).toContain('PARA QUIEN GRABA')
+    expect(t).toMatch(/TOMA 1 · Gancho · \d+ s/)
+    expect(t).toContain('Dice: «Pedí el telegrama por escrito.»')
+    expect(t).toContain('TOMA 5 · Apoyo · 4 s · sin hablar')
+    expect(t).toContain('Respondé a este mensaje')
+  })
+  it('no pasa el tope de Telegram y conserva cómo mandarlo', () => {
     const largo = { ...guion, escenas: Array.from({ length: 80 }, (_, i) => ({ n: i, a_camara: 'x'.repeat(80), visual: '', texto_pantalla: '' })) }
     const t = textoGuionParaGrabar(largo)
     expect(t.length).toBeLessThanOrEqual(4000)
-    expect(t).toContain('respondiendo a este mensaje')
+    expect(t).toContain('CÓMO MANDARLO')
+  })
+})
+
+describe('tomas recibidas', () => {
+  const h = hojaDeRodaje(guion)
+  it('lee el número escrito y si no, la primera que falta', () => {
+    expect(numeroDeToma('toma 3')).toBe(3)
+    expect(numeroDeToma(' 2 la buena')).toBe(2)
+    expect(numeroDeToma('la buena')).toBeNull()
+    expect(tomaQueSigue(h, [1, 2], null)?.n).toBe(3)
+    expect(tomaQueSigue(h, [1, 2], 1)?.n).toBe(1)
+    expect(tomaQueSigue(h, [1, 2, 3, 4, 5, 6, 7], null)).toBeNull()
+  })
+  it('avisa qué falta y cuándo se arma', () => {
+    expect(textoTomaRecibida(h[1], h, [1, 2])).toBe('Recibí la toma 2 (explicación) · 2/7. Faltan: 3, 4 y las de apoyo 5, 6, 7.')
+    expect(textoTomaRecibida(h[3], h, [1, 2, 3, 4])).toContain('Ya están las que hablan')
+    expect(textoTomaRecibida(h[6], h, [1, 2, 3, 4, 5, 6, 7])).toContain('Están todas')
+    expect(faltanHablar(h, [1, 3])).toEqual([2, 4])
   })
 })
 

@@ -9,6 +9,7 @@ import {
   leerSegundos, mensajeReelsListos, mensajeUsuario, REELS_CAPTION_MAX, REELS_DURACION_MAX, REELS_MAX,
   REELS_TITULO_MAX, resultadosDelAviso, rutasReel, separarHashtagsFinales, subtitulosDelClip, tituloDelVideo,
   urlStorage, validarClips, type Segmento,
+  ubicarApoyos,
 } from '../../../supabase/functions/_shared/reels-core.ts'
 import { limpiarSegmentos } from '../../../supabase/functions/_shared/transcripcion-video.ts'
 import { portadaDelReel } from '../../../supabase/functions/_shared/instagram.ts'
@@ -372,5 +373,28 @@ describe('leerEfectos', () => {
   })
   it('sin efectos, listas vacías', () => {
     expect(leerEfectos(undefined, 10, 40, segs)).toEqual({ palabras: [], etiquetas: [] })
+  })
+})
+
+describe('ubicarApoyos (armado por tomas)', () => {
+  it('usa primero las inserciones de la IA', () => {
+    expect(ubicarApoyos([{ inicio: 10, fin: 13 }], 1, 0, 45)).toEqual([{ inicio: 10, fin: 13 }])
+  })
+  it('reparte las que faltan sin pisarse, lejos del título y del cierre', () => {
+    const t = ubicarApoyos([], 3, 0, 45)
+    expect(t).toHaveLength(3)
+    for (const x of t) {
+      expect(x.inicio).toBeGreaterThanOrEqual(4)
+      expect(x.fin).toBeLessThanOrEqual(42)
+      expect(x.fin - x.inicio).toBeCloseTo(3)
+    }
+    for (let i = 1; i < t.length; i++) expect(t[i].inicio).toBeGreaterThanOrEqual(t[i - 1].fin)
+  })
+  it('no pisa una palabra grande', () => {
+    const t = ubicarApoyos([], 2, 0, 30, [{ inicio: 10, fin: 14 }])
+    for (const x of t) expect(x.fin <= 9.5 || x.inicio >= 14.5).toBe(true)
+  })
+  it('sin lugar, no inventa', () => {
+    expect(ubicarApoyos([], 2, 0, 8)).toEqual([])
   })
 })

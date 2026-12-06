@@ -32,7 +32,7 @@ import { diaCorto, horaDefecto, proximosHabiles } from '../_shared/propuestas-co
 import { APP_URL as APP_AVISOS, botonVer, sinEmojis, teclado, textoAviso, textoHecho, textoNoSePudo } from '../_shared/avisos.ts'
 import { botonesPiezaProgramada, diaSinChoque, diasConPieza, esCapituloPieza, primerDiaLibre, primerTurnoLibre, turnosConHistoria } from '../_shared/ritmo-contenidos.ts'
 import { esFormato } from '../_shared/historias-core.ts'
-import { contextoDeGuion, esVideoTelegram, MAX_MB_TELEGRAM, textoVideoGrande } from '../_shared/grabaciones.ts'
+import { contextoDeGuion, esVideoTelegram, faltanHablar, hojaDeRodaje, MAX_MB_TELEGRAM, numeroDeToma, SEGUNDOS_VIDEO_ENTERO, textoTomaRecibida, textoVideoGrande, tomaQueSigue, type TomaHoja } from '../_shared/grabaciones.ts'
 import { callbackLinkedin, mensajeLinkedin } from '../_shared/linkedin-diario.ts'
 import { callbackGuia, mensajeGuia } from '../_shared/guias-bot.ts'
 import { callbackAnuncio } from '../_shared/anuncios.ts'
@@ -163,17 +163,20 @@ async function recibirGrabacion(token: string, admin: any, msg: NonNullable<TgUp
   const autor = await directorId(admin)
   if (!autor) { await tgSend(token, chatId, 'No encontré el perfil del estudio para guardar el video.'); return }
 
-  let guion: { titulo?: string; hooks?: string[]; escenas?: { a_camara?: string }[] } | null = null
+  let guion: GuionGuardado | null = null
+  let guionId: string | null = null
   if (msg.reply_to_message) {
     const { data: m } = await admin.from('contenido_telegram').select('contenido_id')
       .eq('chat_id', chatId).eq('message_id', msg.reply_to_message.message_id).maybeSingle()
     const cid = (m as { contenido_id?: string } | null)?.contenido_id
     if (cid) {
+      guionId = cid
       const { data: c } = await admin.from('contenidos').select('titulo, cuerpo').eq('id', cid).maybeSingle()
       try { guion = JSON.parse((c as { cuerpo?: string } | null)?.cuerpo ?? '') } catch { guion = null }
       if (guion && !guion.titulo) guion.titulo = (c as { titulo?: string } | null)?.titulo
     }
   }
+  if (guion && guionId && await recibirToma(token, admin, msg, v, autor, guionId, guion)) return
   const { fecha } = ahoraEnArgentina(new Date())
   const nombre = guion?.titulo || `Video de Telegram del ${diaCorto(fecha)}`
   await tgSend(token, chatId, `Recibí el video${guion?.titulo ? ` de «${guion.titulo}»` : ''}. Lo corto en reels con subtítulos y te los mando para programar; tarda unos minutos.`)
@@ -197,6 +200,97 @@ async function recibirGrabacion(token: string, admin: any, msg: NonNullable<TgUp
       await tgSend(token, chatId, `No pude procesar el video: ${e instanceof Error ? e.message : 'error interno'}. Probá subirlo en Contenidos › Crear › «Desde algo que grabé».`)
     }
   })())
+}
+
+type GuionGuardado = { titulo?: string; hooks?: string[]; escenas?: { a_camara?: string; visual?: string }[]; cierre?: string; cta?: string }
+type VideoTg = NonNullable<NonNullable<TgUpdate['message']>['video'] | NonNullable<TgUpdate['message']>['video_note'] | NonNullable<TgUpdate['message']>['document']>
+
+/** Llama a reels-fabrica 'armar_tomas': une las tomas del guion y corta el reel. */
+async function armarTomas(guionId: string): Promise<{ ok: boolean; error?: string }> {
+  const r = await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/reels-fabrica`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-cron-secret': Deno.env.get('CRON_SECRET') ?? '' },
+    body: JSON.stringify({ action: 'armar_tomas', guion_id: guionId }),
+  })
+  const j = await r.json().catch(() => ({})) as { error?: string }
+  return r.ok ? { ok: true } : { ok: false, error: j.error ?? `error ${r.status}` }
+}
+
+/**
+ * Armado por tomas (06/12/2026, ver hojaDeRodaje en _shared/grabaciones.ts): un video que responde a un guion es una
+ * toma, salvo que sea largo (más de SEGUNDOS_VIDEO_ENTERO), no tenga número y todavía no haya tomas: ese es el video
+ * entero de siempre y devuelve false. El número se reserva acá mismo (unique guion_id + numero), así dos tomas que
+ * llegan juntas no se pisan; el archivo se baja y se guarda en segundo plano. Con todas las que hablan, arma el reel
+ * (con todas, solo; si faltan las de apoyo, botón «Armar el reel», gt_armar).
+ */
+// deno-lint-ignore no-explicit-any
+async function recibirToma(token: string, admin: any, msg: NonNullable<TgUpdate['message']>, v: VideoTg, autor: string, guionId: string, guion: GuionGuardado): Promise<boolean> {
+  const chatId = msg.chat.id
+  const hoja = hojaDeRodaje(guion)
+  if (!hoja.length) return false
+  const leer = async () => {
+    const { data } = await admin.from('grabacion_tomas').select('numero, path, armado_at').eq('guion_id', guionId)
+    return (data ?? []) as { numero: number; path: string; armado_at: string | null }[]
+  }
+  const previas = await leer()
+  const escrita = numeroDeToma(msg.caption)
+  const duracion = 'duration' in v ? v.duration : undefined
+  if (escrita == null && !previas.length && (duracion ?? 0) > SEGUNDOS_VIDEO_ENTERO) return false
+
+  let toma: TomaHoja | null = null
+  if (escrita != null) {
+    toma = tomaQueSigue(hoja, [], escrita)
+    if (!toma) { await tgSend(token, chatId, `El guion tiene ${hoja.length} tomas: no hay toma ${escrita}.`); return true }
+    const { error } = await admin.from('grabacion_tomas').upsert(
+      { guion_id: guionId, numero: toma.n, tipo: toma.tipo, path: '', segundos: duracion ?? null, armado_at: null },
+      { onConflict: 'guion_id,numero' })
+    if (error) { await tgSend(token, chatId, `No pude guardar la toma: ${error.message}`); return true }
+  } else {
+    let recibidas = previas.map((t) => t.numero)
+    for (let i = 0; i < hoja.length && !toma; i++) {
+      const t = tomaQueSigue(hoja, recibidas, null)
+      if (!t) break
+      const { error } = await admin.from('grabacion_tomas')
+        .insert({ guion_id: guionId, numero: t.n, tipo: t.tipo, path: '', segundos: duracion ?? null })
+      if (!error) toma = t
+      else if (error.code === '23505') recibidas = [...recibidas, t.n]
+      else { await tgSend(token, chatId, `No pude guardar la toma: ${error.message}`); return true }
+    }
+    if (!toma) {
+      await tgSend(token, chatId, 'Ya tengo todas las tomas de este guion. Para cambiar una, mandala de nuevo con su número en el texto (por ejemplo «3»).')
+      return true
+    }
+  }
+  const elegida = toma
+
+  // @ts-ignore EdgeRuntime existe en Supabase Edge Functions
+  EdgeRuntime.waitUntil((async () => {
+    try {
+      const { data } = await tgDownload(token, v.file_id)
+      const path = `${autor}/${crypto.randomUUID()}-toma${elegida.n}.mp4`
+      const mime = ('mime_type' in v && v.mime_type) || 'video/mp4'
+      const { error } = await admin.storage.from('contenidos-media').upload(path, data, { contentType: mime })
+      if (error) throw new Error(`no se pudo guardar la toma (${error.message})`)
+      await admin.from('grabacion_tomas').update({ path, armado_at: null })
+        .eq('guion_id', guionId).eq('numero', elegida.n)
+      const listas = (await leer()).filter((t) => t.path).map((t) => t.numero)
+      const texto = textoTomaRecibida(elegida, hoja, listas)
+      const todas = hoja.every((t) => listas.includes(t.n))
+      if (todas) {
+        await tgSend(token, chatId, texto)
+        const r = await armarTomas(guionId)
+        if (!r.ok) await tgSend(token, chatId, `No pude armar el reel: ${r.error}`)
+      } else if (!faltanHablar(hoja, listas).length) {
+        await tgSend(token, chatId, texto, [[{ text: 'Armar el reel', callback_data: `gt_armar:${guionId}` }]])
+      } else {
+        await tgSend(token, chatId, texto)
+      }
+    } catch (e) {
+      await admin.from('grabacion_tomas').delete().eq('guion_id', guionId).eq('numero', elegida.n).eq('path', '')
+      await tgSend(token, chatId, `No pude recibir la toma ${elegida.n}: ${e instanceof Error ? e.message : 'error interno'}. Mandala de nuevo con «${elegida.n}» en el texto.`)
+    }
+  })())
+  return true
 }
 
 /**
@@ -478,6 +572,13 @@ async function handleCallback(token: string, apiKey: string, callbackId: string,
   if (await callbackGuia(admin, callbackId, chatId, messageId, accion, id)) return
   if (await callbackAnuncio(admin, callbackId, chatId, messageId, accion, id)) return
   if (await callbackGuionVideo(admin, callbackId, chatId, messageId, accion, id)) return
+  if (accion === 'gt_armar') {
+    await tgAnswerCallback(token, callbackId, 'Armando el reel…')
+    await tgSinBotones(token, chatId, messageId)
+    const r = await armarTomas(id)
+    await tgSend(token, chatId, r.ok ? 'Armo el reel con las tomas que llegaron y te lo mando para programar; tarda unos minutos.' : `No pude armar el reel: ${r.error}`)
+    return
+  }
 
   const { data: cont } = await admin.from('contenidos')
     .select('id, titulo, cuerpo').eq('id', id).is('deleted_at', null).maybeSingle()

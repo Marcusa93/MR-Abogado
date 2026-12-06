@@ -497,6 +497,17 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   clip); si falta o falla, la palabra va adelante. `EFECTOS_REELS=no` apaga todo, `RECORTE=no` el recorte.
   Prueba a mano en la VPS: `FABRICA_SIN_HTTP=1 node prueba-efectos.mjs <video> <carpeta>`. Cómo grabar para cada
   efecto: `docs/contenidos/guia-grabacion.md`.
+  **Armado por tomas (06/12/2026, pedido de Marco: «que diga aprox el tiempo y me indique así al que me grabe le
+  doy exactamente todo»):** cada guion para grabar llega como hoja de rodaje (`hojaDeRodaje` en `_shared/grabaciones.ts`:
+  gancho, hasta 4 de explicación, cierre y hasta 3 de apoyo sin hablar, con segundos a 2,5 palabras por segundo, «Para
+  quien graba» y «Cómo mandarlo»). Marco responde al guion con cada toma: `telegram-contenido-webhook` (`recibirToma`)
+  reserva el número (tabla `grabacion_tomas`, unique guion + número; el número escrito en el texto reemplaza esa toma),
+  la guarda en `contenidos-media/<autor>/` y contesta «Recibí la toma N · x/y». Con todas arma solo; si faltan solo las
+  de apoyo, botón «Armar el reel» (`gt_armar`). `reels-fabrica` action `armar_tomas` (sistema; reserva con
+  `armado_at`) → fábrica de reels `POST /unir` (recorta silencios con silencedetect, `dondeSeHabla`, normaliza a
+  1080x1920 y concatena) → aviso `tipo: 'unido'` (`avisoUnido`) → `iniciar` con `tomas` (un solo reel del video
+  entero, mínimo 15 s, y las tomas de apoyo de Marco donde la IA marcó inserciones o repartidas: `ubicarApoyos` en
+  `reels-core.ts`). Un video de más de 40 s sin número y sin tomas previas sigue siendo el crudo de siempre.
 - **Voz de Marco en los videos (04/12/2026):** historias y reels con voz, videos por escenas y escenario los lee Marco con
   su voz clonada en ElevenLabs (clonación profesional, `voice_id` `31bUNhoYde00h3b5NWzB`, modelo `eleven_v4`, plan
   Creator). `reels-fabrica` manda `voz_de` (`vozVideos()`, secreto `VOZ_VIDEOS=daniela` vuelve a Piper) y la VPS llama a

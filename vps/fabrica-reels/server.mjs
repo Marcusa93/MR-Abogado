@@ -32,6 +32,11 @@
 //     avisar_secreto: "…"                                     // header x-fabrica-secreto
 //   }
 //   → 202 { trabajo }
+// POST /unir   (06/12/2026: reels armados por tomas, ver _shared/grabaciones.ts hojaDeRodaje)
+//   { tomas: [{ id, video_url }],               // en orden; cada una se recorta a donde se habla
+//     subir_a: "https://…",                     // URL firmada de subida del video unido (mp4 vertical)
+//     ref: "…", avisar_a, avisar_secreto }      // aviso: { tipo: 'unido', trabajo, ref, estado, error?, duracion, tomas }
+//   → 202 { trabajo }
 // GET /trabajos/<id>  → estado del trabajo
 // GET /health         → 200 ok
 //
@@ -389,6 +394,112 @@ async function hacerClip(fuente, info, clip, dirTrabajo, cierre) {
   return { duracion: Number(duracion.toFixed(1)) };
 }
 
+// ---------------------------------------------------------------------------
+// Unir tomas
+// ---------------------------------------------------------------------------
+
+/** Silencios del audio (silencedetect): [[inicio, fin]], el último puede quedar abierto (fin = null). */
+function silencios(ruta) {
+  return new Promise((resolve) => {
+    const p = spawn('ffmpeg', ['-hide_banner', '-nostats', '-i', ruta, '-vn', '-af', 'silencedetect=noise=-35dB:d=0.35', '-f', 'null', '-']);
+    let err = '';
+    p.stderr.on('data', (d) => (err += d));
+    p.on('close', () => {
+      const lista = [];
+      for (const linea of err.split('\n')) {
+        const a = /silence_start: (-?[\d.]+)/.exec(linea);
+        const b = /silence_end: ([\d.]+)/.exec(linea);
+        if (a) lista.push([Math.max(0, Number(a[1])), null]);
+        if (b && lista.length) lista[lista.length - 1][1] = Number(b[1]);
+      }
+      resolve(lista);
+    });
+    p.on('error', () => resolve([]));
+  });
+}
+
+/** Dónde se habla en la toma: sin el silencio del principio («¡acción!») ni el del final. */
+export function dondeSeHabla(silen, duracion) {
+  let ini = 0;
+  let fin = duracion;
+  const primero = silen[0];
+  if (primero && primero[0] <= 0.1 && primero[1] != null) ini = primero[1];
+  const ultimo = silen[silen.length - 1];
+  if (ultimo && (ultimo[1] == null || ultimo[1] >= duracion - 0.1) && ultimo[0] > ini) fin = ultimo[0];
+  ini = Math.max(0, ini - 0.2);
+  fin = Math.min(duracion, fin + 0.35);
+  return fin - ini >= 1 ? { ini, fin } : { ini: 0, fin: duracion };
+}
+
+async function procesarUnir(id, pedido) {
+  const trabajo = trabajos.get(id);
+  const dirTrabajo = join(DIR, id);
+  mkdirSync(dirTrabajo, { recursive: true });
+  trabajo.estado = 'procesando';
+  let duracion = 0;
+  const recortes = [];
+  try {
+    const partes = [];
+    for (const [k, t] of pedido.tomas.entries()) {
+      const fuente = join(dirTrabajo, `toma-${k}`);
+      await descargar(t.video_url, fuente);
+      const info = await probar(fuente);
+      const { ini, fin } = info.audio ? dondeSeHabla(await silencios(fuente), info.duracion) : { ini: 0, fin: info.duracion };
+      const vertical = info.alto / info.ancho >= 16 / 9 - 0.01;
+      const encuadre = vertical
+        ? 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920'
+        : 'crop=w=ih*9/16:h=ih:x=(iw-ih*9/16)/2:y=0,scale=1080:1920';
+      const parte = join(dirTrabajo, `parte-${k}.mp4`);
+      await correr('ffmpeg', [
+        '-y', '-hide_banner', '-loglevel', 'error', '-ss', ini.toFixed(2), '-to', fin.toFixed(2), '-i', fuente,
+        ...(info.audio ? [] : ['-f', 'lavfi', '-t', (fin - ini).toFixed(2), '-i', 'anullsrc=r=44100:cl=stereo']),
+        '-vf', `${encuadre},setsar=1,fps=30`, '-map', '0:v:0', '-map', info.audio ? '0:a:0' : '1:a:0',
+        '-af', 'aformat=sample_rates=44100:channel_layouts=stereo',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-profile:v', 'high',
+        '-c:a', 'aac', '-b:a', '160k', '-ar', '44100', '-ac', '2', '-shortest', '-threads', '2', parte,
+      ]);
+      partes.push(parte);
+      recortes.push({ id: t.id, inicio: Number(ini.toFixed(2)), fin: Number(fin.toFixed(2)), segundos: Number((fin - ini).toFixed(2)) });
+      duracion += fin - ini;
+      rmSync(fuente, { force: true });
+    }
+    const lista = join(dirTrabajo, 'lista.txt');
+    writeFileSync(lista, partes.map((p) => `file '${p}'`).join('\n'));
+    const unido = join(dirTrabajo, 'unido.mp4');
+    await correr('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', lista, '-c', 'copy', '-movflags', '+faststart', unido]);
+    await subir(pedido.subir_a, unido, 'video/mp4');
+    trabajo.estado = 'listo';
+  } catch (e) {
+    trabajo.estado = 'error';
+    trabajo.error = String(e.message || e).slice(0, 300);
+  } finally {
+    rmSync(dirTrabajo, { recursive: true, force: true });
+    console.log(`[fabrica] unir ${id}: ${trabajo.estado} (${pedido.tomas.length} tomas, ${duracion.toFixed(1)} s)`);
+  }
+  if (pedido.avisar_a) {
+    try {
+      await fetch(pedido.avisar_a, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-fabrica-secreto': String(pedido.avisar_secreto || '') },
+        body: JSON.stringify({
+          tipo: 'unido', trabajo: id, ref: pedido.ref ?? null, estado: trabajo.estado, error: trabajo.error,
+          duracion: Number(duracion.toFixed(2)), tomas: recortes,
+        }),
+      });
+    } catch (e) {
+      console.error(`[fabrica] no pude avisar a MR System: ${e.message}`);
+    }
+  }
+}
+
+function validarUnir(p) {
+  if (!Array.isArray(p?.tomas) || !p.tomas.length || p.tomas.length > 12) return 'faltan tomas (de 1 a 12)';
+  for (const t of p.tomas) if (!/^https:\/\//.test(t?.video_url || '')) return 'cada toma necesita video_url (https)';
+  if (!/^https:\/\//.test(p.subir_a || '')) return 'falta subir_a (https)';
+  if (p.avisar_a && !/^https:\/\//.test(p.avisar_a)) return 'avisar_a tiene que ser https';
+  return null;
+}
+
 async function procesar(id, pedido) {
   const trabajo = trabajos.get(id);
   const dirTrabajo = join(DIR, id);
@@ -435,7 +546,8 @@ async function siguiente() {
   if (!proximo) return;
   ocupado = true;
   try {
-    await procesar(proximo.id, proximo.pedido);
+    if (proximo.tipo === 'unir') await procesarUnir(proximo.id, proximo.pedido);
+    else await procesar(proximo.id, proximo.pedido);
   } finally {
     ocupado = false;
     // Se olvidan los trabajos de más de un día.
@@ -460,7 +572,7 @@ function validar(p) {
 // HTTP
 // ---------------------------------------------------------------------------
 
-export { hacerClip, probar };
+export { hacerClip, probar, procesarUnir, trabajos };
 
 if (!SIN_HTTP) mkdirSync(DIR, { recursive: true });
 if (!existsSync(join(FUENTES, 'Montserrat-ExtraBold.ttf'))) console.warn(`[fabrica] falta Montserrat-ExtraBold.ttf en ${FUENTES}`);
@@ -483,6 +595,22 @@ if (!SIN_HTTP) http
       const id = randomUUID();
       trabajos.set(id, { estado: 'en_cola', creado: Date.now(), clips: pedido.clips.map((c) => ({ id: String(c.id), estado: 'pendiente' })) });
       cola.push({ id, pedido });
+      setImmediate(siguiente);
+      return json(res, 202, { trabajo: id, en_cola: cola.length });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/unir') {
+      let pedido;
+      try {
+        pedido = await leerJson(req);
+      } catch (e) {
+        return json(res, 400, { error: e.message });
+      }
+      const problema = validarUnir(pedido);
+      if (problema) return json(res, 400, { error: problema });
+      const id = randomUUID();
+      trabajos.set(id, { estado: 'en_cola', creado: Date.now(), clips: [] });
+      cola.push({ id, pedido, tipo: 'unir' });
       setImmediate(siguiente);
       return json(res, 202, { trabajo: id, en_cola: cola.length });
     }

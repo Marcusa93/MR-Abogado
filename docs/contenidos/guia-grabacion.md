@@ -38,6 +38,24 @@ el sistema recorta tu figura cuadro por cuadro. Las transiciones con IA (zoom ou
 
 El estudio (escritorio y biblioteca), la sala de espera, la puerta de Tribunales, la plaza y la calle a la hora dorada (la última hora antes de que oscurezca).
 
-## Cómo mandarlo
+## Armado por tomas (recomendado)
 
-Subí las tomas desde Contenidos, con «Hacer reels». Por Telegram entran solo hasta 20 MB, que es menos de un minuto de video.
+Cada guion de los sábados llega por Telegram como **hoja de rodaje**: tomas numeradas, qué se dice en cada una, cómo
+se graba, cuántos segundos dura y un bloque «Para quien graba» (celular, distancia, luz, micrófono). Se le pasa esa
+hoja a quien te graba y se graba toma por toma.
+
+1. Respondé al mensaje del guion con cada toma, una por mensaje y en orden. Mejor como archivo (sin comprimir), hasta
+   20 MB cada una (una toma de 10 a 15 s entra sobrada).
+2. El bot contesta «Recibí la toma N · x/y. Faltan: …».
+3. Si repetís una, mandala con su número en el texto del video (por ejemplo «3») y reemplaza a la anterior.
+4. Las tomas de apoyo (sin hablar) son opcionales. Con todas, el reel se arma solo; si solo faltan las de apoyo, aparece
+   el botón «Armar el reel».
+
+La fábrica une las tomas habladas en orden, les saca el silencio del principio y del final (el «¡acción!» y el corte),
+pone encima las tomas de apoyo y corta un solo reel con la edición de impacto. Llega por Telegram con Programar /
+Descartar, como siempre.
+
+## Video entero (crudo)
+
+También sirve un solo video con todo seguido, de más de 40 segundos, respondiendo al guion o desde Contenidos con
+«Hacer reels»: la fábrica elige los mejores momentos y puede sacar más de un reel. Por Telegram entran hasta 20 MB.
