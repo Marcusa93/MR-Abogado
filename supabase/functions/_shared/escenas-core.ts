@@ -5,7 +5,7 @@
 //
 // Sin APIs de Deno: lo testea vitest desde frontend/src/test/escenas-core.test.ts.
 
-import { limpiarHashtags } from './historias-core.ts'
+import { limpiarHashtags, TONADA_LOCUCION } from './historias-core.ts'
 
 export const ESCENAS_MIN = 4
 export const ESCENAS_MAX = 9
@@ -39,7 +39,7 @@ export const VIDEO_SYSTEM = `Sos el guionista de los reels del Estudio Jurídico
 
 Reglas:
 - Usá SOLO lo que dice el material: no agregues plazos, montos, porcentajes, artículos ni requisitos que no estén ahí.
-- Castellano argentino, con vos, claro y cercano. Frases cortas que se entiendan al oído.
+- Castellano argentino, con vos, claro y cercano. Frases cortas que se entiendan al oído. ${TONADA_LOCUCION}
 - La primera escena engancha con una situación que quien mira reconoce, un dato, el error común o mito y realidad; una pregunta solo si el material trae un «Arranque:» que lo sea (si lo trae, usalo). La última invita a la primera consulta (virtual y sin cargo, con un diagnóstico del caso; no digas cuánto dura), sin prometer resultados.
 - Entre ${ESCENAS_MIN} y ${ESCENAS_MAX} escenas, de 8 a 30 palabras cada una. En total, entre ${PALABRAS_MIN} y ${PALABRAS_MAX} palabras.
 - Sin nombres de clientes ni datos de casos. Sin hablar de honorarios.

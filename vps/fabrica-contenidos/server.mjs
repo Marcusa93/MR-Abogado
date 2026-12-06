@@ -104,14 +104,18 @@ const VOZ_RITMO = Number(process.env.VOZ_RITMO || 1.06); // >1 = más lenta
 const EL_KEY = process.env.ELEVENLABS_API_KEY || '';
 const EL_VOZ = process.env.ELEVENLABS_VOICE_ID || '';
 const EL_MODELO = process.env.ELEVENLABS_MODELO || 'eleven_v4';
-// Ajustes de la voz de Marco (05/12/2026: estabilidad baja y parecido al máximo sacan más su tonada tucumana).
+// Ajustes de la voz de Marco (06/12/2026, Marco eligió las pruebas 7 y 8: estabilidad baja, parecido al máximo y
+// estilo alto sacan más su tonada tucumana; la indicación entre corchetes la entienden los modelos v3/v4).
 const numEnv = (k, d) => { const n = Number(process.env[k]); return Number.isFinite(n) && process.env[k] !== '' ? n : d; };
 const EL_AJUSTES = {
-  stability: numEnv('ELEVENLABS_ESTABILIDAD', 0.3),
+  stability: numEnv('ELEVENLABS_ESTABILIDAD', 0.25),
   similarity_boost: numEnv('ELEVENLABS_PARECIDO', 1.0),
-  style: numEnv('ELEVENLABS_ESTILO', 0.35),
+  style: numEnv('ELEVENLABS_ESTILO', 0.45),
   use_speaker_boost: true,
 };
+const EL_INDICACION = /^eleven_v[34]/.test(EL_MODELO)
+  ? (process.env.ELEVENLABS_INDICACION ?? '[con tonada tucumana, cantadito, relajado]').trim()
+  : '';
 // Video por escenas: subtítulos con la fuente de la fábrica de reels (Montserrat ExtraBold).
 const FUENTES = process.env.DIR_FUENTES || '/opt/fabrica-reels/fuentes';
 const MAX_ESCENAS = 10;
@@ -297,6 +301,7 @@ async function locucion(texto, dir, salida = join(dir, 'assets', 'voz.wav'), pie
 /** Locución con la voz clonada de Marco (ElevenLabs). Un reintento; si vuelve a fallar, error (no se mezcla con Daniela). */
 async function locucionMarco(texto, dir, salida, pieza) {
   const t = String(texto).slice(0, 1500);
+  const pedido = EL_INDICACION ? `${EL_INDICACION} ${t}` : t;
   const cruda = join(dir, `voz-cruda-${randomUUID().slice(0, 8)}.mp3`);
   let ultimo = null;
   for (let intento = 0; intento < 2; intento++) {
@@ -304,7 +309,7 @@ async function locucionMarco(texto, dir, salida, pieza) {
       const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${EL_VOZ}?output_format=mp3_44100_128`, {
         method: 'POST',
         headers: { 'xi-api-key': EL_KEY, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
-        body: JSON.stringify({ text: t, model_id: EL_MODELO, voice_settings: EL_AJUSTES }),
+        body: JSON.stringify({ text: pedido, model_id: EL_MODELO, voice_settings: EL_AJUSTES }),
         signal: AbortSignal.timeout(120_000),
       });
       if (!r.ok) throw new Error(`ElevenLabs ${r.status}: ${(await r.text()).slice(0, 200)}`);
@@ -317,7 +322,7 @@ async function locucionMarco(texto, dir, salida, pieza) {
   }
   if (ultimo) throw new Error(`no pude generar la voz de Marco (${String(ultimo.message || ultimo).slice(0, 220)})`);
   const v = pieza._voz?.proveedor === 'elevenlabs' ? pieza._voz : { de: 'marco', proveedor: 'elevenlabs', modelo: EL_MODELO, caracteres: 0 };
-  v.caracteres += t.length;
+  v.caracteres += pedido.length;
   pieza._voz = v;
   // Ya viene limpia: solo graves y volumen parejo (igual nivel que Daniela).
   await correr('ffmpeg', [

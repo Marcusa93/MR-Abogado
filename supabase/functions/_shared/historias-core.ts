@@ -53,9 +53,14 @@ El material que te paso puede ser:
 - un dato jurídico útil (un plazo, un derecho, un monto), o
 - un aviso del estudio: en qué se especializa, honorarios, horarios, novedades. A veces viene como pedido ("subí una historia diciendo que…"): escribí la pieza, no le contestes al pedido.`
 
+// La voz de los videos es la de Marco, bien tucumano (06/12/2026): un texto escrito como habla él saca más su tonada
+// que uno de libro. Lo usan la locución de historias y reels y el guion de los videos por escenas.
+export const TONADA_LOCUCION = 'La voz es la de Marco, tucumano: escribí lo que dice como lo diría él, coloquial y tucumano sin caricatura. Voseo, algún «mirá», «nomás» o «eh», el pretérito perfecto donde un tucumano lo usa («te han despedido», «ha salido la ley») y algún diminutivo («un ratito»). Uno o dos giros por texto, nunca en los datos legales.'
+
 const REGLAS = `Reglas:
 - No inventes plazos, montos, artículos, leyes, especialidades ni datos que el material no diga. Si el material no alcanza para una pieza concreta y correcta, devolvé {"error": "motivo breve"}.
 - Voseo rioplatense (tenés, podés, consultá), claro y directo. Sin emojis, sin signos de exclamación de más.
+- En la locución: ${TONADA_LOCUCION}
 - Nada que identifique a un cliente ni a un caso concreto del estudio.
 - El gancho (título, portada, primera línea) no abre con una pregunta por costumbre: preferí un dato, el error común, mito y realidad, una cantidad («3 cosas que…») o qué hacer primero. Si el material trae una línea «Arranque:», usala como gancho (podés acortarla) y no la repitas como texto.`
 
@@ -65,7 +70,7 @@ const CAMPOS = {
   cuerpo: '"cuerpo": "el dato o el aviso en una frase de hasta 16 palabras; la cifra, plazo o palabra clave va entre [corchetes], una sola vez"',
   fuente: '"fuente": "norma y artículo, SOLO si están en el material (ej. Art. 256, Ley de Contrato de Trabajo); si no, cadena vacía"',
   cierre: '"cierre": "Primera consulta virtual sin cargo, salvo que la pieza hable de honorarios, precios o costos de consultas: entonces Pedí tu turno"',
-  locucion: '"locucion": "lo que dice la voz: 20 a 40 palabras, natural, como lo diría una persona del estudio; los números y montos en palabras (cuatrocientos mil pesos, diez días); termina invitando a la primera consulta virtual sin cargo, con un diagnóstico del caso, en marcorossi punto com punto ar"',
+  locucion: '"locucion": "lo que dice la voz: 20 a 40 palabras, natural, como lo diría Marco (ver la tonada en las reglas); los números y montos en palabras (cuatrocientos mil pesos, diez días); termina invitando a la primera consulta virtual sin cargo, con un diagnóstico del caso, en marcorossi punto com punto ar"',
   caption: '"caption": "el texto de la publicación: 350 a 1000 caracteres. La primera línea engancha (una frase corta y concreta; pregunta solo si el arranque lo es); después explicás el dato o el aviso en 2 o 3 párrafos cortos separados por una línea en blanco; termina invitando a la primera consulta, virtual y sin cargo, con un diagnóstico del caso (por mensaje o en marcorossi.com.ar). Sin hashtags adentro"',
   hashtags: '"hashtags": "5 a 8 hashtags en español separados por espacios, del tema y de Tucumán (ej. #DerechoLaboral #Tucumán #Abogados)"',
   busqueda: '"busqueda": "2 a 4 palabras en español para buscar el fondo en un banco de stock: algo visual y neutro que acompañe el tema (oficina, documentos, ciudad, manos firmando, personas mayores, calculadora); sin personas reconocibles ni marcas"',
