@@ -61,4 +61,11 @@ describe('guion de video antes de producir', () => {
     expect(c).toContain('(lo cambió a mano)')
     expect(criterioDeCorrecciones([])).toBe('')
   })
+  it('las indicaciones por parte («queda igual», «blabla») van a la IA, no se copian literal', () => {
+    const marco = '1- el alquiler sube más de lo pactado\n2- le piden que firme. Martín duda… blabla\n3- queda igual, no quiere quedar mal'
+    expect(editarAMano(guion(), marco)).toBeNull()
+    expect(editarAMano(guion(), '1. Uno\n2. Dos')).toBeNull()
+    expect(pedidoDeCambio(guion(), marco)).toContain('Nunca copies')
+    expect(pedidoDeCambio(guion(), marco)).toContain('2. Llama al comercio')
+  })
 })

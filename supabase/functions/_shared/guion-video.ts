@@ -62,6 +62,8 @@ export function versionCompleta<G extends GuionEditable>(actual: G, texto: strin
   // Tiene que traer al menos la mitad de las escenas numeradas para tomarlo como el guion entero.
   if (escenas.length < Math.max(2, Math.ceil(actual.escenas.length / 2))) return null
   const titulo = lineas.map((l) => /^t[ií]tulo:\s*(.+)$/i.exec(l)?.[1]).find(Boolean)
+  // Sin el «Título:» de «Editar yo» y con otra cantidad de escenas, son indicaciones por parte: van a la IA.
+  if (!titulo && escenas.length !== actual.escenas.length) return null
   const nuevas = escenas.map((m, i) => ({ ...(actual.escenas[Number(m[1]) - 1] ?? actual.escenas[i] ?? {}), locucion: m[2].trim() }) as G['escenas'][number])
   return { ...actual, titulo: titulo?.trim() || actual.titulo, escenas: nuevas }
 }
@@ -70,7 +72,16 @@ export function versionCompleta<G extends GuionEditable>(actual: G, texto: strin
  * Corrección a mano, sin IA (como en LinkedIn): el texto entero o los reemplazos. Null si el mensaje no es una edición
  * (entonces es un pedido para la IA).
  */
+/**
+ * Marcas de que el mensaje son indicaciones y no el texto final: «queda igual», «como estaba», «el inicial», «blabla»,
+ * «…», «etc.». Marco corrige así (06/12/2026): numera las partes y dice qué cambia y qué queda.
+ */
+export function esIndicacion(texto: string): boolean {
+  return /\bbla\s*bla|\bqueda(?:n)?\s+(?:igual|como|lo mismo)|\bigual\s+(?:que|a)\b|\bcomo\s+(?:estaba|antes|est[aá])\b|\b(?:el|la|lo)\s+(?:inicial|original|anterior)\b|\bsin cambios\b|\b[ií]dem\b|\betc\b|…|\.\.\./i.test(texto)
+}
+
 export function editarAMano<G extends GuionEditable>(actual: G, texto: string): EdicionManual<G> | null {
+  if (esIndicacion(texto)) return null
   const completa = versionCompleta(actual, texto)
   if (completa) return { guion: completa, resumen: 'Guion reemplazado por tu versión', noEncontrado: [] }
   const reemplazos = reemplazosDe(texto)
@@ -101,9 +112,18 @@ export function editarAMano<G extends GuionEditable>(actual: G, texto: string): 
 /** El pedido para la IA cuando Marco pide un cambio (se suma al mensaje del guionista). */
 export function pedidoDeCambio(actual: GuionEditable, cambio: string): string {
   return [
-    'Este es el guion actual del video:',
-    JSON.stringify({ titulo: actual.titulo, escenas: actual.escenas.map((e) => ({ locucion: e.locucion })), caption: actual.caption }),
-    `Marco Rossi (el abogado del estudio) pide estos cambios. Aplicalos tal cual, sin perder lo que ya estaba bien, y devolvé el guion completo con el mismo formato JSON de siempre:\n${cambio.trim()}`,
+    'Este es el guion actual del video, escena por escena:',
+    `Título: ${actual.titulo}\n${actual.escenas.map((e, i) => `${i + 1}. ${e.locucion.trim()}`).join('\n')}`,
+    `Texto de la publicación: ${actual.caption}`,
+    `Marco Rossi (el abogado del estudio) pide estos cambios:\n${cambio.trim()}`,
+    [
+      'Cómo leerlos: si numera, cada número es una parte del guion en el orden en que él lo cuenta (puede juntar o',
+      'separar escenas). «Queda igual», «como estaba», «el inicial» o «igual que la propuesta» quieren decir que esa',
+      'parte conserva el texto actual. «Blabla», «…» o «etc.» quieren decir que el resto de esa frase sigue como estaba.',
+      'Lo que él escribe es la idea: redactalo como locución completa, para leer en voz alta, con su sentido jurídico',
+      'exacto. Nunca copies «blabla», «queda igual» ni marcas parecidas. Conservá lo que no pidió cambiar y devolvé el',
+      'guion completo con el mismo formato JSON de siempre (también el texto de la publicación, si los cambios lo tocan).',
+    ].join(' '),
   ].join('\n\n')
 }
 
