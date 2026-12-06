@@ -48,7 +48,7 @@ describe('lo que nombra la voz se ve en su momento (capítulo del alquiler)', ()
     expect(t1.acciones.some((a) => a.id === 'martin' && a.accion === 'celular')).toBe(true)
     expect(t1.acciones.some((a) => a.accion === 'pensar')).toBe(false)
     expect(t1.grafico?.mensaje).toMatchObject({ de: 'Inmobiliaria' })
-    expect((t1.camara.cortes ?? []).some((k) => k.lente === 35)).toBe(true)
+    expect((t1.camara.cortes ?? []).some((k) => k.lente === 30)).toBe(true)
     const papel = mundo.objetos.find((o) => o.id === 'papel_de_conformidad')!
     expect(papel.z).toBeUndefined()
     const detalle = (t2.camara.cortes ?? []).find((k) => k.lente === 40 && Math.abs(k.hacia[2] - 0.76) < 0.01)
@@ -62,5 +62,29 @@ describe('lo que nombra la voz se ve en su momento (capítulo del alquiler)', ()
     expect(Math.sin(lado!)).toBeGreaterThan(-0.5)
     // Rodeada de gente: sin plano detalle.
     expect(ladoLibre([0, 0], [[0, -0.6], [0, 0.6], [0.6, 0], [-0.6, 0]])).toBeNull()
+  })
+
+  it('la caminata que agrega el desglose no pisa la del director', () => {
+    const mundo = validarMundo3d({
+      lugar: 'sala', ancho: 8, largo: 8,
+      objetos: [
+        { tipo: 'mesa', id: 'mesa', x: 0.5, y: 0.5 },
+        { tipo: 'papeles', id: 'papeles', x: 3, y: -3 },
+        { tipo: 'persona', id: 'martin', x: -2.2, y: -0.9 },
+      ],
+      tomas: [{ camara: { plano: 'medio', sujeto: 'martin' }, acciones: [{ id: 'martin', accion: 'mover', en: 0, dura: 3, hasta: [1.1, 1.3] }] }],
+    }, [VOZ2], [], [{ objetos: [], acciones: [{ quien: 'martin', accion: 'mirar', objeto: 'papeles' }] }])!
+    const movs = mundo.tomas[0].acciones.filter((a) => a.id === 'martin' && a.accion === 'mover').sort((a, b) => a.en - b.en)
+    for (let k = 1; k < movs.length; k++) expect(movs[k].en).toBeGreaterThanOrEqual(movs[k - 1].en + movs[k - 1].dura - 0.05)
+  })
+
+  it('el celular de la historia no queda suelto en el cuarto: va en la mano', () => {
+    const mundo = validarMundo3d({
+      lugar: 'sala', ancho: 8, largo: 8,
+      objetos: [{ tipo: 'mesa', id: 'mesa', x: 0.5, y: 0.5 }, { tipo: 'persona', id: 'martin', x: -2.2, y: -0.9 }],
+      tomas: [{ camara: { plano: 'medio', sujeto: 'martin' }, acciones: [] }],
+    }, [VOZ1], [], [{ objetos: [{ nombre: 'celular', tipo: 'libre' }], acciones: [{ quien: 'martin', accion: 'mirar', objeto: 'celular' }] }])!
+    expect(mundo.objetos.some((o) => /celular/.test(o.id ?? ''))).toBe(false)
+    expect(mundo.tomas[0].acciones.some((a) => a.accion === 'celular')).toBe(true)
   })
 })

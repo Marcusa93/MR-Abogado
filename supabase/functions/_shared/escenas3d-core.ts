@@ -579,6 +579,8 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     const vistos = new Map<string, ObjetoHistoria>()
     for (const e of desglose) for (const o of e.objetos) if (!vistos.has(o.nombre)) vistos.set(o.nombre, o)
     for (const o of vistos.values()) {
+      // El celular va en la mano con el gesto 'celular' (momentos3d): suelto en el piso, Martín se daba vuelta a mirarlo.
+      if (VOZ_CELULAR.test(o.nombre.replace(/_/g, ' '))) continue
       let ob = buscar(o.nombre) ?? (o.tipo !== 'libre' ? buscar(o.tipo) : undefined)
       if (!ob) {
         if (o.tipo !== 'libre' && !permitidos.has(o.tipo)) continue
@@ -1177,6 +1179,14 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     const pos = new Map(posiciones)
     let t = 0.2
     const r2 = (v: number) => Math.round(v * 100) / 100
+    // Las caminatas que ya puso el director cuentan: se sale desde donde terminan y cuando terminan (06/12/2026, capítulo
+    // del alquiler: se agregaba otra caminata al mismo tiempo, desde el lugar de partida, y Martín quedaba fuera de cuadro).
+    const libreDesde = new Map<string, number>()
+    for (const a of hay.filter((x) => x.accion === 'mover' && Array.isArray(x.hasta)).sort((x, y) => Number(x.en ?? 0) - Number(y.en ?? 0))) {
+      const pid = String(a.id ?? '').toLowerCase()
+      pos.set(pid, a.hasta as number[])
+      libreDesde.set(pid, Math.max(libreDesde.get(pid) ?? 0, Number(a.en ?? 0) + Number(a.dura ?? 0)))
+    }
     const lugarDe = (o: Objeto3d) => (o.id && (pos.get(o.id) ?? movidos.get(o.id))) || [o.x, o.y]
     /** Que quien actúa esté a menos de un metro y medio de lo que toca: si no, camina hasta ahí. */
     const acercar = (pid: string, ob: Objeto3d, dist = 1.0) => {
@@ -1186,9 +1196,11 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       if (d <= dist + 0.6) return
       const hasta = [r2(q[0] + ((p0[0] - q[0]) / d) * dist), r2(q[1] + ((p0[1] - q[1]) / d) * dist)]
       const dura = r2((d - dist) / PASO + 0.3)
-      out.push({ id: pid, accion: 'mover', hasta, en: r2(t), dura })
+      const en = Math.max(t, libreDesde.get(pid) ?? 0)
+      if (en + dura > segs - 0.3) return
+      out.push({ id: pid, accion: 'mover', hasta, en: r2(en), dura })
       pos.set(pid, hasta)
-      t += dura
+      t = en + dura
     }
     for (const a of e.acciones) {
       const pid = quienEs.get(a.quien) ?? (a.quien === 'protagonista' ? undefined : a.quien)
@@ -1440,8 +1452,19 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
         posiciones.set(id, x.hasta)
       } else if (accion === 'mover') {
         if (posiciones.has(id)) {
+          // Una persona camina de a una caminata: la que arranca antes de que termine la anterior espera (si dos se
+          // superponen, Blender mezcla los recorridos y la persona sale del cuadro).
+          const finAnterior = Math.max(0, ...acciones.filter((a) => a.accion === 'mover' && a.id === id).map((a) => a.en + a.dura))
+          if (x.en < finAnterior - 0.05) {
+            if (finAnterior > segs - 0.6) continue
+            x.en = Math.round(finAnterior * 100) / 100
+          }
           const cerca = r._cerca as { id: string; dist: number } | undefined
           x.hasta = destinoLibre(id, r.hasta, cerca)
+          // Caminar hasta donde ya está no es caminar: Blender lo giraba hacia cualquier lado (capítulo del alquiler,
+          // Martín quedaba de espaldas al mirar el celular).
+          const yaEsta = posiciones.get(id)!
+          if (Math.hypot((x.hasta as number[])[0] - yaEsta[0], (x.hasta as number[])[1] - yaEsta[1]) < 0.2) continue
           // Camina esquivando muebles y personas, a paso de persona (si la toma no alcanza, más rápido).
           const empuja = cajaQueLleva.get(id)
           const ruta = rutaDe(id, x.hasta as [number, number], cerca?.id, empuja ? [empuja.id!, ...(empuja.contiene ? [empuja.contiene] : [])] : [])

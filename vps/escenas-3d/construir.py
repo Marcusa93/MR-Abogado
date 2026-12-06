@@ -1479,7 +1479,7 @@ G = {
     "hablar": [(6, {"hd": (-50, 0, 8), "cuello": (-3, 0, 0)}), "explicar"],
     "llevar": [(6, {"cadera": (3, 0, 0), "hd": (-62, 0, 8), "hi": (-62, 0, -8)})],
     # Mira el celular (06/12/2026: el WhatsApp de la inmobiliaria no se veía): la mano al pecho y la cabeza baja.
-    "celular": [(6, {"cuello": (18, 0, 0), "hd": (-70, 0, 10), "codo_hd": (55, 0, 0)}), ("cara", "serio")],
+    "celular": [(6, {"cuello": (22, 0, 0), "hd": (-75, 0, -30), "codo_hd": (70, 0, 0)}), ("cara", "serio")],
 }
 PIVOTES_CUERPO = ("cadera", "cuello", "hd", "hi")
 # Con los personajes con esqueleto, estos gestos usan el movimiento del modelo en lugar de la pose armada.
@@ -2261,6 +2261,11 @@ def escuchan(toma, ini, fin):
 
 
 CONTROL = {"camara": [], "flotantes": []}
+# Cada persona arranca mirando hacia donde la puso el director: sin esta clave, el primer giro de una toma posterior
+# (girarse hacia un papel en la toma 2) valía desde el cuadro 1 y en la toma 1 quedaba de espaldas (capítulo del alquiler).
+for ident_ in PERSONAS:
+    if ident_ in GRUPOS:
+        clave(GRUPOS[ident_], "rotation_euler", 1)
 tomas = spec.get("tomas", [])
 cuadro = 1
 rangos = []

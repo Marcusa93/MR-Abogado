@@ -1,7 +1,7 @@
 /**
  * Prueba del capítulo del alquiler (06/12/2026): el mundo que armó el director en producción, otra vez por la
  * validación, con lo nuevo (el celular cuando llega el WhatsApp, el papel apoyado y a tamaño real, el plano detalle).
- * Uso (desde frontend/): npx tsx ../vps/escenas-3d/benchmark/alquiler.mts <carpeta>  → parte-1.json, parte-2.json
+ * Uso (desde frontend/): npx tsx ../vps/escenas-3d/benchmark/alquiler.mts <carpeta> [mundo.json]  → parte-1.json, parte-2.json
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -17,7 +17,8 @@ const LOC = [
   'Eso sí, el abogado le recomienda el diálogo. Martín sale del estudio con el contrato en la mano, más tranquilo.',
   'Si te pasa algo parecido a Martín, hacé tu primera consulta, virtual y sin cargo, con un diagnóstico de tu caso. Y seguí la cuenta para ver el próximo caso de Martín.',
 ]
-const prod = JSON.parse(readFileSync(new URL('./alquiler-mundo.json', import.meta.url), 'utf8'))
+// Otro mundo producido (ej. ultimo-mundo.json de la VPS) como tercer argumento.
+const prod = JSON.parse(readFileSync(process.argv[3] ?? new URL('./alquiler-mundo.json', import.meta.url), 'utf8'))
 // Lo que mandó el director, sin los cortes que agregó la validación de entonces.
 const crudo = { partes: prod.partes.map((p: { tomas: { camara: Record<string, unknown> }[] }) => ({
   ...p, tomas: p.tomas.map((t) => { const { cortes: _c, ...camara } = t.camara; return { ...t, camara } }),

@@ -1058,7 +1058,12 @@ function graficoSeguro(g) {
     const cuenta = g.cuenta.filter((c) => typeof c === 'string' && c.trim()).slice(0, 2).map((c) => c.trim().slice(0, 28));
     if (cuenta.length) x.cuenta = cuenta;
   }
-  return x.titular || x.cifra ? x : null;
+  // La notificación de WhatsApp (06/12/2026): quién escribe, qué dice y en qué segundo de la escena.
+  const m = g.mensaje;
+  if (m && typeof m === 'object' && typeof m.texto === 'string' && m.texto.trim()) {
+    x.mensaje = { de: String(m.de || 'Mensaje').trim().slice(0, 24), texto: m.texto.trim().slice(0, 70), en: Math.max(0, Number(m.en) || 0) };
+  }
+  return x.titular || x.cifra || x.mensaje ? x : null;
 }
 
 async function hacerEscenario(pieza, dirTrabajo) {

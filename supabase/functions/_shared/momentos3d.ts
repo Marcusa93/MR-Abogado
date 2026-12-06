@@ -43,15 +43,16 @@ export function mensajeDeLaVoz(locucion: string): { de: string; texto: string } 
 type P2 = [number, number]
 export interface CamaraMomento { desde: number[]; hacia: number[]; hasta: number[]; hacia_final: number[]; lente: number }
 
-/** Plano de quien mira el celular: de frente y un poco al costado, a la altura del pecho, con un acercamiento leve. */
+/** Plano de quien mira el celular: de frente y un poco al costado, plano medio, con un acercamiento leve. */
 export function camaraCelular(p: P2 | number[], rotGrados: number): CamaraMomento {
   const r = (rotGrados * Math.PI) / 180
   const fx = Math.sin(r), fy = -Math.cos(r) // hacia donde mira (el frente del personaje, como en construir.py)
   const dx = Math.cos(r), dy = Math.sin(r)
   const r2 = (v: number) => Math.round(v * 100) / 100
-  const cam = (d: number) => [r2(p[0] + fx * d + dx * 0.45), r2(p[1] + fy * d + dy * 0.45), 1.45]
-  const mira = [r2(p[0] + fx * 0.25), r2(p[1] + fy * 0.25), 1.25]
-  return { desde: cam(1.6), hacia: mira, hasta: cam(1.25), hacia_final: mira, lente: 35 }
+  // Plano medio (cabeza, manos y celular): a 1,3 m con lente 35 la cabeza grande del personaje se cortaba.
+  const cam = (d: number) => [r2(p[0] + fx * d + dx * 0.5), r2(p[1] + fy * d + dy * 0.5), 1.4]
+  const mira = [r2(p[0] + fx * 0.25), r2(p[1] + fy * 0.25), 1.2]
+  return { desde: cam(2.3), hacia: mira, hasta: cam(1.95), hacia_final: mira, lente: 30 }
 }
 
 /** Plano detalle de un papel apoyado: desde arriba, a 60 cm, del lado `angulo` (radianes; -π/2 = desde -y). */
