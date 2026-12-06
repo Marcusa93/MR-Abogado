@@ -94,7 +94,8 @@ import {
 import {
   cloudflareConfigurado, cuentaCloudflare, generarImagenIA, iaImagenesDisponible, probarCloudflare, tipoImagen,
 } from '../_shared/ia-imagenes.ts'
-import { direccionDeToma, esCapituloMartin, ESCENARIO_SYSTEM, leerMundo3d, type Mundo3d } from '../_shared/escenas3d-core.ts'
+import { COLORES_3D, direccionDeToma, esCapituloMartin, ESCENARIO_SYSTEM, leerMundo3d, type Mundo3d, OBJETOS_3D } from '../_shared/escenas3d-core.ts'
+import { DESGLOSE_SYSTEM, type EscenaDesglose, leerDesglose, textoDesglose } from '../_shared/desglose3d.ts'
 import { bajarAnimacion, estadoAnimacion, iniciarAnimacion } from '../_shared/ia-video.ts'
 import { elegirEstilo, ESTILOS_VISUALES, IDS_ESTILOS, type IdEstiloVisual } from '../_shared/estilos-visuales.ts'
 import {
@@ -1354,9 +1355,40 @@ async function video(
 
 // ── Universo «Escenario»: mundo low-poly renderizado entero en Blender (constitución audiovisual art. 4, fase 3) ──
 
+/**
+ * Lo que tiene que verse escena por escena (05/12/2026, Marco: «siempre debe representarse las cosas que dice la
+ * historia y fabricarlas»): una IA liviana lo lista antes del director; si falla, el director sigue sin la lista.
+ */
+async function desglosarHistoria(apiKey: string, g: GuionVideo): Promise<EscenaDesglose[]> {
+  const res = await fetchOpenRouter(`${FUNCTION_NAME}-desglose`, OPENROUTER_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`,
+      'HTTP-Referer': 'https://app.marcorossi.com.ar', 'X-Title': 'MR Abogado Contenidos',
+    },
+    body: JSON.stringify({
+      model: MODELO.liviano,
+      messages: [
+        { role: 'system', content: DESGLOSE_SYSTEM },
+        { role: 'user', content: [
+          `Tipos de la lista: ${OBJETOS_3D.filter((t) => t !== 'persona' && t !== 'persona_sentada' && t !== 'libre').join(', ')}.`,
+          `Colores: ${COLORES_3D.join(', ')}.`,
+          ...g.escenas.map((e, i) => `Escena ${i + 1}: «${e.locucion}»`),
+        ].join('\n') },
+      ],
+      max_tokens: 4000, reasoning: RAZONAMIENTO_BAJO, response_format: { type: 'json_object' },
+    }),
+    signal: AbortSignal.timeout(35_000),
+  }).catch(() => null)
+  if (!res?.ok) return []
+  const d = await res.json().catch(() => null) as { choices?: { message?: { content?: string } }[] } | null
+  return leerDesglose(d?.choices?.[0]?.message?.content ?? null, g.escenas.length, OBJETOS_3D, COLORES_3D) ?? []
+}
+
 /** La IA describe el mundo 3D y una toma por escena (JSON validado; nunca código). */
 async function escribirMundo3d(apiKey: string, g: GuionVideo, material: string, fuentes: string[] = []): Promise<Mundo3d | null> {
   const u = UNIVERSOS.escenario
+  const desglose = await desglosarHistoria(apiKey, g)
   const mensaje = [
     `Video: «${g.titulo}». Lugares que vuelven en este universo (preferilos): ${u.lugares.join('; ')}. No entra: ${u.prohibido.join(', ')}.`,
     `Material (para entender el tema, no para copiar cifras): ${material.slice(0, 1500)}`,
@@ -1365,6 +1397,8 @@ async function escribirMundo3d(apiKey: string, g: GuionVideo, material: string, 
       ? ['Capítulo de «Los casos de Martín»: el protagonista es Martín, con id "martin" en todas las partes y tomas.']
       : []),
     ...g.escenas.map((e, i) => `Escena ${i + 1} (${Math.round(e.locucion.split(/\s+/).length / 2.4)} s): dice «${e.locucion}». Idea visual: ${e.prompt_imagen || e.busqueda_en || e.busqueda}`),
+    ...(desglose.length ? [`Lo que tiene que verse (obligatorio):\n${textoDesglose(desglose)}`,
+      ...desglose.flatMap((e) => e.objetos.filter((o) => o.piezas).map((o) => `Piezas de «${o.nombre}» (libre): ${JSON.stringify(o.piezas)}`))] : []),
   ].join('\n')
   const pedir = async (texto: string) => {
     const res = await fetchOpenRouter(`${FUNCTION_NAME}-escenario`, OPENROUTER_URL, {
@@ -1382,7 +1416,7 @@ async function escribirMundo3d(apiKey: string, g: GuionVideo, material: string, 
     }).catch(() => null)
     if (!res?.ok) return null
     const d = await res.json() as { choices?: { message?: { content?: string } }[] }
-    return leerMundo3d(d.choices?.[0]?.message?.content ?? null, g.escenas.map((e) => e.locucion), fuentes)
+    return leerMundo3d(d.choices?.[0]?.message?.content ?? null, g.escenas.map((e) => e.locucion), fuentes, desglose)
   }
   return await pedir(mensaje) ?? await pedir(`${mensaje}\n\nLa respuesta anterior no se pudo leer: devolvé SOLO el JSON pedido.`)
 }

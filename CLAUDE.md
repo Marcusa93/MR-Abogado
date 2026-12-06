@@ -410,6 +410,17 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   persona a cada `mover`, e inserta una caminata antes de un gesto si están lejos (`acercarParaGestos`, con `mira`). En
   `construir.py`, `mover` sigue la `ruta` girando en cada tramo y al llegar mira a quien vino a ver; quien escucha se gira
   hacia quien le habla. «sala» es la casa del protagonista. Prueba: `benchmark/heladera.mts`.
+  **Lo que dice la historia se ve (05/12/2026, pedido de Marco: «compró una heladera, entra con la caja, la saca y ve
+  que está rota… lo que fuere debe estar representado»):** antes del director, `desglosarHistoria` (`reels-fabrica`,
+  `MODELO.liviano`) lista por escena los objetos y las acciones físicas que tienen que verse (`_shared/desglose3d.ts`:
+  entrar, llevar, abrir, desembalar, romper, caer, chocar…; testeado en `desglose3d.test.ts`). El director lo recibe como
+  obligatorio y `validarMundo3d` agrega lo que falte (`completarConDesglose`, `faltantes`). Lo que no tiene modelo se
+  fabrica con piezas (`tipo: 'libre'`, hasta 16 cajas, cilindros y esferas en números, nunca código). Lo embalado va en
+  una caja a su medida (`caja` con `contiene` y `medidas`; en Blender `caja_grande`, de cartón, que se desarma al
+  desembalar y no usa el modelo de Polyfork): quien la empuja camina sin esquivarla y la caja va delante por su camino
+  (`EMPUJA`). Quien actúa sobre un objeto sale en plano de dos con él (`companero`). Un corte que queda tapado de punta a
+  punta se descarta (`descartado` en `control_3d`). Prueba: `benchmark/historia.mts` (fixture
+  `frontend/src/test/fixtures/historia-heladera.ts`).
 - **Voz de Marco en los videos (04/12/2026):** historias y reels con voz, videos por escenas y escenario los lee Marco con
   su voz clonada en ElevenLabs (clonación profesional, `voice_id` `31bUNhoYde00h3b5NWzB`, modelo `eleven_v4`, plan
   Creator). `reels-fabrica` manda `voz_de` (`vozVideos()`, secreto `VOZ_VIDEOS=daniela` vuelve a Piper) y la VPS llama a

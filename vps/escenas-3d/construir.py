@@ -742,6 +742,8 @@ def mueble(g, t, o):
     """Pone el modelo de Polyfork del tipo; devuelve su alto o None si no hay modelo."""
     if not USAR_MUEBLES or t not in MUEBLES:
         return None
+    if t == "caja" and o.get("medidas"):
+        return None  # la caja de la heladera va a medida y se desarma (caja_grande): el modelo es una caja chica
     nombre, z, alto = MUEBLES[t]
     archivo = MUEBLES_DIR / f"{nombre}.glb"
     if not archivo.exists():
@@ -779,6 +781,46 @@ def mueble_debajo(o):
         if x.get("tipo") in ALTO_TAPA and abs(float(x.get("x", 0)) - x0) < 0.7 and abs(float(x.get("y", 0)) - y0) < 0.45:
             return ALTO_TAPA[x["tipo"]]
     return None
+
+
+CAJAS = {}  # id → (tapas, paredes): pivotes con su eje y su ángulo de apertura
+MEDIDAS_CAJA = {}  # id → (ancho, profundidad, alto)
+
+
+def caja_grande(g, ident, o):
+    """Caja de cartón a la medida de lo que tiene adentro: base, cuatro paredes y dos tapas con bisagra (se abre y se
+    desarma al desembalar, y deja ver lo que contiene)."""
+    an, pr, al = (max(0.2, min(3.0, float(v))) for v in (o["medidas"] + [1, 1, 1])[:3])
+    c = color_de(o, "madera")  # cartón (el arena se confundía con la heladera y las paredes)
+    parte(g, (0, 0, 0.01), (an, pr, 0.02), c)
+    paredes = []
+    for pos, eje, ang, medida, centro in (
+        ((0, -pr / 2, 0.03), 0, 90, (an, 0.02, al), (0, 0, al / 2)),
+        ((0, pr / 2, 0.03), 0, -90, (an, 0.02, al), (0, 0, al / 2)),
+        ((-an / 2, 0, 0.03), 1, -90, (0.02, pr, al), (0, 0, al / 2)),
+        ((an / 2, 0, 0.03), 1, 90, (0.02, pr, al), (0, 0, al / 2)),
+    ):
+        bpy.ops.object.empty_add(location=(0, 0, 0))
+        piv = bpy.context.object
+        piv.parent = g
+        piv.location = pos
+        parte(piv, centro, medida, c)
+        if pos[1] < 0:  # la etiqueta del frente y la flecha «este lado arriba»
+            parte(piv, (an * 0.18, -0.015, al * 0.62), (an * 0.36, 0.01, al * 0.22), "blanco")
+            parte(piv, (-an * 0.28, -0.015, al * 0.75), (0.06, 0.01, al * 0.2), "madera_oscura")
+        paredes.append((piv, eje, ang))
+    tapas = []
+    for signo in (-1, 1):
+        bpy.ops.object.empty_add(location=(0, 0, 0))
+        piv = bpy.context.object
+        piv.parent = paredes[0 if signo < 0 else 1][0]  # cae con su pared (antes quedaba flotando a 1,9 m)
+        piv.location = (0, 0, al)
+        parte(piv, (0, -signo * pr / 4, 0.01), (an, pr / 2, 0.02), c)
+        parte(piv, (0, -signo * pr / 4, 0.025), (0.08, pr / 2, 0.01), "madera_oscura")  # la cinta
+        tapas.append((piv, 0, 120 * -signo))
+    CAJAS[ident] = (tapas, paredes)
+    MEDIDAS_CAJA[ident] = (an, pr, al)
+    return al
 
 
 def objeto(o):
@@ -966,10 +1008,24 @@ def objeto(o):
         parte(g, (0, 0, 0.82), (0.05, 0.05, 0.45), "madera_oscura", "cil", rot=(0, 90, 0))
         parte(g, (-0.22, 0, 0.82), (0.16, 0.16, 0.3), "madera_oscura", "cil")
         alto = 1.0
+    elif t == "caja" and o.get("medidas"):
+        alto = caja_grande(g, ident, o)
     elif t == "caja":
         parte(g, (0, 0, 0.3), (0.6, 0.6, 0.6), color_de(o, "arena"))
         parte(g, (0, -0.31, 0.45), (0.6, 0.02, 0.08), "madera_oscura")
         alto = 0.6
+    elif t == "libre":
+        # Lo que no tiene modelo, fabricado con piezas simples (la IA las describe como números; nunca código).
+        alto = 0.3
+        for pz in (o.get("piezas") or [])[:16]:
+            try:
+                an, pr, al = (max(0.02, min(3.0, float(pz.get(k, 0.3)))) for k in ("an", "pr", "al"))
+                cx, cy, cz = (max(-2.0, min(3.5, float(pz.get(k, 0)))) for k in ("x", "y", "z"))
+            except (TypeError, ValueError):
+                continue
+            forma = pz.get("forma") if pz.get("forma") in ("cil", "bola") else "caja"
+            parte(g, (cx, cy, cz), (an, pr, al), color_de(pz, "gris"), forma)
+            alto = max(alto, cz + al / 2)
     elif t == "planta":
         parte(g, (0, 0, 0.2), (0.4, 0.4, 0.4), "madera_oscura", "cil")
         parte(g, (0, 0, 0.7), (0.7, 0.7, 0.8), "verde", "bola")
@@ -1007,11 +1063,15 @@ def objeto(o):
     # ── De una casa (05/12/2026): el frente mira al sur (-y), como todo lo demás. ──
     elif t == "heladera":
         c = color_de(o, "blanco")
-        parte(g, (0, 0, 0.9), (0.72, 0.68, 1.8), c)
-        parte(g, (0, -0.342, 1.22), (0.7, 0.012, 0.025), "gris")  # la junta entre el freezer y la heladera
-        parte(g, (0.27, -0.36, 1.48), (0.035, 0.04, 0.32), "gris")  # manijas
-        parte(g, (0.27, -0.36, 0.8), (0.035, 0.04, 0.5), "gris")
+        parte(g, (0, 0.02, 0.9), (0.72, 0.64, 1.8), c)  # el cuerpo (adentro, blanco con estantes)
+        for z in (0.45, 0.85, 1.4):
+            parte(g, (0, -0.2, z), (0.62, 0.3, 0.02), "gris_claro")
         parte(g, (0, 0.05, 0.03), (0.66, 0.6, 0.06), "negro")  # zócalo
+        # Las dos puertas giran desde la bisagra de la izquierda (abrir).
+        for k, (z0, alto_p) in enumerate(((0.06, 1.14), (1.22, 0.56))):
+            piv = pivote(g, ident if k == 0 else f"{ident}:f", (-0.36, -0.3, z0))
+            parte(piv, (0.36, -0.03, alto_p / 2), (0.72, 0.06, alto_p), c)
+            parte(piv, (0.63, -0.08, alto_p * (0.7 if k == 0 else 0.3)), (0.035, 0.04, min(0.45, alto_p * 0.6)), "gris")
         alto = 1.8
     elif t == "cocina":
         parte(g, (0, 0, 0.45), (0.62, 0.6, 0.9), color_de(o, "blanco"))
@@ -1295,6 +1355,13 @@ for o in spec.get("objetos", [])[:60]:
     TODOS.append((o.get("tipo"), g, o))
     if o.get("id"):
         GRUPOS[o["id"]] = g
+# Lo que va embalado queda adentro de su caja y viaja con ella.
+for o in spec.get("objetos", [])[:60]:
+    if o.get("tipo") == "caja" and o.get("contiene") in GRUPOS and o.get("id") in GRUPOS:
+        hijo = GRUPOS[o["contiene"]]
+        hijo.parent = GRUPOS[o["id"]]
+        hijo.location = (0, 0, 0.02)
+        hijo.rotation_euler = (0, 0, 0)
 
 # El estudio jurídico lleva el logo en la pared del fondo, donde menos lo tapan los muebles (a la altura de la cabeza
 # de quien está parado, para que entre en los planos medios).
@@ -1403,12 +1470,14 @@ PIVOTES_CUERPO = ("cadera", "cuello", "hd", "hi")
 CLIP_GESTO = {"celebrar": ("Victory", "loop")}  # Defeat abre los brazos: cabizbajo va con la pose de G
 LLEVA = {}  # id del personaje → grupo que lleva en brazos
 LLEVA_FIN = []  # (id, cuadro): al terminar la toma deja lo que lleva en el piso, al lado (si no, quedaba flotando)
+GRANDES = set()  # quienes empujan una caja grande: al terminar la dejan donde está
+EMPUJA = {}  # id del personaje → id de la caja grande que empuja
 
 
 def dejar_lo_que_lleva():
     for ident, f in LLEVA_FIN:
         g, cosa = GRUPOS.get(ident), LLEVA.get(ident)
-        if g is None or cosa is None:
+        if g is None or cosa is None or ident in GRANDES:
             continue
         esc.frame_set(f)
         lado = (math.cos(g.rotation_euler.z) * 0.55, math.sin(g.rotation_euler.z) * 0.55)
@@ -1486,9 +1555,13 @@ def gesto(a, g, t0, t1, fin_toma):
         caja = GRUPOS.get(a.get("objeto"))
         if caja is not None:
             LLEVA[a.get("id")] = caja
-            frente = (math.sin(g.rotation_euler.z) * 0.45, -math.cos(g.rotation_euler.z) * 0.45)
-            clave(caja, "location", max(1, t0 - 1))
-            clave(caja, "location", t0 + 6, (g.location.x + frente[0], g.location.y + frente[1], 0.75))
+            if a.get("objeto") in CAJAS:
+                GRANDES.add(a.get("id"))  # una caja grande va por el piso, delante: la empuja por su camino (mover)
+                EMPUJA[a.get("id")] = a.get("objeto")
+            else:
+                frente = (math.sin(g.rotation_euler.z) * 0.45, -math.cos(g.rotation_euler.z) * 0.45)
+                clave(caja, "location", max(1, t0 - 1))
+                clave(caja, "location", t0 + 6, (g.location.x + frente[0], g.location.y + frente[1], 0.75))
     for piv in PIVOTES_CUERPO if "modelo" not in P else ():
         OCUPADO.setdefault(P[piv].name, []).append((t0, t1))
     poner_pose(P, t0, {})
@@ -1537,6 +1610,138 @@ def gesto(a, g, t0, t1, fin_toma):
         LLEVA_FIN.append((a.get("id"), t1))
 
 
+# ── Lo que pasa en las historias (05/12/2026): abrir, desembalar, romper, caer, chocar ──
+def girar_pivote(piv, eje, grados, t0, t1):
+    clave(piv, "rotation_euler", 1, (0, 0, 0))
+    clave(piv, "rotation_euler", max(1, t0))
+    r = [0.0, 0.0, 0.0]
+    r[eje] = math.radians(grados)
+    clave(piv, "rotation_euler", max(t0 + 1, t1), tuple(r))
+
+
+def abrir(ident, g, t0, t1):
+    if ident in CAJAS:
+        for piv, eje, ang in CAJAS[ident][0]:
+            girar_pivote(piv, eje, ang, t0, t1)
+        return
+    piv = PIVOTES.get(ident)
+    if piv is not None:
+        girar_pivote(piv, 2, -105, t0, t1)
+
+
+def desembalar(ident, t0, t1):
+    """Se abren las tapas y las cuatro paredes caen hacia afuera: queda a la vista lo que tenía adentro."""
+    if ident not in CAJAS:
+        return
+    tapas, paredes = CAJAS[ident]
+    medio = t0 + (t1 - t0) // 3
+    for piv, eje, ang in tapas:
+        girar_pivote(piv, eje, ang, t0, medio)
+    for k, (piv, eje, ang) in enumerate(paredes):
+        girar_pivote(piv, eje, ang, medio + k * 2, t1 + k * 2)
+
+
+def efecto(pos, radio, color, t0, t1, subir=0.0, desvio=(0.0, 0.0)):
+    """Una bolita que aparece, se mueve y desaparece (humo, chispas, piezas que vuelan)."""
+    bpy.ops.mesh.primitive_ico_sphere_add(radius=radio, subdivisions=1, location=pos)
+    b = bpy.context.object
+    b.data.materials.append(mat(color))
+    clave(b, "scale", 1, (0, 0, 0))
+    clave(b, "scale", max(1, t0), (0, 0, 0))
+    clave(b, "scale", t0 + max(2, (t1 - t0) // 3), (1, 1, 1))
+    clave(b, "scale", t1, (0, 0, 0))
+    clave(b, "location", max(1, t0), pos)
+    clave(b, "location", t1, (pos[0] + desvio[0], pos[1] + desvio[1], pos[2] + subir))
+    return b
+
+
+def romper(ident, g, t0, t1):
+    """Lo que está roto se nota: tiembla, echa humo y chispas, aparece una rajadura y, si es de agua, gotea."""
+    esc.frame_set(max(1, t0))  # dónde está en ese momento (la caja pudo haberla traído)
+    w = g.matrix_world.translation.copy()
+    alto = ALTURAS.get(ident, 1.0)
+    base = g.location.copy()  # local: puede estar adentro de su caja
+    for k in range(6):  # tiembla
+        f = t0 + k * 3
+        clave(g, "location", f, (base.x + (0.03 if k % 2 else -0.03), base.y, base.z))
+    clave(g, "location", t0 + 18, tuple(base))
+    for k in range(5):  # humo gris que sube
+        f = t0 + 4 + k * 6
+        efecto((w.x + (k - 2) * 0.08, w.y, w.z + alto + 0.05), 0.12 + 0.03 * k, "gris", f, f + 30, subir=0.7)
+    for k in range(6):  # chispas
+        f = t0 + 2 + k * 3
+        ang = k * 1.05
+        efecto((w.x, w.y - 0.3, w.z + alto * 0.7), 0.03, "mostaza", f, f + 8, subir=0.25, desvio=(math.cos(ang) * 0.3, -0.15))
+    # Una rajadura oscura en el frente.
+    bpy.ops.object.empty_add(location=(0, 0, 0))
+    raja = bpy.context.object
+    raja.parent = g
+    for k in range(3):
+        parte(raja, (0.06 * k - 0.06, -0.4, alto * (0.55 + 0.08 * k)), (0.02, 0.02, 0.16), "negro", rot=(0, 25 if k % 2 else -25, 0))
+    clave(raja, "scale", 1, (0, 0, 0))
+    clave(raja, "scale", max(1, t0 + 3), (0, 0, 0))
+    clave(raja, "scale", t0 + 6, (1, 1, 1))
+    if any(t == "heladera" or t == "lavarropas" for t, gg, _ in TODOS if gg is g):
+        bpy.ops.mesh.primitive_cylinder_add(radius=0.5, depth=0.01, vertices=16, location=(w.x + 0.1, w.y - 0.6, 0.006))
+        charco = bpy.context.object
+        charco.data.materials.append(mat("celeste"))
+        clave(charco, "scale", 1, (0, 0, 1))
+        clave(charco, "scale", max(1, t0 + 6), (0, 0, 1))
+        clave(charco, "scale", t1 + 30, (1.4, 0.9, 1))
+
+
+def caer(g, t0, t1):
+    """Se cae hacia adelante y queda en el piso."""
+    clave(g, "rotation_euler", max(1, t0))
+    clave(g, "location", max(1, t0))
+    r = g.rotation_euler.copy()
+    r.x += math.radians(84)
+    fin = t0 + max(6, min(t1 - t0, 12))
+    clave(g, "rotation_euler", fin, r)
+    clave(g, "location", fin, (g.location.x, g.location.y, g.location.z + 0.1))
+
+
+def chocar(g, h, ident_h, t0, t1):
+    """Un auto contra otro (o contra una persona): avanza, choca, el otro sale despedido, vuelan piezas y humo."""
+    if h is None:
+        return
+    esc.frame_set(max(1, t0))
+    p, q = g.matrix_world.translation.copy(), h.matrix_world.translation.copy()
+    dx, dy = q.x - p.x, q.y - p.y
+    d = math.hypot(dx, dy) or 1.0
+    ux, uy = dx / d, dy / d
+    contra_auto = any(t == "auto" for t, gg, _ in TODOS if gg is h)
+    llega = max(0.0, d - (2.2 if contra_auto else 1.3))
+    golpe = t0 + int((t1 - t0) * 0.6)
+    ang = math.atan2(dx, -dy)
+    clave(g, "rotation_euler", max(1, t0 - 1))
+    r = g.rotation_euler.copy()
+    r.z = ang
+    clave(g, "rotation_euler", t0, r)
+    clave(g, "location", t0)
+    clave(g, "location", golpe, (p.x + ux * llega, p.y + uy * llega, g.location.z))
+    clave(g, "location", golpe + 6, (p.x + ux * (llega - 0.3), p.y + uy * (llega - 0.3), g.location.z))
+    # El otro sale despedido.
+    clave(h, "location", golpe)
+    clave(h, "rotation_euler", golpe)
+    empuje = 0.9 if contra_auto else 1.4
+    clave(h, "location", golpe + 10, (h.location.x + ux * empuje, h.location.y + uy * empuje, h.location.z))
+    r2 = h.rotation_euler.copy()
+    if contra_auto:
+        r2.z += math.radians(22)
+    else:
+        r2.x += math.radians(84)
+    clave(h, "rotation_euler", golpe + 10, r2)
+    # Piezas que vuelan y humo en el punto del choque.
+    cx, cy = p.x + ux * (llega + 1.0), p.y + uy * (llega + 1.0)
+    for k in range(8):
+        a_ = k * 0.8
+        efecto((cx, cy, 0.8), 0.07, "gris_claro" if k % 2 else "negro", golpe, golpe + 20, subir=0.4,
+               desvio=(math.cos(a_) * 1.2, math.sin(a_) * 1.2))
+    for k in range(4):
+        efecto((cx + (k - 1.5) * 0.3, cy, 1.0), 0.3, "gris", golpe + k * 3, golpe + 40, subir=1.4)
+
+
 # ── Acciones sobre los objetos (quedan hechas para las tomas siguientes) ─────
 def accion(a, inicio, fin_toma=None):
     g = GRUPOS.get(a.get("id"))
@@ -1561,6 +1766,15 @@ def accion(a, inicio, fin_toma=None):
         d = float(v or 1.5) * (1 if tipo == "subir" else -1)
         clave(g, "location", t0)
         clave(g, "location", t1, (g.location.x, g.location.y, g.location.z + d))
+    elif tipo == "mover" and a.get("salto"):
+        # Aparece ahí en el corte (llega por la puerta): sin caminar.
+        hasta = a.get("hasta") or [g.location.x, g.location.y]
+        clave(g, "location", max(1, t0 - 1))
+        clave(g, "location", t0, (float(hasta[0]), float(hasta[1]), g.location.z))
+        lleva = LLEVA.get(a.get("id"))
+        if lleva is not None:
+            clave(lleva, "location", max(1, t0 - 1))
+            clave(lleva, "location", t0, (float(hasta[0]) + 0.9, float(hasta[1]), lleva.location.z))
     elif tipo == "mover":
         hasta = a.get("hasta") or [g.location.x, g.location.y]
         # Puntos de paso que calculó el director esquivando muebles y personas (05/12/2026); sin ruta, derecho.
@@ -1618,9 +1832,34 @@ def accion(a, inicio, fin_toma=None):
             clave(g, "rotation_euler", t1 + 8, r)
             g.rotation_euler = r
         lleva = LLEVA.get(a.get("id"))
-        if lleva is not None:
+        if lleva is not None and EMPUJA.get(a.get("id")) in MEDIDAS_CAJA:
+            # La caja grande va por el piso, delante de quien la empuja, por el mismo camino (como el director la
+            # calcula: delante = 0,45 m + media caja, en la dirección de cada tramo).
+            delante = 0.45 + MEDIDAS_CAJA[EMPUJA[a.get("id")]][1] / 2
+            hecho = 0.0
+            for i, (p_, q) in enumerate(zip(puntos, puntos[1:])):
+                if tramos[i] < 0.05:
+                    hecho += tramos[i]
+                    continue
+                ux, uy = (q[0] - p_[0]) / tramos[i], (q[1] - p_[1]) / tramos[i]
+                f0 = t0 + int(round((t1 - t0) * hecho / total))
+                hecho += tramos[i]
+                f1 = t0 + int(round((t1 - t0) * hecho / total))
+                clave(lleva, "location", max(1, f0), (p_[0] + ux * delante, p_[1] + uy * delante, lleva.location.z))
+                clave(lleva, "location", max(f0 + 1, f1), (q[0] + ux * delante, q[1] + uy * delante, lleva.location.z))
+        elif lleva is not None:
             clave(lleva, "location", t0)
             clave(lleva, "location", t1, (lleva.location.x + dx, lleva.location.y + dy, lleva.location.z))
+    elif tipo == "abrir":
+        abrir(a.get("id"), g, t0, t1)
+    elif tipo == "desembalar":
+        desembalar(a.get("id"), t0, t1)
+    elif tipo == "romper":
+        romper(a.get("id"), g, t0, t1)
+    elif tipo == "caer":
+        caer(g, t0, t1)
+    elif tipo == "chocar":
+        chocar(g, GRUPOS.get(a.get("a")), a.get("a"), t0, t1)
     elif tipo == "girar":
         clave(g, "rotation_euler", t0)
         r = g.rotation_euler.copy()
@@ -1949,6 +2188,7 @@ for k, toma in enumerate(tomas):
         f = ini + int(float(corte.get("en", 0)) * FPS)
         if planos_[-1][0] + FPS <= f <= fin - FPS:
             planos_.append((f, corte))
+    lente_prev = float(c.get("lente", 28))
     for j, (f0, cam) in enumerate(planos_):
         f1 = planos_[j + 1][0] - 1 if j + 1 < len(planos_) else fin
         if CAMARA_CINE:
@@ -1968,6 +2208,14 @@ for k, toma in enumerate(tomas):
             f1m = f1 - 8 if f1 - f0 > 36 else f1
             d1, h1, e1 = mirar_libre(hasta_, hacia_f, f1m, s1)
             CONTROL["camara"].append({"toma": k + 1, "plano": j + 1, "inicio": e0, "fin": e1})
+            if j > 0 and e0 in ("tapado", "adentro") and e1 in ("tapado", "adentro"):
+                # Un corte que queda tapado de punta a punta no se usa: sigue el plano anterior (antes se veía una
+                # pared o el interior de un mueble, y la toma terminaba en negro).
+                CONTROL["camara"][-1]["descartado"] = True
+                camara.data.lens = lente_prev
+                camara.data.keyframe_insert(data_path="lens", frame=f0)
+                continue
+            lente_prev = camara.data.lens
         else:
             esc.frame_set(f0)
             d0, h0 = libre(desde_, hacia_)

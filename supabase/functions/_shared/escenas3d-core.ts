@@ -9,7 +9,10 @@
 // Sin APIs de Deno: lo testea vitest desde frontend/src/test/escenas3d.test.ts.
 
 import {
-  acomodarPersonas, camino, dentro, DISTANCIA_GESTO, largoDe, type Mapa, obstaculo, type Obstaculo, objetosDeLaVoz, lugarParaObjeto,
+  altoPiezas, type EscenaDesglose, huellaPiezas, type ObjetoHistoria, type Pieza3d, validarPiezas,
+} from './desglose3d.ts'
+import {
+  acomodarPersonas, camino, dentro, DISTANCIA_GESTO, HUELLA, largoDe, type Mapa, obstaculo, type Obstaculo, objetosDeLaVoz, lugarParaObjeto,
   PASO, puntoLibre,
 } from './cuerpos3d.ts'
 
@@ -24,7 +27,8 @@ const OBJETOS_ADENTRO = [
   'heladera', 'cocina', 'lavarropas', 'televisor', 'cama', 'sillon', 'notebook',
 ] as const
 const OBJETOS_AFUERA = ['calle', 'edificio', 'grua', 'auto', 'arbol', 'cartel'] as const
-const OBJETOS_TODOS = ['persona', 'persona_sentada', 'papeles', 'documento', 'balanza', 'moneda', 'martillo', 'caja'] as const
+// "libre": lo que no tiene modelo se fabrica con piezas simples (05/12/2026: «lo que fuere debe estar representado»).
+const OBJETOS_TODOS = ['persona', 'persona_sentada', 'papeles', 'documento', 'balanza', 'moneda', 'martillo', 'caja', 'libre'] as const
 export const OBJETOS_3D = [...OBJETOS_ADENTRO, ...OBJETOS_AFUERA, ...OBJETOS_TODOS] as const
 export type Objeto3dTipo = typeof OBJETOS_3D[number]
 
@@ -52,7 +56,12 @@ export const GESTOS_3D = [
   'gritar', 'senalar', 'cabizbajo', 'entregar', 'dar_la_mano', 'celebrar', 'golpear_mesa', 'pensar', 'firmar', 'negar',
   'asentir', 'llevar', 'hablar',
 ] as const
-export const ACCIONES_3D = ['aparecer', 'desaparecer', 'subir', 'bajar', 'mover', 'girar', 'saltar', 'inclinar', 'partir', ...GESTOS_3D] as const
+export const ACCIONES_3D = [
+  'aparecer', 'desaparecer', 'subir', 'bajar', 'mover', 'girar', 'saltar', 'inclinar', 'partir',
+  // Lo que pasa en las historias (05/12/2026): la heladera que se abre, la caja que se desarma, lo que se rompe o se
+  // cae y los choques.
+  'abrir', 'desembalar', 'romper', 'caer', 'chocar', ...GESTOS_3D,
+] as const
 /** Qué muestra una cifra además del número: billetes o calendarios que aparecen de a uno, o un contador que sube. */
 export const VISUALES_CIFRA = ['billetes', 'calendarios', 'contador', 'plata'] as const
 const ES_GESTO = (a: string) => (GESTOS_3D as readonly string[]).includes(a)
@@ -145,7 +154,12 @@ export function accionConSentido(accion: typeof ACCIONES_3D[number], tipo: strin
     case 'partir': return tipo === 'edificio' || tipo === 'caja'
     case 'inclinar': return tipo === 'balanza'
     case 'girar': return persona || tipo === 'moneda'
-    case 'mover': return persona || ['auto', 'caja', 'documento', 'papeles', 'moneda'].includes(tipo)
+    case 'mover': return persona || ['auto', 'caja', 'documento', 'papeles', 'moneda', 'libre'].includes(tipo)
+    case 'abrir': return ['heladera', 'caja', 'lavarropas', 'cocina'].includes(tipo)
+    case 'desembalar': return tipo === 'caja'
+    case 'chocar': return tipo === 'auto'
+    case 'caer': return persona || !['edificio', 'calle', 'estrado', 'grua'].includes(tipo)
+    case 'romper': return !persona && !['calle', 'edificio'].includes(tipo)
     default: return true
   }
 }
@@ -172,6 +186,13 @@ export interface Objeto3d {
   cantidad?: number
   pelo?: 'oscuro' | 'gris' | 'castano' | 'rubio'
   piel?: 'clara' | 'oscura'
+  /** "libre": cómo lo llama la historia y sus piezas. */
+  nombre?: string
+  piezas?: Pieza3d[]
+  /** Caja: el id de lo que tiene adentro (se arma a su medida y lo tapa hasta que la desembalan). */
+  contiene?: string
+  /** Caja a medida: ancho, profundidad y alto. */
+  medidas?: number[]
 }
 
 export interface Camara3d {
@@ -188,6 +209,8 @@ export interface Accion3d {
   mira?: string
   /** Gestos: a quién se dirige, qué dice (globo) y qué lleva en brazos. */
   a?: string; dice?: string; objeto?: string
+  /** Mover: aparece ahí de golpe (en el corte), sin caminar; sirve para que alguien llegue por la puerta. */
+  salto?: boolean
 }
 export interface Etiqueta3d { texto: string; id?: string; pos?: number[]; en: number }
 /**
@@ -217,6 +240,12 @@ export interface Mundo3d {
   /** Varios lugares (la empresa, el estudio…): cada uno es un mundo con sus tomas, en orden. Arriba quedan el primero y
    *  todas las tomas juntas (una por escena). */
   partes?: Mundo3d[]
+}
+
+/** Alto de los objetos que pueden llegar en caja (para armarla a su medida). */
+const ALTO_OBJETO: Record<string, number> = {
+  heladera: 1.8, cocina: 0.95, lavarropas: 0.86, televisor: 0.8, sillon: 0.95, notebook: 0.05, computadora: 0.5,
+  impresora: 0.6, silla: 1, mesa: 0.8, escritorio: 0.8, lampara: 1.6, planta: 1.1, archivero: 0.7, sofa: 0.96,
 }
 
 const MEDIDAS: Record<Lugar3d, [number, number, number]> = {
@@ -339,7 +368,7 @@ export function validarGrafico(crudo: unknown, locucion: string, fuentes: string
   return g.titular || g.cifra ? g : null
 }
 
-export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: string[] = []): Mundo3d | null {
+export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: string[] = [], desglose: EscenaDesglose[] = []): Mundo3d | null {
   if (!crudo || typeof crudo !== 'object') return null
   const m = crudo as Record<string, unknown>
   const lugar = de(LUGARES_3D, m.lugar)
@@ -380,6 +409,14 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     if (tipo === 'calle') obj.largo = num(r.largo, 60, 10, 120)
     if (tipo === 'grua') obj.altura = num(r.altura, 16, 8, 30)
     if (tipo === 'papeles') obj.cantidad = num(r.cantidad, 3, 1, 8)
+    if (tipo === 'libre') {
+      const piezas = validarPiezas(r.piezas, COLORES_3D)
+      if (!piezas.length) continue
+      obj.piezas = piezas
+      obj.nombre = textoSeguro(r.nombre, 20).toLowerCase() || obj.id || 'objeto'
+      if (!obj.id) { const n = obj.nombre.normalize('NFD').replace(/[^a-z0-9]/g, '_').slice(0, 20); if (/^[a-z]/.test(n) && !ids.has(n)) { obj.id = n; ids.add(n) } }
+    }
+    if (tipo === 'caja' && r.contiene != null) obj.contiene = String(r.contiene).toLowerCase()
     if (tipo === 'persona' || tipo === 'persona_sentada') {
       const pelo = de(['oscuro', 'gris', 'castano', 'rubio'] as const, r.pelo)
       if (pelo) obj.pelo = pelo
@@ -407,12 +444,112 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     if (o.pared === 'este') return [ancho / 2 - 0.3, o.x, -90]
     return [o.x, largo / 2 - 0.3, 0]
   }
-  const obstaculos = (): Obstaculo[] => objetos.filter((o) => o.tipo !== 'persona' && o.tipo !== 'persona_sentada').flatMap((o) => {
+  const huellaDe = (o: Objeto3d): [number, number] | undefined =>
+    o.piezas ? huellaPiezas(o.piezas) : o.medidas ? [o.medidas[0], o.medidas[1]] : undefined
+  // Lo que está adentro de una caja no estorba aparte: estorba la caja.
+  const obstaculos = (): Obstaculo[] => objetos.filter((o) => o.tipo !== 'persona' && o.tipo !== 'persona_sentada'
+    && !objetos.some((c) => c.contiene && c.contiene === o.id)).flatMap((o) => {
     const [x, y, rot] = realXY(o)
-    const ob = obstaculo(o.tipo, x, y, rot, o.escala ?? 1, { frente: o.frente })
-    return ob ? [ob] : []
+    const ob = obstaculo(o.tipo, x, y, rot, o.escala ?? 1, { frente: o.frente, huella: huellaDe(o) })
+    return ob ? [{ ...ob, id: o.id }] : []
   })
   const lim = { x: afuera ? ancho / 2 : ancho / 2 - 0.1, y: afuera ? largo / 2 : largo / 2 - 0.1 }
+  // ── Lo que cuenta la historia (desglose): cada objeto en el lugar, embalado si llega en caja, y quien actúa. ──
+  /** El objeto del mundo que la historia llama así (por id, por nombre o por tipo). */
+  const buscar = (nombre?: string): Objeto3d | undefined => {
+    if (!nombre) return undefined
+    const n = nombre.toLowerCase()
+    return objetos.find((o) => o.id === n) ?? objetos.find((o) => o.nombre === n) ?? objetos.find((o) => o.tipo === n)
+      ?? objetos.find((o) => o.tipo !== 'persona' && o.tipo !== 'persona_sentada' && o.tipo !== 'caja' && (n.includes(o.tipo) || o.tipo.includes(n)))
+  }
+  const quienEs = new Map<string, string>()
+  const idNuevo = (base: string) => {
+    let id = base.replace(/[^a-z0-9_]/g, '_').replace(/^[^a-z]+/, '').slice(0, 18) || 'objeto'
+    for (let k = 2; ids.has(id); k++) id = `${id.slice(0, 16)}${k}`
+    ids.add(id)
+    return id
+  }
+  const puertaDe = (): [number, number] => {
+    const p = objetos.find((o) => o.tipo === 'puerta' && o.pared)
+    if (!p || p.pared === 'norte') return p ? [p.x, largo / 2 - 0.9] : [-ancho / 2 + 0.7, 0]
+    return p.pared === 'oeste' ? [-ancho / 2 + 0.7, p.x] : [ancho / 2 - 0.7, p.x]
+  }
+  const completarConDesglose = (gente: Objeto3d[], prota?: Objeto3d) => {
+    if (!desglose.length || !prota) return
+    const personaDe = (quien: string): Objeto3d | undefined => {
+      if (quienEs.has(quien)) return objetos.find((o) => o.id === quienEs.get(quien))
+      let p = quien === 'protagonista' ? prota : objetos.find((o) => (o.tipo === 'persona' || o.tipo === 'persona_sentada') && o.id === quien)
+      if (!p && /^[a-z][a-z_]{2,17}$/.test(quien)) {
+        // Un rol que la historia necesita y el director no puso (el vendedor, el chofer): una persona más, cerca.
+        const id = idNuevo(quien)
+        const l = lugarParaObjeto('silla', [prota.x, prota.y], obstaculos(), lim, gente.map((o) => [o.x, o.y]), afuera)
+        p = { tipo: 'persona', id, x: l ? l.x : prota.x + 1.4, y: l ? Math.max(-limY, l.y - 0.6) : prota.y, color: 'gris', pelo: 'oscuro' }
+        objetos.push(p)
+        gente.push(p)
+      }
+      if (p?.id) quienEs.set(quien, p.id)
+      return p
+    }
+    // Los objetos de la historia.
+    const vistos = new Map<string, ObjetoHistoria>()
+    for (const e of desglose) for (const o of e.objetos) if (!vistos.has(o.nombre)) vistos.set(o.nombre, o)
+    for (const o of vistos.values()) {
+      let ob = buscar(o.nombre) ?? (o.tipo !== 'libre' ? buscar(o.tipo) : undefined)
+      if (!ob) {
+        if (o.tipo !== 'libre' && !permitidos.has(o.tipo)) continue
+        const huella = o.piezas ? huellaPiezas(o.piezas) : undefined
+        const l = lugarParaObjeto(o.tipo, [prota.x, prota.y], obstaculos(), lim, gente.map((g) => [g.x, g.y]), afuera, huella)
+        if (!l) continue
+        ob = { tipo: o.tipo as Objeto3dTipo, id: idNuevo(o.nombre), ...l }
+        if (o.piezas) { ob.piezas = o.piezas; ob.nombre = o.nombre }
+        objetos.push(ob)
+      }
+      if (ob.tipo !== 'caja' && !ob.nombre) ob.nombre = o.nombre
+      // Embalado: una caja a su medida, en el mismo lugar, que lo tapa hasta que la desembalan.
+      if (o.en_caja && ob.id && !objetos.some((c) => c.contiene === ob!.id)) {
+        const h = huellaDe(ob) ?? HUELLA[ob.tipo] ?? [0.6, 0.6]
+        const altoObj = ob.piezas ? altoPiezas(ob.piezas) : ALTO_OBJETO[ob.tipo] ?? 0.8
+        objetos.push({
+          tipo: 'caja', id: idNuevo(`caja_${ob.id}`), x: ob.x, y: ob.y, rot: ob.rot ?? 0, contiene: ob.id,
+          medidas: [Math.round((h[0] + 0.12) * 100) / 100, Math.round((h[1] + 0.12) * 100) / 100, Math.round((altoObj + 0.1) * 100) / 100],
+        })
+      }
+    }
+    // Quien actúa existe; quien entra arranca en la puerta (en la primera toma de este lugar).
+    for (const [i, e] of desglose.entries()) {
+      for (const a of e.acciones) {
+        const p = personaDe(a.quien)
+        if (a.a && !buscar(a.a)) personaDe(a.a)
+        if (i === 0 && a.accion === 'entrar' && p && !afuera) {
+          if (!objetos.some((o) => o.tipo === 'puerta')) objetos.push({ tipo: 'puerta', pared: 'oeste', x: 0, y: 0 })
+          const [px, py] = puertaDe()
+          const llevaCaja = e.acciones.some((b) => b.accion === 'llevar' && b.quien === a.quien)
+          // Adónde va: donde lo había puesto el director (si estaba pegado a la puerta, un poco más adentro).
+          entradas.set(p.id!, Math.hypot(p.x - px, p.y - py) > 1.5 ? [p.x, p.y] : [px + (px < 0 ? 2 : -2), py])
+          p.x = px; p.y = py
+          if (llevaCaja) {
+            const caja = cajaDe(e.acciones.find((b) => b.accion === 'llevar' && b.quien === a.quien)?.objeto)
+            if (caja) { caja.x = px + (px < 0 ? 0.9 : -0.9); caja.y = py; mudarContenido(caja) }
+          }
+        }
+      }
+    }
+  }
+  /** Primera toma de un lugar: adónde camina el que entra por la puerta. */
+  const entradas = new Map<string, [number, number]>()
+  /** La caja de un objeto (o el objeto, si es una caja o un papel). */
+  const cajaDe = (nombre?: string): Objeto3d | undefined => {
+    const ob = buscar(nombre)
+    if (!ob) return objetos.find((o) => o.tipo === 'caja')
+    if (['caja', 'documento', 'papeles'].includes(ob.tipo)) return ob
+    return objetos.find((o) => o.contiene === ob.id)
+  }
+  /** Lo que está adentro de una caja va donde va la caja. */
+  const mudarContenido = (caja: Objeto3d) => {
+    const dentroDe = objetos.find((o) => o.id === caja.contiene)
+    if (dentroDe) { dentroDe.x = caja.x; dentroDe.y = caja.y; dentroDe.rot = caja.rot ?? 0 }
+  }
+  const acomodarCajas = () => { for (const c of objetos) if (c.contiene) mudarContenido(c) }
   {
     const gente = objetos.filter((o) => o.tipo === 'persona' || o.tipo === 'persona_sentada')
     const prota = gente.find((o) => o.id === 'martin') ?? gente.find((o) => o.id && o.id !== 'abogado') ?? gente[0]
@@ -429,7 +566,9 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       const lugarObj = lugarParaObjeto(tipo, [prota.x, prota.y], obstaculos(), lim, gente.map((o) => [o.x, o.y]), afuera)
       if (lugarObj) { objetos.push({ tipo: tipo as Objeto3dTipo, id: tipo, ...lugarObj }); ids.add(tipo) }
     }
+    completarConDesglose(gente, prota)
     acomodarPersonas(gente, obstaculos(), lim)
+    acomodarCajas()
   }
   const OBST = obstaculos()
 
@@ -442,9 +581,11 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
   // Dónde está de verdad cada objeto (los de pared se cuelgan: "x" es la posición sobre la pared) y hacia dónde mira.
   // Hacia dónde mira cada personaje en cada momento (cambia cuando se gira hacia otro para hablarle o gritarle).
   const rotaciones = new Map<string, number>()
+  /** Dónde quedó lo que alguien llevó (la caja con la heladera): para acercarse a desembalarla y para la cámara. */
+  const movidos = new Map<string, number[]>()
   const ubicar = (o: Objeto3d) => {
     if (!o.pared || afuera) {
-      const q = o.id ? posiciones.get(o.id) : undefined
+      const q = o.id ? posiciones.get(o.id) ?? movidos.get(o.id) : undefined
       return { x: q?.[0] ?? o.x, y: q?.[1] ?? o.y, rot: (o.id ? rotaciones.get(o.id) : undefined) ?? o.rot ?? 0, tipo: o.tipo, z: alturaMira(o), escala: o.escala }
     }
     const z = o.z ?? (o.tipo === 'puerta' ? 1.1 : 1.5)
@@ -561,10 +702,12 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     return puntoLibre({ obstaculos: OBST, lim, personas: otros, separacion: 1.0 }, d[0], d[1])
   }
   /** El camino de quien camina (puntos de paso) esquivando muebles y a los demás; null si va derecho. */
-  const rutaDe = (id: string, hasta: [number, number], cerca?: string): [number, number][] | null => {
+  const rutaDe = (id: string, hasta: [number, number], cerca?: string, ignorar: string[] = []): [number, number][] | null => {
     const desde = (posiciones.get(id) ?? hasta) as [number, number]
     const otros = [...posiciones].filter(([o]) => o !== id && o !== cerca).map(([, q]) => q as [number, number])
-    const mapa: Mapa = { obstaculos: OBST, lim, personas: otros, separacion: 0.7 }
+    // La caja que empuja va delante de él: no la esquiva (antes rodeaba su propia caja y la caja iba por otro lado).
+    const obs = ignorar.length ? OBST.filter((o) => !o.id || !ignorar.includes(o.id)) : OBST
+    const mapa: Mapa = { obstaculos: obs, lim, personas: otros, separacion: 0.7 }
     const r = camino(mapa, desde, hasta, afuera ? 0.5 : 0.2)
     return r && r.length > 1 ? r : null
   }
@@ -587,7 +730,22 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
         if (a_ === sujeto.id && posiciones.has(de_) && a_ !== de_) { otroId = de_; break }
       }
     }
-    const p0 = posiciones.get(sujeto.id ?? ''), p1 = posiciones.get(otroId)
+    // Si no le habla a nadie pero hace algo con un objeto (desembala la caja, mira la heladera rota), el plano de dos es
+    // con ese objeto: antes la cámara lo enfocaba solo a él y la caja que se abría quedaba fuera de cuadro.
+    const delObjeto = (id: string) => {
+      const o = objetos.find((x) => x.id === id)
+      return o && !esPersonaO(o) && !o.pared && o.tipo !== 'edificio' ? (movidos.get(id) ?? [o.x, o.y]) : undefined
+    }
+    let p1 = posiciones.get(otroId)
+    if (!otroId) {
+      for (const a of crudas.map((x) => (x ?? {}) as Record<string, unknown>)) {
+        const cand = [a.id, a.objeto, a.a].map((v) => String(v ?? '').toLowerCase())
+        if (!cand.includes(sujeto.id ?? '') && !['desembalar', 'romper', 'abrir', 'caer'].includes(String(a.accion))) continue
+        const c = cand.find((k) => k && k !== sujeto.id && delObjeto(k))
+        if (c) { otroId = c; p1 = delObjeto(c); break }
+      }
+    }
+    const p0 = posiciones.get(sujeto.id ?? '')
     if (!otroId || !p0 || !p1) return undefined
     const dx = p1[0] - p0[0], dy = p1[1] - p0[1]
     const sep = Math.hypot(dx, dy)
@@ -699,6 +857,121 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       cam.hasta = [Math.round((d0[0] + (d1[0] - d0[0]) * 0.15) * 100) / 100, Math.round((d0[1] + (d1[1] - d0[1]) * 0.15) * 100) / 100, d1[2]]
     }
   }
+  /**
+   * Lo que la historia dice que pasa en esta escena y el director no puso (desglose): se agrega en orden, a tiempo de
+   * persona. Quien entra camina desde la puerta; quien desembala, abre o mira algo se acerca primero; lo que se rompe
+   * echa humo y quien lo ve niega con la cabeza.
+   */
+  const faltantes = (i: number, crudas: unknown[], segs: number): Record<string, unknown>[] => {
+    const e = desglose[i]
+    if (!e) return []
+    const hay = crudas.map((a) => (a ?? {}) as Record<string, unknown>)
+    const tiene = (accion: string, id?: string) => hay.some((a) => a.accion === accion && (!id || String(a.id ?? '').toLowerCase() === id))
+    const out: Record<string, unknown>[] = []
+    const pos = new Map(posiciones)
+    let t = 0.2
+    const r2 = (v: number) => Math.round(v * 100) / 100
+    const lugarDe = (o: Objeto3d) => (o.id && (pos.get(o.id) ?? movidos.get(o.id))) || [o.x, o.y]
+    /** Que quien actúa esté a menos de un metro y medio de lo que toca: si no, camina hasta ahí. */
+    const acercar = (pid: string, ob: Objeto3d, dist = 1.0) => {
+      const p0 = pos.get(pid), q = lugarDe(ob)
+      if (!p0) return
+      const d = Math.hypot(p0[0] - q[0], p0[1] - q[1])
+      if (d <= dist + 0.6) return
+      const hasta = [r2(q[0] + ((p0[0] - q[0]) / d) * dist), r2(q[1] + ((p0[1] - q[1]) / d) * dist)]
+      const dura = r2((d - dist) / PASO + 0.3)
+      out.push({ id: pid, accion: 'mover', hasta, en: r2(t), dura })
+      pos.set(pid, hasta)
+      t += dura
+    }
+    for (const a of e.acciones) {
+      const pid = quienEs.get(a.quien) ?? (a.quien === 'protagonista' ? undefined : a.quien)
+      const ob = buscar(a.objeto)
+      if (t > segs - 0.6) break
+      switch (a.accion) {
+        case 'entrar': {
+          if (!pid || tiene('mover', pid)) break
+          const destino = entradas.get(pid)
+          if (destino && i === 0) {
+            const p0 = pos.get(pid) ?? destino
+            const dura = r2(Math.hypot(destino[0] - p0[0], destino[1] - p0[1]) / PASO + 0.3)
+            out.push({ id: pid, accion: 'mover', hasta: destino, en: r2(t), dura })
+            pos.set(pid, destino)
+            t += dura
+          } else if (!afuera) {
+            // A mitad de la historia: aparece en la puerta en el corte y camina hacia adentro.
+            const [px, py] = puertaDe()
+            const adentro = [r2(px + (px < 0 ? 2 : -2)), py]
+            out.push({ id: pid, accion: 'mover', hasta: [px, py], en: 0, dura: 0.1, _salto: true })
+            out.push({ id: pid, accion: 'mover', hasta: adentro, en: 0.15, dura: r2(2 / PASO + 0.3) })
+            pos.set(pid, adentro)
+            t = Math.max(t, 0.15 + 2 / PASO)
+          }
+          break
+        }
+        case 'llevar': {
+          const caja = cajaDe(a.objeto)
+          if (!pid || !caja?.id || tiene('llevar', pid)) break
+          out.push({ id: pid, accion: 'llevar', objeto: caja.id, en: 0, dura: segs })
+          break
+        }
+        case 'desembalar': {
+          const caja = cajaDe(a.objeto)
+          if (!caja?.id || tiene('desembalar', caja.id)) break
+          if (pid) acercar(pid, caja, 0.6 + (caja.medidas?.[1] ?? 0.6) / 2)
+          out.push({ id: caja.id, accion: 'desembalar', objeto: caja.contiene, en: r2(t), dura: 1.6 })
+          t += 1.8
+          break
+        }
+        case 'abrir': {
+          const o = ob ?? cajaDe(a.objeto)
+          if (!o?.id || tiene('abrir', o.id)) break
+          if (pid) acercar(pid, o, 0.9)
+          out.push({ id: o.id, accion: 'abrir', en: r2(t), dura: 1 })
+          t += 1.1
+          break
+        }
+        case 'romper': {
+          if (!ob?.id || tiene('romper', ob.id)) break
+          out.push({ id: ob.id, accion: 'romper', en: r2(t), dura: 2.5 })
+          if (pid && !tiene('negar', pid)) out.push({ id: pid, accion: 'negar', a: ob.id, en: r2(t + 0.8), dura: 2 })
+          t += 2.2
+          break
+        }
+        case 'caer': {
+          const quien = ob?.id ?? pid
+          if (!quien || tiene('caer', quien)) break
+          out.push({ id: quien, accion: 'caer', en: r2(t), dura: 0.8 })
+          t += 1
+          break
+        }
+        case 'chocar': {
+          const autos = objetos.filter((o) => o.tipo === 'auto' && o.id)
+          const auto = ob?.tipo === 'auto' ? ob : autos[0]
+          const contra = buscar(a.a) ?? objetos.find((o) => o.id === quienEs.get(a.a ?? '')) ?? autos.find((o) => o !== auto)
+          if (!auto?.id || !contra?.id || tiene('chocar', auto.id)) break
+          out.push({ id: auto.id, accion: 'chocar', a: contra.id, en: r2(t), dura: 1.6 })
+          t += 2
+          break
+        }
+        case 'mirar': {
+          if (!pid || !ob?.id || tiene('pensar', pid)) break
+          acercar(pid, ob, 1.2)
+          out.push({ id: pid, accion: 'pensar', a: ob.id, en: r2(t), dura: 1.8 })
+          t += 1.8
+          break
+        }
+        default: {
+          // Gestos entre personas (entregar, firmar, dar la mano, hablar, gritar, celebrar).
+          if (!pid || tiene(a.accion, pid)) break
+          const otro = (a.a && (quienEs.get(a.a) ?? buscar(a.a)?.id)) || [...posiciones.keys()].find((k) => k !== pid)
+          out.push({ id: pid, accion: a.accion, ...(otro && a.accion !== 'celebrar' && a.accion !== 'firmar' ? { a: otro } : {}), en: r2(t), dura: 1.8 })
+          t += 1.8
+        }
+      }
+    }
+    return out
+  }
   const tomasCrudas = Array.isArray(m.tomas) ? m.tomas : []
   // Dirección: el video lo cuentan las personas. Hasta un tercio de las tomas sobre un objeto, nunca dos seguidas
   // ni la primera; el resto, planos de los personajes (como los explicativos profesionales).
@@ -710,7 +983,8 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
   let objetoAntes = false
   const tomas: Toma3d[] = locuciones.map((locucion, i) => {
     const t0 = (tomasCrudas[i] && typeof tomasCrudas[i] === 'object' ? tomasCrudas[i] : {}) as Record<string, unknown>
-    const t: Record<string, unknown> = { ...t0, acciones: acercarParaGestos(Array.isArray(t0.acciones) ? t0.acciones : [], segundosDe(locucion)) }
+    const crudas0 = Array.isArray(t0.acciones) ? t0.acciones : []
+    const t: Record<string, unknown> = { ...t0, acciones: acercarParaGestos([...crudas0, ...faltantes(i, crudas0, segundosDe(locucion))].slice(0, 10), segundosDe(locucion)) }
     let c = (t.camara && typeof t.camara === 'object' ? t.camara : {}) as Record<string, unknown>
     // Planos: la IA elige qué se ve y el sistema calcula dónde va la cámara (más confiable que coordenadas sueltas).
     const plano = de(PLANOS_3D, c.plano)
@@ -769,7 +1043,14 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     const segs = segundosDe(locucion)
     const inicioToma = new Map(posiciones)
     const acciones: Accion3d[] = []
-    for (const a of Array.isArray(t.acciones) ? t.acciones.slice(0, 8) : []) {
+    /** Quien empuja una caja grande en esta toma (la de la heladera): camina sin esquivarla. */
+    const cajaQueLleva = new Map<string, Objeto3d>()
+    for (const a of Array.isArray(t.acciones) ? t.acciones.slice(0, 12) : []) {
+      const r = (a ?? {}) as Record<string, unknown>
+      const caja = r.accion === 'llevar' ? objetos.find((o) => o.id === String(r.objeto ?? '').toLowerCase() && o.medidas) : undefined
+      if (caja) cajaQueLleva.set(String(r.id ?? '').toLowerCase(), caja)
+    }
+    for (const a of Array.isArray(t.acciones) ? t.acciones.slice(0, 12) : []) {
       const r = (a ?? {}) as Record<string, unknown>
       const accion = de(ACCIONES_3D, r.accion)
       const id = String(r.id ?? '').toLowerCase()
@@ -787,6 +1068,9 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
             // Quien escucha también se gira hacia quien le habla (antes quedaba mirando a la cámara).
             rotaciones.set(a, Math.round((Math.atan2(p0[0] - p1[0], -(p0[1] - p1[1])) * 180) / Math.PI))
           }
+        } else if (a !== id && ids.has(a) && ['pensar', 'negar', 'senalar', 'cabizbajo', 'celebrar'].includes(accion)) {
+          // Mira o señala un objeto (la heladera rota): Blender lo gira hacia él.
+          x.a = a
         }
         const dice = textoGlobo(r.dice)
         if (dice && etiquetaFiel(dice, locucion) && ['gritar', 'hablar', 'negar', 'celebrar', 'senalar'].includes(accion)) x.dice = dice
@@ -796,12 +1080,24 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
           x.objeto = objeto
         }
       }
-      if (accion === 'mover') {
+      if (accion === 'chocar' || accion === 'desembalar') {
+        const otro = String((accion === 'chocar' ? r.a : r.objeto) ?? '').toLowerCase()
+        if (otro && ids.has(otro) && otro !== id) { if (accion === 'chocar') x.a = otro; else x.objeto = otro }
+        else if (accion === 'chocar') continue
+      }
+      if (accion === 'mover' && r._salto && posiciones.has(id)) {
+        // Aparece en la puerta en el corte (sin caminar ni buscar camino).
+        x.hasta = [num((r.hasta as unknown[])?.[0], 0, -limX, limX), num((r.hasta as unknown[])?.[1], 0, -limY, limY)]
+        x.salto = true
+        x.dura = 0.1
+        posiciones.set(id, x.hasta)
+      } else if (accion === 'mover') {
         if (posiciones.has(id)) {
           const cerca = r._cerca as { id: string; dist: number } | undefined
           x.hasta = destinoLibre(id, r.hasta, cerca)
           // Camina esquivando muebles y personas, a paso de persona (si la toma no alcanza, más rápido).
-          const ruta = rutaDe(id, x.hasta as [number, number], cerca?.id)
+          const empuja = cajaQueLleva.get(id)
+          const ruta = rutaDe(id, x.hasta as [number, number], cerca?.id, empuja ? [empuja.id!, ...(empuja.contiene ? [empuja.contiene] : [])] : [])
           const largoCamino = largoDe((posiciones.get(id) ?? x.hasta) as [number, number], ruta ?? [x.hasta as [number, number]])
           if (ruta) x.ruta = ruta
           if (cerca) x.mira = cerca.id
@@ -813,10 +1109,18 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     }
     // Quien lleva algo en brazos lo lleva mientras camina (se iba con los brazos estirados y la caja quedaba atrás).
     for (const l of acciones.filter((a) => a.accion === 'llevar')) {
-      const camina = acciones.find((a) => a.accion === 'mover' && a.id === l.id)
+      const camina = acciones.filter((a) => a.accion === 'mover' && a.id === l.id && !a.salto).pop()
       if (camina) {
         l.en = Math.min(l.en, camina.en)
         l.dura = Math.max(l.dura, Math.min(segs - l.en, camina.en + camina.dura - l.en + 0.4))
+        // Donde queda lo que llevaba: delante de quien lo trajo (Blender lo apoya ahí, LLEVA_FIN).
+        const ruta = (camina.ruta ?? [camina.hasta!]) as number[][]
+        const fin = ruta[ruta.length - 1], previo = ruta.length > 1 ? ruta[ruta.length - 2] : (inicioToma.get(l.id) ?? fin)
+        const d = Math.hypot(fin[0] - previo[0], fin[1] - previo[1]) || 1
+        const caja = objetos.find((o) => o.id === l.objeto)
+        const delante = 0.45 + (caja?.medidas?.[1] ?? 0) / 2
+        if (l.objeto) movidos.set(l.objeto, [Math.round((fin[0] + ((fin[0] - previo[0]) / d) * delante) * 100) / 100, Math.round((fin[1] + ((fin[1] - previo[1]) / d) * delante) * 100) / 100])
+        if (caja?.contiene && l.objeto) movidos.set(caja.contiene, movidos.get(l.objeto)!)
       }
     }
     // Primero los gestos (giran al personaje y le dan lo que lleva), después lo que se mueve; pero el gesto que se hace
@@ -879,11 +1183,11 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
  * valida como un mundo aparte con sus escenas; las tomas se reparten en orden hasta cubrir todas las escenas. Los
  * personajes que vuelven mantienen la ropa, el pelo y la piel del primer lugar donde aparecen.
  */
-export function validarEscenario3d(crudo: unknown, locuciones: string[], fuentes: string[] = []): Mundo3d | null {
+export function validarEscenario3d(crudo: unknown, locuciones: string[], fuentes: string[] = [], desglose: EscenaDesglose[] = []): Mundo3d | null {
   if (!crudo || typeof crudo !== 'object') return null
   const m = crudo as Record<string, unknown>
   const crudas = (Array.isArray(m.partes) ? m.partes : []).filter((x) => x && typeof x === 'object').slice(0, 4) as Record<string, unknown>[]
-  if (crudas.length < 2) return validarMundo3d(crudas[0] ?? m, locuciones, fuentes)
+  if (crudas.length < 2) return validarMundo3d(crudas[0] ?? m, locuciones, fuentes, desglose)
   const partesCrudas = crudas.slice(0, Math.max(1, locuciones.length))
   const cuantas = partesCrudas.map((x) => Math.max(1, Array.isArray(x.tomas) ? x.tomas.length : 1))
   // Las tomas tienen que sumar las escenas: se recorta del lugar con más tomas o se suma al último.
@@ -902,7 +1206,7 @@ export function validarEscenario3d(crudo: unknown, locuciones: string[], fuentes
       return previo && (r.tipo === 'persona' || r.tipo === 'persona_sentada') ? { ...r, ...previo } : r
     })
     const tomas = (Array.isArray(x.tomas) ? x.tomas : []).slice(0, cuantas[i])
-    const parte = validarMundo3d({ ...x, objetos, tomas }, locuciones.slice(desde, desde + cuantas[i]), fuentes)
+    const parte = validarMundo3d({ ...x, objetos, tomas }, locuciones.slice(desde, desde + cuantas[i]), fuentes, desglose.slice(desde, desde + cuantas[i]))
     if (!parte) return null
     for (const o of parte.objetos) {
       if (o.id && (o.tipo === 'persona' || o.tipo === 'persona_sentada') && !aspecto.has(o.id)) {
@@ -916,11 +1220,11 @@ export function validarEscenario3d(crudo: unknown, locuciones: string[], fuentes
 }
 
 /** La respuesta entera de la IA (JSON con el mundo). */
-export function leerMundo3d(crudo: string | null, locuciones: string[], fuentes: string[] = []): Mundo3d | null {
+export function leerMundo3d(crudo: string | null, locuciones: string[], fuentes: string[] = [], desglose: EscenaDesglose[] = []): Mundo3d | null {
   if (!crudo) return null
   try {
     const j = JSON.parse(crudo.replace(/^```(?:json)?\s*|\s*```$/g, ''))
-    return validarEscenario3d((j as { mundo?: unknown })?.mundo ?? j, locuciones, fuentes)
+    return validarEscenario3d((j as { mundo?: unknown })?.mundo ?? j, locuciones, fuentes, desglose)
   } catch {
     return null
   }
@@ -976,7 +1280,13 @@ paredes norte, oeste y este) o calle, obra (afuera, con cielo).
 Objetos adentro: mesa, escritorio, silla, banco, estrado, estante, cuadro, ventana, puerta, cartel_pared (con "texto"),
 columna, lampara, planta, computadora (va sobre un escritorio o una mesa: las mismas x e y; el escritorio ya trae
 una pantalla y papeles), impresora, archivero, sofa, pizarra (rotafolio), mostrador (atención al público); de una casa:
-heladera, cocina, lavarropas, televisor, cama, sillon, notebook (sobre una mesa). Lo que la historia nombra (la heladera
+heladera, cocina, lavarropas, televisor, cama, sillon, notebook (sobre una mesa).
+LO QUE NO ESTÁ EN LA LISTA SE FABRICA: {"tipo":"libre","id","nombre","x","y","rot","piezas":[...]} con 3 a 16 piezas
+{ "forma": caja | cil | bola, "x", "y", "z" (centro, z desde el piso), "an", "pr", "al" (metros), "color" } a escala
+real, frente hacia -y (un microondas, una bicicleta, una moto, una silla de ruedas, un andamio). Si recibís el
+desglose con piezas, usalas tal cual.
+EMBALADO: lo que llega en su caja va con una "caja" en el mismo lugar con "contiene": id del objeto (se arma a su
+medida y lo tapa hasta que la desembalan). Lo que la historia nombra (la heladera
 que se rompió, el lavarropas, la tele) tiene que estar en el lugar, cerca del protagonista y a la vista: con su "id"
 igual al tipo ("heladera"), para que la cámara y las acciones lo encuentren. Los de pared llevan "pared": norte | oeste | este; en la pared norte "x" es la posición a lo
 largo; en oeste y este "x" es la posición en profundidad.
@@ -1002,7 +1312,10 @@ brazo (menos de un metro): si están lejos, primero camina quien hace el gesto y
 quien le habla. Nadie queda parado adentro de un mueble: el sentado, en su silla, con la mesa adelante. Los personajes miran a la cámara si "rot" es 0; para una
 charla, ponelos frente a frente y cerca (1,2 a 1,8 m): el de la izquierda con rot 35, el de la derecha con rot -35.
 "acciones" (hasta 8): { "id", "accion": aparecer | desaparecer | subir | bajar | mover (con "hasta": [x, y]) | girar |
-saltar | inclinar (la balanza se inclina; "valor" en grados, + o -) | partir (un edificio o una caja se separa en partes),
+saltar | inclinar (la balanza se inclina; "valor" en grados, + o -) | partir (un edificio o una caja se separa en partes)
+| abrir (la heladera, el lavarropas, la caja) | desembalar (la caja se desarma y deja ver lo que tiene; "objeto": su
+contenido) | romper (lo que está roto o se rompe: tiembla, echa humo y chispas, gotea) | caer (la persona o la cosa se
+cae) | chocar (un auto contra "a": otro auto o una persona, que se cae),
 "en": segundo de la toma en que empieza, "dura": segundos, "valor" opcional }. Lo que aparece en una toma tiene que
 estar en "objetos" desde el principio (antes de aparecer no se ve).
 "etiquetas" (hasta 2): { "texto" de hasta 26 letras, "en": segundo } (se muestran como carteles gráficos en pantalla,
@@ -1043,7 +1356,13 @@ Una toma con gráfico: {"camara":{...},"acciones":[],"etiquetas":[],"grafico":{"
 Una toma de despido: {"historia":"El jefe le grita a Martín que está despedido y Martín baja la cabeza","camara":{"plano":
 "medio","sujeto":"jefe","lado":"izquierda","movimiento":"acercar"},"acciones":[{"id":"jefe","accion":"gritar","a":"martin",
 "dice":"¡Estás despedido!","en":0.4,"dura":2.2},{"id":"martin","accion":"cabizbajo","en":1.5,"dura":3}]}.
-Una toma por escena, en el mismo orden (contando todas las partes).`
+Una toma por escena, en el mismo orden (contando todas las partes).
+
+LO QUE TIENE QUE VERSE: si recibís «Lo que tiene que verse», es obligatorio. Cada objeto está en el lugar de su escena
+(con el id igual a su nombre) y cada acción pasa en su toma: quien entra arranca en la puerta y camina hacia adentro,
+quien lleva la caja la trae consigo, lo que se desembala se ve salir de su caja, lo que está roto se ve roto (romper)
+y el protagonista lo mira. El sistema agrega lo que falte, pero en su toma y con la cámara mirándolo queda mejor:
+poné de "sujeto" lo que pasa en esa escena.`
 
 // ── Dirección de cada toma (mandato fase 2, IV): lo que el manifiesto guarda además de qué se ve ──────────────────
 /** Lo que expresa cada gesto: el estado del personaje y la intención del plano (protocolo P01/P02). */

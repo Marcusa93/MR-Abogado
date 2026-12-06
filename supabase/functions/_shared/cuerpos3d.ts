@@ -27,12 +27,12 @@ export const RADIO_PERSONA = 0.32
 /** Paso humano tranquilo, en metros por segundo. */
 export const PASO = 1.3
 
-export interface Obstaculo { x: number; y: number; ancho: number; prof: number; rot: number; tipo: string }
+export interface Obstaculo { x: number; y: number; ancho: number; prof: number; rot: number; tipo: string; id?: string }
 export interface Limites { x: number; y: number }
 
-export function obstaculo(tipo: string, x: number, y: number, rot = 0, escala = 1, extra?: { frente?: number }): Obstaculo | null {
+export function obstaculo(tipo: string, x: number, y: number, rot = 0, escala = 1, extra?: { frente?: number; huella?: [number, number] }): Obstaculo | null {
   if (tipo === 'edificio') return { x, y, ancho: (extra?.frente ?? 8) * escala, prof: 8 * escala, rot, tipo }
-  const h = HUELLA[tipo]
+  const h = extra?.huella ?? HUELLA[tipo]
   if (!h) return null
   return { x, y, ancho: h[0] * escala, prof: h[1] * escala, rot, tipo }
 }
@@ -247,10 +247,11 @@ export function objetosDeLaVoz(locuciones: string[]): string[] {
  */
 export function lugarParaObjeto(
   tipo: string, prota: [number, number], obstaculos: Obstaculo[], lim: Limites, personas: [number, number][], afuera = false,
+  huellaPropia?: [number, number],
 ): { x: number; y: number; rot: number } | null {
-  const h = HUELLA[tipo] ?? [0.6, 0.6]
+  const h = huellaPropia ?? HUELLA[tipo] ?? [0.6, 0.6]
   const entra = (x: number, y: number, rot: number) => {
-    const o = obstaculo(tipo, x, y, rot) ?? { x, y, ancho: h[0], prof: h[1], rot, tipo }
+    const o = { x, y, ancho: h[0], prof: h[1], rot, tipo }
     const giro = Math.abs(Math.sin((rot * Math.PI) / 180)) > 0.5
     const [ax, ay] = giro ? [o.prof / 2, o.ancho / 2] : [o.ancho / 2, o.prof / 2]
     if (Math.abs(x) + ax > lim.x || Math.abs(y) + ay > lim.y) return false
