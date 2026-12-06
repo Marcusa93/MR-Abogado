@@ -485,6 +485,18 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   carruseles usan las fotos del Escenario (`preferirEtiqueta` `escenario-3d`). Lo creado vuelve al banco: cada capítulo
   manda `cuadros_banco` (3 subidas firmadas) y la VPS sube cuadros limpios de las tomas (paso 3b de `hacerEscenario`);
   `avisoPiezas` los guarda en `banco_medios` con las etiquetas `escenario-3d`, `capitulo`.
+- **Efectos en los reels que graba Marco (06/12/2026, pedido de Marco: «ediciones así de impacto»):** al elegir los
+  momentos, la IA marca `efectos` por clip (`REELS_SYSTEM`, validados en `leerEfectos` de `reels-core.ts`: la palabra
+  tiene que estar dicha en ese momento): de 1 a 3 palabras grandes con una chica arriba (estilos `liquido` gris que se
+  llena de mostaza, `mostaza`, `cielo`, `papel`, `navy`; la primera, en el gancho, detrás de Marco) y hasta 3 etiquetas
+  con ícono (píldora navy con borde mostaza; íconos en `ICONOS_ETIQUETA`). La fábrica los arma con ffmpeg
+  (`vps/fabrica-reels/efectos.mjs`: máscaras ASS, `gradients`, `alphamerge`), saca los subtítulos mientras está la
+  palabra y el título si hay una palabra en los primeros 4 s, y con efectos sube un poco el color y limpia la voz
+  (-14 LUFS). Palabra detrás: recorte de la figura con RobustVideoMatting por CPU (`recorte.py`, en
+  `/opt/recorte/venv` con `rvm_mobilenetv3_fp32.onnx`); **todavía no está instalado** (necesita el OK de Marco para
+  instalarlo en la VPS) y sin él la palabra va adelante. `EFECTOS_REELS=no` apaga todo, `RECORTE=no` el recorte.
+  Prueba a mano en la VPS: `FABRICA_SIN_HTTP=1 node prueba-efectos.mjs <video> <carpeta>`. Cómo grabar para cada
+  efecto: `docs/contenidos/guia-grabacion.md`.
 - **Voz de Marco en los videos (04/12/2026):** historias y reels con voz, videos por escenas y escenario los lee Marco con
   su voz clonada en ElevenLabs (clonación profesional, `voice_id` `31bUNhoYde00h3b5NWzB`, modelo `eleven_v4`, plan
   Creator). `reels-fabrica` manda `voz_de` (`vozVideos()`, secreto `VOZ_VIDEOS=daniela` vuelve a Piper) y la VPS llama a

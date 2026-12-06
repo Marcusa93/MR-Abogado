@@ -20,6 +20,10 @@
 //       subtitulos: [{ inicio, fin, texto }],  // tiempos del video fuente
 //       inserciones: [{ inicio, fin, video_url }],  // opcional: tomas de apoyo de stock encima (la voz sigue);
 //                                              //   tiempos del video fuente, hasta 4, de bancos permitidos
+//       efectos: {                             // opcional (06/12/2026, efectos.mjs), tiempos del video fuente:
+//         palabras: [{ inicio, fin, palabra, arriba, estilo, atras }],   // hasta 3; una sola detrás de Marco
+//         etiquetas: [{ inicio, fin, texto, icono }]                     // hasta 3, píldora con ícono
+//       },
 //       subir_video_a: "https://…",            // URL firmada de subida (PUT)
 //       subir_portada_a: "https://…"           // opcional, JPG
 //     }],
@@ -45,6 +49,7 @@ import { tmpdir } from 'node:os';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { leerEfectosClip, prepararEfectos } from './efectos.mjs';
 
 const PORT = Number(process.env.PORT || 8724);
 const TOKEN = process.env.FABRICA_TOKEN || '';
@@ -69,7 +74,9 @@ function apoyoPermitido(url) {
   }
 }
 
-if (!TOKEN) {
+// FABRICA_SIN_HTTP=1: solo para probar hacerClip a mano en la VPS (prueba-efectos.mjs), sin levantar el servicio.
+const SIN_HTTP = process.env.FABRICA_SIN_HTTP === '1';
+if (!TOKEN && !SIN_HTTP) {
   console.error('Falta FABRICA_TOKEN');
   process.exit(1);
 }
@@ -173,10 +180,13 @@ function trocear(subtitulos, inicioClip, finClip) {
   return salida;
 }
 
-function armarAss({ titulo, subtitulos, duracion, cierre }) {
+function armarAss({ titulo, subtitulos, duracion, cierre, extra = null }) {
   const eventos = [];
-  if (titulo) eventos.push(`Dialogue: 1,${tiempoAss(0)},${tiempoAss(Math.min(4, duracion))},Titulo,,0,0,0,,${escaparAss(titulo)}`);
-  for (const s of subtitulos) eventos.push(`Dialogue: 0,${tiempoAss(s.inicio)},${tiempoAss(s.fin)},Sub,,0,0,0,,${s.texto}`);
+  if (titulo && !extra?.sinTitulo) eventos.push(`Dialogue: 1,${tiempoAss(0)},${tiempoAss(Math.min(4, duracion))},Titulo,,0,0,0,,${escaparAss(titulo)}`);
+  // Mientras está la palabra grande no van subtítulos: la palabra es el subtítulo de ese momento.
+  const tapado = (s) => (extra?.ventanas ?? []).some(([a, b]) => Math.min(b, s.fin) - Math.max(a, s.inicio) > 0.15);
+  for (const s of subtitulos) if (!tapado(s)) eventos.push(`Dialogue: 0,${tiempoAss(s.inicio)},${tiempoAss(s.fin)},Sub,,0,0,0,,${s.texto}`);
+  if (extra) eventos.push(...extra.eventos);
   const iniCierre = Math.max(0, duracion - 2.5);
   if (cierre) eventos.push(`Dialogue: 2,${tiempoAss(iniCierre)},${tiempoAss(duracion)},Cierre,,0,0,0,,${cierre}`);
   return [
@@ -192,6 +202,7 @@ function armarAss({ titulo, subtitulos, duracion, cierre }) {
     'Style: Sub,Montserrat ExtraBold,84,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H64000000,-1,0,0,0,100,100,0,0,1,8,0,2,80,80,520,1',
     'Style: Titulo,Montserrat ExtraBold,66,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H0029190A,-1,0,0,0,100,100,0,0,3,22,0,8,80,80,230,1',
     'Style: Cierre,Montserrat ExtraBold,76,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H0029190A,-1,0,0,0,100,100,0,0,3,34,0,5,80,80,0,1',
+    ...(extra?.estilos ?? []),
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
@@ -273,7 +284,6 @@ async function hacerClip(fuente, info, clip, dirTrabajo, cierre) {
   const duracion = fin - inicio;
   const ass = join(dirTrabajo, `${clip.id}.ass`);
   const conLogo = existsSync(CIERRE_LOGO);
-  writeFileSync(ass, armarAss({ titulo: clip.titulo, subtitulos: trocear(clip.subtitulos || [], inicio, fin), duracion, cierre: conLogo ? null : cierre }));
 
   // Recorte vertical 9:16. Si la fuente ya es vertical, solo se escala.
   const vertical = info.alto / info.ancho >= 16 / 9 - 0.01;
@@ -297,30 +307,65 @@ async function hacerClip(fuente, info, clip, dirTrabajo, cierre) {
     }
   }
   const entradasApoyo = apoyos.flatMap((a) => ['-stream_loop', '-1', '-t', a.dur.toFixed(2), '-i', a.ruta]);
-  const cadena = [`[0:v]${encuadre},setsar=1,fps=30[v0]`];
+  // Efectos (palabra grande detrás o adelante, etiquetas con ícono): ver efectos.mjs. Si algo falla al prepararlos,
+  // el reel sale como antes.
+  const fx = leerEfectosClip(clip.efectos, inicio, duracion, apoyos);
+  let efectos = null;
+  if (process.env.EFECTOS_REELS !== 'no' && (fx.palabras.length || fx.etiquetas.length)) {
+    try {
+      efectos = await prepararEfectos({ fx, clipId: clip.id, dirTrabajo, fuente, inicio, fin, encuadre, fuentes: FUENTES, correr });
+    } catch (e) {
+      console.warn(`[reels] efectos de ${clip.id}: ${String(e.message || e).slice(0, 200)}; sale sin efectos`);
+    }
+  }
+  writeFileSync(ass, armarAss({
+    titulo: clip.titulo, subtitulos: trocear(clip.subtitulos || [], inicio, fin), duracion, cierre: conLogo ? null : cierre, extra: efectos,
+  }));
+  // Con efectos, un color apenas más vivo (contraste y saturación) y la voz limpia y pareja.
+  const grado = efectos ? ',eq=contrast=1.05:saturation=1.07' : '';
+  const cadena = [`[0:v]${encuadre},setsar=1,fps=30${grado}[v0]`];
   apoyos.forEach((a, k) => {
     cadena.push(`[${k + 1}:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30,setpts=PTS-STARTPTS+${a.ini.toFixed(2)}/TB[b${k}]`);
     cadena.push(`[v${k}][b${k}]overlay=enable='between(t,${a.ini.toFixed(2)},${(a.ini + a.dur).toFixed(2)})':eof_action=pass[v${k + 1}]`);
   });
+  // Palabras grandes (antes de los subtítulos), el ASS y, encima de las píldoras, los íconos.
+  const iFx = apoyos.length + 1;
+  let actual = `v${apoyos.length}`;
+  if (efectos) {
+    const r = efectos.cadena(actual, iFx);
+    cadena.push(...r.filtros);
+    actual = r.salida;
+  }
+  cadena.push(`[${actual}]ass=${ass}:fontsdir=${FUENTES}[vass]`);
+  actual = 'vass';
+  if (efectos) {
+    const r = efectos.cadenaIconos(actual, iFx);
+    cadena.push(...r.filtros);
+    actual = r.salida;
+  }
+  const entradasFx = efectos?.entradas ?? [];
+  const nFx = entradasFx.filter((a) => a === '-i').length;
   // Con el cierre del logo: se pega al final (video) y la voz sigue en silencio mientras dura.
-  const iLogo = apoyos.length + 1;
+  const iLogo = apoyos.length + 1 + nFx;
   const tieneAudio = info.audio !== false;
   const durLogo = conLogo ? (await probar(CIERRE_LOGO).catch(() => ({ duracion: 4.5 }))).duracion || 4.5 : 0;
+  const voz = efectos ? 'highpass=f=80,afftdn=nf=-25,loudnorm=I=-14:TP=-1.5:LRA=11,' : '';
   if (conLogo) {
-    cadena.push(`[v${apoyos.length}]ass=${ass}:fontsdir=${FUENTES}[vsub]`);
+    cadena.push(`[${actual}]null[vsub]`);
     cadena.push(`[${iLogo}:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30[vlogo]`);
     cadena.push('[vsub][vlogo]concat=n=2:v=1:a=0[vout]');
     cadena.push(tieneAudio
-      ? `[0:a]aformat=sample_rates=44100:channel_layouts=stereo,apad=whole_dur=${(duracion + durLogo).toFixed(2)}[aout]`
+      ? `[0:a]${voz}aformat=sample_rates=44100:channel_layouts=stereo,apad=whole_dur=${(duracion + durLogo).toFixed(2)}[aout]`
       : `anullsrc=r=44100:cl=stereo,atrim=duration=${(duracion + durLogo).toFixed(2)}[aout]`);
   } else {
-    cadena.push(`[v${apoyos.length}]ass=${ass}:fontsdir=${FUENTES}[vout]`);
+    cadena.push(`[${actual}]null[vout]`);
   }
   const salida = join(dirTrabajo, `${clip.id}.mp4`);
   await correr('ffmpeg', [
     '-y', '-hide_banner', '-loglevel', 'error',
     '-ss', inicio.toFixed(2), '-to', fin.toFixed(2), '-i', fuente,
     ...entradasApoyo,
+    ...entradasFx,
     ...(conLogo ? ['-i', CIERRE_LOGO] : []),
     '-filter_complex', cadena.join(';'), '-map', '[vout]', ...(conLogo ? ['-map', '[aout]'] : ['-map', '0:a?']),
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-profile:v', 'high',
@@ -415,10 +460,12 @@ function validar(p) {
 // HTTP
 // ---------------------------------------------------------------------------
 
-mkdirSync(DIR, { recursive: true });
+export { hacerClip, probar };
+
+if (!SIN_HTTP) mkdirSync(DIR, { recursive: true });
 if (!existsSync(join(FUENTES, 'Montserrat-ExtraBold.ttf'))) console.warn(`[fabrica] falta Montserrat-ExtraBold.ttf en ${FUENTES}`);
 
-http
+if (!SIN_HTTP) http
   .createServer(async (req, res) => {
     const url = new URL(req.url || '/', 'http://localhost');
     if (req.method === 'GET' && url.pathname === '/health') return json(res, 200, { ok: true, en_cola: cola.length, ocupado });

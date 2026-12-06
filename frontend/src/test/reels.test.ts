@@ -327,3 +327,50 @@ describe('leerInserciones (tomas de apoyo)', () => {
   })
 })
 
+
+// Efectos de edición (06/12/2026): palabra grande detrás o adelante y etiquetas con ícono.
+import { leerEfectos } from '../../../supabase/functions/_shared/reels-core.ts'
+
+describe('leerEfectos', () => {
+  const segs = [
+    { inicio: 10, fin: 13, texto: 'Si te despidieron sin causa,' },
+    { inicio: 13, fin: 18, texto: 'tenés que mandar el telegrama dentro de los 30 días.' },
+    { inicio: 18, fin: 25, texto: 'Guardá todos los recibos y los mensajes del celular.' },
+    { inicio: 25, fin: 40, texto: 'Después, consultá con un abogado.' },
+  ]
+  it('acepta la palabra del gancho detrás y una adelante que se dice en ese momento', () => {
+    const fx = leerEfectos({
+      palabras: [
+        { inicio: 10.2, fin: 12.8, arriba: 'te despidieron sin', palabra: 'causa', estilo: 'liquido', atras: true },
+        { inicio: 15, fin: 17, arriba: 'mandar el', palabra: 'telegrama', estilo: 'papel', atras: true },
+      ],
+      etiquetas: [{ inicio: 20, fin: 22.5, texto: 'Recibos', icono: 'documento' }],
+    }, 10, 40, segs)
+    expect(fx.palabras).toHaveLength(2)
+    expect(fx.palabras[0]).toMatchObject({ palabra: 'causa', atras: true, estilo: 'liquido', arriba: 'te despidieron sin' })
+    // Solo la primera puede ir detrás.
+    expect(fx.palabras[1]).toMatchObject({ palabra: 'telegrama', atras: false, estilo: 'papel' })
+    expect(fx.etiquetas).toEqual([{ inicio: 20, fin: 22.5, texto: 'Recibos', icono: 'documento' }])
+  })
+  it('descarta una palabra que Marco no dice en ese momento y un ícono fuera de la lista', () => {
+    const fx = leerEfectos({
+      palabras: [{ inicio: 10.2, fin: 12.5, palabra: 'indemnización', atras: true }],
+      etiquetas: [{ inicio: 20, fin: 22, texto: 'Celular', icono: 'cohete' }],
+    }, 10, 40, segs)
+    expect(fx.palabras).toEqual([])
+    expect(fx.etiquetas[0].icono).toBe('alerta')
+  })
+  it('no pone una palabra encima de una toma de apoyo ni dos muy juntas', () => {
+    const fx = leerEfectos({
+      palabras: [
+        { inicio: 13.5, fin: 15, palabra: 'telegrama' },
+        { inicio: 15.5, fin: 17, palabra: 'días' },
+        { inicio: 20, fin: 22, palabra: 'recibos' },
+      ],
+    }, 10, 40, segs, [{ inicio: 19.5, fin: 23, busqueda: 'recibo', busqueda_en: 'receipt' }])
+    expect(fx.palabras.map((p) => p.palabra)).toEqual(['telegrama'])
+  })
+  it('sin efectos, listas vacías', () => {
+    expect(leerEfectos(undefined, 10, 40, segs)).toEqual({ palabras: [], etiquetas: [] })
+  })
+})

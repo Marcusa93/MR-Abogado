@@ -49,6 +49,33 @@ export interface ClipElegido {
   hashtags: string
   por_que: string
   inserciones: InsercionClip[]
+  efectos: EfectosClip
+}
+
+/**
+ * Efectos de edición (06/12/2026, vps/fabrica-reels/efectos.mjs; cómo grabar para cada uno en
+ * docs/contenidos/guia-grabacion.md). Tiempos del video fuente.
+ */
+export const ESTILOS_PALABRA = ['liquido', 'mostaza', 'cielo', 'papel', 'navy'] as const
+export const ICONOS_ETIQUETA = ['ley', 'documento', 'plazo', 'fecha', 'plata', 'casa', 'trabajo', 'familia', 'salud', 'celular', 'mensaje', 'alerta', 'auto'] as const
+export interface PalabraGrande {
+  inicio: number
+  fin: number
+  palabra: string
+  arriba: string
+  estilo: (typeof ESTILOS_PALABRA)[number]
+  /** Detrás de Marco (recorte de su figura). Solo la primera, en el gancho. */
+  atras: boolean
+}
+export interface EtiquetaClip {
+  inicio: number
+  fin: number
+  texto: string
+  icono: (typeof ICONOS_ETIQUETA)[number]
+}
+export interface EfectosClip {
+  palabras: PalabraGrande[]
+  etiquetas: EtiquetaClip[]
 }
 
 /** Tomas de apoyo por clip: hasta 3, de 2 a 4,5 s, lejos del título (4 s) y del cierre (3 s). */
@@ -136,6 +163,20 @@ CAPTION (el texto del post en Instagram)
 - Termina SIEMPRE invitando a la primera consulta en ${SITIO}: es virtual y sin cargo, y quien consulta se lleva un diagnóstico de su caso (no digas cuánto dura). Por ejemplo: "${CTA_CONSULTA}". No prometas nada más sin costo (el caso, el seguimiento, un escrito) ni otra duración.
 - Los hashtags NO van en el caption.
 
+EFECTOS DE EDICIÓN (efectos)
+- "palabras": de 1 a 3 palabras grandes por momento. Cada una es UNA palabra que Marco dice en ese instante (tal cual,
+  la más fuerte de la idea, como "causa", "telegrama" o "plazo"; nunca un conector ni un artículo), en minúsculas y hasta 14 letras; "arriba"
+  son las 1 a 4 palabras que dice justo antes (tal cual, opcional). Tiempos: los del segmento donde la dice.
+  · La primera va en el gancho (empieza en el inicio del momento o hasta 1,5 s después), dura de 1,5 a 3,5 s, con
+    "atras": true (se ve detrás de Marco) y "estilo": "liquido".
+  · Las otras, "atras": false, de 1,2 a 2,5 s, separadas por al menos 4 s, nunca durante una toma de apoyo ni en los
+    últimos 3 s. "estilo": "mostaza" (lo normal), "cielo" (algo positivo o una salida), "papel" (un documento o una
+    norma) o "navy" (algo serio).
+- "etiquetas": de 0 a 3. Cuando nombra algo concreto (un plazo, un documento, una ley, plata, una casa, el trabajo, la
+  familia, la salud, el celular, un mensaje, un auto), una píldora con ícono: "texto" de 1 a 3 palabras (hasta 22
+  caracteres, con la cifra si la dice: "30 días"), "icono" uno de: ley, documento, plazo, fecha, plata, casa, trabajo,
+  familia, salud, celular, mensaje, alerta, auto. De 1,5 a 3 s, sin pisar las palabras grandes.
+
 TOMAS DE APOYO (inserciones)
 - Para cada momento, de 0 a ${INSERCIONES_MAX} tomas de apoyo: unos segundos de video de stock que tapan la imagen de Marco mientras su voz sigue. Van donde menciona algo concreto y visual (documentos, un contrato, un recibo, la oficina, un calendario, un celular, la ciudad), nunca mientras hace el punto principal mirando a cámara.
 - Cada una dura entre ${INSERCION_MIN} y ${INSERCION_MAX} segundos, empieza al menos 4 segundos después del inicio del momento y termina al menos 3 segundos antes del fin. No se superponen.
@@ -149,7 +190,7 @@ POR QUÉ
 - Una o dos frases para Marco: por qué elegiste ese momento y qué lo hace funcionar.
 
 Devolvé SOLO un JSON válido, sin markdown, con esta forma exacta:
-{"clips":[{"inicio":12.4,"fin":51.8,"titulo":"…","caption":"…","hashtags":"#… #…","por_que":"…","inserciones":[{"inicio":20.5,"fin":24.0,"busqueda":"recibo de sueldo","busqueda_en":"payslip"}]}]}`
+{"clips":[{"inicio":12.4,"fin":51.8,"titulo":"…","caption":"…","hashtags":"#… #…","por_que":"…","inserciones":[{"inicio":20.5,"fin":24.0,"busqueda":"recibo de sueldo","busqueda_en":"payslip"}],"efectos":{"palabras":[{"inicio":12.4,"fin":14.9,"arriba":"te despidieron sin","palabra":"causa","estilo":"liquido","atras":true}],"etiquetas":[{"inicio":30.2,"fin":32.6,"texto":"30 días","icono":"plazo"}]}}]}`
 
 /**
  * Transcripción con tiempos para el pedido, una línea por segmento: "[12.4-18.9] texto".
@@ -324,10 +365,12 @@ export function validarClips(
     const tagsIa = Array.isArray(r.hashtags) ? r.hashtags.map(String).join(' ') : texto(r.hashtags)
     const hashtags = leerHashtags(`${tagsIa} ${sep.hashtags}`)
     const titulo = ajustarTitulo(texto(r.titulo)) || ajustarTitulo(caption.split('\n')[0])
+    const inserciones = leerInserciones(r.inserciones, inicio, fin)
 
     clips.push({
       inicio, fin, titulo, caption, hashtags, por_que: recortar(texto(r.por_que).trim(), 500),
-      inserciones: leerInserciones(r.inserciones, inicio, fin),
+      inserciones,
+      efectos: leerEfectos(r.efectos, inicio, fin, segs, inserciones),
     })
   })
 
@@ -355,6 +398,64 @@ export function leerInserciones(crudas: unknown, inicio: number, fin: number): I
     if (salida.length === INSERCIONES_MAX) break
   }
   return salida.sort((a, b) => a.inicio - b.inicio)
+}
+
+const normalizar = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9ñ% ]+/g, ' ').replace(/\s+/g, ' ').trim()
+
+/** Lo que dice Marco entre dos segundos (los segmentos que se tocan con la ventana, con medio segundo de margen). */
+function dichoEntre(segs: Segmento[], a: number, b: number): string {
+  return normalizar(segs.filter((s) => s.fin > a - 0.5 && s.inicio < b + 0.5).map((s) => s.texto).join(' '))
+}
+
+/**
+ * Efectos válidos del clip: palabras que Marco dice en ese momento (si no la dice, no va), una sola detrás y en el
+ * gancho, sin pisarse ni pisar las tomas de apoyo; etiquetas con ícono de la lista cerrada.
+ */
+export function leerEfectos(crudos: unknown, inicio: number, fin: number, segs: Segmento[], inserciones: InsercionClip[] = []): EfectosClip {
+  const o = crudos && typeof crudos === 'object' ? crudos as Record<string, unknown> : {}
+  const ocupado = (a: number, b: number, lista: { inicio: number; fin: number }[]) =>
+    lista.some((x) => Math.min(x.fin, b) - Math.max(x.inicio, a) > 0.05)
+  const palabras: PalabraGrande[] = []
+  for (const c of Array.isArray(o.palabras) ? o.palabras : []) {
+    if (!c || typeof c !== 'object') continue
+    const p = c as Record<string, unknown>
+    const ini = leerSegundos(p.inicio)
+    let f = leerSegundos(p.fin)
+    const palabra = normalizar(texto(p.palabra)).split(' ')[0] ?? ''
+    if (ini == null || f == null || !palabra || palabra.length > 16) continue
+    if (ini < inicio - 0.2 || ini > fin - 3.5) continue
+    const primera = palabras.length === 0
+    const atras = primera && p.atras === true && ini <= inicio + 1.5
+    f = Math.min(f, ini + (atras ? 3.5 : 2.5), fin - 3)
+    if (f - ini < (atras ? 1.2 : 1)) continue
+    if (ocupado(ini, f, inserciones) || palabras.some((x) => Math.abs(x.inicio - ini) < 4 || ocupado(ini, f, [x]))) continue
+    if (!dichoEntre(segs, ini, f).split(' ').includes(palabra)) continue
+    const arribaCrudo = normalizar(texto(p.arriba)).split(' ').filter(Boolean).slice(-4).join(' ')
+    const arriba = arribaCrudo && dichoEntre(segs, ini - 3, f).includes(arribaCrudo) ? texto(p.arriba).trim().toLowerCase().split(/\s+/).slice(-4).join(' ').slice(0, 32) : ''
+    const estiloPedido = texto(p.estilo) as PalabraGrande['estilo']
+    const estilo = (ESTILOS_PALABRA as readonly string[]).includes(estiloPedido) ? estiloPedido : atras ? 'liquido' : 'mostaza'
+    // La palabra tal como la escribió la IA (con tildes), si coincide con lo dicho.
+    const escrita = texto(p.palabra).trim().toLowerCase().split(/\s+/)[0]
+    palabras.push({ inicio: redondear(ini), fin: redondear(f), palabra: normalizar(escrita) === palabra ? escrita : palabra, arriba, estilo, atras })
+    if (palabras.length === 3) break
+  }
+  const etiquetas: EtiquetaClip[] = []
+  for (const c of Array.isArray(o.etiquetas) ? o.etiquetas : []) {
+    if (!c || typeof c !== 'object') continue
+    const e = c as Record<string, unknown>
+    const ini = leerSegundos(e.inicio)
+    let f = leerSegundos(e.fin)
+    const textoE = texto(e.texto).replace(/\s+/g, ' ').trim().slice(0, 22)
+    if (ini == null || f == null || !textoE || ini < inicio + 1 || ini > fin - 3) continue
+    f = Math.min(f, ini + 3, fin - 2)
+    if (f - ini < 1.2) continue
+    if (ocupado(ini, f, palabras) || ocupado(ini, f, etiquetas)) continue
+    const iconoPedido = texto(e.icono) as EtiquetaClip['icono']
+    const icono = (ICONOS_ETIQUETA as readonly string[]).includes(iconoPedido) ? iconoPedido : 'alerta'
+    etiquetas.push({ inicio: redondear(ini), fin: redondear(f), texto: textoE, icono })
+    if (etiquetas.length === 3) break
+  }
+  return { palabras, etiquetas }
 }
 
 // ── Subtítulos ──────────────────────────────────────────────────────────────

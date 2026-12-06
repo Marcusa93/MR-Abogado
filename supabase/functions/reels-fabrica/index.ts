@@ -343,6 +343,7 @@ async function iniciar(req: Request, admin: Admin, userId: string, body: { path?
           recorte_x: 0.5,
           subtitulos: subtitulosDelClip(t.segmentos, c.inicio, c.fin),
           inserciones: apoyos[i],
+          efectos: c.efectos,
           subir_video_a: v.data.signedUrl,
           subir_portada_a: p.data.signedUrl,
         }
