@@ -12,6 +12,7 @@
 import { ahoraEnArgentina, sumarDias } from './instagram.ts'
 import { NOMBRE_FORMATO, esFormato } from './historias-core.ts'
 import { diaCorto, diaSemana, SEMANA_FEED } from './propuestas-core.ts'
+import { type Aviso, type BotonTg, botonVer, codigo, textoAviso } from './aviso-core.ts'
 
 // deno-lint-ignore no-explicit-any
 type Admin = any
@@ -35,7 +36,8 @@ export interface ProblemaGrilla { tipo: TipoProblema; fecha: string; texto: stri
 
 const nombre = (p: PiezaGrilla) => {
   const n = esFormato(p.formato) ? NOMBRE_FORMATO[p.formato].nombre : 'publicación'
-  return `${n[0].toUpperCase()}${n.slice(1)}${p.propuesta ? ' (propuesta)' : ''}${p.titulo ? ` «${p.titulo}»` : ''}`
+  const cod = codigo(p.id)
+  return `${n[0].toUpperCase()}${n.slice(1)}${p.propuesta ? ' (propuesta)' : ''}${p.titulo ? ` «${p.titulo}»` : ''}${cod ? ` ${cod}` : ''}`
 }
 
 /** El lunes de la semana de esa fecha. */
@@ -84,7 +86,12 @@ export function corrimiento(problemas: ProblemaGrilla[]): number {
 }
 
 export function textoGrilla(titulo: string, problemas: ProblemaGrilla[]): string {
-  const lista = problemas.map((p) => `• ${p.texto}`).join('\n')
+  return textoAviso(avisoDeGrilla(titulo, problemas))
+}
+
+/** El aviso de la grilla con el formato único (aviso-core.ts): AVISO · Grilla, el estado, un problema por línea y el consejo. */
+export function avisoDeGrilla(titulo: string, problemas: ProblemaGrilla[]): Aviso {
+  const lista = problemas.map((p) => `- ${p.texto}`)
   const corre = corrimiento(problemas)
   const publicadas = problemas.some((p) => p.pieza?.publicada && (p.tipo === 'sobra' || p.tipo === 'domingo'))
   const consejo = [
@@ -95,7 +102,7 @@ export function textoGrilla(titulo: string, problemas: ProblemaGrilla[]): string
     problemas.some((p) => p.pieza?.propuesta) ? 'Lo marcado como propuesta todavía no está aprobado: descartala o cambiale el día en Contenidos.' : '',
     problemas.some((p) => p.tipo === 'falta') ? 'Para un día vacío podés pedir propuestas o programar una pieza lista.' : '',
   ].filter(Boolean).join(' ')
-  return `${titulo}\n\n${lista}\n\n${consejo}`.trim()
+  return { tipo: 'aviso', formato: 'grilla', estado: titulo, lineas: [...lista, consejo] }
 }
 
 /** Las piezas del feed de una semana: lo programado o publicado desde el sistema y lo subido desde el celular. */
@@ -140,7 +147,12 @@ export async function piezasDeSemana(admin: Admin, lunes: string): Promise<Pieza
  * mañana. Los domingos: la semana que viene entera. Solo manda si hay algo.
  */
 export async function avisoGrilla(
-  admin: Admin, ahora = new Date(), opciones: { modo?: 'dia' | 'semana'; sinEnviar?: boolean } = {},
+  admin: Admin, ahora = new Date(), opciones: {
+    modo?: 'dia' | 'semana'; sinEnviar?: boolean
+    /** avisar() de avisos.ts: se pasa desde la function para que este módulo siga sin APIs de Deno (lo testea vitest). */
+    // deno-lint-ignore no-explicit-any
+    avisar?: (a: any, o: any) => Promise<unknown>
+  } = {},
 ): Promise<{ enviado: boolean; problemas: number; motivo?: string; texto?: string }> {
   const { fecha: hoy, hora } = ahoraEnArgentina(ahora)
   if (!opciones.modo && (hora < '18:00' || hora >= '18:15')) return { enviado: false, problemas: 0, motivo: 'fuera de horario' }
@@ -165,14 +177,22 @@ export async function avisoGrilla(
   const token = env('TELEGRAM_BOT_TOKEN')
   const chat = Number(env('TELEGRAM_MARCO_CHAT_ID') ?? '')
   if (!token || !chat) return { enviado: false, problemas: problemas.length, motivo: 'sin Telegram' }
-  const teclado = problemas
+  // Botones en el orden único: la acción principal (pedir propuestas), después sacar (No publicar) y al final
+  // «Ver en Contenidos» (con la pieza, si el aviso es de una sola).
+  const teclado: BotonTg[][] = []
+  if (problemas.some((p) => p.tipo === 'falta')) teclado.push([{ text: 'Pedir propuestas', callback_data: 'cp_pedir:lote' }])
+  teclado.push(...problemas
     .filter((p) => p.pieza?.id && !p.pieza.publicada && (p.tipo === 'sobra' || p.tipo === 'domingo' || p.tipo === 'capitulo_fuera'))
     .slice(0, 4)
-    .map((p) => [{ text: `No publicar «${(p.pieza!.titulo ?? '').slice(0, 30)}»`, callback_data: `pz_borr:${p.pieza!.id}` }])
-  if (problemas.some((p) => p.tipo === 'falta')) teclado.push([{ text: 'Pedir propuestas', callback_data: 'cp_pedir:lote' }])
-  await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: chat, text: texto, reply_markup: { inline_keyboard: teclado } }),
+    .map((p) => [{ text: `No publicar «${(p.pieza!.titulo ?? '').slice(0, 24)}» ${codigo(p.pieza!.id)}`.trim(), callback_data: `pz_borr:${p.pieza!.id}` }]))
+  const ids = [...new Set(problemas.map((p) => p.pieza?.id).filter((x): x is string => !!x))]
+  const app = (env('APP_URL') ?? 'https://app.marcorossi.com.ar').replace(/\/$/, '')
+  teclado.push([botonVer(app, ids.length === 1 ? ids[0] : null)])
+  // Push solo si espera una decisión de Marco: algo que choca o falta mañana (o, el domingo, en la semana que viene).
+  const esperaOk = problemas.some((p) => p.fecha >= manana)
+  if (!opciones.avisar) return { enviado: false, problemas: problemas.length, motivo: 'sin avisar()', texto }
+  await opciones.avisar(avisoDeGrilla(titulo, problemas), {
+    admin, bot: { token, chat }, botones: teclado, sinVer: true, esperaOk, sinCosto: true,
   }).catch(() => null)
   return { enviado: true, problemas: problemas.length, texto }
 }

@@ -5,7 +5,7 @@ import { AlertTriangle, Archive, ArrowRight, CalendarCheck, CalendarRange, Check
 import { useUpdateContenido, type Contenido } from '@/hooks/use-contenidos'
 import { createClient } from '@/lib/supabase/client'
 import { MediaContenido } from '@/components/contenidos/reels'
-import { CostoBadge, useCostosContenidos, usd, type CostoPieza } from '@/components/contenidos/costo-pieza'
+import { CodigoPieza, CostoBadge, useCostosContenidos, usd, type CostoPieza } from '@/components/contenidos/costo-pieza'
 import { usePropuestasContenido } from '@/hooks/use-propuestas'
 import { toast } from '@/stores/toast-store'
 import { pedirMotivoDescarte } from '@/lib/contenidos/motivo-descarte'
@@ -189,7 +189,7 @@ function Tarjeta({ c, onAbrir, costo }: { c: Contenido; onAbrir: (c: Contenido) 
     onSuccess: () => pedirMotivoDescarte('contenidos', c.id, 'Descartada: queda archivada'),
   })
   return (
-    <li className="app-card flex flex-col p-3">
+    <li id={`pieza-${c.id}`} className="app-card flex flex-col p-3 scroll-mt-24">
       <MediaContenido c={c} grande />
       <div className="mb-1 flex items-center gap-1.5">
         {c.instagram_formato && (
@@ -198,7 +198,8 @@ function Tarjeta({ c, onAbrir, costo }: { c: Contenido; onAbrir: (c: Contenido) 
           </span>
         )}
         <span className="text-[11px] text-zinc-500">{fecha ? `Sugerida: ${formatDate(fecha)}` : 'Sin fecha'}</span>
-        <CostoBadge costo={costo} className="ml-auto" />
+        <CodigoPieza id={c.id} className="ml-auto" />
+        <CostoBadge costo={costo} />
       </div>
       <h3 className="mb-2 line-clamp-2 text-[13.5px] font-bold leading-snug text-zinc-900 dark:text-white">{c.titulo}</h3>
       <div className="mt-auto flex flex-wrap gap-1.5">
@@ -394,13 +395,14 @@ function FilaProgramada({ c, costo, onAbrir }: { c: Contenido; costo?: CostoPiez
   const tipo = c.categoria === 'linkedin' ? 'LinkedIn' : FORMATO[c.instagram_formato ?? ''] ?? 'Instagram'
   const d = new Date(`${c.publicar_el!.slice(0, 10)}T12:00:00Z`)
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-zinc-200 px-3 py-2 dark:border-white/10">
+    <li id={`pieza-${c.id}`} className="flex scroll-mt-24 flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-zinc-200 px-3 py-2 dark:border-white/10">
       <span className="w-24 shrink-0 text-[12px] font-semibold tabular-nums text-zinc-700 dark:text-zinc-200">
         {DIAS[d.getUTCDay()]} {d.getUTCDate()}/{d.getUTCMonth() + 1} {(c.publicar_hora ?? '').slice(0, 5)}
       </span>
       <span className={cn('rounded-full border px-2 text-[10.5px] font-semibold',
         c.categoria === 'linkedin' ? 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300' : 'border-pink-500/30 bg-pink-500/10 text-pink-700 dark:text-pink-300')}>{tipo}</span>
       <button type="button" onClick={() => onAbrir(c)} className="min-w-0 flex-1 truncate text-left text-[13px] font-medium text-zinc-900 hover:underline dark:text-white">{c.titulo}</button>
+      <CodigoPieza id={c.id} />
       <CostoBadge costo={costo} />
       <button type="button" onClick={sacar} disabled={actualizar.isPending} className="btn btn-ghost btn-sm border-transparent">
         {actualizar.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Undo2 className="h-3.5 w-3.5" />} No publicar
@@ -427,7 +429,7 @@ export function ParaRevisar({ contenidos, onAbrir, onCalendario }: { contenidos:
                   className="flex w-full items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/[0.05] px-3 py-2 text-left hover:bg-rose-500/[0.09]">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-300" />
                   <span className="min-w-0">
-                    <span className="block text-[13px] font-semibold text-zinc-900 dark:text-white">{c.titulo}</span>
+                    <span className="block text-[13px] font-semibold text-zinc-900 dark:text-white">{c.titulo} <CodigoPieza id={c.id} /></span>
                     <span className="line-clamp-2 text-[11.5px] text-rose-700 dark:text-rose-300">
                       {c.instagram_error ?? 'La fábrica no pudo armarla.'}
                     </span>
@@ -445,7 +447,7 @@ export function ParaRevisar({ contenidos, onAbrir, onCalendario }: { contenidos:
           <ul className="flex flex-wrap gap-2">
             {armando.map((c) => (
               <li key={c.id} className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 px-3 py-1 text-[12px] text-zinc-600 dark:border-white/10 dark:text-zinc-300">
-                <Loader2 className="h-3 w-3 animate-spin" /> {c.titulo}
+                <Loader2 className="h-3 w-3 animate-spin" /> {c.titulo} <CodigoPieza id={c.id} />
                 {costos[c.id] && <span className="text-[10.5px] tabular-nums text-zinc-500">· {usd(costos[c.id].total)} hasta ahora</span>}
               </li>
             ))}

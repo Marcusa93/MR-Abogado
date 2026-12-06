@@ -8,7 +8,8 @@
 
 import { transcribeAudio } from './guion-reel-core.ts'
 import { normalizarClave } from './guias-core.ts'
-import { type Admin, chatMarco, tg } from './guias.ts'
+import { type Admin, avisarMarco, chatMarco, tg } from './guias.ts'
+import { cabecera, textoHecho, textoNoSePudo } from './aviso-core.ts'
 
 const SUPABASE_URL = (Deno.env.get('SUPABASE_URL') ?? '').replace(/\/$/, '')
 
@@ -53,9 +54,13 @@ export async function callbackGuia(admin: Admin, callbackId: string, chatId: num
   if (accion === 'gu_ya' || accion === 'gu_can') {
     const r = await llamar('web-notas', { modo: accion === 'gu_ya' ? 'guia_responder' : 'guia_cancelar', entrevista_id: id })
     await sinBotones()
-    if (accion === 'gu_can') { await responder(r.ok ? 'Cancelada' : 'No se pudo'); return true }
+    if (accion === 'gu_can') {
+      await responder(r.ok ? 'Cancelada' : 'No se pudo')
+      await mandar(chatId, r.ok ? textoHecho(null, 'Guía cancelada') : textoNoSePudo(null, `Cancelar la guía: ${String(r.datos.error ?? 'sin respuesta')}`))
+      return true
+    }
     await responder(r.ok ? 'La escribo' : 'No se pudo')
-    await mandar(chatId, r.ok ? 'La escribo así. Te llega acá para revisar en unos minutos.' : `No la pude escribir: ${String(r.datos.error ?? 'sin respuesta')}.`)
+    await mandar(chatId, r.ok ? textoHecho(null, 'La escribo así; te llega acá para revisar en unos minutos') : textoNoSePudo(null, `Escribir la guía: ${String(r.datos.error ?? 'sin respuesta')}`))
     return true
   }
   const { data } = await admin.from('web_guias').select('id, titulo, slug, palabra_clave, estado').eq('id', id).maybeSingle()
@@ -64,7 +69,7 @@ export async function callbackGuia(admin: Admin, callbackId: string, chatId: num
 
   if (accion === 'gu_cor') {
     await responder()
-    const r = await mandar(chatId, `Decime qué cambiar en «${g.titulo}» (texto o audio), respondiendo a este mensaje.`, {
+    const r = await mandar(chatId, `${cabecera({ tipo: 'guia', id: g.id })}\n«${g.titulo}»\nDecime qué cambiar (texto o audio), respondiendo a este mensaje.`, {
       reply_markup: { force_reply: true, input_field_placeholder: 'Qué cambiar' },
     })
     await anotar(admin, chatId, r, g.id)
@@ -74,7 +79,8 @@ export async function callbackGuia(admin: Admin, callbackId: string, chatId: num
   if (accion === 'gu_des') {
     const r = await llamar('web-notas', { modo: 'guia_descartar', guia_id: g.id })
     await responder(r.ok ? 'Descartada' : 'No se pudo')
-    if (r.ok) { await sinBotones(); await mandar(chatId, `Descartada: «${g.titulo}».`) }
+    if (r.ok) { await sinBotones(); await mandar(chatId, textoHecho(g.id, `Descartada: «${g.titulo}»`)) }
+    else await mandar(chatId, textoNoSePudo(g.id, `Descartar «${g.titulo}»: ${String(r.datos.error ?? 'sin respuesta')}`))
     return true
   }
 
@@ -82,12 +88,12 @@ export async function callbackGuia(admin: Admin, callbackId: string, chatId: num
   await responder('Publicando…')
   const r = await llamar('web-notas', { modo: 'guia_publicar', guia_id: g.id })
   if (!r.ok) {
-    await mandar(chatId, `No pude publicar «${g.titulo}»: ${String(r.datos.error ?? 'sin respuesta')}.`)
+    await mandar(chatId, textoNoSePudo(g.id, `Publicar «${g.titulo}»: ${String(r.datos.error ?? 'sin respuesta')}`))
     return true
   }
   await sinBotones()
   await mandar(chatId, [
-    `Publicada: marcorossi.com.ar/guias/${g.slug}`,
+    textoHecho(g.id, `Publicada: marcorossi.com.ar/guias/${g.slug}`),
     'Ahora te mando el carrusel que la anuncia para programarlo.',
     await textoPalabra(admin, g.id, g.palabra_clave),
   ].join('\n\n'))
@@ -151,7 +157,7 @@ export async function mensajeGuia(admin: Admin, msg: MsgTg): Promise<boolean> {
       : 'Antes de escribirla te hago unas preguntas. Llegan en un momento.')
     enSegundoPlano((async () => {
       const r = await llamar('web-notas', { modo: 'guia_generar', tema, publico, palabra_clave: clave || undefined, sin_preguntas: sinPreguntas })
-      if (!r.ok) await mandar(chat, `No pude armar la guía: ${String(r.datos.error ?? 'sin respuesta')}.`)
+      if (!r.ok) await avisarMarco(`No pude armar la guía: ${String(r.datos.error ?? 'sin respuesta')}.`)
     })())
     return true
   }
@@ -177,7 +183,7 @@ export async function mensajeGuia(admin: Admin, msg: MsgTg): Promise<boolean> {
         const r = await llamar('web-notas', { modo: 'guia_responder', entrevista_id: entrevista!.id, respuestas })
         if (!r.ok) throw new Error(String(r.datos.error ?? 'sin respuesta'))
       } catch (e) {
-        await mandar(chat, `No pude escribir la guía: ${e instanceof Error ? e.message : e}`)
+        await avisarMarco(`No pude escribir la guía: ${e instanceof Error ? e.message : e}`)
       }
     })())
     return true
@@ -199,7 +205,7 @@ export async function mensajeGuia(admin: Admin, msg: MsgTg): Promise<boolean> {
       const r = await llamar('web-notas', { modo: 'guia_corregir', guia_id: guiaId, instrucciones })
       if (!r.ok) throw new Error(String(r.datos.error ?? 'sin respuesta'))
     } catch (e) {
-      await mandar(chat, `No pude corregir la guía: ${e instanceof Error ? e.message : e}`)
+      await avisarMarco(`No pude corregir la guía: ${e instanceof Error ? e.message : e}`, { id: guiaId })
     }
   })())
   return true

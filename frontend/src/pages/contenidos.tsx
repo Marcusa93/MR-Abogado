@@ -27,6 +27,7 @@ import { PropuestasPanel } from '@/components/contenidos/propuestas'
 import { BancoEstudioPanel } from '@/components/contenidos/banco-estudio'
 import { OtrasRedesDeContenido } from '@/components/contenidos/otras-redes'
 import { Circuito, ParaRevisar } from '@/components/contenidos/para-revisar'
+import { GastoDelMes } from '@/components/contenidos/estado-sistema'
 import { GuiasPanel } from '@/components/contenidos/guias'
 import { EditarConIA } from '@/components/contenidos/editar-con-ia'
 import { PalabrasClavePanel } from '@/components/contenidos/palabras-clave'
@@ -338,6 +339,34 @@ export default function ContenidosPage() {
   const ideas = useMemo(() => contenidosRaw.filter((c) => parseIdea(c)), [contenidosRaw])
   const contenidos = useMemo(() => contenidosRaw.filter((c) => !parseIdea(c)), [contenidosRaw])
 
+  // Link de un aviso (Telegram o push): ?pieza=<id> abre la pieza o, si es una propuesta, la resalta en la lista.
+  const piezaUrl = searchParams.get('pieza')
+  useEffect(() => {
+    if (!piezaUrl || isLoading) return
+    const quitar = () => setSearchParams((prev) => {
+      const p = new URLSearchParams(prev)
+      p.delete('pieza')
+      return p
+    }, { replace: true })
+    const c = contenidos.find((x) => x.id === piezaUrl)
+    if (c) { abrirContenido(c); quitar(); return }
+    let intentos = 0
+    const t = window.setInterval(() => {
+      const el = document.getElementById(`pieza-${piezaUrl}`)
+      if (el || ++intentos > 20) {
+        window.clearInterval(t)
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          el.classList.add('ring-2', 'ring-amber-400')
+          window.setTimeout(() => el.classList.remove('ring-2', 'ring-amber-400'), 4000)
+        }
+        quitar()
+      }
+    }, 250)
+    return () => window.clearInterval(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [piezaUrl, isLoading, contenidos])
+
   const { data: propuestas = [] } = usePropuestasContenido()
   const pendientesRevisar = useMemo(() => propuestas.filter((p) => p.estado === 'propuesta').length
     + contenidos.filter((c) => c.reel_estado === 'listo' && (c.estado === 'borrador' || c.estado === 'en_revision') && !c.instagram_media_id).length,
@@ -454,6 +483,7 @@ export default function ContenidosPage() {
       {pestana === 'revisar' && (
         <div className="space-y-6">
           <Circuito contenidos={contenidos} />
+          <GastoDelMes onVer={() => irA('resultados')} />
           <EntradaModoSabado contenidos={contenidos} onAbrir={abrirContenido} />
           <PropuestasPanel />
           {isLoading ? cargando : <ParaRevisar contenidos={contenidos} onAbrir={abrirContenido} onCalendario={() => irA('calendario')} />}

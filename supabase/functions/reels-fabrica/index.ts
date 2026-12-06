@@ -111,7 +111,8 @@ import {
 } from '../_shared/propuestas-core.ts'
 import { generarGuion, type Guion, guionAContenidoRow } from '../_shared/guion-reel-core.ts'
 import { DIAS_SIN_REPETIR_FUENTE, GUIONES_POR_SEMANA, textoGuionParaGrabar } from '../_shared/grabaciones.ts'
-import { botonesPiezaProgramada, programarPieza, textoPiezaProgramada } from '../_shared/ritmo-contenidos.ts'
+import { botonesPiezaProgramada, programarPieza } from '../_shared/ritmo-contenidos.ts'
+import { avisar, type Aviso, cabecera, codigo, costoPieza, llevaPush, pushDeAviso, pushMarco, teclado, textoAviso, urlPieza } from '../_shared/avisos.ts'
 import {
   auditarConCorreccion, auditarPaso, auditoriaActiva, guardarExpediente, guardarManifiesto, type EstadoAuditoria,
   type ResultadoAuditoria,
@@ -123,7 +124,7 @@ import {
   PLANTILLA_HISTORIA, PLANTILLA_PLACA, placasDe, rutasPieza, textoPlaca, validarPieza, type PiezaTextos,
 } from '../_shared/historias-core.ts'
 import {
-  avisoAutorizado, leerAviso, leerJsonClips, mensajeReelsListos, mensajeUsuario, mmss, REELS_BUCKET,
+  avisoAutorizado, leerAviso, leerJsonClips, mensajeUsuario, mmss, REELS_BUCKET,
   REELS_SYSTEM, resultadosDelAviso, rutasReel, subtitulosDelClip, sumarInvitacion, tituloDelVideo, urlStorage, validarClips,
   type ClipElegido, type Descartado,
 } from '../_shared/reels-core.ts'
@@ -456,31 +457,43 @@ async function aviso(req: Request, admin: Admin) {
 
   await borrarFuente(admin, trabajo.video_path)
 
-  const texto = mensajeReelsListos(listos, resultados.length, trabajo.video_titulo)
-  const botToken = Deno.env.get('TELEGRAM_BOT_TOKEN')
-  const marcoChat = Number(Deno.env.get('TELEGRAM_MARCO_CHAT_ID') ?? '')
-  if (botToken && marcoChat) {
-    const ok = await tgSendKb(botToken, marcoChat, texto, [[{ text: 'Abrir Contenidos', url: `${APP_URL}/contenidos` }]])
-    if (!ok) console.warn(`[${FUNCTION_NAME}] no se pudo mandar el Telegram`)
+  // Formato único (_shared/avisos.ts): un aviso del video y uno por reel, con Programar / Publicar ya / Descartar.
+  const fallidos = resultados.length - listos
+  const resumen: Aviso = listos
+    ? {
+      tipo: 'pieza', formato: 'Reels de tu video', titulo: trabajo.video_titulo,
+      estado: `Para programar · ${listos === 1 ? '1 reel listo' : `${listos} reels listos`}`,
+      lineas: [fallidos ? `${fallidos === 1 ? 'Uno no se pudo cortar' : `${fallidos} no se pudieron cortar`}: el error quedó en las notas del borrador.` : null],
+    }
+    : { tipo: 'error', formato: 'Reels de tu video', titulo: trabajo.video_titulo, estado: 'No se pudieron cortar', lineas: ['El error quedó en las notas de los borradores, en Contenidos.'] }
+  const texto = textoAviso(resumen)
+  if (botContenidos()) {
+    await avisar(resumen, { admin, sinCosto: true, esperaOk: !listos })
     // Cada reel, para verlo en el teléfono y programarlo o descartarlo ahí mismo.
     const ids = resultados.filter((r) => r.listo).map((r) => r.id)
     const { data: cs } = ids.length
       ? await admin.from('contenidos').select('id, titulo, video_url').in('id', ids)
       : { data: [] }
     for (const c of (cs ?? []) as { id: string; titulo: string; video_url: string | null }[]) {
-      await avisarPorTelegram(botToken, marcoChat,
-        `Reel «${c.titulo}»: listo para revisar. Si lo programás, sale el primer día libre del feed a las 19:00.`,
-        { video: c.video_url ?? undefined },
-        [[{ text: 'Programar', callback_data: `pz_prog:${c.id}` }, { text: 'Descartar', callback_data: `pz_no:${c.id}` }], [BOTON_CONTENIDOS]])
+      await avisar({
+        tipo: 'pieza', formato: 'reel', id: c.id, titulo: c.titulo,
+        estado: 'Para programar (sale el primer día libre del feed a las 19:00)',
+      }, {
+        admin, esperaOk: true, medio: { video: c.video_url ?? undefined },
+        botones: [
+          [{ text: 'Programar', callback_data: `pz_prog:${c.id}` }, { text: 'Publicar ya', callback_data: `pz_ya:${c.id}` }],
+          [{ text: 'Descartar', callback_data: `pz_no:${c.id}` }],
+        ],
+      })
     }
   }
   const { error: alErr } = await admin.from('alertas').insert({
     tipo: 'SISTEMA',
-    titulo: (listos ? `Reels listos: ${trabajo.video_titulo}` : `No se pudieron cortar los reels de ${trabajo.video_titulo}`).slice(0, 200),
+    titulo: `${cabecera(resumen)} ${trabajo.video_titulo}`.slice(0, 200),
     mensaje: texto,
     destinatario_id: trabajo.created_by,
     prioridad: 'MEDIA',
-    payload: { origen: 'reels', trabajo: a.trabajo, contenidos: trabajo.contenido_ids, listos },
+    payload: { origen: 'reels', trabajo: a.trabajo, contenidos: trabajo.contenido_ids, listos, url: urlPieza(''), push: false },
   })
   if (alErr) console.error(`[${FUNCTION_NAME}] alerta:`, alErr.message)
 
@@ -789,33 +802,6 @@ function botContenidos(): { token: string; chat: number; botones: boolean } | nu
   return chat && token ? { token, chat, botones: true } : null
 }
 
-const BOTON_CONTENIDOS: TgButton = { text: 'Abrir Contenidos', url: `${APP_URL}/contenidos` }
-
-/** Telegram con fotos (publicación: una; carrusel: el álbum) o el video, y si no se puede, solo el texto. */
-async function avisarPorTelegram(
-  botToken: string, chat: number, texto: string, medio: { video?: string; fotos?: string[] },
-  teclado: TgButton[][] = [[BOTON_CONTENIDOS]],
-): Promise<void> {
-  const boton = { inline_keyboard: teclado }
-  const tg = (metodo: string, cuerpo: unknown) => fetch(`https://api.telegram.org/bot${botToken}/${metodo}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo),
-  }).then((r) => r.ok).catch(() => false)
-
-  if (medio.video) {
-    if (await tg('sendVideo', { chat_id: chat, video: medio.video, caption: texto, supports_streaming: true, reply_markup: boton })) return
-  } else if (medio.fotos?.length === 1) {
-    if (await tg('sendPhoto', { chat_id: chat, photo: medio.fotos[0], caption: texto, reply_markup: boton })) return
-  } else if (medio.fotos && medio.fotos.length > 1) {
-    // Los álbumes no llevan botones: el botón va en un mensaje aparte.
-    const album = medio.fotos.slice(0, 10).map((url, i) => ({ type: 'photo', media: url, ...(i === 0 ? { caption: texto } : {}) }))
-    if (await tg('sendMediaGroup', { chat_id: chat, media: album })) {
-      await tgSendKb(botToken, chat, `Botones de «${texto.match(/«([^»]+)»/)?.[1] ?? 'esta pieza'}»:`, teclado)
-      return
-    }
-  }
-  await tgSendKb(botToken, chat, texto, teclado)
-}
-
 /**
  * 'avisar_pieza' (solo el sistema): le vuelve a mandar a Marco una pieza terminada que quedó como borrador, con
  * Programar / Descartar. Con publicar_el (y publicar_hora), antes le cambia la fecha sugerida.
@@ -845,19 +831,22 @@ async function avisarPieza(req: Request, admin: Admin, b: { contenido_id?: strin
   }
   const bot = botContenidos()
   if (!bot) return json(req, { error: 'Falta el bot de contenidos' }, 500)
-  const nombre = NOMBRE_FORMATO[formato].nombre
   const cuando = c.publicar_el ? diaCorto(c.publicar_el, (c.publicar_hora ?? '10:00').slice(0, 5)) : null
-  const texto = `${nombre[0].toUpperCase()}${nombre.slice(1)} terminado y sin programar: «${c.titulo}».` +
-    `${cuando ? ` Fecha sugerida: ${cuando}.` : ''} Mientras no lo programes, queda como borrador y no sale.`
-  const teclado: TgButton[][] = [
-    [
-      { text: cuando ? `Programar ${cuando}` : 'Programar (próximo día hábil)', callback_data: `pz_prog:${id}` },
-      { text: 'Descartar', callback_data: `pz_no:${id}` },
-    ],
-    [BOTON_CONTENIDOS],
-  ]
   const fotos = c.imagenes?.length ? c.imagenes : c.imagen_url ? [c.imagen_url] : []
-  await avisarPorTelegram(bot.token, bot.chat, texto, esVideo(formato) ? { video: c.video_url ?? undefined } : { fotos }, teclado)
+  await avisar({
+    tipo: 'pieza', formato, id, titulo: c.titulo,
+    estado: `Para programar${cuando ? ` (sugerida: ${cuando})` : ''}`,
+    lineas: ['Mientras no la programes, queda como borrador y no sale.'],
+  }, {
+    admin, esperaOk: true, medio: esVideo(formato) ? { video: c.video_url ?? undefined } : { fotos },
+    botones: [
+      [
+        { text: cuando ? `Programar ${cuando}` : 'Programar', callback_data: `pz_prog:${id}` },
+        { text: 'Publicar ya', callback_data: `pz_ya:${id}` },
+      ],
+      [{ text: 'Descartar', callback_data: `pz_no:${id}` }],
+    ],
+  })
   return json(req, { ok: true, publicar_el: c.publicar_el, publicar_hora: c.publicar_hora })
 }
 
@@ -931,44 +920,45 @@ async function avisoPiezas(req: Request, admin: Admin, cuerpo: unknown) {
       updated_at: new Date().toISOString(),
     }).eq('contenido_id', p.id).eq('estado', 'en_fabrica')
 
-    const Nombre = nombre.nombre[0].toUpperCase() + nombre.nombre.slice(1)
-    const extra = formato === 'carrusel' && placas.length ? ` (${placas.length} placas)` : ''
+    // Aviso con el formato único (_shared/avisos.ts): cabecera, título, estado, costo y botones en el orden de siempre.
     const cuando = c.publicar_el ? diaCorto(c.publicar_el, (c.publicar_hora ?? '10:00').slice(0, 5)) : null
-    const texto = programada
-      ? textoPiezaProgramada(formato, c.titulo, programada.fecha, programada.hora, extra)
-      : listo
-      ? `${Nombre} ${nombre.listo} para revisar${extra}: «${c.titulo}».${cuando ? ` Fecha sugerida: ${cuando}.` : ''} Está en Contenidos como borrador.`
-      : `No se pudo armar ${nombre.articulo} ${nombre.nombre} «${c.titulo}»: ${p.error ?? 'no se pudo guardar'}`
-    // A Marco, con la pieza para verla desde el teléfono y los botones: si ya quedó programada, para sacarla; si no,
-    // para programarla.
-    const teclado: TgButton[][] = !listo || !bot?.botones
-      ? [[BOTON_CONTENIDOS]]
-      : programada
-      ? [...botonesPiezaProgramada(p.id, formato), [BOTON_CONTENIDOS]]
+    const aviso: Aviso = listo
+      ? {
+        tipo: 'pieza', formato, id: p.id, titulo: c.titulo,
+        estado: programada ? `Sale sola: ${diaCorto(programada.fecha, programada.hora)}` : `Para programar${cuando ? ` (sugerida: ${cuando})` : ''}`,
+        lineas: [formato === 'carrusel' && placas.length > 1 ? `${placas.length} placas` : null],
+      }
+      : { tipo: 'error', formato, id: p.id, titulo: c.titulo, estado: 'No se pudo armar', lineas: [p.error ?? 'no se pudo guardar'] }
+    // Programada: se puede publicar ya, mover, sacar o descartar. Sin programar: programar, publicar ya o descartar.
+    const botones: TgButton[][] = !listo ? [] : programada
+      ? botonesPiezaProgramada(p.id, formato)
       : [
         [
-          { text: cuando ? `Programar ${cuando}` : 'Programar (próximo día hábil)', callback_data: `pz_prog:${p.id}` },
+          { text: cuando ? `Programar ${cuando}` : 'Programar', callback_data: `pz_prog:${p.id}` },
           { text: 'Publicar ya', callback_data: `pz_ya:${p.id}` },
         ],
-        [{ text: 'Descartar', callback_data: `pz_no:${p.id}` }, BOTON_CONTENIDOS],
+        [{ text: 'Descartar', callback_data: `pz_no:${p.id}` }],
       ]
-    if (bot) {
-      const medio: { video?: string; fotos?: string[] } = {}
-      if (listo) {
-        const firmar = async (ruta: string) =>
-          (await admin.storage.from(HISTORIAS_BUCKET).createSignedUrl(ruta, 3600)).data?.signedUrl ?? null
-        if (esVideo(formato)) medio.video = (await firmar(rutas.video)) ?? undefined
-        else medio.fotos = (await Promise.all(placas.map(firmar))).filter((u): u is string => !!u)
-      }
-      await avisarPorTelegram(bot.token, bot.chat, texto, medio, teclado)
+    const esperaOk = listo && !programada
+    const medio: { video?: string; fotos?: string[] } = {}
+    if (listo && bot) {
+      const firmar = async (ruta: string) =>
+        (await admin.storage.from(HISTORIAS_BUCKET).createSignedUrl(ruta, 3600)).data?.signedUrl ?? null
+      if (esVideo(formato)) medio.video = (await firmar(rutas.video)) ?? undefined
+      else medio.fotos = (await Promise.all(placas.map(firmar))).filter((u): u is string => !!u)
     }
+    aviso.costo = await costoPieza(admin, p.id).catch(() => null)
+    // Telegram y push salen de avisar(); la alerta de la campana queda con el mismo texto y sin push (no duplica).
+    if (bot) await avisar(aviso, { admin, botones, medio, esperaOk })
+    else if (llevaPush(aviso.tipo, esperaOk)) await pushMarco(admin, pushDeAviso(aviso, APP_URL))
+    const texto = textoAviso(aviso)
     const { error: alErr } = await admin.from('alertas').insert({
       tipo: 'SISTEMA',
-      titulo: (listo ? `${Nombre} ${nombre.listo}: ${c.titulo}` : `No se pudo armar ${nombre.articulo} ${nombre.nombre} ${c.titulo}`).slice(0, 200),
+      titulo: `${cabecera(aviso)} ${c.titulo}`.slice(0, 200),
       mensaje: texto,
       destinatario_id: c.created_by,
       prioridad: 'MEDIA',
-      payload: { origen: 'piezas', formato, trabajo: a.trabajo, contenido: p.id },
+      payload: { origen: 'piezas', formato, trabajo: a.trabajo, contenido: p.id, url: urlPieza('', p.id), push: false },
     })
     if (alErr) console.error(`[${FUNCTION_NAME}] alerta pieza:`, alErr.message)
   }
@@ -1738,38 +1728,38 @@ function resumenFeed(filas: PropuestaFila[]): string {
 async function avisarPropuestas(filas: PropuestaFila[], lote: string, aPedido?: string) {
   const bot = botContenidos()
   if (!bot || !filas.length) return
-  if (aPedido) {
-    await tgSendKb(bot.token, bot.chat, `Las propuestas que pediste (${aPedido}). Nada se arma hasta que lo confirmes.`.slice(0, 4000), [[BOTON_CONTENIDOS]])
-  }
-  // Historias: un solo mensaje con la lista (son muchas y cortas) y «Aprobar las N»; se revisan en Contenidos.
+  const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
+  const todas = (n: number, que: string): TgButton[][] => [[{ text: `Aprobar ${que} (${n})`, callback_data: `cp_todas:${Date.parse(lote)}` }]]
+  // Historias: un solo aviso con la lista (son muchas y cortas) y «Aprobar las N»; se revisan en Contenidos.
   if (filas.every((f) => f.formato === 'historia')) {
-    const lista = filas.map((f) => `• ${diaCorto(f.publicar_el, f.publicar_hora)} · ${f.titulo}`).join('\n')
-    await tgSendKb(bot.token, bot.chat,
-      `Historias para la semana (dos por día, mañana y tarde):\n\n${lista}\n\nLas ves y corregís en Contenidos › Para revisar. Aprobadas, se arman de a poco y cada una sale en su turno.`.slice(0, 4000),
-      bot.botones
-        ? [[{ text: `Aprobar las ${filas.length} historias`, callback_data: `cp_todas:${Date.parse(lote)}` }], [BOTON_CONTENIDOS]]
-        : [[BOTON_CONTENIDOS]])
+    await avisar({
+      tipo: 'propuesta', formato: 'Historias de la semana', titulo: aPedido ? `Lo que pediste: ${aPedido}` : null,
+      estado: `Espera tu OK · ${filas.length} historias, dos por día (10:00 y 18:00)`,
+      lineas: [filas.map((f) => `${codigo(f.id)} ${diaCorto(f.publicar_el, f.publicar_hora)} · ${f.titulo}`).join('\n'),
+        'Aprobadas, se arman de a poco y cada una sale en su turno. Se corrigen en Contenidos › Para revisar.'],
+    }, { admin, esperaOk: true, botones: todas(filas.length, 'las historias') })
     return
   }
-  await tgSendKb(bot.token, bot.chat,
-    `Propuestas del feed para la semana del ${diaCorto(filas[0]?.publicar_el)} al ${diaCorto(filas[filas.length - 1]?.publicar_el)}: ${resumenFeed(filas)}. El jueves queda para el reel que grabás con el guion y el domingo, libre (las historias llegan aparte). Nada se arma hasta que lo confirmes. Lo que confirmás se arma y se programa solo para su día; cada pieza te llega antes de salir y la podés sacar. Al final está «Aprobar todas».`,
-    [[BOTON_CONTENIDOS]])
+  // Feed: una cabecera del lote, una propuesta por mensaje (con su fondo) y al final «Aprobar todas».
+  await avisar({
+    tipo: 'propuesta', formato: 'Feed de la semana', titulo: aPedido ? `Lo que pediste: ${aPedido}` : null,
+    estado: `Espera tu OK · ${filas.length} propuestas del ${diaCorto(filas[0]?.publicar_el)} al ${diaCorto(filas[filas.length - 1]?.publicar_el)}`,
+    lineas: [resumenFeed(filas), aPedido ? null : 'El jueves queda para el reel que grabás y el domingo, libre.',
+      'Lo que aprobás se arma y se programa solo; cada pieza te llega antes de salir.'],
+  }, { admin, esperaOk: true })
   for (const [i, f] of filas.entries()) {
-    const texto = textoTelegramPropuesta({ ...f, por_que: f.por_que ?? '', fuente: f.fuente ?? '', publicar_el: f.publicar_el ?? '', publicar_hora: f.publicar_hora ?? '' }, i + 1, filas.length)
-    const teclado: TgButton[][] = bot.botones
-      ? [[{ text: 'Hacer', callback_data: `cp_si:${f.id}` }, { text: 'Descartar', callback_data: `cp_no:${f.id}` }]]
-      : [[BOTON_CONTENIDOS]]
+    const texto = textoTelegramPropuesta({ ...f, id: f.id, por_que: f.por_que ?? '', fuente: f.fuente ?? '', publicar_el: f.publicar_el ?? '', publicar_hora: f.publicar_hora ?? '' }, i + 1, filas.length)
+    const kb = teclado(f.id, [[{ text: 'Aprobar', callback_data: `cp_si:${f.id}` }, { text: 'Descartar', callback_data: `cp_no:${f.id}` }]])
     const foto = f.fondos[0]?.vista || f.fondos[0]?.miniatura
     const ok = foto && await fetch(`https://api.telegram.org/bot${bot.token}/sendPhoto`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: bot.chat, photo: foto, caption: texto, reply_markup: { inline_keyboard: teclado } }),
+      body: JSON.stringify({ chat_id: bot.chat, photo: foto, caption: texto, reply_markup: { inline_keyboard: kb } }),
     }).then((r) => r.ok).catch(() => false)
-    if (!ok) await tgSendKb(bot.token, bot.chat, texto, teclado)
+    if (!ok) await tgSendKb(bot.token, bot.chat, texto, kb)
   }
-  if (bot.botones && filas.length > 1) {
-    await tgSendKb(bot.token, bot.chat,
-      'Si te sirven, «Aprobar todas» confirma las que no descartaste: se arman de a poco y cada una sale en su día.',
-      [[{ text: `Aprobar todas (${filas.length})`, callback_data: `cp_todas:${Date.parse(lote)}` }], [BOTON_CONTENIDOS]])
+  if (filas.length > 1) {
+    await avisar({ tipo: 'propuesta', formato: 'Feed de la semana', estado: `Aprobar todas confirma las ${filas.length} que no descartaste` },
+      { admin, sinCosto: true, botones: todas(filas.length, 'todas') })
   }
 }
 
@@ -1833,13 +1823,14 @@ async function guionesSemana(req: Request, admin: Admin, autorId: string) {
   }
   if (!hechos.length) return json(req, { error: 'La IA no armó guiones que sirvan' }, 502)
 
-  await tgSendKb(bot.token, bot.chat,
-    `Guiones para grabar esta semana: ${hechos.length}. Cuando grabes uno, respondé a su mensaje con el video y te mando los reels para programar.`,
-    [[BOTON_CONTENIDOS]])
+  await avisar({
+    tipo: 'guion', estado: `${hechos.length} guiones para grabar esta semana`,
+    lineas: ['Cuando grabes uno, respondé a su mensaje con el video y te mando los reels para programar.'],
+  }, { admin, sinCosto: true })
   for (const [i, h] of hechos.entries()) {
     const r = await fetch(`https://api.telegram.org/bot${bot.token}/sendMessage`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: bot.chat, text: textoGuionParaGrabar(h.guion, i + 1, hechos.length), disable_web_page_preview: true }),
+      body: JSON.stringify({ chat_id: bot.chat, text: textoGuionParaGrabar(h.guion, i + 1, hechos.length, h.id), disable_web_page_preview: true }),
     }).then((x) => x.json()).catch(() => null) as { ok?: boolean; result?: { message_id: number } } | null
     if (r?.ok && r.result) {
       await admin.from('contenido_telegram').insert({ chat_id: bot.chat, message_id: r.result.message_id, contenido_id: h.id })

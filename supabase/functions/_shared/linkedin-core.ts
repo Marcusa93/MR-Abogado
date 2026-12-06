@@ -7,6 +7,7 @@
 //
 // Sin APIs de Deno: lo testea vitest desde frontend/src/test/linkedin-core.test.ts.
 
+import { textoAviso } from './aviso-core.ts'
 import { ahoraEnArgentina, sumarDias } from './instagram.ts'
 import { diaCorto } from './propuestas-core.ts'
 
@@ -363,11 +364,15 @@ export function cuandoSale(t: { fecha: string; hora: string }, hoy: string): str
 
 export type BotonTg = { text: string; callback_data: string }
 
-/** Texto del borrador para Telegram (sin formato: el post se ve tal cual va a salir). `sale`: cuandoSale(...). */
-export function textoBorrador(p: { cuerpo: string; hashtags: string[]; pilar: Pilar; origen: Origen; sale: string }): string {
+/**
+ * Texto del borrador para Telegram, con el formato único de los avisos (LINKEDIN · tema · #código, título, estado) y
+ * después el post tal cual va a salir. `sale`: cuandoSale(...).
+ */
+export function textoBorrador(p: { cuerpo: string; hashtags: string[]; pilar: Pilar; origen: Origen; sale: string; id?: string | null; titulo?: string | null }): string {
   const tags = p.hashtags.length ? `\n\n${p.hashtags.map((h) => `#${h}`).join(' ')}` : ''
   const pie = 'Para un detalle, respondé a este mensaje con el cambio («palabra vieja → palabra nueva», uno por línea) o tocá «Editar yo» y mandame el texto corregido: va tal cual. Para algo más grande, contame qué cambio con un audio o un texto.'
-  return `LinkedIn · ${PILAR[p.pilar].nombre}\n\n${p.cuerpo}${tags}\n\nSi lo aprobás, sale ${p.sale}. ${pie}`.slice(0, 4000)
+  const cab = textoAviso({ tipo: 'linkedin', formato: PILAR[p.pilar].nombre, id: p.id, titulo: p.titulo, estado: `Espera tu OK: si lo aprobás, sale ${p.sale}` })
+  return `${cab}\n\n${p.cuerpo}${tags}\n\n${pie}`.slice(0, 4000)
 }
 
 export function botonesBorrador(id: string, origen: Origen): BotonTg[][] {

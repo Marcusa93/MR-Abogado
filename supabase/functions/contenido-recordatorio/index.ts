@@ -9,6 +9,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import { avisar, codigo } from '../_shared/avisos.ts'
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -30,33 +31,12 @@ const CATEGORIA_LABEL: Record<string, string> = {
   otro: 'Contenido',
 }
 
-const CATEGORIA_EMOJI: Record<string, string> = {
-  instagram: '📸',
-  linkedin: '💼',
-  facebook: '👥',
-  twitter: '🐦',
-  newsletter: '📧',
-  email_cliente: '✉️',
-  whatsapp_difusion: '💬',
-  blog: '📝',
-  video_guion: '🎬',
-  otro: '📌',
-}
-
 interface ContenidoRow {
   id: string
   titulo: string
   categoria: string
   created_by: string
   asignado_a: string | null
-}
-
-async function sendTelegram(botToken: string, chatId: string, text: string): Promise<void> {
-  await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'Markdown' }),
-  })
 }
 
 Deno.serve(async (req) => {
@@ -110,24 +90,16 @@ Deno.serve(async (req) => {
     }
   }
 
-  // Mensaje Telegram con la lista completa
+  // A Marco por el bot de contenidos, con el formato único (AVISO · Hoy, una línea por pieza con su código).
   if (botToken && marcoChatId) {
-    const lineas = (contenidos as ContenidoRow[]).map((c) => {
-      const emoji = CATEGORIA_EMOJI[c.categoria] ?? '📌'
-      const label = CATEGORIA_LABEL[c.categoria] ?? c.categoria
-      return `${emoji} *${label}* — ${c.titulo}`
-    })
-
-    const texto = [
-      `🚀 *Publicá hoy* (${today})`,
-      '',
-      lineas.join('\n'),
-      '',
-      '_app.marcorossi.com.ar/contenidos_',
-    ].join('\n')
-
+    const filas = contenidos as ContenidoRow[]
+    const lineas = filas.map((c) => `- ${CATEGORIA_LABEL[c.categoria] ?? c.categoria} · «${c.titulo}» ${codigo(c.id)}`.trim())
     try {
-      await sendTelegram(botToken, marcoChatId, texto)
+      await avisar({
+        tipo: 'aviso', formato: 'hoy', id: filas.length === 1 ? filas[0].id : null,
+        estado: `Hoy sale${filas.length === 1 ? '' : 'n'} ${filas.length} pieza${filas.length === 1 ? '' : 's'} aprobada${filas.length === 1 ? '' : 's'}.`,
+        lineas: filas.length === 1 ? [] : lineas, titulo: filas.length === 1 ? filas[0].titulo : null,
+      }, { admin, sinCosto: true, bot: { token: botToken, chat: Number(marcoChatId) } })
     } catch (e) {
       console.error('Telegram send failed', e)
     }

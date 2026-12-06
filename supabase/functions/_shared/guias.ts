@@ -2,10 +2,11 @@
 // El formato, la validación y los textos están en guias-core.ts (sin Deno, con tests). Lo usan web-notas
 // (modos guia_*) y telegram-contenido-webhook (callbacks gu_*).
 
-import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { PDFDocument } from 'https://esm.sh/pdf-lib@1.17.1'
 import { generarImagenIA, tipoImagen } from './ia-imagenes.ts'
-import { BUCKET_GUIAS, type Guia, indicesAnuncio, type PaginaGuia, paginasParaDibujar, textoGuiaParaRevisar } from './guias-core.ts'
+import { BUCKET_GUIAS, type Guia, indicesAnuncio, type PaginaGuia, paginasParaDibujar } from './guias-core.ts'
+import { APP_URL, type Aviso, pushDeAviso, pushMarco, textoAviso } from './avisos.ts'
 
 // deno-lint-ignore no-explicit-any
 export type Admin = SupabaseClient<any, any, any>
@@ -146,7 +147,10 @@ export async function tg(metodo: string, body: Record<string, unknown>): Promise
   return (await r?.json().catch(() => ({}))) ?? {}
 }
 
-/** Le manda a Marco las páginas (álbum), el PDF y el resumen con Publicar / Corregir / Descartar. */
+/** Link a Contenidos › Guías y palabras (la pantalla de las guías). */
+export const URL_GUIAS = `${APP_URL}/contenidos?tab=guias`
+
+/** Le manda a Marco las páginas (álbum), el PDF y el aviso (formato único) con Publicar / Corregir / Descartar. */
 export async function mandarGuiaAMarco(admin: Admin, f: FilaGuia, encabezado = 'Guía para revisar'): Promise<boolean> {
   const chat = chatMarco()
   if (!chat) return false
@@ -155,15 +159,30 @@ export async function mandarGuiaAMarco(admin: Admin, f: FilaGuia, encabezado = '
   const album = await tg('sendMediaGroup', { chat_id: chat, media: fotos.map((u) => ({ type: 'photo', media: u })) })
   if (Array.isArray(album.result)) for (const m of album.result as { message_id?: number }[]) if (m.message_id) ids.push(m.message_id)
   const dudas = (f.alertas ?? []).filter((a) => a.startsWith('Verificar: ')).map((a) => a.slice(11))
-  const texto = textoGuiaParaRevisar({ ...guiaDeFila(f), dudas }, Math.max(0, f.imagenes.length - 1), encabezado)
+  const g = guiaDeFila(f)
+  const enLaWeb = /web/i.test(encabezado)
+  const aviso: Aviso = {
+    tipo: 'guia', id: f.id, titulo: g.titulo,
+    estado: enLaWeb ? 'Corregida: ya está en la web con los cambios' : /corregida/i.test(encabezado) ? 'Corregida: espera tu OK' : 'Espera tu OK',
+    lineas: [
+      g.bajada,
+      `Para ${g.publico === 'colegas' ? 'colegas' : 'clientes'} · ${Math.max(0, f.imagenes.length - 1)} páginas · palabra clave ${g.palabra_clave}`,
+      g.fuentes.length ? `Fuentes: ${g.fuentes.map((x) => `${x.norma}${x.articulo ? ` ${x.articulo}` : ''}`).join('; ')}` : 'Sin fuentes de la base del estudio.',
+      dudas.length ? `Para verificar:\n- ${dudas.join('\n- ')}` : '',
+      'Si la publicás, queda en marcorossi.com.ar/guias y te armo el carrusel que la anuncia. Para corregir, respondé a este mensaje con lo que hay que cambiar.',
+    ],
+  }
+  const texto = textoAviso(aviso).slice(0, 4000)
   const botones = [
     [{ text: 'Publicar', callback_data: `gu_pub:${f.id}` }, { text: 'Corregir', callback_data: `gu_cor:${f.id}` }],
-    [{ text: 'Descartar', callback_data: `gu_des:${f.id}` }, ...(f.pdf_path ? [{ text: 'Ver el PDF', url: urlPublica(f.pdf_path) }] : [])],
+    [{ text: 'Descartar', callback_data: `gu_des:${f.id}` }],
+    [...(f.pdf_path ? [{ text: 'Ver el PDF', url: urlPublica(f.pdf_path) }] : []), { text: 'Ver en Contenidos', url: URL_GUIAS }],
   ]
   const msg = await tg('sendMessage', { chat_id: chat, text: texto, disable_web_page_preview: true, reply_markup: { inline_keyboard: botones } })
   const id = (msg.result as { message_id?: number } | undefined)?.message_id
   if (id) ids.push(id)
   if (ids.length) await admin.from('guia_telegram').upsert(ids.map((message_id) => ({ chat_id: chat, message_id, guia_id: f.id })))
+  if (!enLaWeb) await pushMarco(admin, { ...pushDeAviso(aviso, APP_URL), url: '/contenidos?tab=guias' })
   return !!id
 }
 
@@ -182,10 +201,21 @@ export async function activarPalabraGuia(admin: Admin, f: Pick<FilaGuia, 'id' | 
   return actual ? 'ocupada' : 'activa'
 }
 
-/** Aviso corto a Marco (errores, confirmaciones). */
-export async function avisarMarco(texto: string): Promise<void> {
+/**
+ * Error de una guía a Marco, con el formato único (ERROR · #código, la guía y el motivo) y por push. Con `guia`, el
+ * aviso lleva su código y su título; sin ella, el texto va entero como detalle.
+ */
+export async function avisarMarco(texto: string, guia?: { id?: string | null; titulo?: string | null }): Promise<void> {
+  const aviso: Aviso = { tipo: 'error', id: guia?.id ?? null, titulo: guia?.titulo ?? null, estado: 'Guía', lineas: [texto] }
   const chat = chatMarco()
-  if (chat) await tg('sendMessage', { chat_id: chat, text: texto.slice(0, 4000), disable_web_page_preview: true })
+  if (chat) {
+    await tg('sendMessage', {
+      chat_id: chat, text: textoAviso(aviso).slice(0, 4000), disable_web_page_preview: true,
+      reply_markup: { inline_keyboard: [[{ text: 'Ver en Contenidos', url: URL_GUIAS }]] },
+    })
+  }
+  const url = Deno.env.get('SUPABASE_URL'), key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+  if (url && key) await pushMarco(createClient(url, key), { ...pushDeAviso(aviso, APP_URL), url: '/contenidos?tab=guias' })
 }
 
 /**

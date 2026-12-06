@@ -24,6 +24,7 @@ import {
   type MaterialPost, type Origen, type Pilar, type PostLinkedin,
 } from './linkedin-core.ts'
 import { LinkedinError, publicarPost, subirImagen } from './linkedin-api.ts'
+import { APP_URL, type Aviso, cabecera, pushDeAviso, pushMarco, textoAviso, textoHecho, textoNoSePudo } from './avisos.ts'
 
 // deno-lint-ignore no-explicit-any
 type Admin = any
@@ -35,7 +36,15 @@ const USO = 'linkedin-diario'
 
 // ── Telegram ────────────────────────────────────────────────────────────────
 
-type BotonTg = { text: string; callback_data: string }
+type BotonTg = { text: string; callback_data?: string; url?: string }
+
+/** Los posts de LinkedIn para aprobar están en Contenidos › Para revisar. */
+const VER: BotonTg[] = [{ text: 'Ver en Contenidos', url: `${APP_URL}/contenidos?tab=revisar` }]
+
+/** Push a Marco (lo que espera su OK y los errores), con el link a Para revisar. */
+function push(admin: Admin, a: Aviso, url = '/contenidos?tab=revisar') {
+  return pushMarco(admin, { ...pushDeAviso(a, APP_URL), url })
+}
 
 export function chatMarco(): number | null {
   const v = Number(Deno.env.get('TELEGRAM_MARCO_CHAT_ID') ?? '')
@@ -377,17 +386,19 @@ export async function aprobarDesdeApp(admin: Admin, id: string): Promise<{ ok: b
 }
 
 /** Manda (o vuelve a mandar) el borrador a Telegram con sus botones. Saca los botones del mensaje anterior. */
-export async function mandarBorrador(admin: Admin, id: string): Promise<number | null> {
+export async function mandarBorrador(admin: Admin, id: string, conPush = true): Promise<number | null> {
   const chat = chatMarco()
   const f = await leerFila(admin, id)
   if (!chat || !f) return null
   const { fecha: hoy, hora } = ahoraEnArgentina(new Date())
   const turno = turnoDe(f, hoy, hora, await diasOcupados(admin, hoy, id))
   const origen = f.lp?.origen ?? 'app'
+  const sale = turno.ya ? 'en el momento' : cuandoSale(turno, hoy)
   const msg = await mandar(chat, textoBorrador({
-    cuerpo: f.cuerpo ?? '', hashtags: hashtagsDeTexto(f.hashtags), pilar: f.lp?.pilar ?? 'libre', origen,
-    sale: turno.ya ? 'en el momento' : cuandoSale(turno, hoy),
-  }), { botones: botonesBorrador(id, origen) })
+    cuerpo: f.cuerpo ?? '', hashtags: hashtagsDeTexto(f.hashtags), pilar: f.lp?.pilar ?? 'libre', origen, sale,
+    id, titulo: f.titulo,
+  }), { botones: [...botonesBorrador(id, origen), VER] })
+  if (conPush) await push(admin, { tipo: 'linkedin', formato: 'Post', id, titulo: f.titulo, estado: `Espera tu OK: sale ${sale}` })
   if (f.lp?.telegram_message_id && f.lp.telegram_message_id !== msg) await sinBotones(chat, f.lp.telegram_message_id)
   if (msg) {
     await admin.from('linkedin_posts').update({ telegram_message_id: msg, updated_at: new Date().toISOString() }).eq('contenido_id', id)
@@ -417,7 +428,8 @@ export async function guardarYMandar(
     contenido_id: id, origen: m.origen, pilar: m.pilar, fuente: m.fuente, material: m.texto.slice(0, 12000),
   })
   if (e2) throw new Error(`No se pudo guardar el post: ${e2.message}`)
-  await mandarBorrador(admin, id)
+  // Los del lote del sábado no suenan uno por uno: suena el «Aprobar los N» del final.
+  await mandarBorrador(admin, id, !extra.fecha)
   return id
 }
 
@@ -440,7 +452,11 @@ export async function prepararDelDia(admin: Admin): Promise<Record<string, unkno
     if (dias < 0) aviso = 'La conexión con LinkedIn venció y los posts no pueden salir. Reconectala desde la app: Contenidos › Resultados › LinkedIn › Reconectar.'
     else if (dias <= 7) aviso = `La conexión con LinkedIn vence el ${vence.slice(8, 10)}/${vence.slice(5, 7)}${dias === 0 ? ' (hoy)' : ` (en ${dias} ${dias === 1 ? 'día' : 'días'})`}. LinkedIn obliga a reconectar cada 60 días: Contenidos › Resultados › LinkedIn › Reconectar.`
   }
-  if (aviso) await mandar(chat, `${aviso}\n${APP}/contenidos?tab=resultados`)
+  if (aviso) {
+    const a: Aviso = { tipo: 'linkedin', estado: 'Conexión', lineas: [aviso] }
+    await mandar(chat, textoAviso(a), { botones: [[{ text: 'Ver en Contenidos', url: `${APP}/contenidos?tab=resultados` }]] })
+    await push(admin, a, '/contenidos?tab=resultados')
+  }
 
   // Borradores del sistema sin respuesta: se archivan solos (los que salen de material de Marco quedan).
   const { data: viejos } = await admin.from('linkedin_posts').select('contenido_id, telegram_message_id, contenidos!inner(estado)')
@@ -513,7 +529,12 @@ export async function prepararSemana(admin: Admin, max = 1): Promise<Record<stri
       .is('deleted_at', null).in('publicar_el', dias)
     const n = (esperando ?? []).length
     if (n > 1) {
-      await mandar(chat, `Esos son los ${n} posts de LinkedIn de la semana, uno por día hábil a las 9:00. Si te sirven así, aprobalos todos juntos; cada uno se puede corregir o descartar igual con sus botones.`, { botones: botonAprobarSemana(dias[0], n) })
+      const a: Aviso = {
+        tipo: 'linkedin', estado: `Espera tu OK: los ${n} posts de la semana`,
+        lineas: ['Uno por día hábil a las 9:00. Si te sirven así, aprobalos todos juntos; cada uno se puede corregir o descartar igual con sus botones.'],
+      }
+      await mandar(chat, textoAviso(a), { botones: [...botonAprobarSemana(dias[0], n), VER] })
+      await push(admin, a)
     }
   }
   return { ok: true, dias, hechos, quedan, errores }
@@ -571,7 +592,12 @@ export async function publicar(admin: Admin, id: string): Promise<{ ok: boolean;
       publicar_el: f.publicar_el ?? fecha, publicar_hora: f.publicar_hora ?? hora,
     }).eq('id', id)
     await admin.from('linkedin_posts').update({ post_id: r.postId, error: null, publicando_at: null, updated_at: ahora.toISOString() }).eq('contenido_id', id)
-    if (chat) await mandar(chat, `Publicado en LinkedIn: «${f.titulo}».${r.url ? `\n${r.url}` : ''}\n\nLo que más lo hace crecer: contestar los comentarios en la primera hora.`)
+    if (chat) {
+      await mandar(chat, textoAviso({
+        tipo: 'publicada', formato: 'LinkedIn', id, titulo: f.titulo, estado: 'Publicado en LinkedIn',
+        lineas: [r.url, 'Lo que más lo hace crecer: contestar los comentarios en la primera hora.'],
+      }))
+    }
     return { ok: true, url: r.url }
   } catch (e) {
     const msg = e instanceof Error ? e.message : 'Error desconocido'
@@ -579,7 +605,12 @@ export async function publicar(admin: Admin, id: string): Promise<{ ok: boolean;
     await admin.from('linkedin_posts').update({ error: msg.slice(0, 500), intentos, publicando_at: null, updated_at: ahora.toISOString() }).eq('contenido_id', id)
     const vencida = e instanceof LinkedinError && e.status === 401
     if (chat && (intentos === 1 || intentos === 3)) {
-      await mandar(chat, `No pude publicar en LinkedIn «${f.titulo}»: ${msg}${vencida ? `\n${APP}/contenidos?tab=resultados` : intentos >= 3 ? '\nLo dejo para revisar en Contenidos.' : '\nLo reintento en unos minutos.'}`)
+      const a: Aviso = {
+        tipo: 'error', formato: 'LinkedIn', id, titulo: f.titulo, estado: 'No se pudo publicar',
+        lineas: [msg, vencida ? `Reconectá LinkedIn: ${APP}/contenidos?tab=resultados` : intentos >= 3 ? 'Lo dejo para revisar en Contenidos.' : 'Lo reintento en unos minutos.'],
+      }
+      await mandar(chat, textoAviso(a), { botones: [VER] })
+      await push(admin, a, vencida ? '/contenidos?tab=resultados' : '/contenidos?tab=revisar')
     }
     if (intentos >= 3 && !vencida) await admin.from('contenidos').update({ estado: 'en_revision' }).eq('id', id)
     return { ok: false, error: msg }
@@ -628,8 +659,8 @@ export async function callbackLinkedin(
     await responderBoton(callbackId, n ? 'Aprobados' : 'No quedaba ninguno')
     await sinBotones(chatId, messageId)
     await mandar(chatId, n
-      ? `Aprobados ${n}: sale uno por día hábil a las 9:00. Si querés cambiar alguno antes, respondé a su mensaje con la corrección.`
-      : 'No quedaba ninguno por aprobar: ya estaban aprobados, publicados o descartados.')
+      ? textoHecho(null, `LinkedIn: aprobados ${n}, sale uno por día hábil a las 9:00. Para cambiar alguno antes, respondé a su mensaje con la corrección`)
+      : textoHecho(null, 'LinkedIn: no quedaba ninguno por aprobar (ya estaban aprobados, publicados o descartados)'))
     return true
   }
   if (!/^[0-9a-f-]{36}$/i.test(id)) { await responderBoton(callbackId); return true }
@@ -652,6 +683,7 @@ export async function callbackLinkedin(
     await admin.from('contenidos').update({ estado: 'archivado', publicar_el: null, publicar_hora: null }).eq('id', id)
     await responderBoton(callbackId, 'Descartado')
     await sinBotones(chatId, messageId)
+    await mandar(chatId, textoHecho(id, `Descartado: «${f.titulo}». Queda archivado en Contenidos`))
     return true
   }
 
@@ -664,7 +696,7 @@ export async function callbackLinkedin(
     if (turno.ya) {
       enSegundoPlano(publicar(admin, id))
     } else {
-      const msg = await mandar(chatId, `Programado: «${f.titulo}» sale ${cuandoSale(turno, hoy)}.`, { botones: botonesProgramado(id) })
+      const msg = await mandar(chatId, textoHecho(id, `Programado: «${f.titulo}» sale ${cuandoSale(turno, hoy)}`), { botones: [...botonesProgramado(id), VER] })
       await anotarMensaje(admin, msg, chatId, id)
     }
     return true
@@ -688,7 +720,7 @@ export async function callbackLinkedin(
 
   if (accion === 'li_corr') {
     await responderBoton(callbackId)
-    const msg = await mandar(chatId, `Qué le cambio a «${f.titulo}»? Mandame un audio o un texto respondiendo a este mensaje.`, { respuesta: 'Qué cambio' })
+    const msg = await mandar(chatId, `${cabecera({ tipo: 'linkedin', id })}\n«${f.titulo}»\nQué le cambio? Mandame un audio o un texto respondiendo a este mensaje.`, { respuesta: 'Qué cambio' })
     await anotarMensaje(admin, msg, chatId, id)
     return true
   }
@@ -718,7 +750,7 @@ export async function callbackLinkedin(
           await mandarBorrador(admin, id)
         }
       } catch (e) {
-        await mandar(chatId, `No pude armar otro: ${e instanceof Error ? e.message : 'error interno'}`)
+        await mandar(chatId, textoNoSePudo(id, `Armar otro post: ${e instanceof Error ? e.message : 'error interno'}`))
       }
     })())
     return true
@@ -802,12 +834,12 @@ export async function mensajeLinkedin(admin: Admin, msg: MensajeTg): Promise<boo
       // Si ya estaba aprobado, sigue programado: el detalle no obliga a aprobarlo otra vez.
       if (f.estado === 'aprobado' && f.publicar_el) {
         const { fecha: hoy } = ahoraEnArgentina(new Date())
-        const msg = await mandar(chat, `${manual.resumen} Sigue programado: sale ${cuandoSale({ fecha: f.publicar_el, hora: (f.publicar_hora ?? '09:00').slice(0, 5) }, hoy)}.\n\n${manual.cuerpo}`, { botones: botonesProgramado(corrige) })
+        const msg = await mandar(chat, `${textoHecho(corrige, `${manual.resumen} Sigue programado: sale ${cuandoSale({ fecha: f.publicar_el, hora: (f.publicar_hora ?? '09:00').slice(0, 5) }, hoy)}`)}\n\n${manual.cuerpo}`, { botones: [...botonesProgramado(corrige), VER] })
         await anotarMensaje(admin, msg, chat, corrige)
         return true
       }
-      await mandar(chat, `${manual.resumen} Te lo mando de nuevo para que lo apruebes.`)
-      await mandarBorrador(admin, corrige)
+      await mandar(chat, textoHecho(corrige, `${manual.resumen} Te lo mando de nuevo para que lo apruebes`))
+      await mandarBorrador(admin, corrige, false)
       return true
     }
   }
@@ -851,7 +883,7 @@ export async function mensajeLinkedin(admin: Admin, msg: MensajeTg): Promise<boo
       const post = await pedirPost(mensajeRedactar(m, await recientes(admin)))
       await guardarYMandar(admin, post, m, { enlace: url })
     } catch (e) {
-      await mandar(chat, `No pude armarlo: ${e instanceof Error ? e.message : 'error interno'}`)
+      await mandar(chat, textoNoSePudo(null, `Armar el post de LinkedIn: ${e instanceof Error ? e.message : 'error interno'}`))
     }
   })())
   return true

@@ -35,6 +35,7 @@ import { publicarOtrasRedes, type ResultadoRed } from '../_shared/redes-contenid
 import { avisoDiaVacio } from '../_shared/ritmo-contenidos.ts'
 import { avisoGrilla } from '../_shared/grilla-feed.ts'
 import { AVISO_ERROR_PROGRAMADO_MENSAJE, AVISO_ERROR_PROGRAMADO_TITULO, completar } from '../_shared/instagram-textos.ts'
+import { avisar as avisarMarco } from '../_shared/avisos.ts'
 
 const FN = 'instagram-programados'
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? ''
@@ -56,6 +57,11 @@ function json(req: Request, body: unknown, status = 200) {
 }
 
 async function avisarError(admin: Admin, c: ContenidoRow, error: string) {
+  // A Marco por el bot de contenidos y push, con el formato único (ERROR · Formato · #A1B2).
+  await avisarMarco({
+    tipo: 'error', formato: c.instagram_formato, id: c.id, titulo: c.titulo,
+    estado: 'No se pudo publicar en Instagram.', lineas: [error.slice(0, 300)],
+  }, { admin, sinCosto: true }).catch(() => null)
   await avisar(admin, [c.asignado_a, c.created_by], {
     titulo: completar(AVISO_ERROR_PROGRAMADO_TITULO, { titulo: c.titulo }),
     mensaje: completar(AVISO_ERROR_PROGRAMADO_MENSAJE, { error }),
@@ -79,7 +85,7 @@ Deno.serve(async (req) => {
   // Control de la grilla a mano (no publica nada).
   if (body?.grilla === 'dia' || body?.grilla === 'semana') {
     try {
-      return json(req, { ok: true, grilla: await avisoGrilla(admin, ahora, { modo: body.grilla, sinEnviar: body.sin_enviar === true }) })
+      return json(req, { ok: true, grilla: await avisoGrilla(admin, ahora, { modo: body.grilla, sinEnviar: body.sin_enviar === true, avisar: avisarMarco }) })
     } catch (e) {
       console.error(`[${FN}] grilla:`, e instanceof Error ? e.message : e)
       return json(req, { error: 'Error interno' }, 500)
@@ -167,7 +173,7 @@ Deno.serve(async (req) => {
     // (_shared/grilla-feed.ts).
     let grilla: unknown = null
     try {
-      grilla = await avisoGrilla(admin, ahora)
+      grilla = await avisoGrilla(admin, ahora, { avisar: avisarMarco })
     } catch (e) {
       console.error(`[${FN}] grilla:`, e instanceof Error ? e.message : e)
     }

@@ -18,6 +18,7 @@ import {
   type Admin, avisar, COLUMNAS_CONTENIDO, type ContenidoRow, equipoInstagram, resolverUrlStorage,
 } from './instagram-contenidos.ts'
 import { armarCaption, IgError } from './instagram.ts'
+import { avisar as avisarMarco, botonVer, codigo, textoAviso } from './avisos.ts'
 import { esVideoSinTerminar, publicarEnFacebook, terminarVideo } from './redes-facebook.ts'
 import { estadoSubida, subirAYoutube, type UploadPost, uploadPostConfig, UploadPostError } from './redes-uploadpost.ts'
 
@@ -117,14 +118,19 @@ async function tg(bot: Bot, metodo: string, cuerpo: unknown): Promise<boolean> {
 /** TikTok a mano: el video, el texto aparte (para copiarlo entero) y el botón para anotarlo como publicado. */
 async function mandarParaTikTok(bot: Bot, c: ContenidoRow, videoUrl: string): Promise<void> {
   const texto = armarCaption(c.cuerpo, c.hashtags).slice(0, 2200)
-  const aviso = `Para TikTok: «${c.titulo}». Guardá el video, subilo desde TikTok y pegá el texto del mensaje de abajo.`
-  const teclado = { inline_keyboard: [[{ text: 'Ya está en TikTok', callback_data: `tt_ok:${c.id}` }]] }
+  // Formato único (aviso-core.ts): PUBLICADA · TikTok · #A1B2, el título y qué hacer.
+  const aviso = textoAviso({
+    tipo: 'publicada', formato: 'tiktok', id: c.id, titulo: c.titulo,
+    estado: 'Salió en Instagram; a TikTok va a mano.',
+    lineas: ['Guardá el video, subilo desde TikTok y pegá el texto del mensaje de abajo.'],
+  })
+  const teclado = { inline_keyboard: [[{ text: 'Ya está en TikTok', callback_data: `tt_ok:${c.id}` }], [botonVer(APP_URL, c.id)]] }
   const conVideo = await tg(bot, 'sendVideo', { chat_id: bot.chat, video: videoUrl, caption: aviso, supports_streaming: true })
   if (!conVideo) {
     // Telegram baja por link hasta 20 MB: si no pudo, va el link para descargarlo.
     await tg(bot, 'sendMessage', { chat_id: bot.chat, text: `${aviso}\n\nVideo (el link vence en 6 horas): ${videoUrl}`, disable_web_page_preview: true })
   }
-  const ok = await tg(bot, 'sendMessage', { chat_id: bot.chat, text: texto || c.titulo, reply_markup: teclado })
+  const ok = await tg(bot, 'sendMessage', { chat_id: bot.chat, text: `${codigo(c.id)} Texto para TikTok:\n\n${texto || c.titulo}`, reply_markup: teclado })
   if (!ok) throw new IgError('No se pudo mandar el video por Telegram.')
 }
 
@@ -251,6 +257,11 @@ async function guardarResultado(admin: Admin, contenidoId: string, red: Red, r: 
 
 async function guardarError(admin: Admin, c: { id: string; titulo: string }, red: Red, msg: string): Promise<ResultadoRed> {
   await guardar(admin, c.id, red, { estado: 'error', error: msg.slice(0, 1000), proceso_id: null })
+  // A Marco, con el formato único (Telegram y push: los errores siempre).
+  await avisarMarco({
+    tipo: 'error', formato: red, id: c.id, titulo: c.titulo,
+    estado: `Salió en Instagram pero ${NOMBRE_RED[red]} no lo tomó.`, lineas: [msg.slice(0, 300)],
+  }, { admin, sinCosto: true }).catch(() => null)
   await avisar(admin, await equipoInstagram(admin), {
     titulo: `No salió en ${NOMBRE_RED[red]}: ${c.titulo}`.slice(0, 200),
     mensaje: `Salió en Instagram pero ${NOMBRE_RED[red]} no lo tomó: ${msg}`,

@@ -8,6 +8,7 @@
 // Sin APIs de Deno: lo testea vitest desde frontend/src/test/propuestas-core.test.ts.
 
 import { esFormato, esVideo, NOMBRE_FORMATO, type FormatoPieza } from './historias-core.ts'
+import { textoAviso } from './aviso-core.ts'
 
 /** Serie del feed: «Los casos de Martín», capítulos en video 3D del Escenario (desde 05/12/2026). */
 export type Serie = 'martin'
@@ -488,14 +489,16 @@ export function validarPropuestas(
 
 /** Texto de una propuesta para Telegram (cabe en el pie de una foto: hasta 1024 caracteres). */
 export function textoTelegramPropuesta(
-  p: Pick<PropuestaIA, 'formato' | 'titulo' | 'material' | 'por_que' | 'fuente' | 'con_voz' | 'publicar_el' | 'publicar_hora'> & { serie?: string | null },
+  p: Pick<PropuestaIA, 'formato' | 'titulo' | 'material' | 'por_que' | 'fuente' | 'con_voz' | 'publicar_el' | 'publicar_hora'> & { serie?: string | null; id?: string | null },
   i: number, total: number,
 ): string {
-  const nombre = NOMBRE_FORMATO[p.formato].nombre
-  const tipo = p.serie ? `Capítulo 3D de «${SERIE_MARTIN}»` : `${nombre[0].toUpperCase()}${nombre.slice(1)}${p.con_voz ? ' con voz' : ''}`
-  const cab = `Propuesta ${i}/${total} · ${tipo} · ${diaCorto(p.publicar_el, p.publicar_hora)}`
-  const cuerpo = [cab, `«${p.titulo}»`, p.material, p.por_que ? `Por qué: ${p.por_que}` : '', `Fuente: ${p.fuente}`]
-    .filter(Boolean).join('\n\n')
+  // Formato único de los avisos (aviso-core.ts): PROPUESTA · Reel · #A1B2 / título / estado / detalle.
+  const formato = p.serie ? `Capítulo 3D de «${SERIE_MARTIN}»` : `${NOMBRE_FORMATO[p.formato].nombre[0].toUpperCase()}${NOMBRE_FORMATO[p.formato].nombre.slice(1)}${p.con_voz ? ' con voz' : ''}`
+  const cuerpo = textoAviso({
+    tipo: 'propuesta', formato, id: p.id, titulo: p.titulo,
+    estado: `Espera tu OK · ${i}/${total} · para el ${diaCorto(p.publicar_el, p.publicar_hora)}`,
+    lineas: [p.material, p.por_que ? `Por qué: ${p.por_que}` : '', `Fuente: ${p.fuente}`],
+  })
   return cuerpo.length <= 1000 ? cuerpo : `${cuerpo.slice(0, 997)}…`
 }
 

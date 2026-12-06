@@ -48,3 +48,23 @@ export function CostoBadge({ costo, className }: { costo?: CostoPieza; className
     </span>
   )
 }
+
+/**
+ * Código corto de una pieza (#A1B2): el mismo que llega en los avisos de Telegram y en las push (formato único,
+ * supabase/functions/_shared/aviso-core.ts), para reconocerla en cualquier lado.
+ */
+export function codigoPieza(id?: string | null): string {
+  const limpio = String(id ?? '').replace(/[^0-9a-zA-Z]/g, '')
+  return limpio.length >= 4 ? `#${limpio.slice(0, 4).toUpperCase()}` : ''
+}
+
+export function CodigoPieza({ id, className }: { id?: string | null; className?: string }) {
+  const cod = codigoPieza(id)
+  if (!cod) return null
+  return (
+    <span title="Código de la pieza: el mismo que llega por Telegram"
+      className={cn('font-mono text-[10.5px] font-semibold tracking-tight text-zinc-500 dark:text-zinc-400', className)}>
+      {cod}
+    </span>
+  )
+}

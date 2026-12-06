@@ -8,6 +8,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import { avisar, codigo } from '../_shared/avisos.ts'
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -29,23 +30,10 @@ const CATEGORIA_LABEL: Record<string, string> = {
   otro: 'Contenido',
 }
 
-const CATEGORIA_EMOJI: Record<string, string> = {
-  instagram: '📸',
-  linkedin: '💼',
-  facebook: '👥',
-  twitter: '🐦',
-  newsletter: '📧',
-  email_cliente: '✉️',
-  whatsapp_difusion: '💬',
-  blog: '📝',
-  video_guion: '🎬',
-  otro: '📌',
-}
-
 const ESTADO_LABEL: Record<string, string> = {
   borrador: 'borrador',
   en_revision: 'en revisión',
-  aprobado: 'aprobado ✅',
+  aprobado: 'aprobado',
   publicado: 'publicado',
 }
 
@@ -54,14 +42,6 @@ interface ContenidoRow {
   titulo: string
   categoria: string
   estado: string
-}
-
-async function sendTelegram(botToken: string, chatId: string, text: string): Promise<void> {
-  await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'Markdown' }),
-  })
 }
 
 Deno.serve(async (req) => {
@@ -99,23 +79,17 @@ Deno.serve(async (req) => {
     return json({ skipped: 'sin_telegram_config', contenidos: contenidos.length })
   }
 
-  const lineas = (contenidos as ContenidoRow[]).map((c) => {
-    const emoji = CATEGORIA_EMOJI[c.categoria] ?? '📌'
-    const label = CATEGORIA_LABEL[c.categoria] ?? c.categoria
-    const estadoStr = ESTADO_LABEL[c.estado] ?? c.estado
-    return `${emoji} *${label}* — ${c.titulo}\n   _Estado: ${estadoStr}_`
-  })
-
-  const texto = [
-    `📅 *Mañana publicás* (${manana})`,
-    '',
-    lineas.join('\n\n'),
-    '',
-    '_Revisá y aprobá en app.marcorossi.com.ar/contenidos_',
-  ].join('\n')
-
+  // Formato único (AVISO · Mañana): una línea por pieza con su red, título, código y estado.
+  const filas = contenidos as ContenidoRow[]
+  const lineas = filas.map((c) =>
+    `- ${CATEGORIA_LABEL[c.categoria] ?? c.categoria} · «${c.titulo}» ${codigo(c.id)} · ${ESTADO_LABEL[c.estado] ?? c.estado}`)
+  const sinAprobar = filas.filter((c) => c.estado !== 'aprobado').length
   try {
-    await sendTelegram(botToken, marcoChatId, texto)
+    await avisar({
+      tipo: 'aviso', formato: 'mañana', id: filas.length === 1 ? filas[0].id : null,
+      estado: `Mañana (${manana.slice(8, 10)}/${manana.slice(5, 7)}): ${filas.length} pieza${filas.length === 1 ? '' : 's'}${sinAprobar ? `, ${sinAprobar} sin aprobar` : ''}.`,
+      lineas,
+    }, { admin, sinCosto: true, bot: { token: botToken, chat: Number(marcoChatId) } })
   } catch (e) {
     console.error('Telegram send failed', e)
     return json({ error: 'telegram_failed' }, 500)

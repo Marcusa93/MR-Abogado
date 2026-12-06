@@ -18,6 +18,7 @@ import {
   parseFecha, parsePrioridad, tgAnswerCallback, tgSendKb, vencimientoLabel,
 } from '../_shared/tareas-telegram.ts'
 import { redactarPropuesta } from '../_shared/procuracion-redactar.ts'
+import { cabecera, textoHecho, textoNoSePudo } from '../_shared/aviso-core.ts'
 import {
   type Cambio, type Contenido, abogadoDe, aplicarCambios, configurarMenu, conAccion, nombreArchivo, pdfEscrito, pendientes,
   resolverRevision, resumenEscrito, tgAccion, tgDocumento,
@@ -1123,7 +1124,7 @@ Deno.serve(async (req) => {
         if (nw[1] === 'cor') {
           await saveSession(admin, { chat_id: chat, pending: { step: 'nota_corregir', nota_id: nota.id, titulo: nota.titulo } })
           await tgAnswerCallback(token, cq.id, 'Mandame las correcciones')
-          await tgSend(token, chat, `Escribí o dictá qué cambiar en "${nota.titulo}". Te la mando corregida para que la apruebes. (Para dejarla como está: "cancelar")`)
+          await tgSend(token, chat, `${cabecera({ tipo: 'nota', id: nota.id })}\n«${nota.titulo}»\nEscribí o dictá qué cambiar. Te la mando corregida para que la apruebes. (Para dejarla como está: "cancelar")`)
           return new Response('ok')
         }
         if (nota.estado === 'publicada' && nw[1] === 'pub') { await tgAnswerCallback(token, cq.id, 'Ya estaba publicada.'); return new Response('ok') }
@@ -1132,8 +1133,8 @@ Deno.serve(async (req) => {
         if (error) { await tgAnswerCallback(token, cq.id, 'No se pudo actualizar.'); return new Response('ok') }
         await tgAnswerCallback(token, cq.id, nuevo === 'publicada' ? 'Publicada' : 'Descartada')
         await tgSend(token, chat, nuevo === 'publicada'
-          ? `Publicada: "${nota.titulo}".\nhttps://www.marcorossi.com.ar/notas/${nota.slug}`
-          : `Descartada: "${nota.titulo}". No se publica.`)
+          ? textoHecho(nota.id, `Publicada: https://www.marcorossi.com.ar/notas/${nota.slug}`)
+          : textoHecho(nota.id, 'Descartada: no se publica'))
         return new Response('ok')
       }
 
@@ -1347,10 +1348,10 @@ async function procesarMensaje(ctx: Ctx, chatId: number, msg: NonNullable<TgUpda
   }
   if (corrigiendoNota && !texto.startsWith('/')) {
     await saveSession(admin, { chat_id: chatId, pending: null })
-    if (/^\s*(cancelar|cancel|no|nada)\s*$/i.test(texto)) { await tgSend(token, chatId, 'Listo, la nota queda como estaba.'); return }
-    await tgSend(token, chatId, `Corrigiendo "${corrigiendoNota.titulo}"… te la mando en uno o dos minutos.`)
+    if (/^\s*(cancelar|cancel|no|nada)\s*$/i.test(texto)) { await tgSend(token, chatId, textoHecho(corrigiendoNota.nota_id, 'La nota queda como estaba')); return }
+    await tgSend(token, chatId, textoHecho(corrigiendoNota.nota_id, 'Corrigiendo: llega en uno o dos minutos'))
     try { await llamarNotas({ modo: 'corregir', nota_id: corrigiendoNota.nota_id, instrucciones: texto }) }
-    catch (e) { await tgSend(token, chatId, `No pude corregirla: ${e instanceof Error ? e.message : 'error'}`) }
+    catch (e) { await tgSend(token, chatId, textoNoSePudo(corrigiendoNota.nota_id, `Corregir: ${e instanceof Error ? e.message : 'error'}`)) }
     return
   }
   if (devolviendo) {
@@ -1377,7 +1378,7 @@ async function procesarMensaje(ctx: Ctx, chatId: number, msg: NonNullable<TgUpda
     try {
       const r = await llamarNotas({ modo: 'generar', ...(tema.length >= 10 ? { tema } : {}) })
       if (r.mensaje) await tgSend(token, chatId, String(r.mensaje))
-    } catch (e) { await tgSend(token, chatId, `No pude redactar la nota: ${e instanceof Error ? e.message : 'error'}`) }
+    } catch (e) { await tgSend(token, chatId, textoNoSePudo(null, `Redactar la nota: ${e instanceof Error ? e.message : 'error'}`)) }
     return
   }
   // Editorial: idea para un artículo (/articulo … o audio que empieza con "Artículo…")

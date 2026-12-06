@@ -40,6 +40,7 @@ import {
   armarPdf, avisarMarco, chatMarco, dibujarGuia, type FilaGuia, mandarGuiaAMarco, publicarGuia, tg,
 } from '../_shared/guias.ts'
 import { RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
+import { type Aviso, pushDeAviso, pushMarco, textoAviso } from '../_shared/avisos.ts'
 
 // deno-lint-ignore no-explicit-any
 type Admin = SupabaseClient<any, any, any>
@@ -341,19 +342,29 @@ async function mandarAMarco(nota: { id: string; titulo: string; bajada: string |
   const fuentes = (Array.isArray(nota.fuentes) ? nota.fuentes : []) as { norma: string; articulo: string | null }[]
   const alertas = (Array.isArray(nota.alertas) ? nota.alertas : []) as string[]
   for (const p of partes(`${nota.titulo}\n\n${nota.cuerpo}`)) await tgSendKb(token, chat, p)
-  const lineas = [
-    `📝 ${encabezado}: "${nota.titulo}"`,
-    nota.bajada ? `\n${nota.bajada}` : '',
-    fuentes.length ? `\nFuentes: ${fuentes.map((f) => `${f.norma}${f.articulo ? ` ${f.articulo}` : ''}`).join('; ').slice(0, 600)}` : '\nSin fuentes de la base del estudio.',
-    alertas.length ? `\n⚠️ ${alertas.join(' ')}` : '',
-    nota.dudas?.length ? `\nPara verificar:\n• ${nota.dudas.join('\n• ')}` : '',
-    '\nSi la publicás, aparece en marcorossi.com.ar/notas.',
-  ]
+  const verNota = `/editorial?tab=notas&nota=${nota.id}`
+  const aviso: Aviso = {
+    tipo: 'nota', id: nota.id, titulo: nota.titulo,
+    estado: /corregida/i.test(encabezado) ? 'Corregida: espera tu OK' : 'Espera tu OK',
+    lineas: [
+      nota.bajada,
+      fuentes.length ? `Fuentes: ${fuentes.map((f) => `${f.norma}${f.articulo ? ` ${f.articulo}` : ''}`).join('; ').slice(0, 600)}` : 'Sin fuentes de la base del estudio.',
+      alertas.length ? `Atención: ${alertas.join(' ')}` : '',
+      nota.dudas?.length ? `Para verificar:\n- ${nota.dudas.join('\n- ')}` : '',
+      'Si la publicás, aparece en marcorossi.com.ar/notas.',
+    ],
+  }
   const teclado: TgButton[][] = [
-    [{ text: '✅ Publicar', callback_data: `nota_pub:${nota.id}` }, { text: '✏️ Corregir', callback_data: `nota_cor:${nota.id}` }],
-    [{ text: '🗑 Descartar', callback_data: `nota_des:${nota.id}` }, { text: 'Abrir en la app', url: `${APP_URL}/editorial?tab=notas&nota=${nota.id}` }],
+    [{ text: 'Publicar', callback_data: `nota_pub:${nota.id}` }, { text: 'Corregir', callback_data: `nota_cor:${nota.id}` }],
+    [{ text: 'Descartar', callback_data: `nota_des:${nota.id}` }],
+    [{ text: 'Ver en Editorial', url: `${APP_URL}${verNota}` }],
   ]
-  return await tgSendKb(token, chat, lineas.filter(Boolean).join('\n').slice(0, 4000), teclado)
+  const ok = await tgSendKb(token, chat, textoAviso(aviso).slice(0, 4000), teclado)
+  try {
+    const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
+    await pushMarco(admin, { ...pushDeAviso(aviso, APP_URL), url: verNota })
+  } catch (e) { console.error('[web-notas] push', e) }
+  return ok
 }
 
 // ── Handler ─────────────────────────────────────────────────────────────────

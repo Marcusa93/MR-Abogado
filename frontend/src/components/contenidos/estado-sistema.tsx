@@ -140,3 +140,25 @@ export function EstadoSistema() {
     </section>
   )
 }
+
+/** Franja arriba de Para revisar: lo gastado en IA este mes en contenidos y en todo el sistema. */
+export function GastoDelMes({ onVer }: { onVer?: () => void }) {
+  const { data: e } = useEstadoContenidos()
+  if (!e) return null
+  const prom = e.piezas_mes ? e.gasto_mes / e.piezas_mes : null
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-zinc-200 bg-white px-4 py-2.5 text-[12.5px] text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
+      <span className="flex items-center gap-1.5 font-semibold text-zinc-900 dark:text-white">
+        <DollarSign className="h-3.5 w-3.5" /> Gasto de IA este mes
+      </span>
+      <span><b className="tabular-nums text-zinc-900 dark:text-white">{usd(e.gasto_mes)}</b> en contenidos</span>
+      <span className="tabular-nums">{e.piezas_mes} piezas{prom != null ? ` · unos ${usd(prom)} cada una` : ''}</span>
+      <span className="tabular-nums">{usd(e.gasto_mes_ia_total)} en todo el sistema</span>
+      {onVer && (
+        <button type="button" onClick={onVer} className="ml-auto font-semibold text-sky-700 hover:underline dark:text-sky-300">
+          Ver el detalle
+        </button>
+      )}
+    </div>
+  )
+}

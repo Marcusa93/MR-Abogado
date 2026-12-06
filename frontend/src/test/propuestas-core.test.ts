@@ -180,8 +180,9 @@ describe('validarPropuestas', () => {
   it('texto para Telegram con formato, fecha y fuente', () => {
     const v = validarPropuestas(j({ propuestas: [{ ...base, formato: 'reel' }] }), HOY)
     if (!v.ok) throw new Error('no valida')
-    const t = textoTelegramPropuesta(v.propuestas[0], 1, 5)
-    expect(t.startsWith('Propuesta 1/5 · Reel con voz · vie 4/12 12:00')).toBe(true)
+    const t = textoTelegramPropuesta({ ...v.propuestas[0], id: 'a1b2c3d4-0000' }, 1, 5)
+    expect(t.startsWith('PROPUESTA · Reel con voz · #A1B2\n«')).toBe(true)
+    expect(t).toContain('Espera tu OK · 1/5 · para el vie 4/12 12:00')
     expect(t).toContain('Fuente: Artículo: Despido sin causa')
     expect(t.length).toBeLessThanOrEqual(1000)
   })

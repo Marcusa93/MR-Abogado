@@ -13,6 +13,11 @@
 // (cron, x-cron-secret), instagram-publish ({ anuncio: {...} } desde la app) y telegram-contenido-webhook (botones).
 
 import { type Admin, chatMarco, tg } from './guias.ts'
+import { APP_URL, type Aviso, pushDeAviso, pushMarco, textoAviso, textoHecho, textoNoSePudo } from './avisos.ts'
+
+/** Contenidos › Resultados, donde está el panel de anuncios. */
+const URL_ANUNCIOS = `${APP_URL}/contenidos?tab=resultados`
+const BOTON_VER = { text: 'Ver en Contenidos', url: URL_ANUNCIOS }
 import {
   type AdsConfig, adsConfig, AdsError, buscarTucuman, crearAnuncio, instagramDeLaCuenta, leerCuentaAds,
   metricasCampana, type Objetivo, pausarCampana, permisosToken, pistasCredenciales, reanudarCampana,
@@ -178,10 +183,12 @@ export async function proponerAnuncios(admin: Admin, opciones: { cantidad?: numb
   if (!opciones.manual) {
     if (!adsConfig()) {
       // Hasta que se conecte, cada sábado le recuerda a Marco lo que falta (pedido suyo del 05/12/2026).
-      await avisar('Anuncios de Instagram: todavía falta conectar la cuenta de Meta Ads, así que esta semana no hay ' +
-        'propuestas. Pasos y prompt para el agente en docs/redes/prompt-meta-ads.md: crear la cuenta publicitaria en ' +
-        'pesos con tarjeta, conectarle el Instagram, generar el token del usuario del sistema, cargarlo como ' +
-        'META_ADS_TOKEN y pasarle a Claude el número act_… de la cuenta.')
+      await avisar(admin, {
+        tipo: 'anuncio', estado: 'Falta conectar la cuenta de Meta Ads: esta semana no hay propuestas',
+        lineas: ['Pasos y prompt para el agente en docs/redes/prompt-meta-ads.md: crear la cuenta publicitaria en ' +
+          'pesos con tarjeta, conectarle el Instagram, generar el token del usuario del sistema, cargarlo como ' +
+          'META_ADS_TOKEN y pasarle a Claude el número act_… de la cuenta.'],
+      }, true)
       return { ok: true, propuestas: 0, motivo: 'Todavía no está la cuenta publicitaria (se avisó a Marco).' }
     }
     if (cfg.tope_mes <= 0) return { ok: true, propuestas: 0, motivo: 'El tope del mes está en cero.' }
@@ -221,23 +228,23 @@ export async function proponerAnuncios(admin: Admin, opciones: { cantidad?: numb
 
 // ── Telegram ────────────────────────────────────────────────────────────────
 
-function textoPropuesta(a: Anuncio, cfg: ConfigAnuncios, mes?: { gastado: number; comprometido: number }): string {
+function avisoPropuesta(a: Anuncio, cfg: ConfigAnuncios, mes?: { gastado: number; comprometido: number }): Aviso {
   const total = a.presupuesto_diario * a.dias
   const lugar = cfg.geo_nombre ? `Tucumán` : 'toda la Argentina'
   const lineas = [
-    `Anuncio para aprobar: «${a.titulo}»`,
     a.motivo ? `Por qué: ${a.motivo}.` : '',
     `Propuesta: ${plata(a.presupuesto_diario, cfg.moneda)} por día durante ${a.dias} días (${plata(total, cfg.moneda)} en total), ${lugar}, ${a.edad_min} a ${a.edad_max} años, ${a.objetivo === 'alcance' ? 'para que la vea más gente' : 'para que más gente interactúe'}.`,
     mes && cfg.tope_mes > 0 ? `Del tope del mes (${plata(cfg.tope_mes, cfg.moneda)}) quedan ${plata(Math.max(cfg.tope_mes - mes.gastado - mes.comprometido, 0), cfg.moneda)}.` : '',
     a.url ?? '',
   ]
-  return lineas.filter(Boolean).join('\n')
+  return { tipo: 'anuncio', id: a.id, titulo: a.titulo, estado: 'Espera tu OK', lineas }
 }
 
 const botonesPropuesta = (id: string) => ({
   inline_keyboard: [
     [{ text: 'Promocionar', callback_data: `an_ok:${id}` }, { text: 'Con la mitad', callback_data: `an_mit:${id}` }],
     [{ text: 'No', callback_data: `an_no:${id}` }],
+    [BOTON_VER],
   ],
 })
 
@@ -246,14 +253,23 @@ export async function mandarPropuesta(admin: Admin, a: Anuncio, cfg?: ConfigAnun
   if (!chat) return
   const c = cfg ?? await leerConfig(admin)
   const mes = await cuentasDelMes(admin)
-  const r = await tg('sendMessage', { chat_id: chat, text: textoPropuesta(a, c, mes), disable_web_page_preview: false, reply_markup: botonesPropuesta(a.id) })
+  const aviso = avisoPropuesta(a, c, mes)
+  const r = await tg('sendMessage', { chat_id: chat, text: textoAviso(aviso), disable_web_page_preview: false, reply_markup: botonesPropuesta(a.id) })
   const mid = (r.result as { message_id?: number } | undefined)?.message_id
   if (mid) await admin.from('anuncios').update({ telegram_message_id: mid }).eq('id', a.id)
+  await pushMarco(admin, { ...pushDeAviso(aviso, APP_URL), url: '/contenidos?tab=resultados' })
 }
 
-async function avisar(texto: string) {
+/** Aviso de anuncios con el formato único; con `push`, también al celular (lo que pide algo a Marco o falló). */
+async function avisar(admin: Admin, aviso: Aviso, push = false) {
   const chat = chatMarco()
-  if (chat) await tg('sendMessage', { chat_id: chat, text: texto, disable_web_page_preview: true })
+  if (chat) {
+    await tg('sendMessage', {
+      chat_id: chat, text: textoAviso(aviso).slice(0, 4096), disable_web_page_preview: true,
+      reply_markup: { inline_keyboard: [[BOTON_VER]] },
+    })
+  }
+  if (push) await pushMarco(admin, { ...pushDeAviso(aviso, APP_URL), url: '/contenidos?tab=resultados' })
 }
 
 /** Botones an_ok, an_mit, an_no (propuesta) y an_pau (pausar uno que corre). Solo desde el chat de Marco. */
@@ -266,19 +282,19 @@ export async function callbackAnuncio(admin: Admin, callbackId: string, chatId: 
   if (accion === 'an_no') {
     const r = await descartarAnuncio(admin, id)
     await responder(r.ok ? 'Descartado' : r.error)
-    if (r.ok) await editar(`No se promociona: «${r.titulo}».`)
+    if (r.ok) await editar(textoHecho(id, `No se promociona: «${r.titulo}»`))
     return true
   }
   if (accion === 'an_pau') {
     const r = await pausarAnuncio(admin, id)
     await responder(r.ok ? 'Pausado' : r.error)
-    if (r.ok) await editar(`Pausado: «${r.titulo}». Se reanuda desde Contenidos › Resultados.`)
+    if (r.ok) await editar(textoHecho(id, `Pausado: «${r.titulo}». Se reanuda desde Contenidos › Resultados`))
     return true
   }
   await responder('Creando el anuncio…')
   const r = await aprobarAnuncio(admin, id, { mitad: accion === 'an_mit' })
-  if (r.ok) await editar(`Promocionando «${r.titulo}»: ${r.resumen}.`)
-  else await tg('sendMessage', { chat_id: chatId, text: `No se pudo crear el anuncio: ${r.error}`, disable_web_page_preview: true })
+  if (r.ok) await editar(textoHecho(id, `Promocionando «${r.titulo}»: ${r.resumen}`))
+  else await tg('sendMessage', { chat_id: chatId, text: textoNoSePudo(id, `Crear el anuncio: ${r.error}`), disable_web_page_preview: true })
   return true
 }
 
@@ -411,7 +427,10 @@ export async function controlAnuncios(admin: Admin): Promise<Record<string, unkn
     if (activos?.length) avisos.push(`Se llegó al tope del mes (${plata(cfg.tope_mes, cfg.moneda)}): pausé ${activos.length} anuncio(s).`)
   }
   if (avisos.length || errores.length) {
-    await avisar(['Anuncios de Instagram', ...avisos, ...(errores.length ? ['No pude leer:', ...errores] : [])].join('\n'))
+    await avisar(admin, {
+      tipo: errores.length ? 'error' : 'anuncio', estado: 'Control de los anuncios de Instagram',
+      lineas: [...avisos, ...(errores.length ? ['No pude leer:', ...errores] : [])],
+    }, errores.length > 0)
   }
   return { ok: true, revisados: lista.length, avisos, errores, mes }
 }

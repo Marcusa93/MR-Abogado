@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { CodigoPieza } from '@/components/contenidos/costo-pieza'
 import {
   AlertTriangle, Check, ChevronDown, ChevronRight, Clapperboard, GalleryHorizontal, Image as ImageIcon, Loader2, Mic,
   Smartphone, Sparkles, X, type LucideIcon,
@@ -93,14 +94,15 @@ export function TarjetaPropuesta({ p, sabado = false, onDecidida, registrar }: {
   useEffect(() => { registrar?.({ aprobar: confirmar, descartar }) })
 
   return (
-    <li className={cn(
-      'flex flex-col gap-3 rounded-2xl border bg-white p-4 dark:bg-white/[0.02]',
+    <li id={`pieza-${p.id}`} className={cn(
+      'flex scroll-mt-24 flex-col gap-3 rounded-2xl border bg-white p-4 dark:bg-white/[0.02]',
       p.estado === 'error' ? 'border-rose-500/30' : 'border-zinc-200 dark:border-white/10',
     )}>
       <div className="flex flex-wrap items-center gap-2">
         <span className="inline-flex items-center gap-1 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[11px] font-bold text-cyan-800 dark:text-cyan-200">
           <Icono className="h-3.5 w-3.5" /> {esSerie ? 'Capítulo 3D · Los casos de Martín' : f.nombre}
         </span>
+        <CodigoPieza id={p.id} />
         {enFabrica && (
           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">
             <Loader2 className="h-3 w-3 animate-spin" /> En la fábrica

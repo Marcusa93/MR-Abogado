@@ -29,6 +29,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { transcribeAudio, extraerDeUrl, generarGuion, guionAContenidoRow, guionACuerpo, materialDeCuerpo } from '../_shared/guion-reel-core.ts'
 import { ahoraEnArgentina } from '../_shared/instagram.ts'
 import { diaCorto, horaDefecto, proximosHabiles } from '../_shared/propuestas-core.ts'
+import { APP_URL as APP_AVISOS, botonVer, sinEmojis, teclado, textoAviso, textoHecho, textoNoSePudo } from '../_shared/avisos.ts'
 import { botonesPiezaProgramada, diaSinChoque, diasConPieza, esCapituloPieza, primerDiaLibre, primerTurnoLibre, turnosConHistoria } from '../_shared/ritmo-contenidos.ts'
 import { esFormato } from '../_shared/historias-core.ts'
 import { contextoDeGuion, esVideoTelegram, MAX_MB_TELEGRAM, textoVideoGrande } from '../_shared/grabaciones.ts'
@@ -38,7 +39,7 @@ import { callbackAnuncio } from '../_shared/anuncios.ts'
 
 const TG_API = 'https://api.telegram.org'
 
-type TgButton = { text: string; callback_data: string }
+type TgButton = { text: string; callback_data?: string; url?: string }
 
 interface TgUpdate {
   message?: {
@@ -68,7 +69,7 @@ async function tgSend(token: string, chatId: number, text: string, keyboard?: Tg
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      chat_id: chatId, text, disable_web_page_preview: true,
+      chat_id: chatId, text: sinEmojis(text), disable_web_page_preview: true,
       ...(keyboard ? { reply_markup: { inline_keyboard: keyboard } } : {}),
     }),
   }).catch(() => {})
@@ -79,7 +80,7 @@ async function tgEdit(token: string, chatId: number, messageId: number, text: st
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      chat_id: chatId, message_id: messageId, text, disable_web_page_preview: true,
+      chat_id: chatId, message_id: messageId, text: sinEmojis(text), disable_web_page_preview: true,
       ...(keyboard ? { reply_markup: { inline_keyboard: keyboard } } : {}),
     }),
   }).catch(() => {})
@@ -94,16 +95,19 @@ async function tgAnswerCallback(token: string, callbackId: string, text?: string
 }
 
 // Resumen del guion para Telegram: título, duración, hooks. Con botones de acción.
-function resumenGuion(titulo: string, duracion: string, hooks: string[]): string {
-  const hs = hooks.slice(0, 3).map((h, i) => `${i + 1}. ${h}`).join('\n')
-  return `✅ "${titulo}" (${duracion || 'Reel'})\n\n💡 Hooks:\n${hs}\n\nYa está en la app → Contenidos. Botones para ajustarlo:`
+function resumenGuion(id: string, titulo: string, duracion: string, hooks: string[]): string {
+  // Formato único (aviso-core.ts): GUION · #A1B2 / título / estado / ganchos.
+  return textoAviso({
+    tipo: 'guion', id, titulo, estado: `Listo · ${duracion || 'Reel'} · ya está en Contenidos`,
+    lineas: [hooks.length ? `Ganchos:\n${hooks.slice(0, 3).map((h, i) => `${i + 1}. ${h}`).join('\n')}` : null],
+  })
 }
 
 function botonesGuion(id: string): TgButton[][] {
-  return [
-    [{ text: '✂️ Más corto', callback_data: `short:${id}` }, { text: '🔁 Otra versión', callback_data: `regen:${id}` }],
-    [{ text: '🗑 Descartar', callback_data: `del:${id}` }],
-  ]
+  return teclado(id, [
+    [{ text: 'Más corto', callback_data: `short:${id}` }, { text: 'Otra versión', callback_data: `regen:${id}` }],
+    [{ text: 'Descartar', callback_data: `del:${id}` }],
+  ])
 }
 
 async function tgDownload(token: string, fileId: string): Promise<{ data: ArrayBuffer; mime: string }> {
@@ -291,10 +295,10 @@ async function callbackInstagram(token: string, callbackId: string, chatId: numb
     await tgAnswerCallback(token, callbackId, res?.ok ? 'Aprobadas' : 'No se pudo')
     await tgSinBotones(token, chatId, messageId)
     await tgSend(token, chatId, !res?.ok
-      ? `No pude aprobarlas: ${out?.error ?? 'la fábrica no respondió'}. Podés hacerlo desde Contenidos.`
+      ? textoNoSePudo(null, `Aprobar todas: ${out?.error ?? 'la fábrica no respondió'}. Podés hacerlo desde Contenidos`)
       : out?.en_cola
-      ? `Aprobadas ${out.en_cola}. Se arman de a dos cada pocos minutos; cada pieza te llega acá antes de salir, programada para su día.`
-      : 'No quedaba ninguna por aprobar: ya estaban hechas o descartadas.')
+      ? textoHecho(null, `${out.en_cola} aprobadas. Se arman de a dos y cada pieza te llega antes de salir, programada`)
+      : textoHecho(null, 'No quedaba ninguna por aprobar'))
     return true
   }
 
@@ -306,8 +310,8 @@ async function callbackInstagram(token: string, callbackId: string, chatId: numb
     EdgeRuntime.waitUntil((async () => {
       const res = await fabrica({ action: 'proponer', manual: true, autor_id: await directorId(admin) })
       const out = await res?.json().catch(() => ({})) as { propuestas?: number; motivo?: string; error?: string } | undefined
-      if (!res?.ok) await tgSend(token, chatId, `No pude pedir propuestas: ${out?.error ?? 'la fábrica no respondió'}.`)
-      else if (!out?.propuestas) await tgSend(token, chatId, `No pedí otro lote: ${out?.motivo ?? 'ya hay propuestas esperando'}. Están en Contenidos.`)
+      if (!res?.ok) await tgSend(token, chatId, textoNoSePudo(null, `Pedir propuestas: ${out?.error ?? 'la fábrica no respondió'}`))
+      else if (!out?.propuestas) await tgSend(token, chatId, textoHecho(null, `No pedí otro lote: ${out?.motivo ?? 'ya hay propuestas esperando'}`))
     })().catch((e) => console.error('[telegram-webhook] cp_pedir', e)))
     return true
   }
@@ -321,6 +325,7 @@ async function callbackInstagram(token: string, callbackId: string, chatId: numb
       .eq('contenido_id', id).eq('red', 'tiktok').neq('estado', 'publicado').select('id')
     await tgAnswerCallback(token, callbackId, (data ?? []).length ? 'Anotado: está en TikTok' : 'Ya estaba anotado')
     await tgSinBotones(token, chatId, messageId)
+    if ((data ?? []).length) await tgSend(token, chatId, textoHecho(id, 'Anotado: está en TikTok'))
     return true
   }
 
@@ -329,7 +334,7 @@ async function callbackInstagram(token: string, callbackId: string, chatId: numb
       .eq('id', id).eq('estado', 'propuesta').select('titulo').maybeSingle()
     await tgAnswerCallback(token, callbackId, data ? 'Descartada' : 'Ya estaba confirmada o descartada')
     await tgSinBotones(token, chatId, messageId)
-    if (data) await tgSend(token, chatId, `Descartada: «${(data as { titulo: string }).titulo}». ¿Qué no te gustó?`, botonesMotivo('p', id))
+    if (data) await tgSend(token, chatId, textoHecho(id, `Descartada «${(data as { titulo: string }).titulo}». ¿Qué no te gustó?`), botonesMotivo('p', id))
     return true
   }
 
@@ -341,8 +346,8 @@ async function callbackInstagram(token: string, callbackId: string, chatId: numb
       const res = await fabrica({ action: 'hacer_propuesta', propuesta_id: id, autor_id: await directorId(admin) })
       const out = await res?.json().catch(() => ({})) as { textos?: { titulo?: string }; error?: string } | undefined
       await tgSend(token, chatId, res?.ok
-        ? `En la fábrica: «${out?.textos?.titulo ?? 'la pieza'}». En unos minutos te llega acá, ya programada para su día.`
-        : `No se pudo hacer la propuesta: ${out?.error ?? 'la fábrica no respondió'}. Podés reintentarla desde Contenidos.`)
+        ? textoHecho(id, `Aprobada «${out?.textos?.titulo ?? 'la pieza'}». Se arma y te llega acá programada para su día`)
+        : textoNoSePudo(id, `${out?.error ?? 'la fábrica no respondió'}. Podés reintentarla desde Contenidos`))
     })().catch((e) => console.error('[telegram-webhook] cp_si', e)))
     return true
   }
@@ -365,7 +370,8 @@ async function callbackInstagram(token: string, callbackId: string, chatId: numb
     const { data } = await admin.from('contenidos').update({ estado: 'borrador' }).eq('id', id).eq('estado', 'aprobado').select('id')
     await tgAnswerCallback(token, callbackId, (data ?? []).length ? 'No se publica' : 'Ya no estaba programada')
     await tgSinBotones(token, chatId, messageId)
-    if ((data ?? []).length) await tgSend(token, chatId, `No se publica: «${cont.titulo}». Queda como borrador en Contenidos; para que salga, programala desde ahí.`)
+    if ((data ?? []).length) await tgSend(token, chatId, textoHecho(id, `No se publica «${cont.titulo}». Queda como borrador`),
+      [[{ text: 'Programar', callback_data: `pz_prog:${id}` }], [botonVer(APP_AVISOS, id)]])
     return true
   }
 
@@ -378,7 +384,7 @@ async function callbackInstagram(token: string, callbackId: string, chatId: numb
     await tgAnswerCallback(token, callbackId, error ? 'No se pudo' : 'Sale ya')
     if (error) return true
     await tgSinBotones(token, chatId, messageId)
-    await tgSend(token, chatId, `Sale ya: «${cont.titulo}». Se publica en los próximos 15 minutos.`)
+    await tgSend(token, chatId, textoHecho(id, `Sale ya «${cont.titulo}»: se publica en los próximos 15 minutos`))
     return true
   }
 
@@ -401,7 +407,7 @@ async function callbackInstagram(token: string, callbackId: string, chatId: numb
     await tgAnswerCallback(token, callbackId, error ? 'No se pudo mover' : 'Movida')
     if (error) return true
     await tgSinBotones(token, chatId, messageId)
-    await tgSend(token, chatId, `Movida: «${cont.titulo}». Ahora sale sola el ${diaCorto(fecha, hora)}.`, botonesPiezaProgramada(id, formato))
+    await tgSend(token, chatId, textoHecho(id, `Movida «${cont.titulo}» al ${diaCorto(fecha, hora)}`), teclado(id, botonesPiezaProgramada(id, formato)))
     return true
   }
 
@@ -415,7 +421,7 @@ async function callbackInstagram(token: string, callbackId: string, chatId: numb
       estado: 'aprobado', publicar_el: fecha, publicar_hora: hora, instagram_error: null,
     }).eq('id', id)
     await tgAnswerCallback(token, callbackId, error ? 'No se pudo programar' : 'Programada')
-    if (!error) await tgSend(token, chatId, `Programada: «${cont.titulo}». Sale sola el ${diaCorto(fecha, hora)}.`)
+    if (!error) await tgSend(token, chatId, textoHecho(id, `Programada «${cont.titulo}» para el ${diaCorto(fecha, hora)}`), teclado(id, botonesPiezaProgramada(id, formato)))
     return true
   }
 
@@ -423,7 +429,7 @@ async function callbackInstagram(token: string, callbackId: string, chatId: numb
     await admin.from('contenidos').update({ estado: 'archivado' }).eq('id', id)
     await tgAnswerCallback(token, callbackId, 'Descartada')
     await tgSinBotones(token, chatId, messageId)
-    await tgSend(token, chatId, `Descartada: «${cont.titulo}». Queda archivada en Contenidos. ¿Qué no te gustó?`, botonesMotivo('z', id))
+    await tgSend(token, chatId, textoHecho(id, `Descartada «${cont.titulo}» (queda archivada). ¿Qué no te gustó?`), botonesMotivo('z', id))
     return true
   }
 
@@ -455,8 +461,9 @@ async function callbackInstagram(token: string, callbackId: string, chatId: numb
   await tgSinBotones(token, chatId, messageId)
   const yaToca = `${fecha} ${hora ?? '10:00'}` <= `${hoy} ${ahoraEnArgentina(new Date()).hora}`
   await tgSend(token, chatId, yaToca
-    ? `Programada: «${cont.titulo}». La fecha ya llegó, así que se publica en los próximos 15 minutos.`
-    : `Programada: «${cont.titulo}». Se publica sola el ${diaCorto(fecha, hora ?? '10:00')}.`)
+    ? textoHecho(id, `Programada «${cont.titulo}»: la fecha ya llegó, se publica en los próximos 15 minutos`)
+    : textoHecho(id, `Programada «${cont.titulo}» para el ${diaCorto(fecha, hora ?? '10:00')}`),
+    yaToca ? undefined : teclado(id, botonesPiezaProgramada(id, formato)))
   return true
 }
 
@@ -498,7 +505,7 @@ async function handleCallback(token: string, apiKey: string, callbackId: string,
       notas_internas: guion.notas_edicion || null,
     }).eq('id', id)
 
-    await tgEdit(token, chatId, messageId, resumenGuion(guion.titulo, guion.duracion_estimada, guion.hooks), botonesGuion(id))
+    await tgEdit(token, chatId, messageId, resumenGuion(id, guion.titulo, guion.duracion_estimada, guion.hooks), botonesGuion(id))
     return
   }
 
@@ -642,7 +649,7 @@ Deno.serve(async (req) => {
 
     await tgSend(
       token, chatId,
-      resumenGuion(guion.titulo, guion.duracion_estimada, guion.hooks),
+      resumenGuion(inserted.id, guion.titulo, guion.duracion_estimada, guion.hooks),
       botonesGuion(inserted.id),
     )
     return new Response('ok')

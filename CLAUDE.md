@@ -426,6 +426,18 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   Creator). `reels-fabrica` manda `voz_de` (`vozVideos()`, secreto `VOZ_VIDEOS=daniela` vuelve a Piper) y la VPS llama a
   ElevenLabs (`locucionMarco`; clave en `/etc/fabrica-contenidos/elevenlabs.env`, drop-in de systemd). Si ElevenLabs
   falla dos veces, la pieza da error: nunca mezcla voces. El costo va a `llm_costos` con uso `voz-elevenlabs`.
+- **Formato único de avisos (05/12/2026, pedido de Marco: «quiero que sea uniforme»):** todo aviso de Contenidos
+  (Telegram y push) sale de `_shared/aviso-core.ts` (puro, testeado en `aviso-core.test.ts`) y `_shared/avisos.ts`
+  (`avisar`, `teclado`, `costoPieza`, `pushMarco`). Primera línea `TIPO · Formato · #A1B2` (PROPUESTA, PIEZA LISTA,
+  PUBLICADA, LINKEDIN, GUÍA, NOTA WEB, GUION, ANUNCIO, AVISO, ERROR), después «título», el estado en una línea, el
+  detalle y `Costo: US$ x,xx` si la pieza tiene costo. Botones: acción principal, mover, sacar y al final «Ver en
+  Contenidos» (`/contenidos?tab=revisar&pieza=<id>`, que abre o resalta la pieza). Respuesta a un botón: una línea,
+  `Hecho · #A1B2 · …` (`textoHecho`/`textoNoSePudo`). Sin emojis (`sinEmojis` en `tgSend`). Push solo para lo que espera
+  el OK de Marco y para los errores (`llevaPush`); las `alertas` de piezas van con `payload.push: false` y
+  `payload.url` (`dispatch-alert-notification` los respeta). El código `#A1B2` (primeras 4 letras del id) se ve en las
+  tarjetas (`CodigoPieza`); el gasto de IA del mes está arriba de Para revisar (`GastoDelMes`). Guía para Marco:
+  `docs/contenidos/como-funciona.md`. Un aviso nuevo de Contenidos usa `avisar()`, nunca `sendMessage` suelto; los módulos
+  que testea vitest reciben `avisar` por parámetro (ej. `avisoGrilla(…, { avisar })`).
 - **Antes de pushear algo de `frontend/`**, `cd frontend && npm run build` tiene que pasar. **Después**, verificá que la Action quedó en verde: `gh run list --workflow deploy-frontend-cloudflare.yml -L 1`. Si falla, producción sigue con la versión anterior sin avisar a nadie.
 
 ## Comandos útiles

@@ -6,6 +6,7 @@
 // Las funciones puras (primerDiaLibre, textoDiaVacio) no tocan Deno: las prueba vitest.
 
 import { ahoraEnArgentina, sumarDias } from './instagram.ts'
+import { type BotonTg, botonVer, codigo, textoAviso } from './aviso-core.ts'
 import { esFormato, type FormatoPieza, NOMBRE_FORMATO } from './historias-core.ts'
 import { diaCorto, diaSemana, esDiaSinFeed, horaDefecto, SEMANA_FEED, TURNOS_HISTORIA, turnoHistoria } from './propuestas-core.ts'
 
@@ -149,22 +150,15 @@ export function botonesPiezaProgramada(id: string, formato: string | null | unde
 }
 
 /** Mensaje de la pieza que quedó programada sola. */
-export function textoPiezaProgramada(formato: FormatoPieza, titulo: string, fecha: string, hora: string, extra = ''): string {
-  const n = NOMBRE_FORMATO[formato]
-  const Nombre = n.nombre[0].toUpperCase() + n.nombre.slice(1)
-  const programada = n.articulo === 'la' ? 'programada' : 'programado'
-  return `${Nombre} ${n.listo}${extra} y ${programada} para el ${diaCorto(fecha, hora)}: «${titulo}». Sale sola a esa hora; podés publicarla ya, pasarla ${n.nombre === 'historia' ? 'al turno siguiente' : 'a otro día'} o sacarla con «No publicar».`
-}
-
 export interface BorradorListo { id: string; titulo: string; formato: FormatoPieza }
 
 export function textoDiaVacio(fecha: string, borradores: BorradorListo[]): string {
   const dia = diaCorto(fecha)
   if (!borradores.length) {
-    return `Para mañana (${dia}) no hay nada del feed programado en Instagram y no quedan piezas listas. Podés pedir propuestas o crear una pieza en Contenidos.`
+    return textoAviso({ tipo: 'aviso', estado: `Mañana (${dia}) no hay nada del feed`, lineas: ['No quedan piezas listas. Podés pedir propuestas o crear una pieza en Contenidos.'] })
   }
-  const lista = borradores.map((b, i) => `${i + 1}. ${NOMBRE_FORMATO[b.formato].nombre}: «${b.titulo}»`).join('\n')
-  return `Para mañana (${dia}) no hay nada del feed programado en Instagram. Estas piezas ya están listas:\n\n${lista}\n\nTocá la que quieras y sale mañana a la hora de su formato.`
+  const lista = borradores.map((b, i) => `${i + 1}. ${NOMBRE_FORMATO[b.formato].nombre} ${codigo(b.id)}: «${b.titulo}»`)
+  return textoAviso({ tipo: 'aviso', estado: `Mañana (${dia}) no hay nada del feed`, lineas: ['Piezas listas para programar:', ...lista, 'Tocá la que quieras y sale mañana a la hora de su formato.'] })
 }
 
 /**
@@ -189,9 +183,10 @@ export async function avisoDiaVacio(admin: Admin, ahora = new Date()): Promise<{
   const borradores = ((data ?? []) as { id: string; titulo: string; instagram_formato: string | null }[])
     .filter((b) => esFormato(b.instagram_formato))
     .map((b) => ({ id: b.id, titulo: b.titulo, formato: b.instagram_formato as FormatoPieza }))
-  const teclado = borradores.length
+  const teclado: BotonTg[][] = borradores.length
     ? borradores.map((b, i) => [{ text: `${i + 1}. Programar mañana`, callback_data: `pz_vacio:${b.id}` }])
     : [[{ text: 'Pedir propuestas', callback_data: 'cp_pedir:lote' }]]
+  teclado.push([botonVer((env('APP_URL') ?? 'https://app.marcorossi.com.ar').replace(/\/$/, ''), null)])
   await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ chat_id: chat, text: textoDiaVacio(manana, borradores), reply_markup: { inline_keyboard: teclado } }),

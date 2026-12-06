@@ -7,6 +7,8 @@
 //
 // Sin APIs de Deno: lo testea vitest desde frontend/src/test/grabaciones.test.ts.
 
+import { cabecera } from './aviso-core.ts'
+
 /** Lo que hace falta de un guion (Guion de guion-reel-core, que no se importa: trae Deno y el build del frontend lo lee). */
 export interface GuionParaGrabar {
   titulo: string
@@ -24,8 +26,9 @@ export const MAX_MB_TELEGRAM = 20
 export const DIAS_SIN_REPETIR_FUENTE = 60
 
 /** Texto del guion para leer en el teléfono antes de grabar (Telegram corta en 4096 caracteres). */
-export function textoGuionParaGrabar(g: GuionParaGrabar, i?: number, total?: number): string {
-  const cab = `Guion para grabar${i && total ? ` ${i}/${total}` : ''}: «${g.titulo}»${g.duracion_estimada ? ` (${g.duracion_estimada})` : ''}`
+export function textoGuionParaGrabar(g: GuionParaGrabar, i?: number, total?: number, id?: string | null): string {
+  // Formato único (aviso-core.ts): GUION · #A1B2 / título / estado.
+  const cab = [cabecera({ tipo: 'guion', id }), `«${g.titulo}»`, `Para grabar${i && total ? ` · ${i}/${total}` : ''}${g.duracion_estimada ? ` · ${g.duracion_estimada}` : ''}`].join('\n')
   const gancho = g.hooks[0] ? `Arrancá con: ${g.hooks[0]}` : ''
   const escenas = g.escenas
     .filter((e) => e.a_camara)

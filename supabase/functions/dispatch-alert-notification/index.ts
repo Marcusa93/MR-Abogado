@@ -47,6 +47,7 @@ interface AlertaRow {
   mensaje: string | null
   destinatario_id: string
   expediente_id: string | null
+  payload: { url?: string; push?: boolean } | null
 }
 
 function renderEmailHtml(titulo: string, mensaje: string, urlAbs: string | null): string {
@@ -103,11 +104,12 @@ Deno.serve(async (req) => {
   // Resolver datos de la alerta (DB o body directo)
   let tipo: string, usuario_id: string, titulo: string, mensaje: string, url: string | null
   let alertaId: string | null = null
+  let sinPush = false
 
   if (body.alerta_id) {
     const { data: alerta, error } = await admin
       .from('alertas')
-      .select('id, tipo, titulo, mensaje, destinatario_id, expediente_id')
+      .select('id, tipo, titulo, mensaje, destinatario_id, expediente_id, payload')
       .eq('id', body.alerta_id)
       .single()
     if (error || !alerta) return json(req, { error: 'Alerta no encontrada' }, 404)
@@ -117,7 +119,10 @@ Deno.serve(async (req) => {
     usuario_id = a.destinatario_id
     titulo = a.titulo
     mensaje = a.mensaje ?? ''
-    url = a.expediente_id ? `/expedientes/${a.expediente_id}` : null
+    // Contenidos (05/12/2026): la alerta trae su link (la pieza) y si va por push (solo lo que espera el OK de Marco y
+    // los errores; el resto queda en la campana y en Telegram).
+    url = a.payload?.url ?? (a.expediente_id ? `/expedientes/${a.expediente_id}` : null)
+    if (a.payload?.push === false) sinPush = true
   } else {
     if (!body.tipo || !body.usuario_id || !body.titulo) {
       return json(req, { error: 'Faltan campos (tipo, usuario_id, titulo)' }, 400)
@@ -171,7 +176,7 @@ Deno.serve(async (req) => {
   if (profErr || !profileRow) return json(req, { error: 'Usuario destinatario no encontrado' }, 404)
 
   const profile = profileRow as { email: string | null; notif_prefs: NotifPrefs | null }
-  const wantsPush = shouldNotify(profile.notif_prefs, tipo, 'push')
+  const wantsPush = !sinPush && shouldNotify(profile.notif_prefs, tipo, 'push')
   const wantsEmail = shouldNotify(profile.notif_prefs, tipo, 'email')
 
   const result = { pushed: false, emailed: false, skipped: [] as string[] }

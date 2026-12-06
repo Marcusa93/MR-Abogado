@@ -17,8 +17,8 @@ const guion = {
 
 describe('textoGuionParaGrabar', () => {
   it('trae el gancho, lo que hay que decir y cómo mandarlo', () => {
-    const t = textoGuionParaGrabar(guion, 1, 2)
-    expect(t.startsWith('Guion para grabar 1/2: «Te despidieron: los primeros tres pasos» (45 s)')).toBe(true)
+    const t = textoGuionParaGrabar(guion, 1, 2, 'a1b2c3d4')
+    expect(t.startsWith('GUION · #A1B2\n«Te despidieron: los primeros tres pasos»\nPara grabar · 1/2 · 45 s')).toBe(true)
     expect(t).toContain('Arrancá con: Si te despidieron hoy, no firmes nada todavía.')
     expect(t).toContain('Qué decir:\n1. No firmes nada que no entiendas.\n2. Pedí el telegrama por escrito.')
     expect(t).not.toContain('toma de documentos')
