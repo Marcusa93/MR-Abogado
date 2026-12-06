@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { CodigoPieza } from '@/components/contenidos/costo-pieza'
 import {
-  AlertTriangle, Check, ChevronDown, ChevronRight, Clapperboard, GalleryHorizontal, Image as ImageIcon, Loader2, Mic,
+  AlertTriangle, Check, Clapperboard, GalleryHorizontal, Image as ImageIcon, Loader2, Mic,
   Smartphone, Sparkles, X, type LucideIcon,
 } from 'lucide-react'
 import {
@@ -192,13 +192,13 @@ export function TarjetaPropuesta({ p, sabado = false, onDecidida, registrar }: {
 
 /** Un grupo del lote (feed o historias), con su «Aprobar todas» y su «Pedir». */
 function GrupoPropuestas({ tipo, propuestas }: { tipo: 'feed' | 'historias'; propuestas: PropuestaContenido[] }) {
-  const pedir = usePedirPropuestas()
   const aprobar = useAprobarLote()
   const esperando = propuestas.filter((p) => p.estado === 'propuesta')
   // El lote más nuevo con propuestas esperando: «Aprobar todas» confirma las que no se descartaron.
   const lote = esperando.map((p) => p.lote).sort().pop() ?? null
   const delLote = lote ? esperando.filter((p) => p.lote === lote).length : 0
   const historias = tipo === 'historias'
+  if (!esperando.length) return null
 
   const aprobarTodas = () => {
     if (!lote) return
@@ -207,10 +207,6 @@ function GrupoPropuestas({ tipo, propuestas }: { tipo: 'feed' | 'historias'; pro
       onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudieron aprobar'),
     })
   }
-  const pedirAhora = () => pedir.mutate(tipo, {
-    onSuccess: (r) => toast.success(`${r.propuestas} ${historias ? 'historias' : 'propuestas'} nuevas. También te llegan por Telegram.`),
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudieron pedir'),
-  })
 
   return (
     <div className="space-y-3">
@@ -218,8 +214,8 @@ function GrupoPropuestas({ tipo, propuestas }: { tipo: 'feed' | 'historias'; pro
         <div className="mr-auto">
           <h3 className="flex items-center gap-1.5 text-[13px] font-bold text-zinc-900 dark:text-white">
             {historias ? <Smartphone className="h-4 w-4" /> : <Clapperboard className="h-4 w-4" />}
-            {historias ? 'Historias de la semana' : 'Feed de la semana'}
-            {esperando.length > 0 && <span className="rounded-full bg-cyan-500/20 px-1.5 text-[10px] font-bold text-cyan-800 dark:text-cyan-200">{esperando.length}</span>}
+            {historias ? 'Historias' : 'Feed'}
+            <span className="rounded-full bg-cyan-500/20 px-1.5 text-[10px] font-bold text-cyan-800 dark:text-cyan-200">{esperando.length}</span>
           </h3>
           <p className="text-[11px] text-zinc-500">
             {historias
@@ -232,18 +228,26 @@ function GrupoPropuestas({ tipo, propuestas }: { tipo: 'feed' | 'historias'; pro
             {aprobar.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />} Aprobar {historias ? 'las' : 'todas'} ({delLote})
           </button>
         )}
-        <button type="button" onClick={pedirAhora} disabled={pedir.isPending} className="btn btn-secondary btn-sm">
-          {pedir.isPending ? <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Pensando…</> : <><Sparkles className="h-3.5 w-3.5" /> Pedir {historias ? 'historias' : 'propuestas'}</>}
-        </button>
       </div>
-      {propuestas.length === 0 ? (
-        <p className="text-xs italic text-zinc-500">{historias ? 'No hay historias pendientes.' : 'No hay propuestas del feed pendientes.'} Pedí un lote o esperá al sábado.</p>
-      ) : (
-        <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {propuestas.map((p) => <Tarjeta key={p.id} p={p} />)}
-        </ul>
-      )}
+      <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        {esperando.map((p) => <Tarjeta key={p.id} p={p} />)}
+      </ul>
     </div>
+  )
+}
+
+/** Pedir un lote ahora (el del feed o el de historias), sin esperar al sábado. */
+function PedirLote({ tipo }: { tipo: 'feed' | 'historias' }) {
+  const pedir = usePedirPropuestas()
+  const historias = tipo === 'historias'
+  const pedirAhora = () => pedir.mutate(tipo, {
+    onSuccess: (r) => toast.success(`${r.propuestas} ${historias ? 'historias' : 'propuestas'} nuevas: están en Pendientes y en Telegram.`),
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudieron pedir'),
+  })
+  return (
+    <button type="button" onClick={pedirAhora} disabled={pedir.isPending} className="btn btn-primary btn-sm">
+      {pedir.isPending ? <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Pensando…</> : <><Sparkles className="h-3.5 w-3.5" /> {historias ? 'Historias de la semana' : 'Feed de la semana'}</>}
+    </button>
   )
 }
 
@@ -256,7 +260,7 @@ function PedirConIndicaciones() {
     pedir.mutate({ indicaciones: texto.trim() }, {
       onSuccess: (r) => {
         if (!r.propuestas) { toast.info(r.motivo ?? 'No salió ninguna propuesta'); return }
-        toast.success(`${r.propuestas} propuestas nuevas${r.entendido ? ` (${r.entendido})` : ''}. Están abajo y en Telegram.`)
+        toast.success(`${r.propuestas} propuestas nuevas${r.entendido ? ` (${r.entendido})` : ''}. Están en Pendientes y en Telegram.`)
         setTexto('')
       },
       onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudieron pedir'),
@@ -288,7 +292,7 @@ function PedirTemporada() {
     pedir.mutate({ temporada: cantidad, temas: temas.trim() }, {
       onSuccess: (r) => {
         if (!r.propuestas) { toast.info(r.motivo ?? 'No salió ningún capítulo'); return }
-        toast.success(`${r.propuestas} capítulos nuevos para aprobar. Están abajo y en Telegram.`)
+        toast.success(`${r.propuestas} capítulos nuevos para aprobar. Están en Pendientes y en Telegram.`)
         setTemas('')
       },
       onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudieron pedir'),
@@ -318,45 +322,55 @@ function PedirTemporada() {
   )
 }
 
+/** Pendientes › las ideas que esperan el OK (aprobar no publica: manda a fabricar y se programa sola). */
 export function PropuestasPanel() {
-  const { data: propuestas = [], isLoading } = usePropuestasContenido()
-  const [open, setOpen] = useState(true)
-  const pendientes = propuestas.filter((p) => p.estado === 'propuesta').length
-  const feed = propuestas.filter((p) => p.formato !== 'historia')
-  const historias = propuestas.filter((p) => p.formato === 'historia')
-
+  const { data: propuestas = [] } = usePropuestasContenido()
+  const esperando = propuestas.filter((p) => p.estado === 'propuesta')
+  if (!esperando.length) return null
   return (
-    <section id="paso-ideas" className="scroll-mt-20 overflow-hidden rounded-2xl border border-cyan-500/25 bg-cyan-500/[0.03]">
-      <div className="flex flex-wrap items-center gap-2 px-4 py-3">
-        <button type="button" onClick={() => setOpen((o) => !o)} className="flex items-center gap-2 text-left">
-          {open ? <ChevronDown className="h-4 w-4 text-cyan-700 dark:text-cyan-300" /> : <ChevronRight className="h-4 w-4 text-cyan-700 dark:text-cyan-300" />}
-          <Sparkles className="h-4 w-4 text-cyan-700 dark:text-cyan-300" />
-          <span className="text-sm font-bold text-zinc-900 dark:text-white">Paso 1 · Ideas para aprobar (Instagram)</span>
-          {pendientes > 0 && (
-            <span className="rounded-full bg-cyan-500/20 px-1.5 text-[10px] font-bold text-cyan-800 dark:text-cyan-200">{pendientes}</span>
-          )}
-        </button>
+    <section id="paso-ideas" className="scroll-mt-20 space-y-5 rounded-2xl border border-cyan-500/25 bg-cyan-500/[0.03] p-4">
+      <div>
+        <h2 className="flex items-center gap-2 text-sm font-bold text-zinc-900 dark:text-white">
+          <Sparkles className="h-4 w-4 text-cyan-700 dark:text-cyan-300" /> Ideas para Instagram ({esperando.length})
+        </h2>
+        <p className="text-[11.5px] text-zinc-600 dark:text-zinc-400">
+          Antes de aprobar podés cambiar el texto, la fecha, la voz o el fondo. «Aprobar y fabricar» no publica: se arma y
+          queda programada para su día (te llega por Telegram con «No publicar»).
+        </p>
       </div>
-      {open && (
-        <div className="space-y-6 px-4 pb-4">
-          <p className="text-[11.5px] text-zinc-600 dark:text-zinc-400">
-            Los sábados llegan dos lotes para la semana que viene, también por Telegram: el feed (una pieza por día) y las
-            historias (dos por día). Nada se arma hasta que tocás «Aprobar y fabricar»; antes podés cambiar el texto, la
-            fecha, la voz o el fondo. Aprobar no publica: manda a fabricar (paso 2) y, cuando termina, queda programada
-            para su día (paso 4) y te llega por Telegram con «No publicar».
-          </p>
-          {isLoading ? (
-            <p className="flex items-center gap-2 text-xs text-zinc-500"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Cargando…</p>
-          ) : (
-            <>
-              <PedirTemporada />
-              <PedirConIndicaciones />
-              <GrupoPropuestas tipo="feed" propuestas={feed} />
-              <GrupoPropuestas tipo="historias" propuestas={historias} />
-            </>
-          )}
-        </div>
-      )}
+      <GrupoPropuestas tipo="feed" propuestas={propuestas.filter((p) => p.formato !== 'historia')} />
+      <GrupoPropuestas tipo="historias" propuestas={propuestas.filter((p) => p.formato === 'historia')} />
     </section>
+  )
+}
+
+/** En marcha › las ideas aprobadas que esperan turno en la fábrica, las que se están armando y las que fallaron. */
+export function PropuestasEnMarcha() {
+  const { data: propuestas = [] } = usePropuestasContenido()
+  const enMarcha = propuestas.filter((p) => p.estado !== 'propuesta')
+  if (!enMarcha.length) return null
+  return (
+    <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+      {enMarcha.map((p) => <Tarjeta key={p.id} p={p} />)}
+    </ul>
+  )
+}
+
+/** Crear › pedir propuestas: el lote de la semana, a medida o una temporada de Martín. */
+export function PedirPropuestas() {
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap gap-2">
+        <PedirLote tipo="feed" />
+        <PedirLote tipo="historias" />
+      </div>
+      <details className="rounded-xl border border-zinc-200 px-3 py-2 dark:border-white/10">
+        <summary className="cursor-pointer text-[12px] font-semibold text-zinc-700 dark:text-zinc-300">A medida o temporada de Martín</summary>
+        <div className="mt-3 space-y-3">
+          <PedirConIndicaciones />
+          <PedirTemporada />
+        </div>
+      </details>
+    </div>
   )
 }

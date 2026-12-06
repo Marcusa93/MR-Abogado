@@ -10,7 +10,7 @@ import {
   Instagram, Linkedin, Facebook, Twitter, Mail, Send, MessageSquare,
   BookOpen, Video, Hash, LayoutGrid, List as ListIcon, ChevronLeft, ChevronRight,
   CalendarDays, CalendarRange, FolderOpen, Clapperboard, ImagePlus, Clock, Scissors,
-  Inbox, Library, Wand2, PenLine, Lightbulb, BarChart3, BookOpenText, MessageSquareText, Grid3x3, CheckSquare, Archive,
+  Inbox, Library, Wand2, Factory, Film, Camera, PenLine, Lightbulb, BarChart3, BookOpenText, MessageSquareText, Grid3x3, CheckSquare, Archive,
 } from 'lucide-react'
 import {
   useContenidos, useCreateContenido, useUpdateContenido, useDeleteContenido,
@@ -23,12 +23,14 @@ import { GuionReelDialog, GuionReelViewer } from '@/components/contenidos/guion-
 import { IdeasQueue } from '@/components/contenidos/ideas-queue'
 import { HacerReelsDialog, ImagenFirmada, MediaContenido, TiraCarrusel } from '@/components/contenidos/reels'
 import { HacerPiezaDialog } from '@/components/contenidos/piezas'
-import { PropuestasPanel } from '@/components/contenidos/propuestas'
+import { PedirPropuestas, PropuestasEnMarcha, PropuestasPanel } from '@/components/contenidos/propuestas'
 import { BancoEstudioPanel } from '@/components/contenidos/banco-estudio'
 import { OtrasRedesDeContenido } from '@/components/contenidos/otras-redes'
-import { Circuito, ParaRevisar } from '@/components/contenidos/para-revisar'
+import { Circuito, EnMarcha, ParaProgramar, ProximosDias, pasosDe, type PasoCircuito } from '@/components/contenidos/para-revisar'
+import { GuionesParaAprobar, useGuionesVideo } from '@/components/contenidos/guiones-video'
 import { GastoDelMes } from '@/components/contenidos/estado-sistema'
 import { GuiasPanel } from '@/components/contenidos/guias'
+import { useEntrevistasGuia, useGuias } from '@/hooks/use-guias'
 import { EditarConIA } from '@/components/contenidos/editar-con-ia'
 import { PalabrasClavePanel } from '@/components/contenidos/palabras-clave'
 import { EntradaModoSabado } from '@/components/contenidos/revision-sabado'
@@ -226,26 +228,36 @@ function DriveVideoButton({ onPicked, disabled }: { onPicked: (fileId: string) =
 // Resultados trae recharts: se baja solo al abrir la pestaña.
 const ResultadosPanel = lazy(() => import('@/components/contenidos/resultados'))
 
-// Pestañas de Contenidos, una por momento del trabajo (01/12/2026: antes todo estaba en una sola pantalla).
-// 02/12/2026: cinco pestañas (antes ocho). Los links viejos siguen andando: todo → calendario en tablero, palabras →
-// guías, banco → crear.
-type Pestana = 'revisar' | 'crear' | 'calendario' | 'guias' | 'resultados'
+// Pestañas de Contenidos (06/12/2026, pedido de Marco: «que esté todo más claro»; antes cinco con todo mezclado en
+// «Para revisar»): Pendientes (solo lo que espera el OK), En marcha (lo que se fabrica y lo que falló), Calendario
+// (próximos días, cómo queda el perfil y el mes), Crear (tres caminos y «Más opciones»), Biblioteca (todo lo hecho,
+// guías, palabras clave, ideas y banco) y Resultados. Los links viejos siguen andando por ALIAS: los avisos de Telegram
+// usan ?tab=revisar&pieza=<id>.
+type Pestana = 'pendientes' | 'marcha' | 'calendario' | 'crear' | 'biblioteca' | 'resultados'
 const PESTANAS: { id: Pestana; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: 'revisar', label: 'Para revisar', icon: Inbox },
-  { id: 'crear', label: 'Crear', icon: Wand2 },
+  { id: 'pendientes', label: 'Pendientes', icon: Inbox },
+  { id: 'marcha', label: 'En marcha', icon: Factory },
   { id: 'calendario', label: 'Calendario', icon: CalendarDays },
-  { id: 'guias', label: 'Guías y palabras', icon: BookOpenText },
+  { id: 'crear', label: 'Crear', icon: Wand2 },
+  { id: 'biblioteca', label: 'Biblioteca', icon: Library },
   { id: 'resultados', label: 'Resultados', icon: BarChart3 },
 ]
-const ALIAS: Record<string, Pestana> = { todo: 'calendario', palabras: 'guias', banco: 'crear' }
+const ALIAS: Record<string, Pestana> = { revisar: 'pendientes', todo: 'biblioteca', palabras: 'biblioteca', banco: 'biblioteca', guias: 'biblioteca' }
 const esPestana = (v: string | null): v is Pestana => PESTANAS.some((p) => p.id === v)
-type VistaCalendario = 'calendario' | 'agenda' | 'grilla' | 'tablero' | 'lista'
+type VistaCalendario = 'proximos' | 'grilla' | 'mes'
+type VistaBiblioteca = 'todo' | 'guias' | 'palabras' | 'ideas' | 'banco'
+const VISTAS_BIBLIOTECA: [VistaBiblioteca, string, React.ComponentType<{ className?: string }>][] = [
+  ['todo', 'Todo lo hecho', ListIcon], ['guias', 'Guías', BookOpenText], ['palabras', 'Palabras clave', MessageSquareText],
+  ['ideas', 'Ideas', Lightbulb], ['banco', 'Banco de fotos', Camera],
+]
 
 export default function ContenidosPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const tabUrl = searchParams.get('tab')
-  const pestana: Pestana = esPestana(tabUrl) ? tabUrl : (tabUrl && ALIAS[tabUrl]) || 'revisar'
-  const [subGuias, setSubGuias] = useState<'guias' | 'palabras'>(tabUrl === 'palabras' ? 'palabras' : 'guias')
+  const pestana: Pestana = esPestana(tabUrl) ? tabUrl : (tabUrl && ALIAS[tabUrl]) || 'pendientes'
+  const [vistaBiblioteca, setVistaBiblioteca] = useState<VistaBiblioteca>(
+    tabUrl === 'palabras' || tabUrl === 'banco' || tabUrl === 'guias' ? tabUrl : 'todo')
+  const [tableroBiblioteca, setTableroBiblioteca] = useState(false)
   const irA = (t: Pestana) => setSearchParams((prev) => {
     const p = new URLSearchParams(prev)
     p.set('tab', t)
@@ -262,9 +274,8 @@ export default function ContenidosPage() {
   const [viewingGuion, setViewingGuion] = useState<Contenido | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const [verPublicadas, setVerPublicadas] = useState(false)
-  // Dentro de Calendario: calendario o lista; dentro de Todo: tablero o lista.
-  const [vistaCalendario, setVistaCalendario] = useState<VistaCalendario>(tabUrl === 'todo' ? 'tablero'
-    : typeof window !== 'undefined' && window.matchMedia('(max-width: 639px)').matches ? 'agenda' : 'calendario')
+  const [vistaCalendario, setVistaCalendario] = useState<VistaCalendario>('proximos')
+  const [piezaFormato, setPiezaFormato] = useState<'historia' | 'video'>('historia')
   const videoInputRef = useRef<HTMLInputElement>(null)
   const [genStage, setGenStage] = useState<string | null>(null)
   const [filtrosOpen, setFiltrosOpen] = useState(false)
@@ -340,7 +351,10 @@ export default function ContenidosPage() {
   const ideas = useMemo(() => contenidosRaw.filter((c) => parseIdea(c)), [contenidosRaw])
   const contenidos = useMemo(() => contenidosRaw.filter((c) => !parseIdea(c)), [contenidosRaw])
 
-  // Link de un aviso (Telegram o push): ?pieza=<id> abre la pieza o, si es una propuesta, la resalta en la lista.
+  const { data: propuestas = [] } = usePropuestasContenido()
+
+  // Link de un aviso (Telegram o push): ?pieza=<id> abre la pieza o, si es una propuesta, la resalta en su pestaña
+  // (Pendientes si espera el OK; En marcha si ya se aprobó o falló).
   const piezaUrl = searchParams.get('pieza')
   useEffect(() => {
     if (!piezaUrl || isLoading) return
@@ -351,6 +365,9 @@ export default function ContenidosPage() {
     }, { replace: true })
     const c = contenidos.find((x) => x.id === piezaUrl)
     if (c) { abrirContenido(c); quitar(); return }
+    const prop = propuestas.find((x) => x.id === piezaUrl)
+    const destino: Pestana | null = prop ? (prop.estado === 'propuesta' ? 'pendientes' : 'marcha') : null
+    if (destino && destino !== pestana) { irA(destino); return }
     let intentos = 0
     const t = window.setInterval(() => {
       const el = document.getElementById(`pieza-${piezaUrl}`)
@@ -366,12 +383,24 @@ export default function ContenidosPage() {
     }, 250)
     return () => window.clearInterval(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [piezaUrl, isLoading, contenidos])
+  }, [piezaUrl, isLoading, contenidos, propuestas, pestana])
 
-  const { data: propuestas = [] } = usePropuestasContenido()
-  const pendientesRevisar = useMemo(() => propuestas.filter((p) => p.estado === 'propuesta').length
-    + contenidos.filter((c) => c.reel_estado === 'listo' && (c.estado === 'borrador' || c.estado === 'en_revision') && !c.instagram_media_id).length,
-  [propuestas, contenidos])
+  // Cuántas cosas esperan el OK (pestaña Pendientes) y cuántas fallaron (En marcha).
+  const { data: guionesVideo = [] } = useGuionesVideo()
+  const { data: guias = [] } = useGuias()
+  const { data: entrevistas = [] } = useEntrevistasGuia()
+  const pasos = useMemo(() => pasosDe(contenidos), [contenidos])
+  const guiasEsperando = guias.filter((g) => g.estado === 'en_aprobacion').length + entrevistas.filter((e) => e.estado === 'preguntando').length
+  const pendientesRevisar = propuestas.filter((p) => p.estado === 'propuesta').length + pasos.listas.length + pasos.linkedin.length
+    + guionesVideo.filter((g) => g.estado === 'esperando').length + guiasEsperando
+  const conProblemas = pasos.conError.length + propuestas.filter((p) => p.estado === 'error').length
+  const propuestasEnMarcha = propuestas.some((p) => p.estado !== 'propuesta')
+  const irAPaso = (paso: PasoCircuito) => {
+    if (paso === 'armando') return irA('marcha')
+    if (paso === 'programado') { setVistaCalendario('proximos'); return irA('calendario') }
+    document.getElementById(paso === 'ideas' ? 'paso-ideas' : 'paso-listas')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+  const abrirBiblioteca = (v: VistaBiblioteca) => { setVistaBiblioteca(v); irA('biblioteca') }
 
   const countsByEstado = useMemo(() => {
     const c: Partial<Record<EstadoContenido, number>> = {}
@@ -449,7 +478,7 @@ export default function ContenidosPage() {
       <Breadcrumb items={[{ label: 'Contenidos' }]} />
       <PageHeader
         title="Contenidos"
-        subtitle="Lo que hay que revisar, crear y publicar en las redes del estudio."
+        subtitle="Lo que espera tu OK, lo que se está haciendo y lo que sale en las redes del estudio."
         actions={
           <button onClick={() => irA('crear')} className="btn btn-primary">
             <Plus className="h-4 w-4" /> Crear
@@ -472,8 +501,11 @@ export default function ContenidosPage() {
                 className="px-3 text-xs font-semibold"
               >
                 <Icono className="h-4 w-4" /> {t.label}
-                {t.id === 'revisar' && pendientesRevisar > 0 && (
+                {t.id === 'pendientes' && pendientesRevisar > 0 && (
                   <span className="ml-1 rounded-full bg-cyan-500/20 px-1.5 text-[10px] font-bold tabular-nums text-cyan-800 dark:text-cyan-200">{pendientesRevisar}</span>
+                )}
+                {t.id === 'marcha' && conProblemas > 0 && (
+                  <span className="ml-1 rounded-full bg-rose-500/20 px-1.5 text-[10px] font-bold tabular-nums text-rose-800 dark:text-rose-200" title="Con problemas">{conProblemas}</span>
                 )}
               </button>
             )
@@ -481,24 +513,101 @@ export default function ContenidosPage() {
         </div>
       </div>
 
-      {pestana === 'revisar' && (
+      {pestana === 'pendientes' && (
         <div className="space-y-6">
-          <Circuito contenidos={contenidos} />
-          <GastoDelMes onVer={() => irA('resultados')} />
           <EntradaModoSabado contenidos={contenidos} onAbrir={abrirContenido} />
+          <GuionesParaAprobar />
           <PropuestasPanel />
-          {isLoading ? cargando : <ParaRevisar contenidos={contenidos} onAbrir={abrirContenido} onCalendario={() => irA('calendario')} />}
+          {isLoading ? cargando : <ParaProgramar contenidos={contenidos} onAbrir={abrirContenido} />}
+          {guiasEsperando > 0 && (
+            <section className="flex flex-wrap items-center gap-3 rounded-2xl border border-zinc-200 p-4 dark:border-white/10">
+              <BookOpenText className="h-5 w-5 text-[var(--brand-accent)]" />
+              <div className="min-w-0 flex-1">
+                <h2 className="text-sm font-bold text-zinc-900 dark:text-white">Guías ({guiasEsperando})</h2>
+                <p className="text-[12px] text-zinc-500">Para publicar o con preguntas de la IA antes de escribirlas.</p>
+              </div>
+              <button type="button" onClick={() => abrirBiblioteca('guias')} className="btn btn-secondary btn-sm">Ver guías</button>
+            </section>
+          )}
+          <details className="app-card p-4">
+            <summary className="cursor-pointer text-sm font-bold text-zinc-900 dark:text-white">Cómo funciona</summary>
+            <div className="mt-3 space-y-2">
+              <p className="text-[12px] text-zinc-600 dark:text-zinc-400">
+                Acá solo aparece lo que espera tu OK. Lo que se está armando está en «En marcha» y lo que ya tiene día, en
+                «Calendario». Las ideas que aprobás se fabrican y quedan programadas solas; lo que creás a mano vuelve acá
+                para ponerle día.
+              </p>
+              <Circuito contenidos={contenidos} onPaso={irAPaso} />
+            </div>
+          </details>
+        </div>
+      )}
+
+      {pestana === 'marcha' && (
+        isLoading ? cargando : (
+          <EnMarcha contenidos={contenidos} onAbrir={abrirContenido} propuestas={propuestasEnMarcha ? <PropuestasEnMarcha /> : undefined} />
+        )
+      )}
+
+      {pestana === 'calendario' && (
+        <div className="space-y-4">
+          <div className="segmented inline-flex" role="group" aria-label="Vista del calendario">
+            {([
+              ['proximos', 'Próximos días', ListIcon], ['grilla', 'Cómo queda el perfil', Grid3x3], ['mes', 'Mes', CalendarDays],
+            ] as const).map(([id, label, Icono]) => (
+              <button key={id} onClick={() => setVistaCalendario(id)} aria-pressed={vistaCalendario === id} className="px-2.5 text-xs font-semibold">
+                <Icono className="h-4 w-4" /> {label}
+              </button>
+            ))}
+          </div>
+          {isLoading ? cargando : vistaCalendario === 'proximos' ? (() => {
+            // Lo ya publicado queda abajo, plegado, del más nuevo al más viejo (06/12/2026: arriba confundía).
+            const hoy = hoyISO()
+            const yaSalieron = contenidos.filter((c) => c.publicar_el && c.estado !== 'archivado'
+              && (c.estado === 'publicado' || (c.publicar_el < hoy && !!c.publicado_at)))
+              .sort((a, b) => (b.publicar_el ?? '').localeCompare(a.publicar_el ?? ''))
+            return (
+              <div className="space-y-4">
+                <ProximosDias contenidos={contenidos} onAbrir={abrirContenido} />
+                {yaSalieron.length > 0 && (
+                  <div className="space-y-3">
+                    <button type="button" onClick={() => setVerPublicadas((v) => !v)} aria-expanded={verPublicadas} className="chip">
+                      {verPublicadas ? 'Ocultar lo ya publicado' : `Ya publicado (${yaSalieron.length})`}
+                    </button>
+                    {verPublicadas && (
+                      <ListaContenidos contenidos={yaSalieron} onAbrir={abrirContenido} onEliminar={(id) => setConfirmDelete(id)} />
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })() : vistaCalendario === 'grilla' ? (
+            <GrillaPerfil contenidos={contenidos} onAbrir={abrirContenido} />
+          ) : (
+            <ContenidoCalendar
+              contenidos={contenidos.filter((c) => c.estado !== 'archivado')}
+              onEdit={abrirContenido}
+              onCreateForDate={(fecha) => {
+                setInitialPublicarEl(fecha)
+                setEditing(null)
+                setDialogOpen(true)
+              }}
+            />
+          )}
         </div>
       )}
 
       {pestana === 'crear' && (
         <div className="space-y-6">
           <CrearPanel
-            onPieza={() => setPiezaOpen(true)}
+            pedirPropuestas={<PedirPropuestas />}
+            onVideo={() => { setPiezaFormato('video'); setPiezaOpen(true) }}
+            onPieza={() => { setPiezaFormato('historia'); setPiezaOpen(true) }}
             onReels={() => setReelsOpen(true)}
             onGuion={() => setGuionDialogOpen(true)}
             onPlanMes={() => setCalendarioOpen(true)}
             onAMano={() => { setEditing(null); setDialogOpen(true) }}
+            onIdeas={() => abrirBiblioteca('ideas')}
             desdeVideo={
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -534,108 +643,72 @@ export default function ContenidosPage() {
               <p className="mt-1 text-[11px] text-cyan-700/80 dark:text-cyan-300/70">Escribiendo con tu voz para cada red. Puede tardar 1-2 min — no cierres la pestaña.</p>
             </div>
           )}
-          <div id="cola-de-ideas"><IdeasQueue ideas={ideas} /></div>
-          <div id="banco"><BancoEstudioPanel abiertoInicial={tabUrl === 'banco'} /></div>
         </div>
       )}
 
-      {pestana === 'calendario' && (
+      {pestana === 'biblioteca' && (
         <div className="space-y-4">
           <div className="-mx-1 overflow-x-auto px-1">
-          <div className="segmented inline-flex min-w-max" role="group" aria-label="Vista del calendario">
-            {([
-              ['calendario', 'Calendario', CalendarDays], ['agenda', 'Agenda', ListIcon], ['grilla', 'Grilla', Grid3x3],
-              ['tablero', 'Tablero', LayoutGrid], ['lista', 'Todo', ListIcon],
-            ] as const).map(([id, label, Icono]) => (
-              <button key={id} onClick={() => { setVistaCalendario(id); setSeleccion(null) }} aria-pressed={vistaCalendario === id} className="px-2.5 text-xs font-semibold">
-                <Icono className="h-4 w-4" /> {label}
-              </button>
-            ))}
+            <div className="segmented inline-flex min-w-max" role="group" aria-label="Sección de la biblioteca">
+              {VISTAS_BIBLIOTECA.map(([id, label, Icono]) => (
+                <button key={id} onClick={() => { setVistaBiblioteca(id); setSeleccion(null) }} aria-pressed={vistaBiblioteca === id} className="px-2.5 text-xs font-semibold">
+                  <Icono className="h-4 w-4" /> {label}
+                </button>
+              ))}
+            </div>
           </div>
-          </div>
-          {/* Calendario y agenda muestran lo que va a salir (sin archivados); tablero y «Todo», todo, con filtros. */}
-          {(vistaCalendario === 'tablero' || vistaCalendario === 'lista') && filtros}
-          {(vistaCalendario === 'agenda' || vistaCalendario === 'lista') && contenidos.length > 0 && (
-            <button type="button" onClick={() => setSeleccion((s) => (s ? null : new Set()))} aria-pressed={!!seleccion} className="chip">
-              <CheckSquare className="h-3.5 w-3.5" /> {seleccion ? 'Terminar de elegir' : 'Elegir varias'}
-            </button>
-          )}
-          {isLoading ? cargando : contenidos.length === 0 ? vacio : vistaCalendario === 'calendario' ? (
-            <ContenidoCalendar
-              contenidos={contenidos.filter((c) => c.estado !== 'archivado')}
-              onEdit={abrirContenido}
-              onCreateForDate={(fecha) => {
-                setInitialPublicarEl(fecha)
-                setEditing(null)
-                setDialogOpen(true)
-              }}
-            />
-          ) : vistaCalendario === 'agenda' ? (() => {
-            // La agenda es lo que viene (06/12/2026, Marco: lo ya publicado seguía arriba de todo y confundía). Lo
-            // publicado queda abajo, plegado, del más nuevo al más viejo.
-            const hoy = hoyISO()
-            const agendadas = contenidos.filter((c) => c.publicar_el && c.estado !== 'archivado')
-            const yaSalieron = agendadas.filter((c) => c.estado === 'publicado' || (c.publicar_el! < hoy && !!c.publicado_at))
-            const vienen = agendadas.filter((c) => !yaSalieron.includes(c)).sort((a, b) => (a.publicar_el ?? '').localeCompare(b.publicar_el ?? ''))
-            return (
-              <div className="space-y-4">
-                {vienen.length ? (
-                  <ListaContenidos contenidos={vienen} onAbrir={abrirContenido} onEliminar={(id) => setConfirmDelete(id)} seleccion={seleccion} onToggle={toggleSel} />
-                ) : <p className="text-sm text-zinc-500">No hay nada programado para los próximos días.</p>}
-                {yaSalieron.length > 0 && (
-                  <div className="space-y-3">
-                    <button type="button" onClick={() => setVerPublicadas((v) => !v)} aria-expanded={verPublicadas} className="chip">
-                      {verPublicadas ? 'Ocultar lo ya publicado' : `Ya publicado (${yaSalieron.length})`}
-                    </button>
-                    {verPublicadas && (
-                      <ListaContenidos contenidos={[...yaSalieron].sort((a, b) => (b.publicar_el ?? '').localeCompare(a.publicar_el ?? ''))}
-                        onAbrir={abrirContenido} onEliminar={(id) => setConfirmDelete(id)} seleccion={seleccion} onToggle={toggleSel} />
-                    )}
-                  </div>
+          {vistaBiblioteca === 'todo' && (
+            <>
+              {filtros}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="segmented inline-flex" role="group" aria-label="Lista o tablero">
+                  <button onClick={() => setTableroBiblioteca(false)} aria-pressed={!tableroBiblioteca} className="px-2.5 text-xs font-semibold">
+                    <ListIcon className="h-4 w-4" /> Lista
+                  </button>
+                  <button onClick={() => { setTableroBiblioteca(true); setSeleccion(null) }} aria-pressed={tableroBiblioteca} className="px-2.5 text-xs font-semibold">
+                    <LayoutGrid className="h-4 w-4" /> Tablero
+                  </button>
+                </div>
+                {!tableroBiblioteca && contenidos.length > 0 && (
+                  <button type="button" onClick={() => setSeleccion((s) => (s ? null : new Set()))} aria-pressed={!!seleccion} className="chip">
+                    <CheckSquare className="h-3.5 w-3.5" /> {seleccion ? 'Terminar de elegir' : 'Elegir varias'}
+                  </button>
                 )}
               </div>
-            )
-          })() : vistaCalendario === 'grilla' ? (
-            <GrillaPerfil contenidos={contenidos} onAbrir={abrirContenido} />
-          ) : vistaCalendario === 'tablero' ? (
-            <ContenidoBoard contenidos={contenidos} onEdit={abrirContenido} onDelete={(id) => setConfirmDelete(id)} />
-          ) : lista}
-        </div>
-      )}
-
-      {pestana === 'guias' && (
-        <div className="space-y-4">
-          <div className="segmented inline-flex" role="group" aria-label="Guías o palabras clave">
-            <button onClick={() => setSubGuias('guias')} aria-pressed={subGuias === 'guias'} className="px-2.5 text-xs font-semibold">
-              <BookOpenText className="h-4 w-4" /> Guías
-            </button>
-            <button onClick={() => setSubGuias('palabras')} aria-pressed={subGuias === 'palabras'} className="px-2.5 text-xs font-semibold">
-              <MessageSquareText className="h-4 w-4" /> Palabras clave
-            </button>
-          </div>
-          {subGuias === 'guias' ? <GuiasPanel /> : <PalabrasClavePanel />}
+              {isLoading ? cargando : contenidos.length === 0 ? vacio : tableroBiblioteca ? (
+                <ContenidoBoard contenidos={contenidos} onEdit={abrirContenido} onDelete={(id) => setConfirmDelete(id)} />
+              ) : lista}
+            </>
+          )}
+          {vistaBiblioteca === 'guias' && <GuiasPanel />}
+          {vistaBiblioteca === 'palabras' && <PalabrasClavePanel />}
+          {vistaBiblioteca === 'ideas' && <IdeasQueue ideas={ideas} />}
+          {vistaBiblioteca === 'banco' && <BancoEstudioPanel abiertoInicial />}
         </div>
       )}
 
       {pestana === 'resultados' && (
-        <Suspense fallback={cargando}>
-          <ResultadosPanel />
-        </Suspense>
+        <div className="space-y-6">
+          <GastoDelMes />
+          <Suspense fallback={cargando}>
+            <ResultadosPanel />
+          </Suspense>
+        </div>
       )}
 
-      {seleccion && seleccion.size > 0 && pestana === 'calendario' && (
+      {seleccion && seleccion.size > 0 && pestana === 'biblioteca' && (
         <AccionesLote ids={[...seleccion]} onListo={() => setSeleccion(new Set())} onCancelar={() => setSeleccion(null)} />
       )}
 
       {dialogOpen && <ContenidoDialog editing={editing} defaultPublicarEl={initialPublicarEl} onClose={() => { setDialogOpen(false); setEditing(null); setInitialPublicarEl('') }} />}
       {guionDialogOpen && <GuionReelDialog onClose={() => setGuionDialogOpen(false)} />}
       {reelsOpen && <HacerReelsDialog onClose={() => setReelsOpen(false)} />}
-      {piezaOpen && <HacerPiezaDialog onClose={() => setPiezaOpen(false)} />}
+      {piezaOpen && <HacerPiezaDialog formatoInicial={piezaFormato} onClose={() => setPiezaOpen(false)} />}
       {viewingGuion && <GuionReelViewer contenido={viewingGuion} onClose={() => setViewingGuion(null)} />}
       {calendarioOpen && (
         <CalendarioGenerarDialog
           onClose={() => setCalendarioOpen(false)}
-          onSuccess={() => { setCalendarioOpen(false); irA('calendario') }}
+          onSuccess={() => { setCalendarioOpen(false); setVistaCalendario('mes'); irA('calendario') }}
         />
       )}
 
@@ -790,42 +863,57 @@ function TarjetaCrear({ icono: Icono, titulo, detalle, children }: {
   )
 }
 
-function CrearPanel({ onPieza, onReels, onGuion, onPlanMes, onAMano, desdeVideo }: {
-  onPieza: () => void; onReels: () => void; onGuion: () => void; onPlanMes: () => void; onAMano: () => void
-  desdeVideo: React.ReactNode
+function CrearPanel({ pedirPropuestas, onVideo, onPieza, onReels, onGuion, onPlanMes, onAMano, onIdeas, desdeVideo }: {
+  pedirPropuestas: React.ReactNode; onVideo: () => void; onPieza: () => void; onReels: () => void; onGuion: () => void
+  onPlanMes: () => void; onAMano: () => void; onIdeas: () => void; desdeVideo: React.ReactNode
 }) {
   return (
-    <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-      <TarjetaCrear icono={Sparkles} titulo="Desde un texto"
-        detalle="Escribís el tema o el dato y se arma una historia, un reel, una publicación, un carrusel o un video largo dibujado y animado.">
-        <button onClick={onPieza} className="btn btn-primary btn-sm"><Sparkles className="h-4 w-4" /> Crear pieza</button>
-      </TarjetaCrear>
-      <TarjetaCrear icono={Scissors} titulo="Desde algo que grabé"
-        detalle="Subís una charla, una clase o un vivo: se cortan los mejores momentos como reels con subtítulos, tomas de apoyo y el cierre con el logo.">
-        <div className="space-y-3">
-          <button onClick={onReels} className="btn btn-primary btn-sm"><Scissors className="h-4 w-4" /> Cortar en reels</button>
-          <details className="rounded-xl border border-zinc-200 px-3 py-2 dark:border-white/10">
-            <summary className="cursor-pointer text-[12px] font-semibold text-zinc-700 dark:text-zinc-300">Publicaciones escritas para cada red</summary>
-            <div className="mt-2">{desdeVideo}</div>
-          </details>
+    <div className="space-y-4">
+      <div className="grid gap-3 lg:grid-cols-3">
+        <TarjetaCrear icono={Sparkles} titulo="Propuestas para la semana"
+          detalle="La IA propone el feed o las historias de la semana con material real. Llegan a Pendientes y por Telegram; nada se fabrica sin tu OK.">
+          {pedirPropuestas}
+        </TarjetaCrear>
+        <TarjetaCrear icono={Film} titulo="Video con guion"
+          detalle="Contás el tema; la IA escribe el guion y te lo manda para aprobar. Recién con tu OK se graba la voz y se arma el video.">
+          <button onClick={onVideo} className="btn btn-primary btn-sm"><Film className="h-4 w-4" /> Escribir guion</button>
+        </TarjetaCrear>
+        <TarjetaCrear icono={Wand2} titulo="Pieza desde un texto"
+          detalle="Escribís el tema o el dato y se arma una historia, un reel corto, una publicación o un carrusel.">
+          <button onClick={onPieza} className="btn btn-primary btn-sm"><Wand2 className="h-4 w-4" /> Crear pieza</button>
+        </TarjetaCrear>
+      </div>
+
+      <details className="app-card p-4">
+        <summary className="cursor-pointer text-sm font-bold text-zinc-900 dark:text-white">Más opciones</summary>
+        <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+          <TarjetaCrear icono={Scissors} titulo="Desde algo que grabé"
+            detalle="Subís una charla, una clase o un vivo: se cortan los mejores momentos como reels con subtítulos y el cierre con el logo.">
+            <div className="space-y-3">
+              <button onClick={onReels} className="btn btn-secondary btn-sm"><Scissors className="h-4 w-4" /> Cortar en reels</button>
+              <details className="rounded-xl border border-zinc-200 px-3 py-2 dark:border-white/10">
+                <summary className="cursor-pointer text-[12px] font-semibold text-zinc-700 dark:text-zinc-300">Publicaciones escritas para cada red</summary>
+                <div className="mt-2">{desdeVideo}</div>
+              </details>
+            </div>
+          </TarjetaCrear>
+          <TarjetaCrear icono={Clapperboard} titulo="Guion para grabar"
+            detalle="La IA arma el guion de un reel (gancho, escenas y cierre) para que lo grabes vos con el celular.">
+            <button onClick={onGuion} className="btn btn-secondary btn-sm"><Clapperboard className="h-4 w-4" /> Armar guion</button>
+          </TarjetaCrear>
+          <TarjetaCrear icono={CalendarRange} titulo="Plan del mes"
+            detalle="El calendario editorial de un mes completo, con borradores por red y fecha.">
+            <button onClick={onPlanMes} className="btn btn-secondary btn-sm"><CalendarRange className="h-4 w-4" /> Generar mes</button>
+          </TarjetaCrear>
+          <TarjetaCrear icono={PenLine} titulo="A mano"
+            detalle="Un contenido en blanco: post, newsletter, mail a clientes o WhatsApp. Las ideas sueltas se anotan en Biblioteca.">
+            <div className="flex flex-wrap gap-2">
+              <button onClick={onAMano} className="btn btn-secondary btn-sm"><Plus className="h-4 w-4" /> Nuevo contenido</button>
+              <button onClick={onIdeas} className="btn btn-ghost btn-sm border-transparent"><Lightbulb className="h-4 w-4" /> Ideas</button>
+            </div>
+          </TarjetaCrear>
         </div>
-      </TarjetaCrear>
-      <TarjetaCrear icono={Clapperboard} titulo="Guion para grabar"
-        detalle="Decís o escribís un tema y la IA arma el guion del reel (gancho, escenas y cierre) para que lo grabes vos.">
-        <button onClick={onGuion} className="btn btn-secondary btn-sm"><Clapperboard className="h-4 w-4" /> Armar guion</button>
-      </TarjetaCrear>
-      <TarjetaCrear icono={CalendarRange} titulo="Plan del mes"
-        detalle="El calendario editorial de un mes completo, con borradores por red y fecha.">
-        <button onClick={onPlanMes} className="btn btn-secondary btn-sm"><CalendarRange className="h-4 w-4" /> Generar mes</button>
-      </TarjetaCrear>
-      <TarjetaCrear icono={PenLine} titulo="A mano"
-        detalle="Un contenido en blanco para escribirlo vos: post, newsletter, mail a clientes o WhatsApp.">
-        <button onClick={onAMano} className="btn btn-secondary btn-sm"><Plus className="h-4 w-4" /> Nuevo contenido</button>
-      </TarjetaCrear>
-      <TarjetaCrear icono={Lightbulb} titulo="Ideas sueltas"
-        detalle="Anotá temas para más adelante: están abajo, y de cada uno sale un guion o una pieza con un toque.">
-        <a href="#cola-de-ideas" className="btn btn-ghost btn-sm border-transparent"><Lightbulb className="h-4 w-4" /> Ver ideas</a>
-      </TarjetaCrear>
+      </details>
     </div>
   )
 }

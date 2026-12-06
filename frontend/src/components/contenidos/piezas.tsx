@@ -56,9 +56,9 @@ const EJEMPLOS: Record<FormatoDialogo, string[]> = {
   ],
 }
 
-export function HacerPiezaDialog({ onClose }: { onClose: () => void }) {
+export function HacerPiezaDialog({ onClose, formatoInicial = 'historia' }: { onClose: () => void; formatoInicial?: FormatoDialogo }) {
   const hacer = useHacerPieza()
-  const [formato, setFormato] = useState<FormatoDialogo>('historia')
+  const [formato, setFormato] = useState<FormatoDialogo>(formatoInicial)
   const [texto, setTexto] = useState('')
   const [conVoz, setConVoz] = useState(false)
   const [caption, setCaption] = useState('')

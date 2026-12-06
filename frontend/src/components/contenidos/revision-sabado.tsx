@@ -8,6 +8,7 @@ import { useUpdateContenido, type Contenido } from '@/hooks/use-contenidos'
 import { usePropuestasContenido, type PropuestaContenido } from '@/hooks/use-propuestas'
 import { useGuiaIA, useGuias, urlGuia, type WebGuia } from '@/hooks/use-guias'
 import { TarjetaPropuesta, type AccionesPropuesta } from '@/components/contenidos/propuestas'
+import { useGuionesVideo } from '@/components/contenidos/guiones-video'
 import { MediaContenido } from '@/components/contenidos/reels'
 import { EditarConIA } from '@/components/contenidos/editar-con-ia'
 import { aprobarLinkedin, diaPara, hoyAR, ocupadosDesde, tipoDe } from '@/components/contenidos/para-revisar'
@@ -52,20 +53,26 @@ export function EntradaModoSabado({ contenidos, onAbrir }: { contenidos: Conteni
   const [abierto, setAbierto] = useState(false)
   const items = useMemo(() => pendientesDe(contenidos, propuestas, guias), [contenidos, propuestas, guias])
   const cuenta = (t: Tipo) => items.filter((i) => i.tipo === t).length
-  const partes = (['propuesta', 'pieza', 'linkedin', 'guia'] as Tipo[])
-    .filter((t) => cuenta(t) > 0)
-    .map((t) => `${cuenta(t)} ${t === 'propuesta' ? 'propuestas' : t === 'pieza' ? 'piezas' : t === 'linkedin' ? 'de LinkedIn' : 'guías'}`)
+  const { data: guiones = [] } = useGuionesVideo()
+  const nGuiones = guiones.filter((g) => g.estado === 'esperando').length
+  const total = items.length + nGuiones
+  const partes = [
+    ...(nGuiones ? [`${nGuiones} ${nGuiones === 1 ? 'guion de video' : 'guiones de video'}`] : []),
+    ...(['propuesta', 'pieza', 'linkedin', 'guia'] as Tipo[])
+      .filter((t) => cuenta(t) > 0)
+      .map((t) => `${cuenta(t)} ${t === 'propuesta' ? 'ideas' : t === 'pieza' ? 'piezas para programar' : t === 'linkedin' ? 'de LinkedIn' : 'guías'}`),
+  ]
 
   return (
     <>
       <section className={cn('flex flex-wrap items-center gap-3 rounded-2xl border p-4',
-        items.length ? 'border-cyan-500/30 bg-cyan-500/[0.05]' : 'border-emerald-500/25 bg-emerald-500/[0.05]')}>
+        total ? 'border-cyan-500/30 bg-cyan-500/[0.05]' : 'border-emerald-500/25 bg-emerald-500/[0.05]')}>
         <div className="min-w-0 flex-1">
           <h2 className="text-sm font-bold text-zinc-900 dark:text-white">
-            {items.length ? `${items.length} ${items.length === 1 ? 'cosa espera' : 'cosas esperan'} tu OK` : 'Nada espera tu OK'}
+            {total ? `${total} ${total === 1 ? 'cosa espera' : 'cosas esperan'} tu OK` : 'Estás al día'}
           </h2>
           <p className="text-[12px] text-zinc-600 dark:text-zinc-400">
-            {items.length ? `${partes.join(', ')}. Revisalas de a una, con el teclado si querés.` : 'Las propuestas nuevas llegan los sábados a la mañana.'}
+            {total ? `${partes.join(', ')}.${items.length ? ' Revisalas de a una, con el teclado si querés.' : ''}` : 'Nada espera tu OK. Las propuestas nuevas llegan los sábados a la mañana.'}
           </p>
         </div>
         {items.length > 0 && (

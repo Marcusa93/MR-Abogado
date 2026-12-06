@@ -211,13 +211,16 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   `pieza` con `estilo_visual` (salvo `'foto'`) dibuja un fondo con `prompt_imagen` (lo escribe la IA en
   `historias-core.ts`), lo guarda en `piezas/<id>/fondo.*` y lo manda a la VPS (`fondo_tipo: 'imagen'` en los videos,
   que `fondoEscena` mueve; `'foto'` en las placas). Sin estilo, el fondo de siempre (banco del estudio o stock).
-- **Pantalla de Contenidos (02/12/2026, antes ocho pestañas):** cinco en `pages/contenidos.tsx` (`?tab=`; los links
-  viejos `todo`, `palabras` y `banco` siguen andando por `ALIAS`): Para revisar (la semana de un vistazo con feed,
-  historia y LinkedIn por día; propuestas; piezas listas en grande con «Programar todas», que las reparte en los días
-  libres, una del feed y una historia por día; LinkedIn para aprobar, `linkedin-publish` con `{ app: 'aprobar' }`, solo
-  quien tiene LinkedIn conectado; armándose y con problemas: `components/contenidos/para-revisar.tsx`), Crear (con el
-  Banco al final), Calendario (calendario y agenda sin archivados; tablero y «Todo» con filtros), Guías y palabras, y
-  Resultados. El encabezado solo tiene el título y «Crear».
+- **Pantalla de Contenidos (06/12/2026, pedido de Marco: «que esté todo más claro»):** seis pestañas en
+  `pages/contenidos.tsx` (`?tab=`; los links viejos `revisar`, `todo`, `palabras`, `banco` y `guias` siguen andando por
+  `ALIAS`, y `?pieza=<id>` de los avisos abre la pieza o lleva la propuesta a su pestaña). Pendientes: solo lo que espera
+  el OK (resumen con «Revisar de a una» o «Estás al día», guiones, ideas `PropuestasPanel`, piezas para programar y
+  LinkedIn `ParaProgramar`, guías; «Cómo funciona» plegado con el `Circuito`). En marcha (`EnMarcha`: con problemas,
+  fabricándose y `PropuestasEnMarcha`). Calendario: Próximos días (`ProximosDias`: semana de un vistazo y programado con
+  «No publicar»; lo publicado plegado), Cómo queda el perfil (grilla) y Mes. Crear: tres tarjetas (propuestas
+  `PedirPropuestas`, video con guion = `HacerPiezaDialog` con `formatoInicial: 'video'`, pieza desde un texto) y «Más
+  opciones». Biblioteca: Todo lo hecho (filtros, lista o tablero, «Elegir varias»), Guías, Palabras clave, Ideas y Banco.
+  Resultados: `GastoDelMes` arriba. Piezas en `components/contenidos/para-revisar.tsx`.
 - **Circuito y costo por pieza (05/12/2026, pedido de Marco: no entendía dónde aprobar y dónde programar):** «Para
   revisar» abre con `Circuito` (`para-revisar.tsx`, `pasosDe`): 1 Aprobar ideas (propuestas; «Aprobar y fabricar» no
   publica), 2 Se fabrica, 3 Para programar (lo terminado sin día: lo hecho a mano), 4 Programado (lista con «No

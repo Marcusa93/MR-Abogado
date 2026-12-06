@@ -31,8 +31,13 @@ Lo que hacés a mano (Crear, o los reels que salen de tu video) llega como «lis
 
 ## Dónde ver cada cosa en la app
 
-- **Contenidos › Para revisar**: el circuito en cuatro pasos (aprobar ideas, se fabrica, para programar, programado).
-- **Contenidos › Calendario**: la semana y cómo queda el perfil («Grilla»).
-- **Contenidos › Resultados › Cómo está todo**: fallas, cola de la fábrica y el gasto del mes.
-- **Costo de cada pieza**: en su tarjeta de Para revisar. Se registra desde el 05/12/2026 a las 15:00; lo anterior no
+- **Contenidos › Pendientes**: solo lo que espera tu OK (guiones, ideas, piezas para programar, LinkedIn y guías), con
+  «Revisar de a una». Si no hay nada, dice «Estás al día». Abajo, plegado, «Cómo funciona» con el circuito.
+- **Contenidos › En marcha**: lo que se está fabricando y lo que falló, con el motivo.
+- **Contenidos › Calendario**: «Próximos días» (la semana y lo programado, con «No publicar»), «Cómo queda el perfil»
+  y el mes completo.
+- **Contenidos › Crear**: propuestas para la semana, video con guion y pieza desde un texto; lo demás, en «Más opciones».
+- **Contenidos › Biblioteca**: todo lo hecho (con filtros, lista o tablero), guías, palabras clave, ideas y banco de fotos.
+- **Contenidos › Resultados**: el gasto del mes arriba y «Cómo está todo»: fallas y cola de la fábrica.
+- **Costo de cada pieza**: en su tarjeta. Se registra desde el 05/12/2026 a las 15:00; lo anterior no
   tiene costo por pieza (sí en el total del mes).

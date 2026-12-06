@@ -5,7 +5,6 @@ import { AlertTriangle, Archive, ArrowRight, CalendarCheck, CalendarRange, Check
 import { useUpdateContenido, type Contenido } from '@/hooks/use-contenidos'
 import { createClient } from '@/lib/supabase/client'
 import { MediaContenido } from '@/components/contenidos/reels'
-import { GuionesParaAprobar } from '@/components/contenidos/guiones-video'
 import { CodigoPieza, CostoBadge, useCostosContenidos, usd, type CostoPieza } from '@/components/contenidos/costo-pieza'
 import { usePropuestasContenido } from '@/hooks/use-propuestas'
 import { toast } from '@/stores/toast-store'
@@ -14,11 +13,10 @@ import { formatDate } from '@/lib/utils/date-helpers'
 import { cn } from '@/lib/utils'
 
 // ─────────────────────────────────────────────────────────────────────────────
-// "Para revisar" (primera pestaña de Contenidos): lo que espera una decisión. Arriba, la semana de un vistazo (feed,
-// historia y LinkedIn por día). Las propuestas van en su propio panel; acá, las piezas que armó la fábrica y esperan
-// que alguien las mire y programe (de a una o todas juntas en los días libres), los posts de LinkedIn para aprobar,
-// las que se están armando y las que fallaron. Programar = Aprobado con su fecha; instagram-programados la publica.
-// Una pieza del feed y una historia por día (lo mismo que diaSinChoque en las functions).
+// Piezas de las pestañas de Contenidos (06/12/2026, antes todo junto en «Para revisar»): Pendientes (lo que espera el
+// OK: piezas para programar y LinkedIn), En marcha (lo que se fabrica y lo que falló) y Calendario › Próximos días (la
+// semana de un vistazo y lo programado, con «No publicar»). Programar = Aprobado con su fecha; instagram-programados
+// la publica. Una pieza del feed y una historia por día (lo mismo que diaSinChoque en las functions).
 // ─────────────────────────────────────────────────────────────────────────────
 
 const FORMATO: Record<string, string> = { historia: 'Historia', reel: 'Reel', publicacion: 'Publicación', carrusel: 'Carrusel' }
@@ -331,26 +329,25 @@ export function pasosDe(contenidos: Contenido[]) {
   }
 }
 
-const irAPaso = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-
 /**
  * Arriba de «Para revisar»: los cuatro pasos por los que pasa una publicación, con cuántas hay en cada uno. Tocando
  * un paso se baja a su sección. Lo aprobado como idea se programa solo al terminar; lo hecho a mano se programa acá.
  */
-export function Circuito({ contenidos }: { contenidos: Contenido[] }) {
+export type PasoCircuito = 'ideas' | 'armando' | 'listas' | 'programado'
+
+export function Circuito({ contenidos, onPaso }: { contenidos: Contenido[]; onPaso: (p: PasoCircuito) => void }) {
   const { data: propuestas = [] } = usePropuestasContenido()
   const p = useMemo(() => pasosDe(contenidos), [contenidos])
   const ideas = propuestas.filter((x) => x.estado === 'propuesta').length
   const enCola = propuestas.filter((x) => x.estado === 'en_cola').length
   const pasos = [
-    { n: 1, id: 'paso-ideas', icono: Lightbulb, titulo: 'Aprobar ideas', cuenta: ideas, que: 'La IA propone; vos aprobás o descartás. Aprobar no publica: manda a fabricar.', alerta: ideas > 0 },
-    { n: 2, id: 'paso-armando', icono: Factory, titulo: 'Se fabrica', cuenta: p.armando.length + enCola, que: 'La fábrica arma el video o la placa. Tarda de 5 a 20 minutos; no hay que hacer nada.', alerta: false },
-    { n: 3, id: 'paso-listas', icono: CalendarCheck, titulo: 'Programar', cuenta: p.listas.length + p.linkedin.length, que: 'Lo terminado que todavía no tiene día. Programar le pone fecha y sale solo.', alerta: p.listas.length + p.linkedin.length > 0 },
-    { n: 4, id: 'paso-programado', icono: CheckCircle2, titulo: 'Programado', cuenta: p.programados.length, que: 'Sale solo en su día y hora. Desde acá podés sacarlo o cambiarle el día.', alerta: false },
+    { n: 1, id: 'ideas' as const, icono: Lightbulb, titulo: 'Aprobar ideas', cuenta: ideas, que: 'La IA propone; vos aprobás o descartás. Aprobar no publica: manda a fabricar.', alerta: ideas > 0 },
+    { n: 2, id: 'armando' as const, icono: Factory, titulo: 'Se fabrica', cuenta: p.armando.length + enCola, que: 'La fábrica arma el video o la placa. Tarda de 5 a 20 minutos; no hay que hacer nada.', alerta: false },
+    { n: 3, id: 'listas' as const, icono: CalendarCheck, titulo: 'Programar', cuenta: p.listas.length + p.linkedin.length, que: 'Lo terminado que todavía no tiene día. Programar le pone fecha y sale solo.', alerta: p.listas.length + p.linkedin.length > 0 },
+    { n: 4, id: 'programado' as const, icono: CheckCircle2, titulo: 'Programado', cuenta: p.programados.length, que: 'Sale solo en su día y hora. Desde acá podés sacarlo o cambiarle el día.', alerta: false },
   ]
   return (
-    <section className="app-card p-4">
-      <h2 className="text-sm font-bold text-zinc-900 dark:text-white">Cómo sale una publicación</h2>
+    <div>
       <p className="mb-3 text-[12px] text-zinc-600 dark:text-zinc-400">
         Las ideas que aprobás pasan solas del paso 1 al 4: cuando terminan de fabricarse quedan programadas y te llegan por
         Telegram con «No publicar». Lo que creás a mano termina en el paso 3 y lo programás vos.
@@ -360,7 +357,7 @@ export function Circuito({ contenidos }: { contenidos: Contenido[] }) {
           const Icono = x.icono
           return (
             <li key={x.n} className="relative">
-              <button type="button" onClick={() => irAPaso(x.id)}
+              <button type="button" onClick={() => onPaso(x.id)}
                 className={cn('flex h-full w-full flex-col gap-1 rounded-xl border p-3 text-left transition-colors',
                   x.alerta ? 'border-cyan-500/40 bg-cyan-500/[0.07] hover:bg-cyan-500/[0.12]' : 'border-zinc-200 hover:bg-zinc-500/[0.05] dark:border-white/10')}>
                 <span className="flex items-center gap-2">
@@ -378,7 +375,7 @@ export function Circuito({ contenidos }: { contenidos: Contenido[] }) {
           )
         })}
       </ol>
-    </section>
+    </div>
   )
 }
 
@@ -387,9 +384,9 @@ export function Circuito({ contenidos }: { contenidos: Contenido[] }) {
 function FilaProgramada({ c, costo, onAbrir }: { c: Contenido; costo?: CostoPieza; onAbrir: (c: Contenido) => void }) {
   const actualizar = useUpdateContenido()
   const sacar = async () => {
-    if (!(await confirmar({ titulo: '¿No publicar esta pieza?', descripcion: 'Vuelve al paso 3 («Para programar»); no se borra.', confirmar: 'No publicar', variante: 'warning' }))) return
+    if (!(await confirmar({ titulo: '¿No publicar esta pieza?', descripcion: 'Vuelve a Pendientes para programarla otro día; no se borra.', confirmar: 'No publicar', variante: 'warning' }))) return
     actualizar.mutate({ id: c.id, estado: c.categoria === 'linkedin' ? 'en_revision' : 'borrador' }, {
-      onSuccess: () => toast.success('Sacada de la programación. Queda en el paso 3.'),
+      onSuccess: () => toast.success('Sacada de la programación. Queda en Pendientes.'),
       onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudo sacar'),
     })
   }
@@ -412,22 +409,45 @@ function FilaProgramada({ c, costo, onAbrir }: { c: Contenido; costo?: CostoPiez
   )
 }
 
-// ── La pestaña ──────────────────────────────────────────────────────────────
+// ── Las pestañas ────────────────────────────────────────────────────────────
 
-export function ParaRevisar({ contenidos, onAbrir, onCalendario }: { contenidos: Contenido[]; onAbrir: (c: Contenido) => void; onCalendario?: () => void }) {
-  const { listas, linkedin, armando, conError, programados } = useMemo(() => pasosDe(contenidos), [contenidos])
-  const { data: costos = {} } = useCostosContenidos([...listas, ...armando, ...programados].map((c) => c.id))
-  const gastoProgramado = programados.reduce((t, c) => t + (costos[c.id]?.total ?? 0), 0)
+/** Pendientes › lo terminado que espera día: piezas de Instagram para programar y posts de LinkedIn para aprobar. */
+export function ParaProgramar({ contenidos, onAbrir }: { contenidos: Contenido[]; onAbrir: (c: Contenido) => void }) {
+  const { listas, linkedin } = useMemo(() => pasosDe(contenidos), [contenidos])
+  const { data: costos = {} } = useCostosContenidos(listas.map((c) => c.id))
+  return (
+    <>
+      {listas.length > 0 && (
+        <Seccion id="paso-listas" titulo={`Piezas listas para programar (${listas.length})`}
+          detalle="Terminadas y sin día. «Programar» les pone la fecha sugerida (o el primer día libre) y salen solas."
+          accion={listas.length > 1 ? <ProgramarTodas listas={listas} /> : undefined}>
+          <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {listas.map((c) => <Tarjeta key={c.id} c={c} onAbrir={onAbrir} costo={costos[c.id]} />)}
+          </ul>
+        </Seccion>
+      )}
+      {linkedin.length > 0 && (
+        <Seccion id="paso-linkedin" titulo={`LinkedIn para aprobar (${linkedin.length})`} detalle="Aprobado, sale a las 9:00 de su día.">
+          <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {linkedin.map((c) => <TarjetaLinkedin key={c.id} c={c} onAbrir={onAbrir} />)}
+          </ul>
+        </Seccion>
+      )}
+    </>
+  )
+}
 
+/** En marcha › lo que falló (con el motivo) y lo que se está fabricando. Solo para mirar. */
+export function EnMarcha({ contenidos, onAbrir, propuestas }: { contenidos: Contenido[]; onAbrir: (c: Contenido) => void; propuestas?: React.ReactNode }) {
+  const { armando, conError } = useMemo(() => pasosDe(contenidos), [contenidos])
+  const { data: costos = {} } = useCostosContenidos(armando.map((c) => c.id))
   return (
     <div className="space-y-6">
-      <GuionesParaAprobar />
-
       {conError.length > 0 && (
-        <Seccion titulo={`Con problemas (${conError.length})`} detalle="No se pudieron armar o publicar. Abrilas para ver qué pasó.">
+        <Seccion titulo={`Con problemas (${conError.length})`} detalle="No se pudieron armar o publicar. Tocá una para ver el detalle y reintentar.">
           <ul className="space-y-1.5">
             {conError.map((c) => (
-              <li key={c.id}>
+              <li key={c.id} id={`pieza-${c.id}`} className="scroll-mt-24">
                 <button type="button" onClick={() => onAbrir(c)}
                   className="flex w-full items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/[0.05] px-3 py-2 text-left hover:bg-rose-500/[0.09]">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-300" />
@@ -444,12 +464,12 @@ export function ParaRevisar({ contenidos, onAbrir, onCalendario }: { contenidos:
         </Seccion>
       )}
 
-      <Seccion id="paso-armando" titulo={`Paso 2 · Se fabrica (${armando.length})`}
-        detalle="La fábrica las está haciendo. Cuando terminan, las ideas aprobadas pasan al paso 4 y lo hecho a mano al paso 3.">
+      <Seccion id="paso-armando" titulo={`Fabricándose (${armando.length})`}
+        detalle="Tarda de 5 a 20 minutos y no hay que hacer nada. Las ideas aprobadas quedan programadas solas; lo hecho a mano vuelve a Pendientes para ponerle día.">
         {armando.length > 0 ? (
           <ul className="flex flex-wrap gap-2">
             {armando.map((c) => (
-              <li key={c.id} className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 px-3 py-1 text-[12px] text-zinc-600 dark:border-white/10 dark:text-zinc-300">
+              <li key={c.id} id={`pieza-${c.id}`} className="inline-flex scroll-mt-24 items-center gap-1.5 rounded-full border border-zinc-200 px-3 py-1 text-[12px] text-zinc-600 dark:border-white/10 dark:text-zinc-300">
                 <Loader2 className="h-3 w-3 animate-spin" /> {c.titulo} <CodigoPieza id={c.id} />
                 {costos[c.id] && <span className="text-[10.5px] tabular-nums text-zinc-500">· {usd(costos[c.id].total)} hasta ahora</span>}
               </li>
@@ -458,33 +478,25 @@ export function ParaRevisar({ contenidos, onAbrir, onCalendario }: { contenidos:
         ) : <p className="text-[12px] text-zinc-500">Nada fabricándose ahora.</p>}
       </Seccion>
 
-      <Seccion id="paso-listas" titulo={`Paso 3 · Para programar (${listas.length + linkedin.length})`}
-        detalle="Terminadas y sin día. «Programar» les pone la fecha sugerida (o el primer día libre) y salen solas. «Editar» abre el texto."
-        accion={listas.length > 1 ? <ProgramarTodas listas={listas} /> : undefined}>
-        {listas.length > 0 && (
-          <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {listas.map((c) => <Tarjeta key={c.id} c={c} onAbrir={onAbrir} costo={costos[c.id]} />)}
-          </ul>
-        )}
-        {linkedin.length > 0 && (
-          <>
-            <p className="pt-2 text-[12px] font-semibold text-zinc-700 dark:text-zinc-300">LinkedIn: aprobado, sale a las 9:00 de su día.</p>
-            <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {linkedin.map((c) => <TarjetaLinkedin key={c.id} c={c} onAbrir={onAbrir} />)}
-            </ul>
-          </>
-        )}
-        {!listas.length && !linkedin.length && (
-          <p className="flex items-center gap-2 text-[12px] text-zinc-500"><CheckCircle2 className="h-4 w-4 text-emerald-600" /> Nada para programar.</p>
-        )}
-      </Seccion>
+      {propuestas && (
+        <Seccion titulo="Ideas aprobadas" detalle="Esperan su turno en la fábrica (van de a dos) o se están armando. Si una falló, se puede reintentar.">
+          {propuestas}
+        </Seccion>
+      )}
+    </div>
+  )
+}
 
-      <Seccion id="paso-programado" titulo={`Paso 4 · Programado (${programados.length})`}
-        detalle={`Sale solo en su día y hora.${gastoProgramado > 0 ? ` Costo de lo programado: ${usd(gastoProgramado)}.` : ''}`}
-        accion={onCalendario ? (
-          <button type="button" onClick={onCalendario} className="btn btn-ghost btn-sm"><CalendarRange className="h-3.5 w-3.5" /> Cambiar días en el calendario</button>
-        ) : undefined}>
-        <SemanaVistazo contenidos={contenidos} />
+/** Calendario › Próximos días: la semana de un vistazo y lo programado, con «No publicar». */
+export function ProximosDias({ contenidos, onAbrir }: { contenidos: Contenido[]; onAbrir: (c: Contenido) => void }) {
+  const { programados } = useMemo(() => pasosDe(contenidos), [contenidos])
+  const { data: costos = {} } = useCostosContenidos(programados.map((c) => c.id))
+  const gasto = programados.reduce((t, c) => t + (costos[c.id]?.total ?? 0), 0)
+  return (
+    <div className="space-y-4">
+      <SemanaVistazo contenidos={contenidos} />
+      <Seccion id="paso-programado" titulo={`Programado (${programados.length})`}
+        detalle={`Sale solo en su día y hora.${gasto > 0 ? ` Costo de lo programado: ${usd(gasto)}.` : ''}`}>
         {programados.length > 0 ? (
           <ul className="space-y-1.5">
             {programados.map((c) => <FilaProgramada key={c.id} c={c} costo={costos[c.id]} onAbrir={onAbrir} />)}
