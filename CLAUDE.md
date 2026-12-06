@@ -167,7 +167,8 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   `en_cola` y el cron `contenido-cola` (cada 2 min, action `cola`) las manda a la fábrica de a dos. **Lo confirmado se
   programa solo**: al terminar, la pieza queda aprobada para su día (`_shared/ritmo-contenidos.ts`, `programarPieza`;
   si su hora pasó, el primer día libre) y llega por Telegram con «No publicar» (`pz_borr`) / «Descartar». Las piezas
-  hechas a mano siguen con Programar / Descartar (`pz_prog`). A las 18:00 AR, `instagram-programados` avisa si mañana no
+  hechas a mano siguen con Programar / Descartar (`pz_prog`); cada una se descarga desde Contenidos (video o placas, «Copiar
+  texto», `AccionesDescarga` en `reels.tsx`) para subirla a mano a TikTok. A las 18:00 AR, `instagram-programados` avisa si mañana no
   hay nada del feed, con las piezas listas para programar (`pz_vacio`) o «Pedir propuestas» (`cp_pedir`). Fondos:
   `_shared/stock-videos.ts` (fotos verticales para las placas, búsqueda en inglés y castellano, sin repetir 45 días:
   `contenidos.fondo_stock`). Con 4 o 5 reels por semana se pasan los 10 Shorts del plan gratis de Upload-Post.
@@ -400,6 +401,15 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   tapada o adentro, objetos flotantes; la fábrica lo devuelve en `control_3d`/`fallas_3d`), lámpara de pie si no hay
   mesa y documento apoyado sobre la mesa. Manifiesto con `planos[].direccion` (`direccionDeToma`). Toda mejora se
   compara antes en el benchmark de Martín (`vps/escenas-3d/benchmark/`, `correr.sh`, resultados en `RESULTADOS.md`).
+  **Cuerpos sólidos (05/12/2026, pedido de Marco: Martín atravesaba la heladera):** `_shared/cuerpos3d.ts` (sin Deno,
+  testeado en `frontend/src/test/cuerpos3d.test.ts`) da la huella de cada mueble (`HUELLA`), caminos A* que rodean
+  muebles y personas (`camino`), proxémica (`DISTANCIA_GESTO`: hablar a 0,75–2 m, dar la mano o entregar al alcance del
+  brazo) y lo que nombra la voz (`objetosDeLaVoz`: heladera, cocina, lavarropas, televisor, cama, sillón, notebook; no
+  «autos» ni «caja», que en derecho son otra cosa). `validarMundo3d` agrega ese objeto cerca del protagonista
+  (`lugarParaObjeto`), saca a la gente de adentro de los muebles (`acomodarPersonas`), le pone `ruta` y `dura` a paso de
+  persona a cada `mover`, e inserta una caminata antes de un gesto si están lejos (`acercarParaGestos`, con `mira`). En
+  `construir.py`, `mover` sigue la `ruta` girando en cada tramo y al llegar mira a quien vino a ver; quien escucha se gira
+  hacia quien le habla. «sala» es la casa del protagonista. Prueba: `benchmark/heladera.mts`.
 - **Voz de Marco en los videos (04/12/2026):** historias y reels con voz, videos por escenas y escenario los lee Marco con
   su voz clonada en ElevenLabs (clonación profesional, `voice_id` `31bUNhoYde00h3b5NWzB`, modelo `eleven_v4`, plan
   Creator). `reels-fabrica` manda `voz_de` (`vozVideos()`, secreto `VOZ_VIDEOS=daniela` vuelve a Piper) y la VPS llama a

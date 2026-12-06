@@ -722,6 +722,8 @@ MUEBLES = {  # tipo → (modelo, altura que se suma arriba, alto del objeto)
     "sofa": ("sofa-9c0e7e", 0, 0.96),
     "pizarra": ("flipchart-easel-6d1844", 0, 1.75),
     "mostrador": ("reception-counter-module-7a9c01", 0, 1.17),
+    "sillon": ("lounge-armchair-5a72ca", 0, 0.9),
+    "notebook": ("laptop-e775ba", 0.76, 0.95),
 }
 
 
@@ -747,6 +749,8 @@ def mueble(g, t, o):
     try:
         if t == "computadora":
             z = float(o.get("z", z))
+        if t == "notebook":
+            z = mueble_debajo(o) or z
         importar_glb(g, archivo, z)
         if t == "escritorio" and o.get("computadora", True):
             mon = MUEBLES_DIR / "desk-monitor-32cfce.glb"
@@ -1000,6 +1004,65 @@ def objeto(o):
         parte(g, (0, 0, 0.55), (1.6, 0.8, 1.1), color_de(o, "madera"))
         parte(g, (0, 0, 1.12), (1.7, 0.9, 0.05), "blanco")
         alto = 1.17
+    # ── De una casa (05/12/2026): el frente mira al sur (-y), como todo lo demás. ──
+    elif t == "heladera":
+        c = color_de(o, "blanco")
+        parte(g, (0, 0, 0.9), (0.72, 0.68, 1.8), c)
+        parte(g, (0, -0.342, 1.22), (0.7, 0.012, 0.025), "gris")  # la junta entre el freezer y la heladera
+        parte(g, (0.27, -0.36, 1.48), (0.035, 0.04, 0.32), "gris")  # manijas
+        parte(g, (0.27, -0.36, 0.8), (0.035, 0.04, 0.5), "gris")
+        parte(g, (0, 0.05, 0.03), (0.66, 0.6, 0.06), "negro")  # zócalo
+        alto = 1.8
+    elif t == "cocina":
+        parte(g, (0, 0, 0.45), (0.62, 0.6, 0.9), color_de(o, "blanco"))
+        parte(g, (0, 0, 0.91), (0.62, 0.6, 0.03), "negro")
+        for dx in (-0.15, 0.15):
+            for dy in (-0.13, 0.13):
+                parte(g, (dx, dy, 0.93), (0.16, 0.16, 0.02), "gris", forma="cil")
+        parte(g, (0, -0.302, 0.42), (0.46, 0.01, 0.3), "negro")  # vidrio del horno
+        parte(g, (0, -0.32, 0.64), (0.4, 0.03, 0.025), "gris")
+        for k in range(4):
+            parte(g, (-0.21 + k * 0.14, -0.31, 0.8), (0.05, 0.05, 0.03), "negro", forma="cil", rot=(90, 0, 0))
+        alto = 0.95
+    elif t == "lavarropas":
+        parte(g, (0, 0, 0.43), (0.6, 0.6, 0.86), color_de(o, "blanco"))
+        parte(g, (0, -0.31, 0.42), (0.42, 0.42, 0.03), "gris", forma="cil", rot=(90, 0, 0))
+        parte(g, (0, -0.32, 0.42), (0.3, 0.3, 0.02), "celeste", forma="cil", rot=(90, 0, 0))
+        parte(g, (0, -0.302, 0.78), (0.5, 0.01, 0.1), "gris_claro")
+        alto = 0.86
+    elif t == "televisor":
+        parte(g, (0, 0, 0.25), (1.5, 0.42, 0.5), color_de(o, "madera_oscura"))  # mueble de la tele
+        tv = MUEBLES_DIR / "flat-screen-television-97b1f3.glb"
+        if USAR_MUEBLES and tv.exists():
+            try:
+                importar_glb(g, tv, 0.5)
+            except Exception as e_:
+                print(f"  televisor con error ({e_}); uso el de bloques")
+                tv = None
+        if not (USAR_MUEBLES and tv and tv.exists()):
+            parte(g, (0, 0.02, 0.92), (1.2, 0.05, 0.7), "negro")
+            parte(g, (0, 0.05, 0.54), (0.3, 0.15, 0.06), "negro")
+        alto = 1.3
+    elif t == "cama":
+        parte(g, (0, 0, 0.2), (1.5, 2.0, 0.4), color_de(o, "madera"))
+        parte(g, (0, 0, 0.48), (1.42, 1.92, 0.18), "blanco")  # colchón
+        parte(g, (0, -0.25, 0.59), (1.46, 1.3, 0.05), "azul")  # frazada
+        parte(g, (0, 0.72, 0.62), (1.1, 0.35, 0.12), "crema")  # almohada
+        parte(g, (0, 0.98, 0.6), (1.5, 0.06, 1.2), color_de(o, "madera"))  # respaldo, contra la pared
+        alto = 1.2
+    elif t == "sillon":
+        c = color_de(o, "bordo")
+        parte(g, (0, 0, 0.22), (0.85, 0.8, 0.44), c)
+        parte(g, (0, 0.33, 0.62), (0.85, 0.16, 0.66), c)
+        for lado in (-0.37, 0.37):
+            parte(g, (lado, 0, 0.5), (0.12, 0.8, 0.36), c)
+        alto = 0.95
+    elif t == "notebook":
+        z0 = mueble_debajo(o) or 0.76
+        parte(g, (0, 0, z0 + 0.012), (0.34, 0.24, 0.022), "gris")
+        parte(g, (0, 0.12, z0 + 0.13), (0.34, 0.015, 0.22), "gris", rot=(-12, 0, 0))
+        parte(g, (0, 0.11, z0 + 0.13), (0.3, 0.005, 0.18), "celeste", rot=(-12, 0, 0))
+        alto = z0 + 0.25
     ALTURAS[ident] = alto * e
     return g
 
@@ -1395,6 +1458,18 @@ def gesto(a, g, t0, t1, fin_toma):
         r = g.rotation_euler.copy()
         r.z = ang
         clave(g, "rotation_euler", t0 + 6, r)
+        if a.get("a") in PERSONAS:
+            # Quien escucha también se gira hacia quien le habla (antes seguía mirando a la cámara).
+            vuelta = math.atan2(g.location.x - otro.location.x, -(g.location.y - otro.location.y))
+            actual = otro.rotation_euler.z
+            while vuelta - actual > math.pi:
+                vuelta -= 2 * math.pi
+            while vuelta - actual < -math.pi:
+                vuelta += 2 * math.pi
+            clave(otro, "rotation_euler", max(1, t0 - 2))
+            r2 = otro.rotation_euler.copy()
+            r2.z = vuelta
+            clave(otro, "rotation_euler", t0 + 10, r2)
     if "modelo" in P:
         A = ANIM[P["modelo"]]
         if tipo in CLIP_GESTO:
@@ -1488,30 +1563,60 @@ def accion(a, inicio, fin_toma=None):
         clave(g, "location", t1, (g.location.x, g.location.y, g.location.z + d))
     elif tipo == "mover":
         hasta = a.get("hasta") or [g.location.x, g.location.y]
-        if not afuera:  # adentro nadie atraviesa una pared: si «sale», camina hasta cerca de la pared y queda en cuadro
-            hasta = [max(-ANCHO / 2 + 0.7, min(ANCHO / 2 - 0.7, float(hasta[0]))),
-                     max(-LARGO / 2 + 0.7, min(LARGO / 2 - 0.7, float(hasta[1])))]
-        dx, dy = float(hasta[0]) - g.location.x, float(hasta[1]) - g.location.y
+        # Puntos de paso que calculó el director esquivando muebles y personas (05/12/2026); sin ruta, derecho.
+        ruta = [p_ for p_ in (a.get("ruta") or []) if isinstance(p_, (list, tuple)) and len(p_) >= 2] or [hasta]
+
+        def adentro_(p_):  # adentro nadie atraviesa una pared: si «sale», camina hasta cerca de la pared
+            if afuera:
+                return (float(p_[0]), float(p_[1]))
+            return (max(-ANCHO / 2 + 0.7, min(ANCHO / 2 - 0.7, float(p_[0]))),
+                    max(-LARGO / 2 + 0.7, min(LARGO / 2 - 0.7, float(p_[1]))))
+        puntos = [(g.location.x, g.location.y)] + [adentro_(p_) for p_ in ruta]
+        tramos = [math.hypot(q[0] - p_[0], q[1] - p_[1]) for p_, q in zip(puntos, puntos[1:])]
+        total = sum(tramos) or 1e-6
+        fin = puntos[-1]
+        dx, dy = fin[0] - puntos[0][0], fin[1] - puntos[0][1]
+        z = g.location.z
         A = ANIM.get(a.get("id"))
-        if A is not None and math.hypot(dx, dy) > 0.3:
-            rapido = math.hypot(dx, dy) / max(0.1, (t1 - t0) / FPS) > 2.2
+        antes = g.rotation_euler.copy()
+
+        def angulo(ang, ref):
+            while ang - ref > math.pi:
+                ang -= 2 * math.pi
+            while ang - ref < -math.pi:
+                ang += 2 * math.pi
+            return ang
+        if A is not None and total > 0.3:
+            rapido = total / max(0.1, (t1 - t0) / FPS) > 2.2
             lleva_ = a.get("id") in LLEVA
             segmento(A, t0, t1, ("Run_Carry" if lleva_ else "Run") if rapido else ("Walk_Carry" if lleva_ else "Walk"))
-            antes = g.rotation_euler.copy()
-            ang = math.atan2(dx, -dy)
-            while ang - antes.z > math.pi:
-                ang -= 2 * math.pi
-            while ang - antes.z < -math.pi:
-                ang += 2 * math.pi
             clave(g, "rotation_euler", max(1, t0 - 1), antes)
-            r = antes.copy()
-            r.z = ang
-            clave(g, "rotation_euler", t0 + 5, r)
-            clave(g, "rotation_euler", t1, r)
-            clave(g, "rotation_euler", t1 + 8, antes)
-            g.rotation_euler = antes
         clave(g, "location", t0)
-        clave(g, "location", t1, (float(hasta[0]), float(hasta[1]), g.location.z))
+        hecho, ref = 0.0, antes.z
+        for i, (p_, q) in enumerate(zip(puntos, puntos[1:])):
+            f0 = t0 + int(round((t1 - t0) * hecho / total))
+            hecho += tramos[i]
+            f1 = t0 + int(round((t1 - t0) * hecho / total))
+            if A is not None and tramos[i] > 0.05:
+                # Gira hacia donde va en cada tramo (en 5 cuadros, como una persona que dobla).
+                ref = angulo(math.atan2(q[0] - p_[0], -(q[1] - p_[1])), ref)
+                r = antes.copy()
+                r.z = ref
+                clave(g, "rotation_euler", min(f1, f0 + 5), r)
+                clave(g, "rotation_euler", max(f0 + 5, f1 - 3) if f1 - f0 > 10 else f1, r)
+            if f1 > f0:
+                clave(g, "location", f1, (q[0], q[1], z))
+        clave(g, "location", t1, (fin[0], fin[1], z))
+        if A is not None and total > 0.3:
+            # Al llegar mira a quien vino a ver; si no, vuelve a como estaba.
+            otro = GRUPOS.get(a.get("mira")) if a.get("mira") else None
+            r = antes.copy()
+            if otro is not None:
+                r.z = angulo(math.atan2(otro.location.x - fin[0], -(otro.location.y - fin[1])), ref)
+            else:
+                r.z = angulo(antes.z, ref)
+            clave(g, "rotation_euler", t1 + 8, r)
+            g.rotation_euler = r
         lleva = LLEVA.get(a.get("id"))
         if lleva is not None:
             clave(lleva, "location", t0)

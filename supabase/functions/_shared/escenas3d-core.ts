@@ -8,6 +8,11 @@
 // Las etiquetas solo pueden mostrar cifras que se dicen en esa escena.
 // Sin APIs de Deno: lo testea vitest desde frontend/src/test/escenas3d.test.ts.
 
+import {
+  acomodarPersonas, camino, dentro, DISTANCIA_GESTO, largoDe, type Mapa, obstaculo, type Obstaculo, objetosDeLaVoz, lugarParaObjeto,
+  PASO, puntoLibre,
+} from './cuerpos3d.ts'
+
 export const LUGARES_3D = ['tribunal', 'oficina', 'estudio', 'biblioteca', 'sala', 'espera', 'calle', 'obra'] as const
 export type Lugar3d = typeof LUGARES_3D[number]
 const AFUERA: Lugar3d[] = ['calle', 'obra']
@@ -15,6 +20,8 @@ const AFUERA: Lugar3d[] = ['calle', 'obra']
 const OBJETOS_ADENTRO = [
   'mesa', 'escritorio', 'silla', 'banco', 'estrado', 'estante', 'cuadro', 'ventana', 'puerta', 'cartel_pared', 'columna',
   'lampara', 'planta', 'computadora', 'impresora', 'archivero', 'sofa', 'pizarra', 'mostrador',
+  // De una casa (05/12/2026): lo que pasa en la vida de los personajes (la heladera fallada, el lavarropas, la tele).
+  'heladera', 'cocina', 'lavarropas', 'televisor', 'cama', 'sillon', 'notebook',
 ] as const
 const OBJETOS_AFUERA = ['calle', 'edificio', 'grua', 'auto', 'arbol', 'cartel'] as const
 const OBJETOS_TODOS = ['persona', 'persona_sentada', 'papeles', 'documento', 'balanza', 'moneda', 'martillo', 'caja'] as const
@@ -175,6 +182,10 @@ export interface Camara3d {
 // (en el JSON de la IA, "camara" también puede ser { plano, sujeto, lado, movimiento }: ver camaraDePlano)
 export interface Accion3d {
   id: string; accion: typeof ACCIONES_3D[number]; en: number; dura: number; valor?: number; hasta?: number[]
+  /** Al caminar: los puntos de paso esquivando muebles y personas (el último es "hasta"). */
+  ruta?: number[][]
+  /** Al caminar: a quién queda mirando cuando llega (el que va a saludar mira al otro, no a la cámara). */
+  mira?: string
   /** Gestos: a quién se dirige, qué dice (globo) y qué lleva en brazos. */
   a?: string; dice?: string; objeto?: string
 }
@@ -389,6 +400,39 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     objetos.push({ ...(id ? { id } : {}), tipo: 'persona', x: 0, y: num(-largo / 2 + 4, 0, -limY, limY), color: 'azul' })
   }
 
+  // ── Cuerpos (05/12/2026): lo que ocupa cada cosa en el piso, lo que nombra la voz y nadie adentro de un mueble.
+  const realXY = (o: Objeto3d): [number, number, number] => {
+    if (!o.pared || afuera) return [o.x, o.y, o.rot ?? 0]
+    if (o.pared === 'oeste') return [-ancho / 2 + 0.3, o.x, 90]
+    if (o.pared === 'este') return [ancho / 2 - 0.3, o.x, -90]
+    return [o.x, largo / 2 - 0.3, 0]
+  }
+  const obstaculos = (): Obstaculo[] => objetos.filter((o) => o.tipo !== 'persona' && o.tipo !== 'persona_sentada').flatMap((o) => {
+    const [x, y, rot] = realXY(o)
+    const ob = obstaculo(o.tipo, x, y, rot, o.escala ?? 1, { frente: o.frente })
+    return ob ? [ob] : []
+  })
+  const lim = { x: afuera ? ancho / 2 : ancho / 2 - 0.1, y: afuera ? largo / 2 : largo / 2 - 0.1 }
+  {
+    const gente = objetos.filter((o) => o.tipo === 'persona' || o.tipo === 'persona_sentada')
+    const prota = gente.find((o) => o.id === 'martin') ?? gente.find((o) => o.id && o.id !== 'abogado') ?? gente[0]
+    for (const tipo of objetosDeLaVoz(locuciones)) {
+      if (!permitidos.has(tipo) || objetos.some((o) => o.tipo === tipo) || ids.has(tipo) || !prota) continue
+      if (tipo === 'notebook') {
+        const mesa = objetos.find((o) => o.tipo === 'mesa') ?? objetos.find((o) => o.tipo === 'escritorio')
+        if (!mesa) continue
+        const t = ((mesa.rot ?? 0) * Math.PI) / 180, dx = mesa.tipo === 'escritorio' ? 0.45 : 0
+        objetos.push({ tipo, id: tipo, x: Math.round((mesa.x + Math.cos(t) * dx) * 100) / 100, y: Math.round((mesa.y + Math.sin(t) * dx) * 100) / 100, rot: mesa.rot ?? 0 })
+        ids.add(tipo)
+        continue
+      }
+      const lugarObj = lugarParaObjeto(tipo, [prota.x, prota.y], obstaculos(), lim, gente.map((o) => [o.x, o.y]), afuera)
+      if (lugarObj) { objetos.push({ tipo: tipo as Objeto3dTipo, id: tipo, ...lugarObj }); ids.add(tipo) }
+    }
+    acomodarPersonas(gente, obstaculos(), lim)
+  }
+  const OBST = obstaculos()
+
   const limCam = { x: afuera ? ancho / 2 : limX, y: afuera ? largo / 2 : limY, zMin: 0.4, zMax: afuera ? 40 : alto - 0.3 }
   const punto = (v: unknown, def: number[], lim: typeof limCam) => {
     const a = Array.isArray(v) ? v : []
@@ -416,10 +460,10 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
   const RADIO: Record<string, number> = {
     mesa: 1, escritorio: 1, estrado: 1.4, banco: 0.9, silla: 0.45, lampara: 0.45, planta: 0.5, balanza: 0.9, columna: 0.45,
     caja: 0.45, persona: 0.55, persona_sentada: 0.6, auto: 2.2, arbol: 1, impresora: 0.5, archivero: 0.4, sofa: 1.1,
-    pizarra: 0.5, mostrador: 0.9,
+    pizarra: 0.5, mostrador: 0.9, heladera: 0.5, cocina: 0.4, lavarropas: 0.4, televisor: 0.7, cama: 1.2, sillon: 0.55,
   }
-  const ALTOS = ['lampara', 'planta', 'balanza', 'columna', 'arbol', 'persona', 'persona_sentada']
-  const despejada = (cam: Camara3d, sujeto: Objeto3d, suj: { x: number; y: number }) => {
+  const ALTOS = ['lampara', 'planta', 'balanza', 'columna', 'arbol', 'persona', 'persona_sentada', 'heladera']
+  const despejada = (cam: Camara3d, sujeto: Objeto3d, suj: { x: number; y: number }, soloCuerpos = false, nadaEnMedio = true) => {
     for (const ob of objetos) {
       if (ob === sujeto || ob.pared || !RADIO[ob.tipo]) continue
       const q = (ob.id && posiciones.get(ob.id)) || [ob.x, ob.y]
@@ -428,21 +472,21 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       if (Math.hypot(q[0] - suj.x, q[1] - suj.y) < r) continue
       for (const c of [cam.desde, cam.hasta]) {
         if (Math.hypot(c[0] - q[0], c[1] - q[1]) < r + 0.25) return false
-        if (ALTOS.includes(ob.tipo)) {
+        if (nadaEnMedio && (!soloCuerpos || ob.tipo.startsWith('persona')) && ALTOS.includes(ob.tipo)) {
           // Distancia de lo que está en el medio a la línea cámara → sujeto (los personajes con esqueleto tienen la
           // cabeza grande: a menos de 45 cm de la línea tapan media pantalla).
           const vx = suj.x - c[0], vy = suj.y - c[1]
           const l2 = vx * vx + vy * vy || 1
           const t = Math.max(0, Math.min(1, ((q[0] - c[0]) * vx + (q[1] - c[1]) * vy) / l2))
           const d = Math.hypot(c[0] + t * vx - q[0], c[1] + t * vy - q[1])
-          if (t > 0.05 && t < 0.9 && d < (ob.tipo.startsWith('persona') ? 0.45 : r * 0.8)) return false
+          if (t > 0.05 && t < 0.9 && d < (ob.tipo.startsWith('persona') ? 0.65 : r * 0.8)) return false
         }
       }
     }
     return true
   }
   /** El plano pedido; si la cámara queda fuera del cuarto, prueba los otros lados y después la acerca. */
-  const encuadrar = (o: Objeto3d, plano: typeof PLANOS_3D[number], lado: typeof LADOS_3D[number], mov: typeof MOVIMIENTOS_3D[number]) => {
+  const encuadrar = (o: Objeto3d, plano: typeof PLANOS_3D[number], lado: typeof LADOS_3D[number], mov: typeof MOVIMIENTOS_3D[number], deCostado = false) => {
     const suj = ubicar(o)
     // Un primer plano es de una cara: para un objeto es un detalle (si no, la cámara mira la pared de atrás).
     if (plano === 'primer_plano' && suj.z != null) plano = 'detalle'
@@ -451,39 +495,78 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     // La balanza mide 2 m de ancho: de cerca solo se veía el palo.
     if (o.tipo === 'balanza' && plano !== 'general') plano = 'medio'
     const lados = [lado, ...LADOS_3D.filter((l) => l !== lado)]
-    let primera: Camara3d | undefined
-    for (const factor of [1, 0.8, 0.65, 0.5]) {
-      for (const l of lados) {
+    let primera: Camara3d | undefined, sinChoque: Camara3d | undefined, sinMueble: Camara3d | undefined
+    // El plano de dos se acerca antes de cambiar de lado: desde otro lado, uno queda delante del otro y le tapa la cara.
+    const pruebas = deCostado
+      ? lados.flatMap((l) => [1, 0.8, 0.65, 0.5, 0.4].map((factor) => ({ l, factor })))
+      : [1, 0.8, 0.65, 0.5].flatMap((factor) => lados.map((l) => ({ l, factor })))
+    {
+      for (const { l, factor } of pruebas) {
         const cam = camaraDePlano(suj, plano, l, mov, factor)
         if (!adentro(cam.desde) || !adentro(cam.hasta)) continue
         if (despejada(cam, o, suj)) return cam
+        // Si nada queda limpio, al menos que la cámara no esté adentro de un mueble (algo en el medio se tolera).
+        if (!sinChoque && despejada(cam, o, suj, true)) sinChoque = cam
+        if (!sinMueble && despejada(cam, o, suj, true, false)) sinMueble = cam
         primera ??= cam
       }
     }
-    if (primera) return primera
-    // Último recurso: desde el centro del cuarto hacia el sujeto.
-    return { desde: [0, 0, 1.6], hacia: [suj.x, suj.y, suj.z ?? 1.3], hasta: [0, 0, 1.7], hacia_final: [suj.x, suj.y, suj.z ?? 1.3], lente: 28 }
+    if (sinChoque ?? sinMueble ?? primera) return (sinChoque ?? sinMueble ?? primera)!
+    // Último recurso: el mejor lugar libre del cuarto (antes, el centro: en la casa quedaba arriba de la mesa y en el
+    // estudio, en el camino del que caminaba). A 1,6–4,5 m del sujeto, fuera de los muebles, lejos de la gente y
+    // mejor del lado de la entrada.
+    const gente = [...posiciones.values()].filter((q) => Math.hypot(q[0] - suj.x, q[1] - suj.y) > 0.3)
+    let mejor: { x: number; y: number; nota: number } | undefined
+    for (let x = -limCam.x + 0.3; x <= limCam.x - 0.3; x += 0.3) {
+      for (let y = -limCam.y + 0.3; y <= limCam.y - 0.3; y += 0.3) {
+        const d = Math.hypot(x - suj.x, y - suj.y)
+        if (d < 1.6 || d > 4.5 || OBST.some((ob) => dentro(ob, x, y, 0.2)) || gente.some((q) => Math.hypot(q[0] - x, q[1] - y) < 0.8)) continue
+        const nota = Math.abs(d - 2.8) + (y > suj.y ? 0.8 : 0)
+        if (!mejor || nota < mejor.nota) mejor = { x, y, nota }
+      }
+    }
+    const [cx, cy] = mejor ? [mejor.x, mejor.y] : [0, 0]
+    const l = Math.hypot(suj.x - cx, suj.y - cy) || 1
+    const r2 = (v: number) => Math.round(v * 100) / 100
+    return {
+      desde: [r2(cx), r2(cy), 1.55], hacia: [suj.x, suj.y, suj.z ?? 1.3],
+      hasta: [r2(cx + ((suj.x - cx) / l) * 0.5), r2(cy + ((suj.y - cy) / l) * 0.5), 1.55], hacia_final: [suj.x, suj.y, suj.z ?? 1.3], lente: 28,
+    }
   }
   const tipos = new Map(objetos.filter((o) => o.id).map((o) => [o.id as string, o.tipo as string]))
   // Dónde está cada personaje en cada momento (cambia cuando camina): nadie termina encimado con otro (se veían dos
   // caras en una, con cuatro ojos).
   const posiciones = new Map(objetos.filter((o) => o.id && (o.tipo === 'persona' || o.tipo === 'persona_sentada'))
     .map((o) => [o.id as string, [o.x, o.y]]))
-  const destinoLibre = (id: string, crudo: unknown): [number, number] => {
+  /**
+   * A dónde llega quien camina: a metro y medio de los demás (más cerca, en los cortes de uno se veía la cabeza del otro
+   * pegada), salvo de quien va a ver (`cerca`: a la distancia del gesto, 0,85 m para dar la mano), y nunca adentro de
+   * un mueble.
+   */
+  const destinoLibre = (id: string, crudo: unknown, cerca?: { id: string; dist: number }): [number, number] => {
     const h = Array.isArray(crudo) ? crudo : []
     const desde = posiciones.get(id) ?? [0, 0]
     let d: [number, number] = [num(h[0], desde[0], -limX, limX), num(h[1], desde[1], -limY, limY)]
     for (const [otro, q] of posiciones) {
       if (otro === id) continue
+      const minimo = cerca?.id === otro ? cerca.dist : 1.5
       let vx = d[0] - q[0], vy = d[1] - q[1]
       const l = Math.hypot(vx, vy)
-      if (l >= 1.4) continue
+      if (l >= minimo - 0.1) continue
       if (l < 0.05) { vx = desde[0] - q[0]; vy = desde[1] - q[1] }
       const n = Math.hypot(vx, vy) || 1
-      // A metro y medio: más cerca, en los cortes de uno se veía la cabeza del otro pegada.
-      d = [num(q[0] + (vx / n) * 1.5, d[0], -limX, limX), num(q[1] + (vy / n) * 1.5, d[1], -limY, limY)]
+      d = [num(q[0] + (vx / n) * minimo, d[0], -limX, limX), num(q[1] + (vy / n) * minimo, d[1], -limY, limY)]
     }
-    return d
+    const otros = [...posiciones].filter(([o]) => o !== id && o !== cerca?.id).map(([, q]) => q as [number, number])
+    return puntoLibre({ obstaculos: OBST, lim, personas: otros, separacion: 1.0 }, d[0], d[1])
+  }
+  /** El camino de quien camina (puntos de paso) esquivando muebles y a los demás; null si va derecho. */
+  const rutaDe = (id: string, hasta: [number, number], cerca?: string): [number, number][] | null => {
+    const desde = (posiciones.get(id) ?? hasta) as [number, number]
+    const otros = [...posiciones].filter(([o]) => o !== id && o !== cerca).map(([, q]) => q as [number, number])
+    const mapa: Mapa = { obstaculos: OBST, lim, personas: otros, separacion: 0.7 }
+    const r = camino(mapa, desde, hasta, afuera ? 0.5 : 0.2)
+    return r && r.length > 1 ? r : null
   }
   const esPersonaO = (o?: Objeto3d) => o?.tipo === 'persona' || o?.tipo === 'persona_sentada'
   const camaraAdentro = (c: Camara3d) => {
@@ -550,9 +633,71 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       const corte2 = corte1 + Math.max(1.6, (segs - corte1) / 2)
       if (segs >= 6.5 && segs - corte2 >= 1.5) planes.push({ en: corte2, suj: sujeto, plano: alterno(plano), lado: 'izquierda' })
     }
-    return planes.filter((p) => segs - p.en >= 1.3).map((p) => ({
-      en: Math.round(p.en * 100) / 100, ...camaraAdentro(encuadrar(p.suj, p.plano, p.lado, p.plano === 'primer_plano' ? 'acercar' : 'lateral')),
-    }))
+    return planes.filter((p) => segs - p.en >= 1.3).map((p) => {
+      let cam = encuadrar(p.suj, p.plano, p.lado, p.plano === 'primer_plano' ? 'acercar' : 'lateral')
+      // Si desde ningún lado se lo ve sin que el otro le tape la cara, el corte es el plano de dos.
+      if (esPersonaO(p.suj) && !despejada(cam, p.suj, ubicar(p.suj))) {
+        const pareja = companero(p.suj, '', acciones)
+        if (pareja) cam = encuadrar(pareja, 'medio', 'frente', 'acercar', true)
+      }
+      return { en: Math.round(p.en * 100) / 100, ...camaraAdentro(cam) }
+    })
+  }
+  /**
+   * Proxémica (05/12/2026): para hablarle a alguien hay que estar a 1 a 1,6 m, y para darle la mano o entregarle algo, al
+   * alcance del brazo. Si en la toma están lejos (o encimados), primero camina quien hace el gesto y después lo hace.
+   */
+  const acercarParaGestos = (crudas: unknown[], segs: number): Record<string, unknown>[] => {
+    const lista = crudas.map((a) => ({ ...((a ?? {}) as Record<string, unknown>) }))
+    const bajo = (v: unknown) => String(v ?? '').toLowerCase()
+    for (const r of [...lista]) {
+      const rango = DISTANCIA_GESTO[bajo(r.accion)]
+      const id = bajo(r.id), a = bajo(r.a)
+      if (!rango || !a || a === id || !posiciones.has(id) || !posiciones.has(a)) continue
+      if (lista.some((x) => x.accion === 'mover' && (bajo(x.id) === id || bajo(x.id) === a))) continue
+      const p0 = posiciones.get(id)!, p1 = posiciones.get(a)!
+      const d = Math.hypot(p0[0] - p1[0], p0[1] - p1[1])
+      if (d >= rango[0] && d <= rango[2]) continue
+      const ux = d > 0.05 ? (p0[0] - p1[0]) / d : 0, uy = d > 0.05 ? (p0[1] - p1[1]) / d : -1
+      const hasta = [p1[0] + ux * rango[1], p1[1] + uy * rango[1]]
+      const camina = Math.max(0.6, Math.abs(d - rango[1]) / PASO + 0.3)
+      const enGesto = num(r.en, 0, 0, segs)
+      let enCamina = enGesto - camina
+      if (enCamina < 0) {
+        enCamina = 0
+        if (camina + 0.8 <= segs) r.en = Math.round(camina * 100) / 100
+      }
+      lista.unshift({ id, accion: 'mover', hasta, en: Math.round(enCamina * 100) / 100, dura: Math.round(camina * 100) / 100, _cerca: { id: a, dist: rango[1] } })
+    }
+    return lista
+  }
+  /** Corre la cámara (girándola alrededor de lo que mira, o alejándola) si quedó a menos de un metro de una persona. */
+  const fueraDelPaso = (cam: Camara3d, pasos: [number, number][]) => {
+    const cerca = (c: number[]) => pasos.some((p) => Math.hypot(p[0] - c[0], p[1] - c[1]) < 1.0)
+    const metida = (c: number[]) => OBST.some((o) => dentro(o, c[0], c[1], 0.15))
+    for (const [clave, mira] of [['desde', 'hacia'], ['hasta', 'hacia_final']] as const) {
+      const c = cam[clave], h = cam[mira]
+      if (!c || !h || !cerca(c)) continue
+      const dx = c[0] - h[0], dy = c[1] - h[1], d = Math.hypot(dx, dy) || 1, a0 = Math.atan2(dy, dx)
+      let puesta = false
+      for (const largo of [Math.max(d, 2), Math.max(d, 2) * 1.3, Math.max(d, 2) * 1.6, Math.max(d * 0.8, 1.5)]) {
+        for (const giro of [0, 20, -20, 40, -40, 60, -60, 90, -90]) {
+          const a = a0 + (giro * Math.PI) / 180
+          const x = h[0] + Math.cos(a) * largo, y = h[1] + Math.sin(a) * largo
+          const nuevo = [x, y, c[2]]
+          if (Math.abs(x) > limCam.x || Math.abs(y) > limCam.y || cerca(nuevo) || metida(nuevo)) continue
+          cam[clave] = [Math.round(x * 100) / 100, Math.round(y * 100) / 100, c[2]]
+          puesta = true
+          break
+        }
+        if (puesta) break
+      }
+    }
+    // Si en su recorrido (de "desde" a "hasta") pasa por donde camina alguien, la cámara casi no se mueve.
+    const [d0, d1] = [cam.desde, cam.hasta]
+    if ([0.25, 0.5, 0.75].some((k) => cerca([d0[0] + (d1[0] - d0[0]) * k, d0[1] + (d1[1] - d0[1]) * k]))) {
+      cam.hasta = [Math.round((d0[0] + (d1[0] - d0[0]) * 0.15) * 100) / 100, Math.round((d0[1] + (d1[1] - d0[1]) * 0.15) * 100) / 100, d1[2]]
+    }
   }
   const tomasCrudas = Array.isArray(m.tomas) ? m.tomas : []
   // Dirección: el video lo cuentan las personas. Hasta un tercio de las tomas sobre un objeto, nunca dos seguidas
@@ -564,7 +709,8 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
   let tomasObjeto = 0
   let objetoAntes = false
   const tomas: Toma3d[] = locuciones.map((locucion, i) => {
-    const t = (tomasCrudas[i] && typeof tomasCrudas[i] === 'object' ? tomasCrudas[i] : {}) as Record<string, unknown>
+    const t0 = (tomasCrudas[i] && typeof tomasCrudas[i] === 'object' ? tomasCrudas[i] : {}) as Record<string, unknown>
+    const t: Record<string, unknown> = { ...t0, acciones: acercarParaGestos(Array.isArray(t0.acciones) ? t0.acciones : [], segundosDe(locucion)) }
     let c = (t.camara && typeof t.camara === 'object' ? t.camara : {}) as Record<string, unknown>
     // Planos: la IA elige qué se ve y el sistema calcula dónde va la cámara (más confiable que coordenadas sueltas).
     const plano = de(PLANOS_3D, c.plano)
@@ -593,7 +739,7 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       const pareja = sujeto && esPersona(sujeto) && planoFinal !== 'primer_plano' && planoFinal !== 'detalle'
         ? companero(sujeto, String(c.con ?? '').toLowerCase(), Array.isArray(t.acciones) ? t.acciones : []) : undefined
       if (sujeto && pareja) {
-        c = { ...encuadrar(pareja, 'medio', de(LADOS_3D, c.lado) ?? 'frente', 'acercar') }
+        c = { ...encuadrar(pareja, 'medio', 'frente', 'acercar', true) }
       } else if (sujeto) {
         c = { ...encuadrar(sujeto, planoFinal, de(LADOS_3D, c.lado) ?? 'frente', de(MOVIMIENTOS_3D, c.movimiento) ?? 'acercar') }
         // Si el sujeto camina en esta toma, la cámara lo acompaña hasta donde llega (si no, se iba del cuadro).
@@ -601,7 +747,7 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
           .find((a) => a.accion === 'mover' && String(a.id ?? '').toLowerCase() === sujeto!.id && Array.isArray(a.hasta))
         if (camina && !sujeto.pared) {
           const ahora = posiciones.get(sujeto.id ?? '') ?? [sujeto.x, sujeto.y]
-          const llega = sujeto.id && posiciones.has(sujeto.id) ? destinoLibre(sujeto.id, camina.hasta) : [num((camina.hasta as unknown[])[0], sujeto.x, -limX, limX), num((camina.hasta as unknown[])[1], sujeto.y, -limY, limY)]
+          const llega = sujeto.id && posiciones.has(sujeto.id) ? destinoLibre(sujeto.id, camina.hasta, camina._cerca as { id: string; dist: number } | undefined) : [num((camina.hasta as unknown[])[0], sujeto.x, -limX, limX), num((camina.hasta as unknown[])[1], sujeto.y, -limY, limY)]
           const dx = llega[0] - ahora[0]
           const dy = llega[1] - ahora[1]
           const final = (q: unknown) => { const v = q as number[]; return [v[0] + dx, v[1] + dy, v[2]] }
@@ -621,6 +767,7 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       hasta.splice(0, 3, ...punto(desde.map((v, k) => v + (dir[k] / l) * 1.5), desde, limCam))
     }
     const segs = segundosDe(locucion)
+    const inicioToma = new Map(posiciones)
     const acciones: Accion3d[] = []
     for (const a of Array.isArray(t.acciones) ? t.acciones.slice(0, 8) : []) {
       const r = (a ?? {}) as Record<string, unknown>
@@ -635,7 +782,11 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
         if (a !== id && posiciones.has(a)) {
           x.a = a
           const p0 = posiciones.get(id), p1 = posiciones.get(a)
-          if (p0 && p1) rotaciones.set(id, Math.round((Math.atan2(p1[0] - p0[0], -(p1[1] - p0[1])) * 180) / Math.PI))
+          if (p0 && p1) {
+            rotaciones.set(id, Math.round((Math.atan2(p1[0] - p0[0], -(p1[1] - p0[1])) * 180) / Math.PI))
+            // Quien escucha también se gira hacia quien le habla (antes quedaba mirando a la cámara).
+            rotaciones.set(a, Math.round((Math.atan2(p0[0] - p1[0], -(p0[1] - p1[1])) * 180) / Math.PI))
+          }
         }
         const dice = textoGlobo(r.dice)
         if (dice && etiquetaFiel(dice, locucion) && ['gritar', 'hablar', 'negar', 'celebrar', 'senalar'].includes(accion)) x.dice = dice
@@ -647,7 +798,14 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       }
       if (accion === 'mover') {
         if (posiciones.has(id)) {
-          x.hasta = destinoLibre(id, r.hasta)
+          const cerca = r._cerca as { id: string; dist: number } | undefined
+          x.hasta = destinoLibre(id, r.hasta, cerca)
+          // Camina esquivando muebles y personas, a paso de persona (si la toma no alcanza, más rápido).
+          const ruta = rutaDe(id, x.hasta as [number, number], cerca?.id)
+          const largoCamino = largoDe((posiciones.get(id) ?? x.hasta) as [number, number], ruta ?? [x.hasta as [number, number]])
+          if (ruta) x.ruta = ruta
+          if (cerca) x.mira = cerca.id
+          x.dura = Math.round(Math.min(Math.max(x.dura, largoCamino / PASO), Math.max(x.dura, segs - x.en)) * 100) / 100
           posiciones.set(id, x.hasta)
         } else x.hasta = [num((r.hasta as unknown[])?.[0], 0, -limX, limX), num((r.hasta as unknown[])?.[1], 0, -limY, limY)]
       }
@@ -661,8 +819,11 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
         l.dura = Math.max(l.dura, Math.min(segs - l.en, camina.en + camina.dura - l.en + 0.4))
       }
     }
-    // Primero los gestos (giran al personaje y le dan lo que lleva), después lo que se mueve.
-    acciones.sort((p, q) => Number(ES_GESTO(q.accion)) - Number(ES_GESTO(p.accion)))
+    // Primero los gestos (giran al personaje y le dan lo que lleva), después lo que se mueve; pero el gesto que se hace
+    // al llegar va después de la caminata (Blender lo gira hacia el otro desde donde está en ese momento).
+    const alLlegar = (g: Accion3d) => acciones.some((m) => m.accion === 'mover' && (m.id === g.id || m.id === g.a) && g.en >= m.en + m.dura - 0.05)
+    const orden = (a: Accion3d) => (ES_GESTO(a.accion) ? (alLlegar(a) ? 2 : 0) : 1)
+    acciones.sort((p, q) => orden(p) - orden(q))
     const etiquetas: Etiqueta3d[] = []
     for (const e of Array.isArray(t.etiquetas) ? t.etiquetas.slice(0, 4) : []) {
       const r = (e ?? {}) as Record<string, unknown>
@@ -678,6 +839,25 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     if (sujetoToma && plano) {
       const cortes = cortesDeToma(sujetoToma, planoToma, acciones, segs)
       if (cortes.length) toma.camara.cortes = cortes
+    }
+    // La cámara nunca queda donde pasa o está una persona en esta toma (se metía adentro del que caminaba hacia ella).
+    const pasos: [number, number][] = [...inicioToma.values(), ...posiciones.values()] as [number, number][]
+    for (const a of acciones) {
+      if (a.accion !== 'mover') continue
+      let p = (inicioToma.get(a.id) ?? a.hasta) as [number, number]
+      for (const q of (a.ruta ?? [a.hasta!]) as [number, number][]) {
+        const n = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 0.25))
+        for (let k = 1; k <= n; k++) pasos.push([p[0] + ((q[0] - p[0]) * k) / n, p[1] + ((q[1] - p[1]) * k) / n])
+        p = q
+      }
+    }
+    for (const cam of [toma.camara, ...(toma.camara.cortes ?? [])]) fueraDelPaso(cam, pasos)
+    // Un corte a la misma cámara no es un corte: se saca.
+    if (toma.camara.cortes) {
+      const igual = (p: Camara3d, q: Camara3d) => JSON.stringify([p.desde, p.hacia]) === JSON.stringify([q.desde, q.hacia])
+      const quedan = toma.camara.cortes.filter((c, k, todos) => !igual(c, k ? todos[k - 1] : toma.camara))
+      if (quedan.length) toma.camara.cortes = quedan
+      else delete toma.camara.cortes
     }
     const grafico = validarGrafico(t.grafico, locucion, fuentes, locuciones.slice(0, i).join(' '))
     if (grafico) toma.grafico = grafico
@@ -791,11 +971,14 @@ Coordenadas en metros: x de izquierda a derecha (0 al centro), y en profundidad 
 la entrada en y = -largo/2), z hacia arriba (0 es el piso). Todo se apoya solo en el piso; "rot" gira en grados (0 = de
 frente a la cámara que está en el sur).
 
-Lugares: tribunal, oficina, estudio, biblioteca, sala, espera (adentro, con paredes norte, oeste y este) o calle, obra
-(afuera, con cielo).
+Lugares: tribunal, oficina, estudio, biblioteca, sala (la casa del protagonista: living o cocina), espera (adentro, con
+paredes norte, oeste y este) o calle, obra (afuera, con cielo).
 Objetos adentro: mesa, escritorio, silla, banco, estrado, estante, cuadro, ventana, puerta, cartel_pared (con "texto"),
 columna, lampara, planta, computadora (va sobre un escritorio o una mesa: las mismas x e y; el escritorio ya trae
-una pantalla y papeles), impresora, archivero, sofa, pizarra (rotafolio), mostrador (atención al público). Los de pared llevan "pared": norte | oeste | este; en la pared norte "x" es la posición a lo
+una pantalla y papeles), impresora, archivero, sofa, pizarra (rotafolio), mostrador (atención al público); de una casa:
+heladera, cocina, lavarropas, televisor, cama, sillon, notebook (sobre una mesa). Lo que la historia nombra (la heladera
+que se rompió, el lavarropas, la tele) tiene que estar en el lugar, cerca del protagonista y a la vista: con su "id"
+igual al tipo ("heladera"), para que la cámara y las acciones lo encuentren. Los de pared llevan "pared": norte | oeste | este; en la pared norte "x" es la posición a lo
 largo; en oeste y este "x" es la posición en profundidad.
 Objetos afuera: calle (rot 90 la pone de izquierda a derecha), edificio ("pisos", "frente" y un "texto" corto en el
 cartel de la planta baja), grua, auto, arbol, cartel (con "texto").
@@ -811,7 +994,12 @@ se ve, "con": id de la otra persona de la charla (opcional), "lado": frente | iz
 algo, en plano medio o general se ven las dos juntas de costado (plano de dos): preferilo para las charlas. Dirigí como un video profesional: la primera toma, plano general del lugar con el protagonista
 (sujeto: el protagonista o el edificio principal); después, sobre todo planos medios y primeros planos del protagonista
 y de quien habla con él, y detalles de los objetos que importan (la caja, el documento, la balanza, las monedas).
-Nunca dos tomas seguidas con el mismo plano y el mismo lado. Los personajes miran a la cámara si "rot" es 0; para una
+Nunca dos tomas seguidas con el mismo plano y el mismo lado.
+CUERPOS: personas y muebles son sólidos. Nadie atraviesa una mesa, una heladera ni a otra persona: el sistema hace
+caminar rodeando lo que está en el medio y a paso de persona (1,3 m por segundo), así que dale a "mover" el tiempo que
+pide la distancia. Para hablarle a alguien se está a 1 a 1,6 m; para darle la mano o entregarle algo, al alcance del
+brazo (menos de un metro): si están lejos, primero camina quien hace el gesto y después lo hace. Quien escucha mira a
+quien le habla. Nadie queda parado adentro de un mueble: el sentado, en su silla, con la mesa adelante. Los personajes miran a la cámara si "rot" es 0; para una
 charla, ponelos frente a frente y cerca (1,2 a 1,8 m): el de la izquierda con rot 35, el de la derecha con rot -35.
 "acciones" (hasta 8): { "id", "accion": aparecer | desaparecer | subir | bajar | mover (con "hasta": [x, y]) | girar |
 saltar | inclinar (la balanza se inclina; "valor" en grados, + o -) | partir (un edificio o una caja se separa en partes),
