@@ -493,8 +493,8 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   (`vps/fabrica-reels/efectos.mjs`: máscaras ASS, `gradients`, `alphamerge`), saca los subtítulos mientras está la
   palabra y el título si hay una palabra en los primeros 4 s, y con efectos sube un poco el color y limpia la voz
   (-14 LUFS). Palabra detrás: recorte de la figura con RobustVideoMatting por CPU (`recorte.py`, en
-  `/opt/recorte/venv` con `rvm_mobilenetv3_fp32.onnx`); **todavía no está instalado** (necesita el OK de Marco para
-  instalarlo en la VPS) y sin él la palabra va adelante. `EFECTOS_REELS=no` apaga todo, `RECORTE=no` el recorte.
+  `/opt/recorte/venv` con `rvm_mobilenetv3_fp32.onnx`, instalado el 06/12/2026 con el OK de Marco; unos 13 s más por
+  clip); si falta o falla, la palabra va adelante. `EFECTOS_REELS=no` apaga todo, `RECORTE=no` el recorte.
   Prueba a mano en la VPS: `FABRICA_SIN_HTTP=1 node prueba-efectos.mjs <video> <carpeta>`. Cómo grabar para cada
   efecto: `docs/contenidos/guia-grabacion.md`.
 - **Voz de Marco en los videos (04/12/2026):** historias y reels con voz, videos por escenas y escenario los lee Marco con

@@ -4,8 +4,8 @@ Cada toma está pensada para una edición. Si la toma sale como se indica, la ed
 
 Lo que hace hoy la fábrica sola, sin que pidas nada: la palabra grande con relleno (gris que se llena de mostaza,
 degradé mostaza, cielo, papel o navy), la palabra chica arriba, las etiquetas con ícono, subtítulos, tomas de apoyo,
-color, voz limpia, música y cierre con el logo. La palabra **detrás tuyo** necesita el recorte instalado en la VPS:
-mientras no esté, va adelante. Las transiciones con IA (zoom out, día a noche) todavía no están.
+color, voz limpia, música y cierre con el logo. La palabra **detrás tuyo** (la del gancho) también sale sola:
+el sistema recorta tu figura cuadro por cuadro. Las transiciones con IA (zoom out, día a noche) todavía no están.
 
 ## La receta: un reel de 30 a 45 segundos, cinco tomas
 
