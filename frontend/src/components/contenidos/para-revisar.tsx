@@ -5,6 +5,7 @@ import { AlertTriangle, Archive, ArrowRight, CalendarCheck, CalendarRange, Check
 import { useUpdateContenido, type Contenido } from '@/hooks/use-contenidos'
 import { createClient } from '@/lib/supabase/client'
 import { MediaContenido } from '@/components/contenidos/reels'
+import { GuionesParaAprobar } from '@/components/contenidos/guiones-video'
 import { CodigoPieza, CostoBadge, useCostosContenidos, usd, type CostoPieza } from '@/components/contenidos/costo-pieza'
 import { usePropuestasContenido } from '@/hooks/use-propuestas'
 import { toast } from '@/stores/toast-store'
@@ -420,6 +421,8 @@ export function ParaRevisar({ contenidos, onAbrir, onCalendario }: { contenidos:
 
   return (
     <div className="space-y-6">
+      <GuionesParaAprobar />
+
       {conError.length > 0 && (
         <Seccion titulo={`Con problemas (${conError.length})`} detalle="No se pudieron armar o publicar. Abrilas para ver qué pasó.">
           <ul className="space-y-1.5">

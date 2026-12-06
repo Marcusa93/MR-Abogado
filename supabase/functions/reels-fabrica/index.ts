@@ -103,6 +103,7 @@ import {
   urlParaFabrica,
 } from '../_shared/banco-propio.ts'
 import { guionTexto, validarGuionVideo, VIDEO_SYSTEM, type GuionVideo } from '../_shared/escenas-core.ts'
+import { criterioDeCorrecciones, editarAMano, lineasGuion, pedidoDeCambio } from '../_shared/guion-video.ts'
 import { continuidadImagen, IDS_UNIVERSOS, reglasGuion, UNIVERSOS, universoDe, type IdUniverso } from '../_shared/universos.ts'
 import { elegirMusica } from '../_shared/musica-banco.ts'
 import {
@@ -1093,6 +1094,194 @@ async function borradorVideo(
   return id
 }
 
+// ── Guion antes de producir (06/12/2026) ─────────────────────────────────────
+// Marco aprueba el guion (o al menos su objetivo) antes de gastar en voz, 3D y render. Ver _shared/guion-video.ts.
+
+/** El guion espera el OK de Marco salvo GUION_CON_OK=no. */
+function guionConOk(): boolean {
+  return (Deno.env.get('GUION_CON_OK') ?? '').toLowerCase() !== 'no'
+}
+
+interface FilaGuion {
+  id: string; contenido_id: string; estado: string; version: number; guion: GuionVideo
+  auditoria: ResultadoAuditoria<GuionVideo> | null; pedido: Record<string, unknown>; material: string
+  correcciones: { texto: string; manual: boolean; at: string }[]; telegram_msgs: number[] | null
+}
+const COLS_GUION = 'id, contenido_id, estado, version, guion, auditoria, pedido, material, correcciones, telegram_msgs'
+
+/** Criterio del estudio para el guionista: las correcciones de Marco de los últimos 90 días. */
+async function criterioGuiones(admin: Admin): Promise<string> {
+  const { data } = await admin.from('video_guiones').select('guion, correcciones')
+    .gte('updated_at', new Date(Date.now() - 90 * 86_400_000).toISOString()).neq('correcciones', '[]')
+    .order('updated_at', { ascending: false }).limit(30)
+  const filas = ((data ?? []) as { guion: GuionVideo; correcciones: FilaGuion['correcciones'] }[])
+    .map((f) => ({ titulo: f.guion?.titulo ?? '', correcciones: f.correcciones ?? [] }))
+  return criterioDeCorrecciones(filas)
+}
+
+async function filaGuion(admin: Admin, id: string): Promise<FilaGuion | null> {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return null
+  const { data } = await admin.from('video_guiones').select(COLS_GUION).eq('id', id).maybeSingle()
+  return data as FilaGuion | null
+}
+
+async function guionParaProducir(admin: Admin, id: string): Promise<FilaGuion | null> {
+  const f = await filaGuion(admin, id)
+  return f && f.estado === 'aprobado' ? f : null
+}
+
+/** Lo que se pidió, para producirlo igual al aprobarlo (sin el material ni lo interno). */
+function pedidoDe(body: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const k of ['contexto', 'publicar_el', 'publicar_hora', 'estilo', 'animar', 'estilo_visual', 'universo', 'serie']) {
+    if (body[k] !== undefined && body[k] !== null) out[k] = body[k]
+  }
+  return out
+}
+
+function botonesGuionVideo(guionId: string): TgButton[][] {
+  return [
+    [{ text: 'Aprobar y producir', callback_data: `vg_ok:${guionId}` }],
+    [{ text: 'Corregir', callback_data: `vg_cor:${guionId}` }, { text: 'Editar yo', callback_data: `vg_yo:${guionId}` }],
+    [{ text: 'Descartar', callback_data: `vg_no:${guionId}` }],
+  ]
+}
+
+/** Manda (o vuelve a mandar) el guion a Marco y anota el mensaje para leer sus respuestas. */
+async function avisarGuion(admin: Admin, f: FilaGuion, cambios?: string | null): Promise<void> {
+  const formato = f.pedido.serie ? 'serie3d' : f.pedido.universo === 'escenario' ? 'escenario' : 'escenas'
+  const mid = await avisar({
+    tipo: 'guion', formato, id: f.contenido_id, titulo: f.guion.titulo,
+    estado: 'Espera tu OK para producir: todavía no se gastó en voz ni en video',
+    lineas: lineasGuion(f.guion, { frase_central: f.auditoria?.auditoria?.frase_central ?? null, version: f.version, cambios }),
+  }, { botones: botonesGuionVideo(f.id), esperaOk: true, admin })
+  if (mid) {
+    await admin.from('video_guiones').update({
+      telegram_chat: botContenidos()?.chat ?? null, telegram_msgs: [...(f.telegram_msgs ?? []), mid].slice(-20),
+    }).eq('id', f.id)
+  }
+}
+
+/** El guion auditado queda esperando el OK: borrador con reel_estado 'guion', fila en video_guiones y aviso. */
+async function esperarOk(
+  req: Request, admin: Admin, autorId: string,
+  x: { g: GuionVideo; auditoria: ResultadoAuditoria<GuionVideo> | null; body: Record<string, unknown>; material: string; contenidoId: string | null; cambio: string | null },
+) {
+  const { g, auditoria, body, material } = x
+  const notas = [g.por_que, auditoria ? resumenAuditoria(auditoria.auditoria, auditoria.rondas.length) : '',
+    `Guion para aprobar antes de producir:\n${guionTexto(g)}`].filter(Boolean).join('\n\n').slice(0, 5000)
+  let id = x.contenidoId
+  if (id) {
+    const { error } = await admin.from('contenidos').update({ titulo: g.titulo, notas_internas: notas, reel_estado: 'guion' }).eq('id', id)
+    if (error) return json(req, { error: `No se pudo guardar el guion: ${error.message}` }, 500)
+  } else {
+    const fecha = /^\d{4}-\d{2}-\d{2}$/.test(String(body.publicar_el ?? '')) ? String(body.publicar_el) : null
+    const hora = /^\d{2}:\d{2}/.test(String(body.publicar_hora ?? '')) ? String(body.publicar_hora).slice(0, 5) : null
+    const { data, error } = await admin.from('contenidos').insert({
+      titulo: g.titulo, categoria: 'instagram', estado: 'borrador', created_by: autorId, reel_estado: 'guion',
+      instagram_formato: 'reel', publicar_el: fecha, publicar_hora: fecha ? hora : null, notas_internas: notas,
+    }).select('id').single()
+    if (error || !data) return json(req, { error: `No se pudo guardar el guion: ${error?.message}` }, 500)
+    id = (data as { id: string }).id
+  }
+  await asignarCostos(id)
+  const ahora = new Date().toISOString()
+  const { data: previa } = await admin.from('video_guiones').select(COLS_GUION).eq('contenido_id', id).maybeSingle()
+  const p = previa as FilaGuion | null
+  let fila: FilaGuion | null
+  if (p) {
+    const correcciones = [...(p.correcciones ?? []), ...(x.cambio ? [{ texto: x.cambio.slice(0, 2000), manual: false, at: ahora }] : [])]
+    const { data } = await admin.from('video_guiones').update({
+      guion: g, auditoria, version: p.version + 1, estado: 'esperando', error: null, correcciones, updated_at: ahora,
+    }).eq('id', p.id).select(COLS_GUION).single()
+    fila = data as FilaGuion | null
+  } else {
+    const { data, error } = await admin.from('video_guiones').insert({
+      contenido_id: id, guion: g, auditoria, pedido: pedidoDe(body), material: material.slice(0, 10000),
+    }).select(COLS_GUION).single()
+    if (error) return json(req, { error: `No se pudo guardar el guion: ${error.message}` }, 500)
+    fila = data as FilaGuion | null
+  }
+  if (fila) await avisarGuion(admin, fila, x.cambio ? 'los que pediste' : null)
+  console.log(`[${FUNCTION_NAME}] video ${id}: guion v${fila?.version ?? 1} esperando el OK`)
+  return json(req, {
+    contenido: id, guion: fila?.id ?? null, esperando_ok: true, formato: 'reel',
+    textos: { titulo: g.titulo, escenas: g.escenas.length, caption: g.caption },
+  })
+}
+
+/** 'guion_aprobar': Marco aprobó el guion; se produce con lo que se había pedido. */
+async function guionAprobar(req: Request, admin: Admin, autorId: string, body: { guion_id?: string }) {
+  const id = String(body.guion_id ?? '')
+  const { data } = await admin.from('video_guiones').update({ estado: 'aprobado', decidido_por: autorId, decidido_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+    .eq('id', id).eq('estado', 'esperando').select(COLS_GUION).maybeSingle()
+  const f = data as FilaGuion | null
+  if (!f) return json(req, { error: 'Ese guion ya se aprobó, se está corrigiendo o se descartó.' }, 409)
+  await admin.from('contenidos').update({ reel_estado: 'procesando' }).eq('id', f.contenido_id)
+  const r = await video(req, admin, autorId, { ...(f.pedido as Record<string, never>), texto: f.material, _guion: f.id })
+  if (!r.ok) {
+    const out = await r.clone().json().catch(() => ({})) as { error?: string }
+    await admin.from('video_guiones').update({ estado: 'error', error: (out.error ?? `HTTP ${r.status}`).slice(0, 500) }).eq('id', f.id)
+    await admin.from('contenidos').update({ reel_estado: 'error' }).eq('id', f.contenido_id)
+  }
+  return r
+}
+
+/**
+ * 'guion_corregir': lo que Marco pide cambiar. «viejo → nuevo» o el texto entero se aplican tal cual (sin IA); lo
+ * demás va a la IA con el guion actual y vuelve a pasar por el auditor. En los dos casos le llega la versión nueva.
+ */
+async function guionCorregir(req: Request, admin: Admin, autorId: string, body: { guion_id?: string; cambio?: string }) {
+  const cambio = String(body.cambio ?? '').trim().slice(0, 3000)
+  if (cambio.length < 3) return json(req, { error: 'Decime qué cambiar.' }, 400)
+  const f = await filaGuion(admin, String(body.guion_id ?? ''))
+  if (!f || !['esperando', 'error'].includes(f.estado)) return json(req, { error: 'Ese guion ya no espera cambios.' }, 409)
+  const ahora = new Date().toISOString()
+  const manual = editarAMano(f.guion, cambio)
+  if (manual) {
+    if (!manual.resumen) return json(req, { error: `No encontré en el guion: ${manual.noEncontrado.map((t) => `«${t}»`).join(', ')}.` }, 422)
+    const g = manual.guion
+    const { data } = await admin.from('video_guiones').update({
+      guion: g, version: f.version + 1, estado: 'esperando', error: null, updated_at: ahora,
+      correcciones: [...(f.correcciones ?? []), { texto: cambio, manual: true, at: ahora }],
+    }).eq('id', f.id).select(COLS_GUION).single()
+    await admin.from('contenidos').update({ titulo: g.titulo, notas_internas: `Guion para aprobar antes de producir:\n${guionTexto(g)}` }).eq('id', f.contenido_id)
+    const nueva = data as FilaGuion | null
+    const falto = manual.noEncontrado.length ? `; no encontré ${manual.noEncontrado.map((t) => `«${t}»`).join(', ')}` : ''
+    if (nueva) await avisarGuion(admin, nueva, `${manual.resumen}, a mano${falto}`)
+    return json(req, { ok: true, manual: true, version: nueva?.version })
+  }
+  await admin.from('video_guiones').update({ estado: 'corrigiendo', updated_at: ahora }).eq('id', f.id)
+  const r = await video(req, admin, autorId, {
+    ...(f.pedido as Record<string, never>), texto: f.material,
+    _corregir: { guion_id: f.id, contenido_id: f.contenido_id, cambio, actual: f.guion },
+  })
+  if (!r.ok) await fallaCorreccion(admin, f.id, r)
+  return r
+}
+
+/** Si la corrección no salió (la IA o el auditor), el guion anterior sigue esperando y Marco se entera del motivo. */
+async function fallaCorreccion(admin: Admin, guionId: string, r: Response | string) {
+  const motivo = typeof r === 'string' ? r : ((await r.clone().json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${r.status}`
+  const f = await filaGuion(admin, guionId)
+  if (!f) return
+  await admin.from('video_guiones').update({ estado: 'esperando', error: motivo.slice(0, 500) }).eq('id', f.id)
+  await admin.from('contenidos').update({ reel_estado: 'guion' }).eq('id', f.contenido_id)
+  await avisar({ tipo: 'error', formato: 'video', id: f.contenido_id, titulo: f.guion.titulo,
+    estado: 'No pude aplicar el cambio; sigue esperando la versión anterior', lineas: [motivo] }, { botones: botonesGuionVideo(f.id), admin })
+}
+
+/** 'guion_descartar': el video no se hace (borrador archivado y la propuesta, si la había, descartada). */
+async function guionDescartar(req: Request, admin: Admin, autorId: string, body: { guion_id?: string }) {
+  const { data } = await admin.from('video_guiones').update({ estado: 'descartado', decidido_por: autorId, decidido_at: new Date().toISOString() })
+    .eq('id', String(body.guion_id ?? '')).in('estado', ['esperando', 'error']).select('contenido_id').maybeSingle()
+  const cid = (data as { contenido_id?: string } | null)?.contenido_id
+  if (!cid) return json(req, { error: 'Ese guion ya no está para descartar.' }, 409)
+  await admin.from('contenidos').update({ estado: 'archivado', reel_estado: null }).eq('id', cid)
+  await admin.from('contenido_propuestas').update({ estado: 'descartada', updated_at: new Date().toISOString() }).eq('contenido_id', cid)
+  return json(req, { ok: true, contenido: cid })
+}
+
 /** 'video': reel de 45 a 90 s por escenas a partir de un texto. Queda un borrador (formato reel) y la VPS lo arma. */
 async function video(
   req: Request, admin: Admin, autorId: string,
@@ -1103,6 +1292,10 @@ async function video(
     serie?: string | null
     /** Interno: la ronda de auditoría que sigue y el borrador ya creado (ver `encadenar`). */
     _auditoria?: EstadoAuditoria<GuionVideo>; _contenido?: string
+    /** Interno: guion que Marco aprobó (video_guiones): se produce tal cual. */
+    _guion?: string
+    /** Interno: cambio que pidió Marco sobre el guion que esperaba su OK. */
+    _corregir?: { guion_id: string; contenido_id: string; cambio: string; actual: GuionVideo }
   },
 ) {
   const universo = universoDe('escenas', body.universo)
@@ -1135,13 +1328,21 @@ async function video(
   if (!apiKey) return json(req, { error: 'OPENROUTER_API_KEY no configurada' }, 500)
   if (!fabricaToken || !secretoAviso) return json(req, { error: 'La fábrica no está configurada' }, 500)
 
+  // Lo que Marco corrigió en guiones anteriores (solo al escribir uno: lo aprobado o encadenado no se reescribe).
+  const criterio = body._guion || body._auditoria ? '' : await criterioGuiones(admin)
   const mensaje = [`Material:\n\n${material.slice(0, 10000)}`, body.contexto ? `Indicación: ${String(body.contexto).slice(0, 500)}` : '',
-    reglasGuion(universo)]
+    reglasGuion(universo), criterio]
     .filter(Boolean).join('\n\n')
   const inputBytes = estimateBytes(VIDEO_SYSTEM + mensaje)
   // Una ronda que sigue (encadenada) ya pasó el control al empezar.
   const sigue = body._auditoria && body._contenido ? { estado: body._auditoria, id: body._contenido } : null
-  if (!sigue) {
+  // Guion que Marco ya aprobó: se produce tal cual, sin volver a escribirlo ni auditarlo.
+  const aprobado = body._guion ? await guionParaProducir(admin, body._guion) : null
+  if (body._guion && !aprobado) return json(req, { error: 'Ese guion ya no está aprobado para producir.' }, 409)
+  const corrige = body._corregir ?? null
+  // El borrador que ya existe (ronda encadenada, corrección o guion aprobado).
+  const previo = sigue?.id ?? corrige?.contenido_id ?? aprobado?.contenido_id ?? null
+  if (!sigue && !aprobado) {
     const guard = await checkLlmGuard(admin, autorId, FUNCTION_NAME, inputBytes)
     if (!guard.ok) return json(req, { error: guard.error }, guard.status)
   }
@@ -1162,10 +1363,13 @@ async function video(
     const d = await res.json() as { choices?: { message?: { content?: string } }[] }
     return d.choices?.[0]?.message?.content ?? null
   }
+  // Con un cambio pedido por Marco, también las reescrituras del auditor lo llevan.
+  const conCambio = corrige ? `${mensaje}\n\n${pedidoDeCambio(corrige.actual, corrige.cambio)}` : mensaje
   let g: GuionVideo
   if (sigue) g = sigue.estado.pieza
+  else if (aprobado) g = aprobado.guion
   else {
-    const crudo = await pedirGuion(mensaje)
+    const crudo = await pedirGuion(conCambio)
     logLlmCall(admin, autorId, FUNCTION_NAME, inputBytes)
     if (!crudo) return json(req, { error: 'La IA no respondió. Probá de nuevo en un rato.' }, 502)
     const v = validarGuionVideo(crudo)
@@ -1184,19 +1388,19 @@ async function video(
   })
   // Una ronda por llamada: con correcciones, tres rondas con Opus pasan los 150 s de la function (error 546 y el video
   // nunca se pedía). Si hace falta otra ronda, el borrador queda creado y la ronda sigue en otra llamada.
-  let auditoria: ResultadoAuditoria<GuionVideo> | null = null
-  if (auditoriaActiva()) {
+  let auditoria: ResultadoAuditoria<GuionVideo> | null = aprobado?.auditoria ?? null
+  if (auditoriaActiva() && !aprobado) {
     const paso = await auditarPaso(admin, apiKey, sigue?.estado ?? { pieza: g, rondas: [] }, {
       material: body.serie === 'martin' ? `${material}\n\n${FICCION_SERIE_MARTIN}` : material,
       textos: textosGuion,
       reescribir: async (pedido) => {
-        const otra = validarGuionVideo(await pedirGuion(`${mensaje}\n\n${pedido}`))
+        const otra = validarGuionVideo(await pedirGuion(`${conCambio}\n\n${pedido}`))
         return otra.ok ? otra.g : null
       },
     })
     if (!paso.fin) {
       const nuevo = paso.estado.pieza
-      const id = sigue?.id ?? await borradorVideo(admin, autorId, nuevo.titulo, body)
+      const id = previo ?? await borradorVideo(admin, autorId, nuevo.titulo, body)
       if (!id) return json(req, { error: 'No se pudo crear el borrador del video.' }, 500)
       await admin.from('contenidos').update({
         notas_internas: `Guion en revisión: ronda ${paso.estado.rondas.length + 1} de la auditoría.`,
@@ -1215,12 +1419,16 @@ async function video(
     g = auditoria.pieza
     const a = auditoria.auditoria
     if (a && a.veredicto !== 'aprobada') {
-      await guardarExpediente(admin, { contenido_id: sigue?.id ?? null, formato: 'video', material, resultado: auditoria, textos_finales: textosGuion(g) })
-      if (sigue) {
+      await guardarExpediente(admin, { contenido_id: previo, formato: 'video', material, resultado: auditoria, textos_finales: textosGuion(g) })
+      if (sigue && !corrige) {
         await admin.from('contenidos').update({ reel_estado: 'error', notas_internas: `No se fabricó: ${motivoBloqueo(a)}` }).eq('id', sigue.id)
       }
       return json(req, { error: motivoBloqueo(a), auditoria: a }, 422)
     }
+  }
+  // Antes de gastar en voz, 3D y render, el guion espera el OK de Marco (06/12/2026). GUION_CON_OK=no lo saltea.
+  if (!aprobado && guionConOk()) {
+    return await esperarOk(req, admin, autorId, { g, auditoria, body, material, contenidoId: previo, cambio: corrige?.cambio ?? null })
   }
   const notaAuditoria = auditoria ? resumenAuditoria(auditoria.auditoria, auditoria.rondas.length) : ''
   const captionBase = g.caption.length >= 60 ? g.caption : `${g.titulo}\n\n${g.escenas.map((e) => e.locucion).join(' ')}`.slice(0, 1800)
@@ -1234,10 +1442,10 @@ async function video(
     notas_internas: [g.por_que, notaAuditoria, notaEstilo, `Guion (voz ${vozVideos() === 'marco' ? 'de Marco' : 'de Daniela'}):\n${guionTexto(g)}`].filter(Boolean).join('\n\n'),
   }
   let id: string
-  if (sigue) {
-    const { error: uErr } = await admin.from('contenidos').update(datos).eq('id', sigue.id)
+  if (previo) {
+    const { error: uErr } = await admin.from('contenidos').update({ ...datos, reel_estado: 'procesando' }).eq('id', previo)
     if (uErr) return json(req, { error: `No se pudo completar el borrador: ${uErr.message}` }, 500)
-    id = sigue.id
+    id = previo
   } else {
     const { data: fila, error: iErr } = await admin.from('contenidos').insert({
       ...datos, categoria: 'instagram', estado: 'borrador',
@@ -2449,7 +2657,8 @@ async function atender(req: Request): Promise<Response> {
       const r = await probarCloudflare('a lawyer reviewing documents at a desk, warm lamp light')
       return json(req, { ...r, account_id: await cuentaCloudflare() })
     }
-    const acciones = ['historia', 'pieza', 'proponer', 'hacer_propuesta', 'aprobar_lote', 'video', 'banco_subida', 'banco_etiquetar', 'guiones_semana']
+    const acciones = ['historia', 'pieza', 'proponer', 'hacer_propuesta', 'aprobar_lote', 'video', 'banco_subida', 'banco_etiquetar', 'guiones_semana',
+      'guion_aprobar', 'guion_corregir', 'guion_descartar']
     if (body?.action && acciones.includes(body.action)) {
       // El sistema (bot, cron) indica a nombre de quién queda el borrador; tiene que ser un perfil activo. Para
       // 'proponer' sin autor_id (el cron) se usa el director.
@@ -2458,7 +2667,7 @@ async function atender(req: Request): Promise<Response> {
         const { data: pa } = await admin.from('profiles').select('id, activo').eq('id', body.autor_id!).maybeSingle()
         if ((pa as { activo?: boolean } | null)?.activo) autor = body.autor_id!
       }
-      if (!autor && esSistema && (body.action === 'proponer' || body.action === 'aprobar_lote' || body.action === 'guiones_semana')) {
+      if (!autor && esSistema && ['proponer', 'aprobar_lote', 'guiones_semana', 'guion_aprobar', 'guion_corregir', 'guion_descartar'].includes(body.action)) {
         const { data: dir } = await admin.from('profiles').select('id').eq('rol', 'DIRECTOR').eq('activo', true)
           .order('created_at', { ascending: true }).limit(1).maybeSingle()
         autor = (dir as { id?: string } | null)?.id ?? null
@@ -2482,6 +2691,10 @@ async function atender(req: Request): Promise<Response> {
       }
       if (body.action === 'hacer_propuesta') return await hacerPropuesta(req, admin, autor, body)
       if (body.action === 'aprobar_lote') return await aprobarLote(req, admin, autor, body as { lote?: string })
+      // Guion de un video antes de producirlo (botones vg_* del bot de contenidos y Contenidos › Para revisar).
+      if (body.action === 'guion_aprobar') return await conCostoDe(null, () => guionAprobar(req, admin, autor!, body as { guion_id?: string }))
+      if (body.action === 'guion_corregir') return await guionCorregir(req, admin, autor, body as { guion_id?: string; cambio?: string })
+      if (body.action === 'guion_descartar') return await guionDescartar(req, admin, autor, body as { guion_id?: string })
       if (body.action === 'video') {
         // Etapas encadenadas (encadenar): responden enseguida y siguen en segundo plano con sus propios 150 s.
         const b = body as Record<string, unknown>
@@ -2498,9 +2711,12 @@ async function atender(req: Request): Promise<Response> {
           await asignarCostos(id)
           enSegundoPlano(video(req, admin, autor, body).then(async (r) => {
             if (r.status >= 400) {
-              const d = await r.json().catch(() => ({})) as { error?: string }
+              const d = await r.clone().json().catch(() => ({})) as { error?: string }
               console.error(`[${FUNCTION_NAME}] video ${id}: ${d.error ?? r.status}`)
-              await admin.from('contenidos').update({ reel_estado: 'error' }).eq('id', id).eq('reel_estado', 'procesando')
+              // Una corrección del guion que no salió: sigue esperando la versión anterior.
+              const corr = (b._corregir as { guion_id?: string } | undefined)?.guion_id
+              if (corr) await fallaCorreccion(admin, corr, r)
+              else await admin.from('contenidos').update({ reel_estado: 'error' }).eq('id', id).eq('reel_estado', 'procesando')
             }
           }).catch(async (x) => {
             console.error(`[${FUNCTION_NAME}] video ${id}:`, x)

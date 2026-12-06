@@ -444,6 +444,19 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   gesto al llegar, otro. Lo embalado no se abre ni se rompe antes de desembalar; quien se acerca a hablar queda a la
   distancia del gesto aunque haya un mueble; las acciones se procesan en orden de tiempo; la gente sin id (los que
   esperan en el banco) cuenta para no pegarles la cámara.
+- **Guion aprobado antes de producir (06/12/2026, pedido de Marco: aprobar el guion, o al menos su objetivo, antes de
+  gastar en la producción):** `reels-fabrica` `video` escribe y audita el guion y para ahí (`esperarOk`): borrador con
+  `reel_estado = 'guion'` y fila en `video_guiones` (versión, guion, auditoría, pedido y material, correcciones). Llega por
+  el bot de contenidos (aviso GUION: objetivo, frase central, escenas numeradas y segundos) con Aprobar y producir
+  (`vg_ok`), Corregir (`vg_cor`: texto o audio, la IA lo reescribe con el guion actual y vuelve a auditar), Editar yo
+  (`vg_yo`: el texto para copiar; «viejo → nuevo» o el texto entero se aplican sin IA, `_shared/guion-video.ts`, testeado
+  en `guion-video.test.ts`) y Descartar (`vg_no`); bot en `_shared/guiones-video-bot.ts`. En Contenidos › Para revisar,
+  «Guiones para aprobar» (`components/contenidos/guiones-video.tsx`). Actions `guion_aprobar` (produce con `_guion`, sin
+  reescribir ni auditar), `guion_corregir` (si falla, sigue esperando la versión anterior: `fallaCorreccion`) y
+  `guion_descartar` (archiva el borrador y la propuesta). Los capítulos que vienen de propuestas también paran acá.
+  Hasta el OK se gasta solo el texto (unos US$ 0,10). `GUION_CON_OK=no` lo apaga. Es temporal, «hasta que el sistema
+  vaya aprendiendo más derecho»: el guionista recibe las correcciones de Marco de 90 días como criterio del estudio
+  (`criterioGuiones` → `criterioDeCorrecciones`).
 - **Voz de Marco en los videos (04/12/2026):** historias y reels con voz, videos por escenas y escenario los lee Marco con
   su voz clonada en ElevenLabs (clonación profesional, `voice_id` `31bUNhoYde00h3b5NWzB`, modelo `eleven_v4`, plan
   Creator). `reels-fabrica` manda `voz_de` (`vozVideos()`, secreto `VOZ_VIDEOS=daniela` vuelve a Piper) y la VPS llama a

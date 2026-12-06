@@ -43,7 +43,7 @@ export interface Contenido {
   instagram_error?: string | null
   instagram_container_id?: string | null
   // "Hacer reels": borrador de un reel que corta la fábrica de la VPS (edge function reels-fabrica).
-  reel_estado?: 'procesando' | 'listo' | 'error' | null
+  reel_estado?: 'guion' | 'procesando' | 'listo' | 'error' | null
   reel_trabajo_id?: string | null
   // Piezas que arma la fábrica de contenidos de la VPS desde un texto (reels-fabrica, action 'pieza'):
   // 'historia' se publica como historia; 'carrusel', con las placas de `imagenes`; 'reel' y 'publicacion',

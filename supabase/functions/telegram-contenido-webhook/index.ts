@@ -36,6 +36,7 @@ import { contextoDeGuion, esVideoTelegram, MAX_MB_TELEGRAM, textoVideoGrande } f
 import { callbackLinkedin, mensajeLinkedin } from '../_shared/linkedin-diario.ts'
 import { callbackGuia, mensajeGuia } from '../_shared/guias-bot.ts'
 import { callbackAnuncio } from '../_shared/anuncios.ts'
+import { callbackGuionVideo, mensajeGuionVideo } from '../_shared/guiones-video-bot.ts'
 
 const TG_API = 'https://api.telegram.org'
 
@@ -476,6 +477,7 @@ async function handleCallback(token: string, apiKey: string, callbackId: string,
   if (await callbackLinkedin(admin, callbackId, chatId, messageId, accion, id)) return
   if (await callbackGuia(admin, callbackId, chatId, messageId, accion, id)) return
   if (await callbackAnuncio(admin, callbackId, chatId, messageId, accion, id)) return
+  if (await callbackGuionVideo(admin, callbackId, chatId, messageId, accion, id)) return
 
   const { data: cont } = await admin.from('contenidos')
     .select('id, titulo, cuerpo').eq('id', id).is('deleted_at', null).maybeSingle()
@@ -562,6 +564,9 @@ Deno.serve(async (req) => {
 
     // Un video grabado (suelto o respondiendo a un guion para grabar) se corta en reels.
     if (esVideoTelegram(msg)) { await recibirGrabacion(token, admin, msg); return new Response('ok') }
+
+    // Guion de un video antes de producirlo: la respuesta (texto o audio) a su mensaje es el cambio que pide Marco.
+    if (await mensajeGuionVideo(admin, msg)) return new Response('ok')
 
     const textoPedido = (msg.text ?? '').trim()
     // Temporada de «Los casos de Martín»: '/temporada 8' (o '/temporada 8 despidos, alquileres…'): capítulos para los
