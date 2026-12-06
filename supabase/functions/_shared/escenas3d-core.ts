@@ -15,6 +15,7 @@ import {
   acomodarPersonas, camino, dentro, DISTANCIA_GESTO, HUELLA, largoDe, type Mapa, obstaculo, type Obstaculo, objetosDeLaVoz, lugarParaObjeto,
   PASO, puntoLibre,
 } from './cuerpos3d.ts'
+import { ALTO_TAPA, camaraCelular, camaraDetalle, ladoLibre, mensajeDeLaVoz, mesaDebajo, momentoDe, papelesALaMesa, VOZ_CELULAR, VOZ_PAPEL } from './momentos3d.ts'
 
 export const LUGARES_3D = ['tribunal', 'oficina', 'estudio', 'biblioteca', 'sala', 'espera', 'calle', 'obra'] as const
 export type Lugar3d = typeof LUGARES_3D[number]
@@ -62,7 +63,7 @@ export const COLORES_3D = [
  */
 export const GESTOS_3D = [
   'gritar', 'senalar', 'cabizbajo', 'entregar', 'dar_la_mano', 'celebrar', 'golpear_mesa', 'pensar', 'firmar', 'negar',
-  'asentir', 'llevar', 'hablar',
+  'asentir', 'llevar', 'hablar', 'celular',
 ] as const
 export const ACCIONES_3D = [
   'aparecer', 'desaparecer', 'subir', 'bajar', 'mover', 'girar', 'saltar', 'inclinar', 'partir',
@@ -233,6 +234,8 @@ export interface Grafico3d {
   /** La cuenta que da la cifra, en una o dos líneas («$1.000.000 x 6 años», «+ $1.000.000 x 2 meses»): con visual
    *  'plata' se ve arriba de la cifra grande. Sus números los dice la voz en esta escena o en las anteriores. */
   cuenta?: string[]
+  /** El mensaje que cuenta la voz (WhatsApp), como notificación: quién escribe, qué dice y en qué segundo. */
+  mensaje?: { de: string; texto: string; en: number }
 }
 export interface Toma3d { camara: Camara3d; acciones: Accion3d[]; etiquetas: Etiqueta3d[]; grafico?: Grafico3d; historia?: string }
 
@@ -501,6 +504,15 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     for (const c of objetos) if (c.contiene && c.contiene === o.id) delete c.contiene
   }
   if (!objetos.length) return null
+  // Los papeles, apoyados en una mesa y a tamaño real (06/12/2026: el papel de conformidad salía parado y gigante al
+  // lado de la mesa). Los que alguien trae en la mano desde el principio quedan donde están.
+  const traidos = new Set<string>()
+  for (const t of (Array.isArray(m.tomas) ? m.tomas : []).slice(0, 1)) {
+    for (const a of (Array.isArray((t as Record<string, unknown>)?.acciones) ? (t as Record<string, unknown>).acciones as Record<string, unknown>[] : [])) {
+      if (a?.accion === 'llevar' && Number(a.en ?? 0) < 0.5) traidos.add(String(a.objeto ?? '').toLowerCase())
+    }
+  }
+  papelesALaMesa(objetos, traidos)
   // Sin personas el mundo queda vacío: un protagonista frente a la cámara por defecto.
   if (!objetos.some((o) => o.tipo === 'persona' || o.tipo === 'persona_sentada')) {
     const id = ids.has('protagonista') ? undefined : 'protagonista'
@@ -1085,6 +1097,18 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
       const rango = DISTANCIA_GESTO[bajo(r.accion)]
       const id = bajo(r.id), a = bajo(r.a)
       if (!rango || !a || a === id || !posiciones.has(id) || !posiciones.has(a)) continue
+      // Si ya camina antes del gesto y el otro está quieto, la caminata termina a la distancia del gesto (capítulo del
+      // alquiler: la empleada caminaba hasta dos metros de Martín y le entregaba el papel desde ahí, de espaldas).
+      const previa = lista.filter((x) => x.accion === 'mover' && bajo(x.id) === id && Array.isArray(x.hasta) && num(x.en, 0, 0, segs) <= num(r.en, 0, 0, segs)).pop()
+      if (previa && !lista.some((x) => x.accion === 'mover' && bajo(x.id) === a)) {
+        const q = previa.hasta as number[], p1 = posiciones.get(a)!
+        const d = Math.hypot(q[0] - p1[0], q[1] - p1[1])
+        if (d > rango[2] && d > 0.05) {
+          previa.hasta = [Math.round((p1[0] + ((q[0] - p1[0]) / d) * rango[1]) * 100) / 100, Math.round((p1[1] + ((q[1] - p1[1]) / d) * rango[1]) * 100) / 100]
+          delete previa.ruta
+        }
+        continue
+      }
       if (lista.some((x) => x.accion === 'mover' && (bajo(x.id) === id || bajo(x.id) === a))) continue
       const p0 = posiciones.get(id)!, p1 = posiciones.get(a)!
       const d = Math.hypot(p0[0] - p1[0], p0[1] - p1[1])
@@ -1517,13 +1541,88 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
         if (!gesto || cortes.some((k) => k.en > w.en + w.dura - 0.3 && k.en <= gesto.en + 0.6)) continue
         const otro = gesto.a ? posicionEn(gesto.a, gesto.en, acciones, inicioToma) : undefined
         const dir = otro ? Math.atan2(otro[1] - p1[1], otro[0] - p1[0]) : Math.atan2(p1[1] - p0[1], p1[0] - p0[0])
-        const a = dir + (50 * Math.PI) / 180
-        const desde = [r2(p1[0] + Math.cos(a) * 2.2), r2(p1[1] + Math.sin(a) * 2.2), 1.6]
-        const mira = otro ? [r2((p1[0] * 2 + otro[0]) / 3), r2((p1[1] * 2 + otro[1]) / 3), 1.4] : [r2(p1[0]), r2(p1[1]), 1.45]
+        let desde: number[], mira: number[]
+        if (otro) {
+          // Plano de dos (06/12/2026, capítulo del alquiler: la cámara a 50° del que entregaba dejaba al otro fuera del
+          // cuadro vertical): de costado a la línea entre los dos, mirando al medio y lo bastante lejos para que entren
+          // los dos; del lado más cerca del centro del cuarto, girado 20° hacia quien hace el gesto (se le ve la cara).
+          const d = Math.hypot(otro[0] - p1[0], otro[1] - p1[1])
+          const medio = [(p1[0] + otro[0]) / 2, (p1[1] + otro[1]) / 2]
+          const largo = Math.max(2.3, d * 1.3 + 1.2)
+          const lados = [1, -1].map((sg) => {
+            const a = dir + sg * ((90 - 20) * Math.PI) / 180
+            return [medio[0] + Math.cos(a) * largo, medio[1] + Math.sin(a) * largo]
+          })
+          const c = lados.sort((x, y) => Math.hypot(x[0], x[1]) - Math.hypot(y[0], y[1]))[0]
+          desde = [r2(c[0]), r2(c[1]), 1.55]
+          mira = [r2(medio[0]), r2(medio[1]), 1.35]
+        } else {
+          const a = dir + (50 * Math.PI) / 180
+          desde = [r2(p1[0] + Math.cos(a) * 2.2), r2(p1[1] + Math.sin(a) * 2.2), 1.6]
+          mira = [r2(p1[0]), r2(p1[1]), 1.45]
+        }
         if (gesto.en < segs - 0.6) cortes.push({ desde, hacia: mira, hasta: desde, hacia_final: mira, lente: 32, en: r2(gesto.en) } as Camara3d & { en: number })
       }
       cortes.sort((x, y) => x.en - y.en)
       if (cortes.length) toma.camara.cortes = cortes
+    }
+    // Lo que nombra la voz se ve en su momento (06/12/2026, capítulo del alquiler): el celular en la mano con la cámara
+    // cerca cuando llega el mensaje, y un plano detalle del papel cuando se lo nombra. Después, vuelve al plano de antes.
+    const r2m = (v: number) => Math.round(v * 100) / 100
+    const momentos: { en: number; cam: Camara3d; detalle?: boolean; dura: number }[] = []
+    let mensajeToma: Grafico3d['mensaje']
+    const tCel = momentoDe(locucion, VOZ_CELULAR, segs)
+    const personaToma = sujetoToma && (sujetoToma.tipo === 'persona' || sujetoToma.tipo === 'persona_sentada') && sujetoToma.id
+      ? sujetoToma.id : objetos.find((o) => o.id === 'martin' || o.id === 'protagonista')?.id
+    if (tCel != null && personaToma && !acciones.some((a) => a.accion === 'celular')) {
+      const en = r2m(Math.max(0, tCel - 0.3))
+      const dura = r2m(Math.min(3.5, segs - en))
+      const caminando = acciones.some((a) => a.id === personaToma && a.accion === 'mover' && a.en < en + dura && a.en + a.dura > en)
+      if (dura >= 1.2 && !caminando) {
+        // Mientras mira el celular no hace otro gesto.
+        for (let k = acciones.length - 1; k >= 0; k--) {
+          const a = acciones[k]
+          if (a.id === personaToma && ES_GESTO(a.accion) && a.en < en + dura && a.en + a.dura > en) acciones.splice(k, 1)
+        }
+        acciones.push({ id: personaToma, accion: 'celular', en, dura })
+        const p = posicionEn(personaToma, en, acciones, inicioToma)
+        momentos.push({ en, dura, cam: camaraCelular(p, rotaciones.get(personaToma) ?? rotInicio.get(personaToma) ?? 0) as unknown as Camara3d })
+        const msg = mensajeDeLaVoz(locucion)
+        if (msg) mensajeToma = { ...msg, en: r2m(en + 0.4) }
+      }
+    }
+    const tPap = momentoDe(locucion, VOZ_PAPEL, segs)
+    if (tPap != null) {
+      const llevado = (id?: string) => !!id && acciones.some((a) => a.accion === 'llevar' && a.objeto === id && a.en <= tPap + 0.5)
+      const papel = objetos.find((o) => (o.tipo === 'documento' || o.tipo === 'papeles') && !llevado(o.id) && mesaDebajo(objetos, o.x, o.y))
+      const mesa = papel ? mesaDebajo(objetos, papel.x, papel.y) : null
+      const en = r2m(Math.max(0.2, tPap - 0.2))
+      const libre = !momentos.some((x) => Math.abs(x.en - tPap) < x.dura + 0.3)
+      // Si en ese momento alguien entrega, firma o se da la mano, eso es lo que se ve (el papel pasa de mano en mano).
+      const pasaAlgo = acciones.some((a) => ['entregar', 'firmar', 'dar_la_mano', 'llevar'].includes(a.accion) && a.en < en + 1.8 && a.en + a.dura > en)
+      // Del lado donde no hay nadie, mirando dónde está cada persona mientras dura el plano.
+      const ids = objetos.filter((o) => o.tipo === 'persona' || o.tipo === 'persona_sentada')
+      const gente = ids.flatMap((o) => [en, en + 0.9, en + 1.8].map((t) => o.id ? posicionEn(o.id, t, acciones, inicioToma) : [o.x, o.y]))
+      const lado = papel ? ladoLibre([papel.x, papel.y], gente) : null
+      if (papel && mesa && libre && !pasaAlgo && lado != null && tPap < segs - 1.2) {
+        momentos.push({ en, dura: 1.8, detalle: true, cam: camaraDetalle([papel.x, papel.y], ALTO_TAPA[mesa.tipo], lado) as unknown as Camara3d })
+      }
+    }
+    if (momentos.length) {
+      const cortesM = [...(toma.camara.cortes ?? [])] as (Camara3d & { en: number; _momento?: boolean; _caminata?: boolean })[]
+      for (const mo of momentos) {
+        const fin = mo.en + mo.dura
+        // La cámara que estaba antes del momento, para volver a ella al terminar.
+        const antes = [...cortesM].filter((k) => k.en <= mo.en).pop() ?? toma.camara
+        const vuelta = { ...antes, en: r2m(fin) } as Camara3d & { en: number }
+        delete (vuelta as { cortes?: unknown }).cortes
+        // Los cortes que caían adentro del momento se corren al final (o se sacan si quedan pegados).
+        for (let k = cortesM.length - 1; k >= 0; k--) if (cortesM[k].en >= mo.en - 0.3 && cortesM[k].en < fin) cortesM.splice(k, 1)
+        cortesM.push({ ...(mo.cam as Camara3d), en: mo.en, ...(mo.detalle ? { _momento: true } : {}) } as Camara3d & { en: number; _momento?: boolean })
+        if (fin < segs - 0.6 && !cortesM.some((k) => k.en > fin - 0.2 && k.en < fin + 0.8)) cortesM.push(vuelta)
+      }
+      cortesM.sort((x, y) => x.en - y.en)
+      toma.camara.cortes = cortesM
     }
     // La cámara nunca queda donde pasa o está una persona en esta toma (se metía adentro del que caminaba hacia ella).
     const pasos: [number, number][] = [...inicioToma.values(), ...posiciones.values(), ...extras] as [number, number][]
@@ -1538,7 +1637,7 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     }
     // La cámara de una caminata ya va de costado al recorrido: el paso del propio caminante la sacaba de ahí y la dejaba
     // en el camino de la caja (06/12/2026, v8).
-    const deCaminar = (k: Camara3d) => !!(k as Camara3d & { _caminata?: boolean })._caminata
+    const deCaminar = (k: Camara3d) => !!(k as Camara3d & { _caminata?: boolean; _momento?: boolean })._caminata || !!(k as Camara3d & { _momento?: boolean })._momento
     for (const cam of [...(camDeCaminata ? [] : [toma.camara]), ...(toma.camara.cortes ?? []).filter((k) => !deCaminar(k))]) fueraDelPaso(cam, pasos)
     for (const k of toma.camara.cortes ?? []) delete (k as Camara3d & { _caminata?: boolean })._caminata
     // Un corte a la misma cámara no es un corte: se saca.
@@ -1553,6 +1652,8 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     // medio, la cámara gira alrededor de ella hasta verle la cara. La cámara de una caminata ya va bien y no se toca.
     for (const [k, cam] of [toma.camara, ...(toma.camara.cortes ?? [])].entries()) {
       if (k === 0 && camDeCaminata) continue
+      // El plano detalle de un papel mira el papel, no una cara.
+      if ((cam as Camara3d & { _momento?: boolean })._momento) { delete (cam as Camara3d & { _momento?: boolean })._momento; continue }
       const en = k === 0 ? 0 : (cam as Camara3d & { en?: number }).en ?? 0
       controlDeCara(cam, (id) => posicionEn(id, en + 0.4, acciones, inicioToma), k === 0 ? rotInicio : rotaciones,
         (id) => acciones.some((a) => a.id === id && a.accion === 'mover' && a.en <= en + 0.4 && a.en + a.dura >= en + 0.4))
@@ -1560,6 +1661,7 @@ export function validarMundo3d(crudo: unknown, locuciones: string[], fuentes: st
     const grafico = validarGrafico(t.grafico, locucion, fuentes, locuciones.slice(0, i).join(' '))
     // Con un gráfico en pantalla, ninguna etiqueta: se amontonaban dos textos.
     if (grafico) { toma.grafico = grafico; toma.etiquetas = [] }
+    if (mensajeToma) toma.grafico = { ...(toma.grafico ?? {}), mensaje: mensajeToma }
     const historia = String(t.historia ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
     if (historia) toma.historia = historia
     return toma

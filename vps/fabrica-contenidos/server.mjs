@@ -666,10 +666,28 @@ function trozosGrandes(texto, inicio, fin) {
  * clave en mostaza, cifra grande con su aclaración y la fuente abajo a la izquierda. Ya vienen validados de MR System
  * (cifras dichas por la voz, fuente de las normas encontradas).
  */
+/**
+ * El mensaje que cuenta la voz (06/12/2026, capítulo del alquiler: el WhatsApp de la inmobiliaria no se veía), como una
+ * notificación del celular que baja desde arriba: quién escribe en verde y el texto en navy, en una tarjeta blanca.
+ */
+function eventosMensaje(m, inicio, fin, conTitular) {
+  if (!m?.texto) return [];
+  const t0 = Math.min(fin - 1, inicio + Math.max(0, Number(m.en) || 0));
+  const t1 = Math.min(fin, t0 + 3.4);
+  const y = conTitular ? 380 : 250;
+  const de = escaparAss(String(m.de || 'Mensaje'));
+  const texto = escaparAss(String(m.texto));
+  return [
+    `Dialogue: 6,${tiempoAss(t0)},${tiempoAss(t1)},Mensaje,,0,0,0,,{\\an8\\move(540,${y - 120},540,${y},0,220)\\fad(120,200)}{\\c&H0066D325&\\fs40}WhatsApp · ${de}\\N{\\c&H0029190A&\\fs52}${texto}`,
+  ];
+}
+
 function eventosGrafico(g, inicio, fin) {
   if (!g || fin - inicio < 1) return [];
-  if (g.visual === 'plata' && g.cifra) return eventosPlata(g, inicio, fin);
-  const ev = [];
+  const mensaje = eventosMensaje(g.mensaje, inicio, fin, !!g.titular);
+  if (!g.titular && !g.cifra) return mensaje;
+  if (g.visual === 'plata' && g.cifra) return [...eventosPlata(g, inicio, fin), ...mensaje];
+  const ev = [...mensaje];
   const MOSTAZA = '&H0032B6F2&';
   const linea = (capa, desde, estilo, texto) => ev.push(`Dialogue: ${capa},${tiempoAss(desde)},${tiempoAss(fin)},${estilo},,0,0,0,,${texto}`);
   if (g.titular) {
@@ -863,6 +881,8 @@ function assEscenas({ titulo, subtitulos, duracion, cierre, grandes = false, gra
     'Style: Icono,Montserrat ExtraBold,40,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H00000000,-1,0,0,0,100,100,0,0,1,5,0,5,0,0,0,1',
     'Style: IconoTexto,Montserrat ExtraBold,54,&H00FFFFFF,&H00FFFFFF,&H001E3A12,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,5,0,0,0,1',
     'Style: IconoNumero,Montserrat ExtraBold,46,&H0029190A,&H0029190A,&H00FFFFFF,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1',
+    // La notificación de un mensaje (WhatsApp): tarjeta blanca, ancho fijo, texto navy.
+    'Style: Mensaje,Montserrat ExtraBold,52,&H0029190A,&H0029190A,&H00FFFFFF,&H50000000,-1,0,0,0,100,100,0,0,3,30,0,8,110,110,0,1',
     'Style: Globo,Montserrat ExtraBold,62,&H0029190A,&H0029190A,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,3,24,0,2,80,80,0,1',
     'Style: Fuente,Montserrat ExtraBold,32,&H00FFFFFF,&H00FFFFFF,&H00000000,&H8C000000,-1,0,0,0,100,100,0,0,3,12,0,1,60,60,140,1',
     '', '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text', ...eventos, '',

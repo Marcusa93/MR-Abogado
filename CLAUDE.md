@@ -444,6 +444,17 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   gesto al llegar, otro. Lo embalado no se abre ni se rompe antes de desembalar; quien se acerca a hablar queda a la
   distancia del gesto aunque haya un mueble; las acciones se procesan en orden de tiempo; la gente sin id (los que
   esperan en el banco) cuenta para no pegarles la cámara.
+  **Momentos y velo (06/12/2026, capítulo del alquiler; Marco: «se oscurece a veces, no hace referencia al WhatsApp, el
+  papel siempre aparece parado gigante, marcar momentos»):** el velo oscuro de Eevee en cuartos grandes era la memoria
+  de sombras llena; `construir.py` usa `shadow_resolution_scale` 0,5 (`SOMBRA_3D`) y, si el velo sigue, `bajar_sombras`.
+  Lo que nombra la voz se ve cuando se dice (`_shared/momentos3d.ts`, testeado en `momentos3d.test.ts`): un WhatsApp,
+  mensaje o celular pone el gesto `celular` (el teléfono va pegado al puño, `Fist.L`, `celulares_a_la_mano`), la cámara
+  se acerca y la fábrica muestra la notificación «WhatsApp · Inmobiliaria» con lo que dice la voz (`grafico.mensaje`,
+  `eventosMensaje`); un papel, contrato o documentación sobre una mesa tiene un plano detalle, del lado sin gente
+  (`ladoLibre`) y nunca mientras alguien entrega o firma. Los papeles van apoyados en la mesa a tamaño A4
+  (`papelesALaMesa`; el que se lleva, también a tamaño real). Una caminata antes de un gesto con otro termina a la
+  distancia del gesto, y el gesto al llegar se filma en plano de dos (los dos en el cuadro vertical). Prueba:
+  `benchmark/alquiler.mts` con `alquiler-mundo.json`.
 - **Guion aprobado antes de producir (06/12/2026, pedido de Marco: aprobar el guion, o al menos su objetivo, antes de
   gastar en la producción):** `reels-fabrica` `video` escribe y audita el guion y para ahí (`esperarOk`): borrador con
   `reel_estado = 'guion'` y fila en `video_guiones` (versión, guion, auditoría, pedido y material, correcciones). Llega por

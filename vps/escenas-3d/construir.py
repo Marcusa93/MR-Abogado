@@ -934,19 +934,21 @@ def objeto(o):
             parte(g, (k * 0.05, k * 0.03, float(o.get("z", 0.79)) + k * 0.006), (0.21, 0.297, 0.006), "blanco", rot=(0, 0, k * 7))
     elif t == "documento":
         tapa = mueble_debajo(o)
-        if tapa is not None and "z" not in o:
+        # Sobre una mesa siempre se apoya, aunque la IA le haya puesto altura (06/12/2026, capítulo del alquiler: con
+        # «z» salía el documento símbolo, parado y de 85 cm, al lado de la mesa).
+        if tapa is not None:
             # Sobre una mesa: una hoja de verdad, apoyada, con renglones (antes era un cartel de 85 cm que flotaba).
             parte(g, (0, 0, tapa + 0.004), (0.24, 0.32, 0.008), "blanco")
             for k in range(5):
                 parte(g, (0, 0.1 - k * 0.05, tapa + 0.009), (0.17 if k else 0.11, 0.012, 0.002), "gris")
             alto = tapa + 0.05
         else:
-            # Documento símbolo, de pie y apoyado en el piso.
-            zc = float(o.get("z", 0.0))
-            parte(g, (0, 0, zc + 0.425), (0.6, 0.03, 0.85), "blanco")
+            # Sin mesa: una hoja de tamaño real (A4), nunca el cartel de 85 cm parado (Marco: «el papel siempre aparece
+            # parado gigante; tenés que aprender la relación de las cosas»). Si alguien la lleva, va en su mano.
+            parte(g, (0, 0, 0.004), (0.21, 0.297, 0.006), "blanco")
             for k in range(5):
-                parte(g, (0, -0.02, zc + 0.68 - k * 0.12), (0.42 if k else 0.3, 0.01, 0.03), "gris")
-            alto = zc + 0.85
+                parte(g, (0, 0.09 - k * 0.045, 0.008), (0.15 if k else 0.1, 0.01, 0.002), "gris")
+            alto = 0.05
     elif t == "lampara":
         # De escritorio si hay una mesa o un escritorio debajo; si no, de pie (antes quedaba flotando a 80 cm).
         sobre = "z" in o or mueble_debajo(o) is not None
@@ -1263,6 +1265,10 @@ if EEVEE:
         poner(esc.eevee, "shadow_step_count", 8)
         poner(esc.eevee, "shadow_pool_size", "1024")
         poner(esc.eevee, "use_shadows", True)
+        # Sombras a media resolución (06/12/2026, capítulo del alquiler): con la resolución entera, en un cuarto grande con
+        # muchos muebles la memoria de sombras de Eevee se llena y las luces quedan «en sombra»: tramos de segundos con
+        # la escena a un 40 % de brillo que no se arreglan volviendo a sacar el cuadro. A media resolución se ve igual.
+        poner(esc.eevee, "shadow_resolution_scale", float(os.environ.get("SOMBRA_3D", "0.5")))
 
 if afuera:
     piso = grupo("suelo", (0, 0, 0))
@@ -1472,6 +1478,8 @@ G = {
     "asentir": [(4, {"cuello": (0, 0, 0)}), "si", ("cara", "alegre")],
     "hablar": [(6, {"hd": (-50, 0, 8), "cuello": (-3, 0, 0)}), "explicar"],
     "llevar": [(6, {"cadera": (3, 0, 0), "hd": (-62, 0, 8), "hi": (-62, 0, -8)})],
+    # Mira el celular (06/12/2026: el WhatsApp de la inmobiliaria no se veía): la mano al pecho y la cabeza baja.
+    "celular": [(6, {"cuello": (18, 0, 0), "hd": (-70, 0, 10), "codo_hd": (55, 0, 0)}), ("cara", "serio")],
 }
 PIVOTES_CUERPO = ("cadera", "cuello", "hd", "hi")
 # Con los personajes con esqueleto, estos gestos usan el movimiento del modelo en lugar de la pose armada.
@@ -1517,6 +1525,65 @@ def cara(P, t0, t1, tipo):
             clave(c, "rotation_euler", f, (0, math.radians(giro * lado if activo else 0), 0))
 
 
+TELEFONOS = {}  # id del personaje → su celular (uno por persona, aparece en la mano cuando lo mira)
+CEL_GESTOS = []  # (celular, persona, desde, hasta): con modelo, al final se pega al puño cuadro a cuadro
+
+
+def celulares_a_la_mano():
+    """Con el personaje con esqueleto, el celular va en el puño (Fist.L, el brazo del gesto), no en un punto fijo
+    delante del pecho (quedaba a la altura de la boca, lejos de la mano). Se hace al final, con todo animado."""
+    for tel, ident, f0, f1 in CEL_GESTOS:
+        A = ANIM.get((PERSONAS.get(ident) or {}).get("modelo"))
+        pb = A["arm"].pose.bones.get("Fist.L") if A else None
+        if pb is None:
+            continue
+        arm = A["arm"]
+        for f in range(f0, f1 + 1):
+            esc.frame_set(f)
+            cab = arm.matrix_world @ pb.head
+            punta = arm.matrix_world @ pb.tail
+            clave(tel, "location", f, tuple(cab + (punta - cab) * 0.7))
+
+
+def telefono_en_mano(g, ident, t0, t1):
+    """Un celular de verdad (7 × 15 cm, pantalla encendida) en la mano, delante del pecho, mientras dura el gesto: el
+    mensaje que cuenta la voz se ve (con el globo del mensaje que pone la fábrica)."""
+    tel = TELEFONOS.get(ident)
+    if tel is None:
+        tel = grupo(f"celular_{ident}", (0, 0, -5))
+        parte(tel, (0, 0, 0), (0.075, 0.012, 0.15), "negro")
+        pantalla = parte(tel, (0, 0.007, 0.004), (0.066, 0.002, 0.13), "blanco")
+        if EEVEE and pantalla is not None:
+            m_ = bpy.data.materials.new(f"pantalla_{ident}")
+            m_.use_nodes = True
+            b_ = m_.node_tree.nodes.get("Principled BSDF")
+            if b_:
+                b_.inputs["Base Color"].default_value = (0.85, 0.95, 0.9, 1)
+                for nombre_ in ("Emission Color", "Emission"):
+                    if nombre_ in b_.inputs:
+                        b_.inputs[nombre_].default_value = (0.85, 0.97, 0.9, 1)
+                        break
+                if "Emission Strength" in b_.inputs:
+                    b_.inputs["Emission Strength"].default_value = 2.5
+            pantalla.data.materials.clear()
+            pantalla.data.materials.append(m_)
+        TELEFONOS[ident] = tel
+    rz = g.rotation_euler.z
+    frente = (math.sin(rz), -math.cos(rz))
+    derecha = (math.cos(rz), math.sin(rz))
+    pos = (g.location.x + frente[0] * 0.3 + derecha[0] * 0.05, g.location.y + frente[1] * 0.3 + derecha[1] * 0.05, 1.12)
+    tel.rotation_euler = (math.radians(-35), 0, rz)
+    # Fuera de cuadro hasta el gesto, en la mano mientras lo mira, y se guarda al terminar.
+    clave(tel, "location", 1, (0, 0, -5))
+    clave(tel, "location", max(1, t0 + 3), (0, 0, -5))
+    clave(tel, "location", t0 + 4, pos)
+    clave(tel, "rotation_euler", t0 + 4)
+    clave(tel, "location", max(t0 + 5, t1 - 3), pos)
+    clave(tel, "location", max(t0 + 6, t1 - 2), (0, 0, -5))
+    # Aparece y se guarda de golpe: las curvas del celular quedan en CONSTANT al final (ver «curvas»).
+    CEL_GESTOS.append((tel, ident, int(t0 + 4), int(max(t0 + 5, t1 - 3))))
+
+
 def gesto(a, g, t0, t1, fin_toma):
     P = PERSONAS.get(a.get("id"))
     tipo = a.get("accion")
@@ -1558,6 +1625,8 @@ def gesto(a, g, t0, t1, fin_toma):
             # Quien recibe el grito se encoge (y después queda abatido si el gesto sigue).
             B = ANIM[PERSONAS[a["a"]]["modelo"]]
             segmento(B, t0 + 4, t0 + 22, "RecieveHit", "una")
+    if tipo == "celular":
+        telefono_en_mano(g, a.get("id"), t0, t1)
     if tipo == "llevar":
         t1 = fin_toma
         caja = GRUPOS.get(a.get("objeto"))
@@ -1576,7 +1645,7 @@ def gesto(a, g, t0, t1, fin_toma):
                     clave(caja, "location", max(1, t0 - 1))
                     clave(caja, "scale", max(1, t0 - 1))
                     clave(caja, "location", t0 + 6, (g.location.x + lado[0], g.location.y + lado[1], 0.55))
-                    clave(caja, "scale", t0 + 6, (0.42, 0.42, 0.42))
+                    clave(caja, "scale", t0 + 6, (1, 1, 1))  # ya es de tamaño real
                 else:
                     frente = (math.sin(g.rotation_euler.z) * 0.45, -math.cos(g.rotation_euler.z) * 0.45)
                     clave(caja, "location", max(1, t0 - 1))
@@ -2294,9 +2363,14 @@ def curvas(accion_):
     return lista
 
 
+celulares_a_la_mano()
 for obj in bpy.data.objects:
+    de_golpe = obj.name.startswith("celular_")
     for fc in curvas(obj.animation_data.action if obj.animation_data else None):
         for kp in fc.keyframe_points:
+            if de_golpe:
+                kp.interpolation = "CONSTANT"
+                continue
             kp.interpolation = "SINE"
             kp.easing = "EASE_IN_OUT"
 for fc in curvas(camara.data.animation_data.action if camara.data.animation_data else None):
@@ -2348,6 +2422,20 @@ def sin_parpadeo(carpeta, cuadros):
         print(f"  cuadros oscuros reemplazados: {arreglados}")
 
 
+def bajar_sombras():
+    """Si el velo sigue al volver a sacar el cuadro, es la memoria de sombras llena: se baja la resolución de las
+    sombras a la mitad (hasta un octavo) y, si no alcanza, se apagan. Vale para el resto de la toma."""
+    if not EEVEE or not esc.eevee.use_shadows:
+        return
+    actual = getattr(esc.eevee, "shadow_resolution_scale", 1.0)
+    if actual > 0.13:
+        poner(esc.eevee, "shadow_resolution_scale", actual / 2)
+        print(f"  sombras a {actual / 2:.3f} de resolución por el velo")
+    else:
+        esc.eevee.use_shadows = False
+        print("  sombras apagadas por el velo")
+
+
 def render_con_control(carpeta):
     """Eevee sin pantalla a veces saca un cuadro antes de terminar de compilar los materiales: sale con un velo gris
     encima. Cada cuadro se compara con el anterior; si perdió el color de golpe, se vuelve a sacar (hasta 4 veces)."""
@@ -2377,6 +2465,8 @@ def render_con_control(carpeta):
             elif s_ >= previo * 0.88 or intento == 4:
                 break
             repetidos += 1
+            if intento >= 1:
+                bajar_sombras()
             if previo is not None or intento > 0:
                 print(f"  velo gris en el cuadro {f} (color {s_:.3f}), lo saco de nuevo")
         if os.environ.get("VER_COLOR_3D"):
