@@ -11,6 +11,8 @@ export const REELS_BUCKET = 'contenidos-media'
 /** Lo que se le pide a la IA. */
 export const REELS_DURACION_MIN = 30
 export const REELS_DURACION_MAX = 60
+/** Armado por tomas: el reel es el guion entero, que puede pasar el minuto (Instagram acepta hasta 3). */
+export const REELS_DURACION_MAX_TOMAS = 120
 /** Por debajo de esto un momento se descarta (entre esto y el mínimo se acepta). */
 export const REELS_DURACION_DESCARTE = 15
 export const REELS_MAX = 5
@@ -266,9 +268,9 @@ export function ajustarFin(t: number, segmentos: Segmento[]): number {
 }
 
 /** Si pasa del máximo, termina en el último fin de frase que entra (o en el máximo justo). */
-function acortar(inicio: number, fin: number, segmentos: Segmento[]): number {
-  if (fin - inicio <= REELS_DURACION_MAX + EPS) return fin
-  const tope = inicio + REELS_DURACION_MAX
+function acortar(inicio: number, fin: number, segmentos: Segmento[], max = REELS_DURACION_MAX): number {
+  if (fin - inicio <= max + EPS) return fin
+  const tope = inicio + max
   const finDeFrase = segmentos
     .filter((s) => s.fin > inicio + REELS_DURACION_MIN && s.fin <= tope + EPS)
     .map((s) => s.fin)
@@ -330,7 +332,7 @@ const texto = (v: unknown) => (typeof v === 'string' ? v : '')
  */
 export function validarClips(
   crudos: unknown[],
-  op: { duracion: number; segmentos: Segmento[] },
+  op: { duracion: number; segmentos: Segmento[]; maxDuracion?: number },
 ): { clips: ClipElegido[]; descartados: Descartado[] } {
   const clips: ClipElegido[] = []
   const descartados: Descartado[] = []
@@ -351,7 +353,7 @@ export function validarClips(
 
     let inicio = Math.max(0, ajustarInicio(Math.max(0, ini0), segs))
     let fin = Math.min(duracion, ajustarFin(Math.min(duracion, fin0), segs))
-    fin = Math.min(duracion, acortar(inicio, fin, segs))
+    fin = Math.min(duracion, acortar(inicio, fin, segs, op.maxDuracion))
     inicio = redondear(inicio)
     fin = redondear(fin)
     if (fin - inicio < REELS_DURACION_DESCARTE) return descartar('demasiado corto')

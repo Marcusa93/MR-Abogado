@@ -126,7 +126,7 @@ import {
 } from '../_shared/historias-core.ts'
 import {
   avisoAutorizado, leerAviso, leerJsonClips, mensajeUsuario, mmss, REELS_BUCKET,
-  REELS_DURACION_DESCARTE, REELS_SYSTEM, resultadosDelAviso, rutasReel, subtitulosDelClip, sumarInvitacion, tituloDelVideo, ubicarApoyos, urlStorage, validarClips,
+  REELS_DURACION_DESCARTE, REELS_DURACION_MAX_TOMAS, REELS_SYSTEM, resultadosDelAviso, rutasReel, subtitulosDelClip, sumarInvitacion, tituloDelVideo, ubicarApoyos, urlStorage, validarClips,
   type ClipElegido, type Descartado,
 } from '../_shared/reels-core.ts'
 
@@ -266,7 +266,7 @@ async function iniciar(req: Request, admin: Admin, userId: string, body: { path?
       if (!crudos) { console.warn(`[${FUNCTION_NAME}] la IA no devolvió JSON (intento ${intento + 1})`); continue }
       // Armado por tomas: un solo reel, el video entero (la IA pone título, texto, efectos y dónde van las de apoyo).
       if (modoTomas && crudos[0] && typeof crudos[0] === 'object') crudos = [{ ...(crudos[0] as object), inicio: 0, fin: t.duracion }]
-      ;({ clips, descartados } = validarClips(crudos, { duracion: Math.min(t.duracion, hasta), segmentos: t.segmentos }))
+      ;({ clips, descartados } = validarClips(crudos, { duracion: Math.min(t.duracion, hasta), segmentos: t.segmentos, maxDuracion: modoTomas ? REELS_DURACION_MAX_TOMAS : undefined }))
       if (descartados.length) console.log(`[${FUNCTION_NAME}] descartados:`, JSON.stringify(descartados))
     }
     if (!clips.length) throw new ErrorVisible('La IA no encontró momentos que sirvan como reel. Probá con otro video o con una indicación más concreta.', 422)

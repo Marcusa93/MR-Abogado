@@ -88,10 +88,9 @@ export function hojaDeRodaje(g: { hooks?: string[]; escenas?: { a_camara?: strin
       como: 'Más cerca (pecho y cara), mirando a la lente. Al terminar, quedate dos segundos quieto.',
     })
   }
-  const visuales = (g.escenas ?? []).map((e) => (e.visual ?? '').trim()).filter((v) => v.length > 3)
-  const apoyos = [...new Set(visuales)].slice(0, MAX_TOMAS_APOYO)
-  for (const d of APOYO_POR_DEFECTO) if (apoyos.length < MAX_TOMAS_APOYO) apoyos.push(d)
-  for (const a of apoyos) {
+  // Las de apoyo son siempre acciones que se filman sin hablar: el `visual` del guion son notas de edición
+  // («cuenta con los dedos mientras habla», «texto en pantalla») y no sirven como indicación para quien graba.
+  for (const a of APOYO_POR_DEFECTO.slice(0, MAX_TOMAS_APOYO)) {
     const txt = a.replace(/\.?$/, '.')
     tomas.push({ n: 0, tipo: 'apoyo', dice: '', segundos: 4, como: `${txt.charAt(0).toUpperCase()}${txt.slice(1)} Sin hablar, cámara quieta.` })
   }

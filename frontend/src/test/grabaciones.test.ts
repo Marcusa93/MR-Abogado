@@ -22,8 +22,8 @@ describe('hoja de rodaje', () => {
     expect(h.map((t) => `${t.n}:${t.tipo}`)).toEqual(['1:gancho', '2:explicacion', '3:explicacion', '4:cierre', '5:apoyo', '6:apoyo', '7:apoyo'])
     expect(h[0].dice).toBe('Si te despidieron hoy, no firmes nada todavía.')
     expect(h[0].como).toContain('tercio')
-    // La escena sin texto a cámara es una toma de apoyo con su visual.
-    expect(h[4].como).toMatch(/^Toma de documentos\. Sin hablar/)
+    // Las de apoyo son acciones fijas sin hablar (el visual del guion son notas de edición).
+    expect(h[4].como).toMatch(/^Firmando un papel.*Sin hablar/)
     expect(h[3].dice).toBe('Con eso ya tenés por dónde empezar. Consultanos en marcorossi.com.ar')
     expect(segundosHoja(h)).toBe(h.slice(0, 4).reduce((a, t) => a + t.segundos, 0))
   })
