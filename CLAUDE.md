@@ -471,6 +471,17 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   Hasta el OK se gasta solo el texto (unos US$ 0,10). `GUION_CON_OK=no` lo apaga. Es temporal, «hasta que el sistema
   vaya aprendiendo más derecho»: el guionista recibe las correcciones de Marco de 90 días como criterio del estudio
   (`criterioGuiones` → `criterioDeCorrecciones`).
+  **Storyboard antes de producir (06/12/2026, pedido de Marco con su hoja «Storyboard_Martin.pdf»):** en el Escenario,
+  después del director y antes de la voz y el render, `videoEscenario` para en `pedirStoryboard` (fila en
+  `video_storyboards`, `reel_estado = 'storyboard'`): `_shared/storyboard-core.ts` (testeado en `storyboard-core.test.ts`)
+  arma por plano Escena, Plano, Duración (estimada a 2,5 palabras por segundo, sin gastar voz), Acción (tipo de plano,
+  movimiento, historia y acciones), Diálogo y Audio, y la VPS hace la pieza `storyboard` (`hacerStoryboard`:
+  `construir.py` con `CUADRO_3D=planos` saca un cuadro por plano con Eevee a media resolución, `PORCENTAJE_3D`, e
+  imprime `PLANOS_3D` con los planos reales; plantilla `vps/plantillas-video/storyboard`, 6 cuadros por página A4).
+  Unos 4 a 6 minutos y sin costo. `avisoStoryboard` arma el PDF y lo manda por el bot de contenidos con las páginas y
+  Aprobar y producir (`sb_ok`), Corregir (`sb_cor`, texto o audio: el director rehace el mundo con el pedido y el mundo
+  anterior) y Descartar (`sb_no`); bot en `_shared/storyboard-bot.ts`. Aprobado, se produce ese mismo mundo sin volver a
+  escribirlo (`storyboard_aprobar`). `STORYBOARD_CON_OK=no` lo saltea.
 - **Aprobaciones más firmes (06/12/2026, Marco: «venimos produciendo mal o guionando mal»):** cada capítulo de Martín
   se propone en seis pasos numerados (`PASOS_CAPITULO`, `pasosDeCapitulo` en `propuestas-core.ts`: qué pasa, qué lo
   complica, la duda, va al estudio, la regla con su matiz, cierre «Si te pasa algo parecido a Martín…») y el guionista

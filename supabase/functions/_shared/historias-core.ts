@@ -292,6 +292,8 @@ export interface PiezaAviso {
   segundos: number | null
   /** Cantidad de placas que salieron (publicación y carrusel). */
   placas: number | null
+  /** Páginas del storyboard que subió la fábrica (pieza 'storyboard'). */
+  paginas: number | null
   /** Quién leyó y cuánto (para el costo de ElevenLabs). */
   voz: { proveedor: string; modelo: string | null; caracteres: number } | null
   /** Segundos de placa de video en Modal (para el costo del Escenario). */
@@ -315,6 +317,7 @@ export function leerAvisoPiezas(body: unknown): { trabajo: string; piezas: Pieza
       error: p.estado === 'listo' ? null : String(p.error ?? 'error desconocido').slice(0, 300),
       segundos: num(p.segundos),
       placas: num(p.placas),
+      paginas: num(p.paginas),
       voz: p.voz && typeof p.voz === 'object'
         ? {
           proveedor: String((p.voz as Record<string, unknown>).proveedor ?? ''),

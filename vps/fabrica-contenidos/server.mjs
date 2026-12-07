@@ -1196,6 +1196,114 @@ async function hacerEscenario(pieza, dirTrabajo) {
   return { ...hecho, segundos: Math.round((Date.now() - inicio) / 1000), segundos_3d: segundos3d, motor_3d: motor, control_3d: control3d, fallas_3d: fallas3d, cuadros };
 }
 
+// ---------------------------------------------------------------------------
+// Storyboard (tipo 'storyboard', 06/12/2026): antes de producir un video del Escenario, un cuadro real del medio de
+// cada plano (Blender con CUADRO_3D=planos, Eevee a mitad de resolución en la VPS, sin voz ni Modal: gratis) y las
+// páginas con el formato de la hoja de Marco (plantilla storyboard: Escena, Plano, Duración, cuadro, Acción, Diálogo
+// y Audio, seis por página). MR System manda los textos de cada plano (_shared/storyboard-core.ts); acá se sacan los
+// planos que Blender descarta (cámara tapada) y su diálogo pasa al anterior.
+// ---------------------------------------------------------------------------
+
+const STORYBOARD_PORCENTAJE = process.env.STORYBOARD_PORCENTAJE || '50';
+const STORYBOARD_MUESTRAS = process.env.STORYBOARD_MUESTRAS || '8';
+
+async function hacerStoryboard(pieza, dirTrabajo) {
+  const inicio = Date.now();
+  const dir = join(dirTrabajo, pieza.id);
+  mkdirSync(dir, { recursive: true });
+  const partes = Array.isArray(pieza.mundo.partes) && pieza.mundo.partes.length > 1 ? pieza.mundo.partes : [pieza.mundo];
+  let desde = 0;
+  const mundos = partes.map((p) => {
+    const m = { ...p, tomas: p.tomas.map((t, j) => ({ ...t, segundos: Math.max(2.5, Number(pieza.segundos?.[desde + j]) || 4) })) };
+    delete m.partes;
+    m._desde = desde;
+    desde += p.tomas.length;
+    return m;
+  });
+  const hoja = join(dir, 'hoja');
+  cpSync(join(PLANTILLAS, 'storyboard'), hoja, { recursive: true, filter: (o) => !/[\\/](\.hyperframes|renders)([\\/]|$)/.test(o) });
+  mkdirSync(join(hoja, 'assets', 'cuadros'), { recursive: true });
+
+  // 1. Blender: un cuadro por plano. Eevee (como el video final); si falla, Workbench.
+  const reales = [];
+  let motor = 'eevee';
+  for (const [k, m] of mundos.entries()) {
+    const spec = join(dir, `mundo-${k + 1}.json`);
+    const { _desde, ...limpio } = m;
+    writeFileSync(spec, JSON.stringify(limpio));
+    const cuadros = join(dir, `cuadros-${k + 1}`);
+    const correrBlender = (eevee) => correr(BLENDER, ['-b', '--factory-startup', '-noaudio', '-t', '2', '-P', CONSTRUIR_3D, '--', spec, cuadros], {
+      env: { ...process.env, HOME: dir, CUADRO_3D: 'planos', PORCENTAJE_3D: STORYBOARD_PORCENTAJE, MUESTRAS_3D: STORYBOARD_MUESTRAS, ...(eevee ? { MOTOR_3D: 'EEVEE' } : {}) },
+      timeout: 30 * 60_000,
+    });
+    let salida;
+    try {
+      salida = await correrBlender(motor === 'eevee');
+    } catch (e) {
+      if (motor !== 'eevee') throw e;
+      console.warn(`[contenidos] storyboard ${pieza.id}: Eevee falló, sigo con Workbench: ${String(e.message || e).slice(0, 200)}`);
+      motor = 'workbench';
+      rmSync(cuadros, { recursive: true, force: true });
+      salida = await correrBlender(false);
+    }
+    const linea = String(salida || '').split('\n').find((l) => l.startsWith('PLANOS_3D '));
+    const planos = linea ? JSON.parse(linea.slice(10)) : [];
+    for (const p of planos) {
+      const png = join(cuadros, `toma-${p.toma}`, `plano-${p.plano}.png`);
+      if (!existsSync(png)) continue;
+      const escena = _desde + p.toma;
+      const jpg = join(hoja, 'assets', 'cuadros', `e${escena}-p${p.plano}.jpg`);
+      await correr('ffmpeg', ['-y', '-loglevel', 'error', '-i', png, '-vf', 'scale=540:960:force_original_aspect_ratio=increase,crop=540:960', '-q:v', '3', jpg]);
+      reales.push({ escena, plano: p.plano, desde: p.desde, hasta: p.hasta, img: `assets/cuadros/e${escena}-p${p.plano}.jpg` });
+    }
+    rmSync(cuadros, { recursive: true, force: true });
+  }
+  if (!reales.length) throw new Error('Blender no sacó ningún cuadro del storyboard');
+
+  // 2. Los textos de MR System, solo para los planos que quedaron (el diálogo de uno descartado pasa al anterior).
+  const clave = (e, p) => `${e}.${p}`;
+  const mapa = new Map(reales.map((r) => [clave(r.escena, r.plano), r]));
+  const finales = [];
+  for (const c of pieza.cuadros) {
+    const r = mapa.get(clave(c.escena, c.plano));
+    if (r) {
+      finales.push({ ...c, desde: r.desde, hasta: r.hasta, img: r.img, duracion: `${Math.max(1, Math.round(r.hasta - r.desde))} s` });
+    } else if (finales.length && finales[finales.length - 1].escena === c.escena) {
+      finales[finales.length - 1].dialogo = `${finales[finales.length - 1].dialogo} ${c.dialogo || ''}`.trim();
+    }
+  }
+  const texto = (v, max) => String(v ?? '').slice(0, max);
+  const paginas = [];
+  for (let i = 0; i < finales.length; i += 6) {
+    paginas.push({ cuadros: finales.slice(i, i + 6).map((c) => ({
+      escena: c.escena, plano: c.plano, duracion: c.duracion, img: c.img,
+      accion: texto(c.accion, 300), dialogo: texto(c.dialogo, 300), audio: texto(c.audio, 120),
+    })) });
+  }
+  if (paginas.length > (pieza.subir_paginas_a || []).length) throw new Error(`el storyboard tiene ${paginas.length} páginas y llegaron ${pieza.subir_paginas_a.length} lugares para subirlas`);
+
+  // 3. Las páginas (una por segundo de la línea de tiempo, fotografiadas en el medio).
+  const datos = { proyecto: texto(pieza.titulo, 90), fecha: texto(pieza.fecha, 12), version: Number(pieza.version) || 1, paginas };
+  const html = join(hoja, 'index.html');
+  writeFileSync(html, readFileSync(html, 'utf8')
+    .replace('/*DATOS*/', `window.__DATOS = ${JSON.stringify(datos).replace(/</g, '\\u003c')};`)
+    .replace(/(<div id="stage"[^>]*?data-duration=")1(")/, `$1${paginas.length}$2`));
+  const fotos = join(hoja, 'fotos');
+  await correr(HF_BIN, ['snapshot', hoja, '--at', paginas.map((_, i) => `${i}.5`).join(','), '--no-end', '--keep', '-o', fotos], { cwd: hoja });
+  for (let i = 0; i < paginas.length; i++) {
+    const png = join(fotos, `at-${i}.5s.png`);
+    if (!existsSync(png)) throw new Error(`no salió la página ${i + 1} del storyboard`);
+    const jpg = join(dir, `pagina-${i + 1}.jpg`);
+    await correr('ffmpeg', ['-y', '-loglevel', 'error', '-i', png, '-q:v', '3', jpg]);
+    await subir(pieza.subir_paginas_a[i], jpg, 'image/jpeg');
+  }
+  console.log(`[contenidos] storyboard ${pieza.id}: ${finales.length} planos, ${paginas.length} páginas (${motor}, ${Math.round((Date.now() - inicio) / 1000)} s)`);
+  return {
+    paginas: paginas.length, motor_3d: motor, segundos: Math.round((Date.now() - inicio) / 1000),
+    planos: finales.map((c) => ({ escena: c.escena, plano: c.plano, desde: c.desde, hasta: c.hasta })),
+  };
+}
+
 async function procesar(id, pedido) {
   const trabajo = trabajos.get(id);
   const dirTrabajo = join(DIR, id);
@@ -1207,6 +1315,7 @@ async function procesar(id, pedido) {
       estado.estado = 'procesando';
       try {
         const hecho = pieza.tipo === 'escenario' ? await hacerEscenario(pieza, dirTrabajo)
+          : pieza.tipo === 'storyboard' ? await hacerStoryboard(pieza, dirTrabajo)
           : pieza.tipo === 'imagenes' ? await hacerImagenes(pieza, dirTrabajo)
           : pieza.tipo === 'escenas' ? await hacerEscenas(pieza, dirTrabajo)
             : await hacerPieza(pieza, dirTrabajo);
@@ -1277,6 +1386,19 @@ function validar(p) {
       }
       if (!/^https:\/\//.test(x.subir_video_a || '')) return `a la pieza ${x.id} le falta subir_video_a`;
       if (x.musica && !hostPermitido(x.musica.url || '')) return `la música de ${x.id} no viene del banco`;
+      continue;
+    }
+    if (x.tipo === 'storyboard') {
+      if (!Array.isArray(x.escenas) || x.escenas.length < 2 || x.escenas.length > MAX_ESCENAS) return `la pieza ${x.id} necesita de 2 a ${MAX_ESCENAS} escenas`;
+      const m = x.mundo;
+      if (!m || typeof m !== 'object' || Array.isArray(m) || typeof m.lugar !== 'string' || !Array.isArray(m.objetos)
+        || m.objetos.length > MAX_OBJETOS_3D || !Array.isArray(m.tomas) || m.tomas.length !== x.escenas.length
+        || (m.partes != null && !partesValidas(m.partes, x.escenas.length))) {
+        return `el mundo 3D de ${x.id} no es válido (una toma por escena)`;
+      }
+      if (!Array.isArray(x.cuadros) || !x.cuadros.length || x.cuadros.length > 60) return `el storyboard de ${x.id} necesita de 1 a 60 cuadros`;
+      if (!Array.isArray(x.subir_paginas_a) || !x.subir_paginas_a.length || x.subir_paginas_a.length > 10
+        || x.subir_paginas_a.some((u) => !/^https:\/\//.test(u || ''))) return `al storyboard de ${x.id} le faltan las subidas de las páginas`;
       continue;
     }
     if (x.tipo === 'escenas') {

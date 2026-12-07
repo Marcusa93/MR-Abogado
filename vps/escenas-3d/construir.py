@@ -42,6 +42,8 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 esc = bpy.context.scene
 esc.render.engine = "BLENDER_WORKBENCH"
 esc.render.resolution_x = ANCHO_PX
+# Storyboard (06/12/2026): cuadros chicos y rápidos (PORCENTAJE_3D=50).
+esc.render.resolution_percentage = max(10, min(100, int(os.environ.get("PORCENTAJE_3D", "100"))))
 esc.render.resolution_y = ALTO_PX
 esc.render.fps = FPS
 esc.render.image_settings.file_format = "PNG"
@@ -2269,6 +2271,8 @@ for ident_ in PERSONAS:
 tomas = spec.get("tomas", [])
 cuadro = 1
 rangos = []
+# Planos que quedan de verdad (sin los cortes descartados): el storyboard saca un cuadro del medio de cada uno.
+PLANOS = []
 for k, toma in enumerate(tomas):
     n = max(FPS, int(math.ceil(float(toma.get("segundos", 5)) * FPS)))
     ini, fin = cuadro, cuadro + n - 1
@@ -2308,6 +2312,8 @@ for k, toma in enumerate(tomas):
                 # Un corte que queda tapado de punta a punta no se usa: sigue el plano anterior (antes se veía una
                 # pared o el interior de un mueble, y la toma terminaba en negro).
                 CONTROL["camara"][-1]["descartado"] = True
+                if PLANOS and PLANOS[-1]["toma"] == k + 1:
+                    PLANOS[-1]["f1"] = f1
                 camara.data.lens = lente_prev
                 camara.data.keyframe_insert(data_path="lens", frame=f0)
                 continue
@@ -2319,6 +2325,7 @@ for k, toma in enumerate(tomas):
             d1, h1 = libre(hasta_, hacia_f)
             f1m = f1
             CONTROL["camara"].append({"toma": k + 1, "plano": j + 1, "inicio": cuerpo_visible(d0, h0), "fin": cuerpo_visible(d1, h1)})
+        PLANOS.append({"toma": k + 1, "plano": j + 1, "ini": ini, "f0": f0, "f1": f1})
         clave(camara, "location", f0, d0)
         clave(mira, "location", f0, h0)
         clave(camara, "location", f1m, d1)
@@ -2528,6 +2535,24 @@ for k, ini, fin in rangos:
         esc.frame_step = max(1, int(os.environ["CUADRO_3D"][4:] or 12))
     carpeta = salida / f"toma-{k + 1}"
     carpeta.mkdir(exist_ok=True)
+    if os.environ.get("CUADRO_3D") == "planos":  # storyboard: un cuadro del medio de cada plano (plano-J.png)
+        n_ = 0
+        for p_ in [x for x in PLANOS if x["toma"] == k + 1]:
+            f_ = (p_["f0"] + p_["f1"]) // 2
+            esc.frame_start = esc.frame_end = f_
+            esc.frame_step = 1
+            if EEVEE:
+                render_con_control(carpeta)
+            else:
+                esc.frame_set(f_)
+                esc.render.filepath = str(carpeta / f"{f_:04d}.png")
+                bpy.ops.render.render(write_still=True)
+            hecho_ = carpeta / f"{f_:04d}.png"
+            if hecho_.exists():
+                hecho_.rename(carpeta / f"plano-{p_['plano']}.png")
+                n_ += 1
+        hechos[k + 1] = n_
+        continue
     if EEVEE:
         hechos[k + 1] = render_con_control(carpeta)
     else:
@@ -2535,4 +2560,6 @@ for k, ini, fin in rangos:
         bpy.ops.render.render(animation=True)
         hechos[k + 1] = fin - ini + 1
 
+print("PLANOS_3D", json.dumps([{"toma": p["toma"], "plano": p["plano"], "desde": round((p["f0"] - p["ini"]) / FPS, 2),
+                                  "hasta": round((p["f1"] - p["ini"] + 1) / FPS, 2)} for p in PLANOS]))
 print("ESCENARIO_LISTO", json.dumps({"fps": FPS, "tomas": hechos}))

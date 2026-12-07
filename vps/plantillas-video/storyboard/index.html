@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1240, height=1754">
+<title>Storyboard · video del Escenario</title>
+<!--
+  Storyboard de un video del Escenario antes de producirlo (06/12/2026, modelo de Marco: «Storyboard_Martin.pdf»).
+  Hoja A4 vertical (1240×1754) con seis cuadros: Escena, Plano, Duración, el cuadro real de Blender, Acción, Diálogo
+  y Audio. La saca la fábrica de contenidos (pieza tipo 'storyboard') con `hyperframes snapshot`: cada página ocupa
+  un segundo de la línea de tiempo y se fotografía en el medio.
+
+  Datos: la fábrica reemplaza el comentario DATOS de abajo por
+    window.__DATOS = {
+      proyecto, fecha, version,
+      paginas: [{ cuadros: [{ escena, plano, duracion, img, accion, dialogo, audio }] }]
+    }
+  img es una ruta dentro de assets/ (assets/cuadros/e1-p2.jpg). Sin filter: blur() (la VPS no tiene placa de video).
+-->
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+<script>/*DATOS*/</script>
+<style>
+  @font-face { font-family: 'Montserrat'; src: url('assets/montserrat-latin-wght-normal.woff2') format('woff2'); font-weight: 100 900; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+  @font-face { font-family: 'Montserrat'; src: url('assets/montserrat-latin-ext-wght-normal.woff2') format('woff2'); font-weight: 100 900; unicode-range: U+0100-02AF, U+0304, U+0308, U+0329, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+  :root { --navy: #0a1929; --gris: #5b6472; --linea: #1b1f24; --mostaza: #f2b544; --suave: #eef1f4; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1240px; height: 1754px; overflow: hidden; background: #fff; }
+  body { font-family: 'Montserrat', sans-serif; color: var(--linea); -webkit-font-smoothing: antialiased; }
+  #stage { position: relative; width: 1240px; height: 1754px; overflow: hidden; background: #fff; }
+  .pagina { position: absolute; inset: 0; padding: 46px 50px 40px; visibility: hidden; display: flex; flex-direction: column; }
+
+  .cabeza { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 26px; }
+  .cabeza h1 { font-size: 66px; font-weight: 800; letter-spacing: -1.5px; color: var(--linea); line-height: 1; }
+  .cabeza .datos { font-size: 21px; font-weight: 600; text-align: right; line-height: 1.6; }
+  .cabeza .datos b { font-weight: 800; color: var(--navy); }
+  .cabeza .datos .proy { max-width: 640px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cabeza img { height: 46px; margin-left: 18px; vertical-align: middle; }
+
+  .grilla { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(2, 1fr); gap: 22px; }
+  .cuadro { border: 2.5px solid var(--linea); border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; }
+  .cuadro.vacio { opacity: 0; }
+  .fila { display: flex; justify-content: space-between; padding: 10px 14px; font-size: 17px; font-weight: 600; border-bottom: 2.5px solid var(--linea); }
+  .fila b { font-weight: 800; color: var(--navy); }
+  .imagen { height: 520px; background: var(--suave); display: flex; justify-content: center; align-items: center; border-bottom: 2.5px solid var(--linea); }
+  .imagen img { height: 100%; aspect-ratio: 9 / 16; object-fit: cover; display: block; }
+  .textos { flex: 1; padding: 10px 14px 12px; display: flex; flex-direction: column; gap: 7px; font-size: 15.5px; line-height: 1.32; }
+  .textos p { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; }
+  .textos .accion { -webkit-line-clamp: 5; }
+  .textos .dialogo { -webkit-line-clamp: 4; font-style: italic; }
+  .textos .audio { -webkit-line-clamp: 2; color: var(--gris); }
+  .textos b { font-style: normal; font-weight: 800; color: var(--navy); }
+  .pie { margin-top: 18px; font-size: 16px; color: var(--gris); display: flex; justify-content: space-between; }
+</style>
+</head>
+<body>
+<div id="stage" data-composition-id="storyboard" data-start="0" data-duration="1" data-width="1240" data-height="1754"></div>
+
+<script>
+(function () {
+  const D = window.__DATOS || {
+    proyecto: 'Los casos de Martín · La heladera', fecha: '06/12/26', version: 1,
+    paginas: [{ cuadros: [
+      { escena: 1, plano: 1, duracion: '3 s', img: '', accion: 'Plano general, la cámara se acerca. Martín llega con la caja.', dialogo: 'Martín compró una heladera nueva en cuotas.', audio: 'Voz de Marco · música' },
+    ] }],
+  };
+  const paginas = Array.isArray(D.paginas) && D.paginas.length ? D.paginas : [{ cuadros: [] }];
+  const total = paginas.length;
+  const stage = document.getElementById('stage');
+  const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
+  const campo = (cls, etiqueta, texto) => { const p = el('p', cls); p.appendChild(el('b', null, `${etiqueta}: `)); p.appendChild(document.createTextNode(texto || '—')); return p; };
+
+  const secciones = paginas.map((pg, i) => {
+    const sec = el('section', 'pagina');
+    const cabeza = el('div', 'cabeza');
+    cabeza.appendChild(el('h1', null, 'Storyboard'));
+    const datos = el('div', 'datos');
+    const proy = el('div', 'proy'); proy.appendChild(el('b', null, 'Proyecto: ')); proy.appendChild(document.createTextNode(D.proyecto || ''));
+    const fecha = el('div');
+    fecha.appendChild(el('b', null, 'Fecha: ')); fecha.appendChild(document.createTextNode(`${D.fecha || ''}   `));
+    fecha.appendChild(el('b', null, 'Pág. ')); fecha.appendChild(document.createTextNode(`${i + 1} de ${total}`));
+    const logo = el('img'); logo.src = 'assets/mr-logo-azul.svg'; fecha.appendChild(logo);
+    datos.appendChild(proy); datos.appendChild(fecha);
+    cabeza.appendChild(datos);
+    sec.appendChild(cabeza);
+
+    const grilla = el('div', 'grilla');
+    const cuadros = (pg.cuadros || []).slice(0, 6);
+    for (let k = 0; k < 6; k++) {
+      const c = cuadros[k];
+      const caja = el('div', c ? 'cuadro' : 'cuadro vacio');
+      if (c) {
+        const fila = el('div', 'fila');
+        for (const [n, v] of [['Escena', c.escena], ['Plano', c.plano], ['Duración', c.duracion]]) {
+          const s = el('span'); s.appendChild(el('b', null, `${n}: `)); s.appendChild(document.createTextNode(String(v ?? ''))); fila.appendChild(s);
+        }
+        caja.appendChild(fila);
+        const imagen = el('div', 'imagen');
+        if (c.img) { const im = el('img'); im.src = c.img; imagen.appendChild(im); }
+        caja.appendChild(imagen);
+        const textos = el('div', 'textos');
+        textos.appendChild(campo('accion', 'Acción', c.accion));
+        textos.appendChild(campo('dialogo', 'Diálogo', c.dialogo));
+        textos.appendChild(campo('audio', 'Audio', c.audio));
+        caja.appendChild(textos);
+      }
+      grilla.appendChild(caja);
+    }
+    sec.appendChild(grilla);
+    const pie = el('div', 'pie');
+    pie.appendChild(el('span', null, 'Estudio Jurídico Marco Rossi · cuadros de prueba, a menor calidad que el video final'));
+    pie.appendChild(el('span', null, D.version > 1 ? `Versión ${D.version}` : ''));
+    sec.appendChild(pie);
+    stage.appendChild(sec);
+    return sec;
+  });
+
+  // Línea de tiempo pausada: la página i se ve entre i e i+1 segundos (la fábrica fotografía en i + 0,5).
+  // Se registra en el momento: HyperFrames no espera una línea de tiempo que llegue después.
+  const tl = gsap.timeline({ paused: true });
+  secciones.forEach((s, i) => {
+    tl.set(s, { visibility: 'visible' }, i);
+    if (i < total - 1) tl.set(s, { visibility: 'hidden' }, i + 1);
+  });
+  tl.to({}, { duration: total }, 0);
+  window.__timelines = window.__timelines || {};
+  window.__timelines['storyboard'] = tl;
+})();
+</script>
+</body>
+</html>

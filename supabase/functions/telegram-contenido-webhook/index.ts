@@ -37,6 +37,7 @@ import { callbackLinkedin, mensajeLinkedin } from '../_shared/linkedin-diario.ts
 import { callbackGuia, mensajeGuia } from '../_shared/guias-bot.ts'
 import { callbackAnuncio } from '../_shared/anuncios.ts'
 import { callbackGuionVideo, mensajeGuionVideo } from '../_shared/guiones-video-bot.ts'
+import { callbackStoryboard, mensajeStoryboard } from '../_shared/storyboard-bot.ts'
 
 const TG_API = 'https://api.telegram.org'
 
@@ -572,6 +573,7 @@ async function handleCallback(token: string, apiKey: string, callbackId: string,
   if (await callbackGuia(admin, callbackId, chatId, messageId, accion, id)) return
   if (await callbackAnuncio(admin, callbackId, chatId, messageId, accion, id)) return
   if (await callbackGuionVideo(admin, callbackId, chatId, messageId, accion, id)) return
+  if (await callbackStoryboard(admin, callbackId, chatId, messageId, accion, id)) return
   if (accion === 'gt_armar') {
     await tgAnswerCallback(token, callbackId, 'Armando el reel…')
     await tgSinBotones(token, chatId, messageId)
@@ -668,6 +670,7 @@ Deno.serve(async (req) => {
 
     // Guion de un video antes de producirlo: la respuesta (texto o audio) a su mensaje es el cambio que pide Marco.
     if (await mensajeGuionVideo(admin, msg)) return new Response('ok')
+    if (await mensajeStoryboard(admin, msg)) return new Response('ok')
 
     const textoPedido = (msg.text ?? '').trim()
     // Temporada de «Los casos de Martín»: '/temporada 8' (o '/temporada 8 despidos, alquileres…'): capítulos para los

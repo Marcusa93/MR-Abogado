@@ -84,6 +84,8 @@ import { corsHeaders } from '../_shared/cors.ts'
 import { checkLlmGuard, logLlmCall, estimateBytes } from '../_shared/llm-guard.ts'
 import { MODELO, RAZONAMIENTO_BAJO } from '../_shared/modelos-ia.ts'
 import { asignarCostos, conCostoDe, fetchOpenRouter, registrarCosto } from '../_shared/openrouter.ts'
+import { cuadrosStoryboard, resumenStoryboard, segundosDeLocucion, CUADROS_POR_PAGINA } from '../_shared/storyboard-core.ts'
+import { PDFDocument } from 'https://esm.sh/pdf-lib@1.17.1'
 import { APP_URL, tgSendKb, type TgButton } from '../_shared/tareas-telegram.ts'
 import { ahoraEnArgentina } from '../_shared/instagram.ts'
 import { extraerAudio, transcribirConTiempos } from '../_shared/transcripcion-video.ts'
@@ -983,6 +985,9 @@ async function avisoPiezas(req: Request, admin: Admin, cuerpo: unknown) {
   let listos = 0
 
   for (const p of a.piezas) {
+    // Storyboard de un video (pieza 'storyboard'): no es la pieza terminada, espera el OK de Marco.
+    const { data: sb } = await admin.from('video_storyboards').select(COLS_SB).eq('contenido_id', p.id).eq('estado', 'armando').maybeSingle()
+    if (sb) { await avisoStoryboard(admin, sb as FilaStoryboard, p); continue }
     if (p.voz?.proveedor === 'elevenlabs' && p.voz.caracteres > 0) {
       registrarCosto('voz-elevenlabs', p.voz.modelo, { costo_usd: p.voz.caracteres * USD_POR_CARACTER_ELEVENLABS }, undefined, p.id)
     }
@@ -1720,7 +1725,7 @@ async function desglosarHistoria(apiKey: string, g: GuionVideo): Promise<EscenaD
 }
 
 /** La IA describe el mundo 3D y una toma por escena (JSON validado; nunca código). */
-async function escribirMundo3d(apiKey: string, g: GuionVideo, material: string, fuentes: string[] = []): Promise<Mundo3d | null> {
+async function escribirMundo3d(apiKey: string, g: GuionVideo, material: string, fuentes: string[] = [], extra = ''): Promise<Mundo3d | null> {
   const u = UNIVERSOS.escenario
   const desglose = await desglosarHistoria(apiKey, g)
   const mensaje = [
@@ -1733,6 +1738,7 @@ async function escribirMundo3d(apiKey: string, g: GuionVideo, material: string, 
     ...g.escenas.map((e, i) => `Escena ${i + 1} (${Math.round(e.locucion.split(/\s+/).length / 2.4)} s): dice «${e.locucion}». Idea visual: ${e.prompt_imagen || e.busqueda_en || e.busqueda}`),
     ...(desglose.length ? [`Lo que tiene que verse (obligatorio):\n${textoDesglose(desglose)}`,
       ...desglose.flatMap((e) => e.objetos.filter((o) => o.piezas).map((o) => `Piezas de «${o.nombre}» (libre): ${JSON.stringify(o.piezas)}`))] : []),
+    ...(extra ? [extra] : []),
   ].join('\n')
   const pedir = async (texto: string) => {
     const res = await fetchOpenRouter(`${FUNCTION_NAME}-escenario`, OPENROUTER_URL, {
@@ -1784,16 +1790,30 @@ async function capituloMartin(admin: Admin, id: string): Promise<number> {
 
 async function videoEscenario(
   req: Request, admin: Admin, autorId: string,
-  o: { id: string; g: GuionVideo; material: string; apiKey: string; fuentes: string[]; frase_central?: string; serie?: string | null },
+  o: {
+    id: string; g: GuionVideo; material: string; apiKey: string; fuentes: string[]; frase_central?: string; serie?: string | null
+    /** Mundo del storyboard que Marco aprobó: se produce tal cual, sin volver a escribirlo. */
+    mundo?: Mundo3d
+    /** Corrección de Marco sobre el storyboard anterior (el director rehace el mundo y vuelve a esperar el OK). */
+    cambio?: string; anterior?: Mundo3d
+  },
 ) {
   const { id, g, fuentes } = o
   const fallar = async (motivo: string) => {
-    await admin.from('contenidos').update({ reel_estado: 'error' }).eq('id', id)
+    if (!o.cambio) await admin.from('contenidos').update({ reel_estado: 'error' }).eq('id', id)
     return json(req, { error: `${motivo} El guion quedó como borrador.`, contenido: id }, 502)
   }
-  const mundo = await escribirMundo3d(o.apiKey, g, o.material, fuentes)
-  logLlmCall(admin, autorId, FUNCTION_NAME, estimateBytes(ESCENARIO_SYSTEM + o.material.slice(0, 1500)))
-  if (!mundo) return await fallar('La IA no pudo describir el mundo 3D.')
+  let mundo = o.mundo ?? null
+  if (!mundo) {
+    const extra = o.cambio
+      ? `CORRECCIÓN DE MARCO SOBRE EL STORYBOARD (los planos se nombran escena.plano; aplicala y dejá todo lo demás como estaba): ${o.cambio}\nMundo anterior (JSON): ${JSON.stringify(o.anterior ?? {}).slice(0, 14000)}`
+      : ''
+    mundo = await escribirMundo3d(o.apiKey, g, o.material, fuentes, extra)
+    logLlmCall(admin, autorId, FUNCTION_NAME, estimateBytes(ESCENARIO_SYSTEM + o.material.slice(0, 1500) + extra))
+    if (!mundo) return await fallar('La IA no pudo describir el mundo 3D.')
+    // Antes de producir, el storyboard espera el OK de Marco (06/12/2026). STORYBOARD_CON_OK=no lo saltea.
+    if (storyboardConOk()) return await pedirStoryboard(req, admin, autorId, { ...o, mundo })
+  }
   try {
     const rutas = rutasPieza(id)
     const subida = async (ruta: string) => {
@@ -1854,6 +1874,195 @@ async function videoEscenario(
   } catch (e) {
     return await fallar(`No se pudo pedir el video a la fábrica: ${e instanceof Error ? e.message : String(e)}.`)
   }
+}
+
+// ── Storyboard antes de producir (06/12/2026) ──────────────────────────────
+// El mundo que escribió el director se manda a la fábrica de contenidos como pieza 'storyboard': un cuadro real por
+// plano (Eevee a mitad de resolución en la VPS, gratis) y las páginas con la hoja de Marco. Llega por el bot de
+// contenidos con Aprobar y producir (sb_ok), Corregir (sb_cor) y Descartar (sb_no); _shared/storyboard-bot.ts.
+
+function storyboardConOk(): boolean {
+  return (Deno.env.get('STORYBOARD_CON_OK') ?? '').trim().toLowerCase() !== 'no'
+}
+
+interface DatosStoryboard { g: GuionVideo; material: string; fuentes: string[]; frase_central?: string; serie?: string | null; autor: string }
+interface FilaStoryboard {
+  id: string; contenido_id: string; version: number; estado: string; datos: DatosStoryboard; mundo: Mundo3d
+  cuadros: unknown[]; segundos: number[]; paginas: string[]; pdf: string | null; correcciones: { texto: string; at: string }[]
+  telegram_msgs: number[] | null
+}
+const COLS_SB = 'id, contenido_id, version, estado, datos, mundo, cuadros, segundos, paginas, pdf, correcciones, telegram_msgs'
+
+function botonesStoryboard(id: string) {
+  return [
+    [{ text: 'Aprobar y producir', callback_data: `sb_ok:${id}` }],
+    [{ text: 'Corregir', callback_data: `sb_cor:${id}` }, { text: 'Descartar', callback_data: `sb_no:${id}` }],
+  ]
+}
+
+async function pedirStoryboard(
+  req: Request, admin: Admin, autorId: string,
+  o: { id: string; g: GuionVideo; material: string; fuentes: string[]; frase_central?: string; serie?: string | null; mundo: Mundo3d; cambio?: string },
+) {
+  const { id, g, mundo } = o
+  const locuciones = g.escenas.map((e) => e.locucion)
+  const segundos = locuciones.map(segundosDeLocucion)
+  const musica = await elegirMusica(admin, 'escenario').catch(() => null)
+  let nombreMusica: string | null = null
+  if (musica?.id) {
+    const { data: m } = await admin.from('banco_medios').select('nombre').eq('id', musica.id).maybeSingle()
+    nombreMusica = ((m as { nombre?: string } | null)?.nombre ?? '').replace(/\.[a-z0-9]{2,4}$/i, '') || null
+  }
+  const cuadros = cuadrosStoryboard(mundo, locuciones, segundos, nombreMusica)
+  const { data: previa } = await admin.from('video_storyboards').select(COLS_SB).eq('contenido_id', id).maybeSingle()
+  const p = previa as FilaStoryboard | null
+  const version = p ? p.version + 1 : 1
+  const ahora = new Date().toISOString()
+  const datos: DatosStoryboard = { g, material: o.material.slice(0, 10000), fuentes: o.fuentes, frase_central: o.frase_central, serie: o.serie ?? null, autor: autorId }
+  const { data: fila, error } = await admin.from('video_storyboards').upsert({
+    contenido_id: id, version, estado: 'armando', datos, mundo, cuadros, segundos, paginas: [], pdf: null, error: null,
+    correcciones: [...(p?.correcciones ?? []), ...(o.cambio ? [{ texto: o.cambio.slice(0, 2000), at: ahora }] : [])],
+    updated_at: ahora,
+  }, { onConflict: 'contenido_id' }).select('id').single()
+  if (error || !fila) return json(req, { error: `No se pudo guardar el storyboard: ${error?.message}` }, 500)
+  await admin.from('contenidos').update({ reel_estado: 'storyboard' }).eq('id', id)
+
+  const n = Math.min(10, Math.ceil(cuadros.length / CUADROS_POR_PAGINA) + 1)
+  const subidas: string[] = []
+  for (let i = 0; i < n; i++) {
+    const { data: u } = await admin.storage.from(HISTORIAS_BUCKET).createSignedUploadUrl(`piezas/${id}/storyboard-v${version}-${i + 1}.jpg`, { upsert: true })
+    if (u?.signedUrl) subidas.push(u.signedUrl)
+  }
+  const { fecha } = ahoraEnArgentina(new Date())
+  const pieza = {
+    id, tipo: 'storyboard', version,
+    titulo: o.serie === 'martin' ? `Los casos de Martín · ${g.titulo}` : g.titulo,
+    fecha: `${fecha.slice(8, 10)}/${fecha.slice(5, 7)}/${fecha.slice(2, 4)}`,
+    escenas: locuciones.map((texto) => ({ texto })), segundos, mundo, cuadros, subir_paginas_a: subidas,
+  }
+  try {
+    const r = await mandarEscenas(pieza as unknown as PiezaEscenas)
+    console.log(`[${FUNCTION_NAME}] video ${id}: storyboard v${version} (${cuadros.length} planos), trabajo ${r.trabajo}`)
+    return json(req, { contenido: id, storyboard: (fila as { id: string }).id, version, planos: cuadros.length, trabajo: r.trabajo })
+  } catch (e) {
+    const motivo = e instanceof Error ? e.message : String(e)
+    await admin.from('video_storyboards').update({ estado: 'error', error: motivo.slice(0, 500) }).eq('id', (fila as { id: string }).id)
+    await avisar({ tipo: 'error', formato: 'video', id, titulo: g.titulo, estado: 'No se pudo armar el storyboard', lineas: [motivo] }, { admin })
+    return json(req, { error: `No se pudo pedir el storyboard: ${motivo}` }, 502)
+  }
+}
+
+/** La fábrica terminó las páginas: PDF, estado 'esperando' y aviso a Marco con las páginas y los botones. */
+async function avisoStoryboard(admin: Admin, f: FilaStoryboard, p: { listo: boolean; error: string | null; paginas?: number | null }) {
+  const titulo = f.datos.g.titulo
+  if (!p.listo || !p.paginas) {
+    await admin.from('video_storyboards').update({ estado: 'error', error: (p.error ?? 'sin páginas').slice(0, 500) }).eq('id', f.id)
+    await avisar({ tipo: 'error', formato: 'video', id: f.contenido_id, titulo, estado: 'No se pudo armar el storyboard',
+      lineas: [p.error ?? 'La fábrica no devolvió páginas.', 'Podés pedir que lo rehaga con Corregir o descartarlo.'] },
+    { admin, botones: botonesStoryboard(f.id) })
+    return
+  }
+  const rutas = Array.from({ length: p.paginas }, (_, i) => `piezas/${f.contenido_id}/storyboard-v${f.version}-${i + 1}.jpg`)
+  // PDF con las páginas (como la hoja de Marco), para imprimir o mirar en grande.
+  let pdf: string | null = null
+  try {
+    const doc = await PDFDocument.create()
+    for (const r of rutas) {
+      const { data } = await admin.storage.from(HISTORIAS_BUCKET).download(r)
+      if (!data) continue
+      const img = await doc.embedJpg(new Uint8Array(await data.arrayBuffer()))
+      doc.addPage([img.width, img.height]).drawImage(img, { x: 0, y: 0, width: img.width, height: img.height })
+    }
+    const ruta = `piezas/${f.contenido_id}/storyboard-v${f.version}.pdf`
+    const { error } = await admin.storage.from(HISTORIAS_BUCKET).upload(ruta, await doc.save(), { contentType: 'application/pdf', upsert: true })
+    if (!error) pdf = ruta
+  } catch (e) {
+    console.warn(`[${FUNCTION_NAME}] storyboard ${f.id}: sin PDF (${e instanceof Error ? e.message : e})`)
+  }
+  await admin.from('video_storyboards').update({ estado: 'esperando', paginas: rutas, pdf, error: null, updated_at: new Date().toISOString() }).eq('id', f.id)
+  const cuadros = f.cuadros as { escena: number }[]
+  // El bucket es privado: Telegram baja las páginas y el PDF con links firmados.
+  const firmar = async (r: string) => (await admin.storage.from(HISTORIAS_BUCKET).createSignedUrl(r, 6 * 3600)).data?.signedUrl ?? null
+  const fotos = (await Promise.all(rutas.map(firmar))).filter((u): u is string => !!u)
+  const mid = await avisar({
+    tipo: 'storyboard', formato: f.datos.serie === 'martin' ? 'serie3d' : 'video', id: f.contenido_id, titulo,
+    estado: 'Espera tu OK para producir',
+    lineas: [
+      `${resumenStoryboard(cuadros as never, f.segundos)}${f.version > 1 ? ` · versión ${f.version}` : ''}.`,
+      'Cada cuadro: escena, plano, duración, acción, diálogo y audio. Los cuadros son de prueba (menor calidad que el video).',
+      'Para corregir, tocá Corregir o respondé a este mensaje (por ejemplo «2.1: más cerca de Martín» o «en la escena 4, que el abogado señale la ley»).',
+    ],
+  }, { medio: { fotos }, botones: botonesStoryboard(f.id), esperaOk: true, admin })
+  const msgs = [...(f.telegram_msgs ?? []), ...(mid ? [mid] : [])]
+  const bot = botContenidos()
+  const pdfUrl = pdf ? await firmar(pdf) : null
+  if (bot && pdfUrl) {
+    const r = await fetch(`https://api.telegram.org/bot${bot.token}/sendDocument`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: bot.chat, document: pdfUrl, caption: `Storyboard en PDF · «${titulo}»` }),
+    }).catch(() => null)
+    const j = await r?.json().catch(() => null) as { result?: { message_id?: number } } | null
+    if (j?.result?.message_id) msgs.push(j.result.message_id)
+  }
+  await admin.from('video_storyboards').update({ telegram_chat: bot?.chat ?? null, telegram_msgs: msgs.slice(-20) }).eq('id', f.id)
+}
+
+async function filaStoryboard(admin: Admin, id: string): Promise<FilaStoryboard | null> {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return null
+  const { data } = await admin.from('video_storyboards').select(COLS_SB).eq('id', id).maybeSingle()
+  return data as FilaStoryboard | null
+}
+
+/** 'storyboard_aprobar': se produce el mundo del storyboard tal cual (voz, Blender en Modal, armado). */
+async function storyboardAprobar(req: Request, admin: Admin, autorId: string, body: { storyboard_id?: string }) {
+  const ahora = new Date().toISOString()
+  const { data } = await admin.from('video_storyboards').update({ estado: 'aprobado', decidido_por: autorId, decidido_at: ahora, updated_at: ahora })
+    .eq('id', String(body.storyboard_id ?? '')).eq('estado', 'esperando').select(COLS_SB).maybeSingle()
+  const f = data as FilaStoryboard | null
+  if (!f) return json(req, { error: 'Ese storyboard ya se aprobó, se está corrigiendo o se descartó.' }, 409)
+  await admin.from('contenidos').update({ reel_estado: 'procesando' }).eq('id', f.contenido_id)
+  await asignarCostos(f.contenido_id)
+  const d = f.datos
+  return await videoEscenario(req, admin, d.autor || autorId, {
+    id: f.contenido_id, g: d.g, material: d.material, fuentes: d.fuentes ?? [], frase_central: d.frase_central, serie: d.serie ?? null,
+    apiKey: Deno.env.get('OPENROUTER_API_KEY') ?? '', mundo: f.mundo,
+  })
+}
+
+/** 'storyboard_corregir': el director rehace el mundo con el pedido de Marco y vuelve a llegar el storyboard. */
+async function storyboardCorregir(req: Request, admin: Admin, autorId: string, body: { storyboard_id?: string; cambio?: string }) {
+  const cambio = String(body.cambio ?? '').trim().slice(0, 3000)
+  if (cambio.length < 3) return json(req, { error: 'Decime qué cambiar.' }, 400)
+  const { data } = await admin.from('video_storyboards').update({ estado: 'corrigiendo', updated_at: new Date().toISOString() })
+    .eq('id', String(body.storyboard_id ?? '')).in('estado', ['esperando', 'error']).select(COLS_SB).maybeSingle()
+  const f = data as FilaStoryboard | null
+  if (!f) return json(req, { error: 'Ese storyboard ya no espera cambios.' }, 409)
+  await asignarCostos(f.contenido_id)
+  const d = f.datos
+  enSegundoPlano((async () => {
+    const r = await videoEscenario(req, admin, d.autor || autorId, {
+      id: f.contenido_id, g: d.g, material: d.material, fuentes: d.fuentes ?? [], frase_central: d.frase_central, serie: d.serie ?? null,
+      apiKey: Deno.env.get('OPENROUTER_API_KEY') ?? '', cambio, anterior: f.mundo,
+    }).catch((e) => json(req, { error: e instanceof Error ? e.message : String(e) }, 500))
+    if (!r.ok) {
+      const motivo = ((await r.clone().json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${r.status}`
+      await admin.from('video_storyboards').update({ estado: 'esperando', error: motivo.slice(0, 500) }).eq('id', f.id).eq('estado', 'corrigiendo')
+      await avisar({ tipo: 'error', formato: 'video', id: f.contenido_id, titulo: d.g.titulo,
+        estado: 'No pude aplicar el cambio; sigue esperando el storyboard anterior', lineas: [motivo] }, { botones: botonesStoryboard(f.id), admin })
+    }
+  })())
+  return json(req, { ok: true, corrigiendo: true }, 202)
+}
+
+/** 'storyboard_descartar': el video no se hace (borrador archivado y la propuesta, si la había, descartada). */
+async function storyboardDescartar(req: Request, admin: Admin, autorId: string, body: { storyboard_id?: string }) {
+  const { data } = await admin.from('video_storyboards').update({ estado: 'descartado', decidido_por: autorId, decidido_at: new Date().toISOString() })
+    .eq('id', String(body.storyboard_id ?? '')).in('estado', ['esperando', 'error']).select('contenido_id').maybeSingle()
+  const cid = (data as { contenido_id?: string } | null)?.contenido_id
+  if (!cid) return json(req, { error: 'Ese storyboard ya no está para descartar.' }, 409)
+  await admin.from('contenidos').update({ estado: 'archivado', reel_estado: null }).eq('id', cid)
+  await admin.from('contenido_propuestas').update({ estado: 'descartada', updated_at: new Date().toISOString() }).eq('contenido_id', cid)
+  return json(req, { ok: true, contenido: cid })
 }
 
 /**
@@ -2845,7 +3054,7 @@ async function atender(req: Request): Promise<Response> {
       return json(req, { ...r, account_id: await cuentaCloudflare() })
     }
     const acciones = ['historia', 'pieza', 'proponer', 'hacer_propuesta', 'aprobar_lote', 'video', 'banco_subida', 'banco_etiquetar', 'guiones_semana',
-      'guion_aprobar', 'guion_corregir', 'guion_descartar']
+      'guion_aprobar', 'guion_corregir', 'guion_descartar', 'storyboard_aprobar', 'storyboard_corregir', 'storyboard_descartar']
     if (body?.action && acciones.includes(body.action)) {
       // El sistema (bot, cron) indica a nombre de quién queda el borrador; tiene que ser un perfil activo. Para
       // 'proponer' sin autor_id (el cron) se usa el director.
@@ -2854,7 +3063,7 @@ async function atender(req: Request): Promise<Response> {
         const { data: pa } = await admin.from('profiles').select('id, activo').eq('id', body.autor_id!).maybeSingle()
         if ((pa as { activo?: boolean } | null)?.activo) autor = body.autor_id!
       }
-      if (!autor && esSistema && ['proponer', 'aprobar_lote', 'guiones_semana', 'guion_aprobar', 'guion_corregir', 'guion_descartar'].includes(body.action)) {
+      if (!autor && esSistema && ['proponer', 'aprobar_lote', 'guiones_semana', 'guion_aprobar', 'guion_corregir', 'guion_descartar', 'storyboard_aprobar', 'storyboard_corregir', 'storyboard_descartar'].includes(body.action)) {
         const { data: dir } = await admin.from('profiles').select('id').eq('rol', 'DIRECTOR').eq('activo', true)
           .order('created_at', { ascending: true }).limit(1).maybeSingle()
         autor = (dir as { id?: string } | null)?.id ?? null
@@ -2882,6 +3091,10 @@ async function atender(req: Request): Promise<Response> {
       if (body.action === 'guion_aprobar') return await conCostoDe(null, () => guionAprobar(req, admin, autor!, body as { guion_id?: string }))
       if (body.action === 'guion_corregir') return await guionCorregir(req, admin, autor, body as { guion_id?: string; cambio?: string })
       if (body.action === 'guion_descartar') return await guionDescartar(req, admin, autor, body as { guion_id?: string })
+      // Storyboard antes de producir (botones sb_* del bot de contenidos).
+      if (body.action === 'storyboard_aprobar') return await conCostoDe(null, () => storyboardAprobar(req, admin, autor!, body as { storyboard_id?: string }))
+      if (body.action === 'storyboard_corregir') return await storyboardCorregir(req, admin, autor, body as { storyboard_id?: string; cambio?: string })
+      if (body.action === 'storyboard_descartar') return await storyboardDescartar(req, admin, autor, body as { storyboard_id?: string })
       if (body.action === 'video') {
         // Etapas encadenadas (encadenar): responden enseguida y siguen en segundo plano con sus propios 150 s.
         const b = body as Record<string, unknown>

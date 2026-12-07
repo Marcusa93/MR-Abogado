@@ -21,6 +21,7 @@ export const TIPOS_AVISO = {
   guia: 'GUÍA',
   nota: 'NOTA WEB',
   guion: 'GUION',
+  storyboard: 'STORYBOARD',
   anuncio: 'ANUNCIO',
   aviso: 'AVISO',
   error: 'ERROR',
