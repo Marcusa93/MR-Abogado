@@ -1463,6 +1463,47 @@ http
       return json(res, 202, { trabajo: id, en_cola: cola.length });
     }
 
+    // Versión para YouTube Shorts sin el cierre del logo (07/12/2026; rápido, sin cola): baja el video, compara el
+    // último cuadro con el del cierre (SSIM) y, si es el cierre, lo corta sin recodificar y sube el resultado.
+    // { url, subir_a } → { recortado, duracion }. Si no termina con el cierre, { recortado: false } y no sube nada.
+    if (req.method === 'POST' && url.pathname === '/sin-cierre') {
+      let pedido;
+      try {
+        pedido = await leerJson(req);
+      } catch (e) {
+        return json(res, 400, { error: e.message });
+      }
+      if (!hostPermitido(pedido.url || '') || !/^https:\/\//.test(pedido.subir_a || '')) return json(res, 400, { error: 'faltan url o subir_a' });
+      if (!existsSync(CIERRE_LOGO)) return json(res, 200, { recortado: false, motivo: 'sin cierre en la fábrica' });
+      const dir = join(DIR, `sincierre-${randomUUID()}`);
+      mkdirSync(dir, { recursive: true });
+      try {
+        const original = join(dir, 'original.mp4');
+        await descargar(pedido.url, original);
+        const dur = await duracionDe(original);
+        const durCierre = await duracionDe(CIERRE_LOGO);
+        if (!dur || !durCierre || dur < durCierre + 5) return json(res, 200, { recortado: false, motivo: 'video corto' });
+        // Mismo momento del cierre en los dos: casi al final.
+        const cuadro = (de, t, a) => correr('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-ss', t.toFixed(2), '-i', de,
+          '-frames:v', '1', '-vf', 'scale=270:480:force_original_aspect_ratio=increase,crop=270:480,format=gray', a]);
+        await cuadro(original, dur - 0.6, join(dir, 'a.png'));
+        await cuadro(CIERRE_LOGO, durCierre - 0.6, join(dir, 'b.png'));
+        const salida = await correr('ffmpeg', ['-hide_banner', '-i', join(dir, 'a.png'), '-i', join(dir, 'b.png'), '-lavfi', 'ssim', '-f', 'null', '-']).catch((e) => String(e.message || e));
+        const ssim = Number((String(salida).match(/All:([0-9.]+)/) || [])[1] || 0);
+        if (ssim < 0.8) return json(res, 200, { recortado: false, ssim, motivo: 'no termina con el cierre' });
+        const corto = join(dir, 'sin-cierre.mp4');
+        const hasta = Math.max(3, dur - durCierre);
+        await correr('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', original, '-t', hasta.toFixed(2), '-c', 'copy', '-movflags', '+faststart', corto]);
+        await subir(pedido.subir_a, corto, 'video/mp4');
+        console.log(`[contenidos] sin cierre: ${dur.toFixed(1)} s → ${hasta.toFixed(1)} s (ssim ${ssim.toFixed(2)})`);
+        return json(res, 200, { recortado: true, duracion: Number(hasta.toFixed(2)), ssim });
+      } catch (e) {
+        return json(res, 500, { error: String(e.message || e).slice(0, 300) });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+
     // Miniatura de un video o foto del banco del estudio (rápido, sin cola): baja el archivo, saca un cuadro a
     // 640 px de ancho, lo sube y devuelve duración y tamaño.
     if (req.method === 'POST' && url.pathname === '/miniatura') {

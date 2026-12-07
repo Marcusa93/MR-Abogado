@@ -266,6 +266,13 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   solo videos. `REDES_PUBLICAR_ACTIVO` es `true` o la lista de redes que salen solas (01/12/2026: `tiktok,youtube`). Al
   sumar una red, la fase 3 toma lo publicado en Instagram en las últimas 48 h: lo que no deba salir va a
   `contenidos.redes_omitidas` antes de prenderla.
+  **Shorts para el buscador (07/12/2026, Marco: «más views en Shorts»):** cada video que sale a YouTube lleva título y
+  descripción escritos para la búsqueda (`_shared/youtube-core.ts` puro y testeado en `youtube-core.test.ts`;
+  `youtube-textos.ts` con `MODELO.liviano`, uso `youtube-textos`): título de hasta 100 caracteres con « #Shorts», la
+  descripción con la consulta, «Si buscabas:» y los hashtags con #Shorts primero. Y sale sin el cierre del logo: la
+  fábrica de contenidos lo corta (`POST /sin-cierre`, compara el final con `cierre.mp4` por SSIM y corta solo si
+  coincide) y lo deja en `contenidos-media/youtube/<id>.mp4`. Si algo falla, sale como antes. `YOUTUBE_TEXTO_IA=no` y
+  `YOUTUBE_SIN_CIERRE=no` los apagan.
 - **Guiones para grabar y origen de las consultas (02/12/2026):** los sábados 10:30 AR (cron `contenido-guiones`)
   `reels-fabrica` action `guiones_semana` manda por el bot de contenidos dos guiones para que Marco grabe con el
   celular (`_shared/grabaciones.ts`; fuentes sin guion en 60 días y el enfoque de lo que mejor anduvo). Respondiendo

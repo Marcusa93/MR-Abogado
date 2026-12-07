@@ -21,6 +21,7 @@ import { armarCaption, IgError } from './instagram.ts'
 import { avisar as avisarMarco, botonVer, codigo, textoAviso } from './avisos.ts'
 import { esVideoSinTerminar, publicarEnFacebook, terminarVideo } from './redes-facebook.ts'
 import { estadoSubida, subirAYoutube, type UploadPost, uploadPostConfig, UploadPostError } from './redes-uploadpost.ts'
+import { textoParaYoutube, videoSinCierre } from './youtube-textos.ts'
 
 export type Red = 'facebook' | 'tiktok' | 'youtube'
 export const REDES: Red[] = ['facebook', 'tiktok', 'youtube']
@@ -104,10 +105,6 @@ async function bajar(url: string): Promise<Uint8Array> {
   return new Uint8Array(await res.arrayBuffer())
 }
 
-function hashtagsSueltos(hashtags: string | null): string[] {
-  return (hashtags ?? '').split(/\s+/).map((h) => h.replace(/^#/, '').trim()).filter(Boolean)
-}
-
 async function tg(bot: Bot, metodo: string, cuerpo: unknown): Promise<boolean> {
   const r = await fetch(`https://api.telegram.org/bot${bot.token}/${metodo}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo),
@@ -161,9 +158,11 @@ async function publicarEn(admin: Admin, supabaseUrl: string, ctx: Contexto, c: C
   if (reserva !== null && (count ?? 0) + reserva >= tope) {
     return { estado: 'omitido', motivo: `El cupo de Shorts del mes queda para los ${reserva} capítulos de Los casos de Martín que faltan.` }
   }
-  const descripcion = [armarCaption(c.cuerpo, c.hashtags), 'Primera consulta virtual sin cargo, con un diagnóstico de tu caso: marcorossi.com.ar'].filter(Boolean).join('\n\n')
+  // Para YouTube (07/12/2026): título y descripción para el buscador, con #Shorts, y el video sin el cierre del logo
+  // (en Shorts resta: la gente se va antes y el video no vuelve a empezar). youtube-textos.ts.
+  const [texto, sinCierre] = await Promise.all([textoParaYoutube(c), videoSinCierre(admin, c.id, video)])
   const requestId = await subirAYoutube(ctx.up, {
-    videoUrl: video, titulo: c.titulo, descripcion, tags: hashtagsSueltos(c.hashtags),
+    videoUrl: sinCierre ?? video, titulo: texto.titulo, descripcion: texto.descripcion, tags: texto.tags,
   })
   return { estado: 'procesando', procesoId: requestId }
 }
