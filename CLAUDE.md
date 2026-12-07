@@ -524,10 +524,13 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   Creator). `reels-fabrica` manda `voz_de` (`vozVideos()`, secreto `VOZ_VIDEOS=daniela` vuelve a Piper) y la VPS llama a
   ElevenLabs (`locucionMarco`; clave en `/etc/fabrica-contenidos/elevenlabs.env`, drop-in de systemd). Si ElevenLabs
   falla dos veces, la pieza da error: nunca mezcla voces. El costo va a `llm_costos` con uso `voz-elevenlabs`.
-  **Tonada (06/12/2026):** Marco es bien tucumano y la voz salía neutra. Ajustes elegidos por él (`EL_AJUSTES` en la
-  fábrica: estabilidad 0,25, parecido 1, estilo 0,45; variables `ELEVENLABS_ESTABILIDAD|PARECIDO|ESTILO`) más la
-  indicación «[con tonada tucumana, cantadito, relajado]» al inicio del texto (`ELEVENLABS_INDICACION`, solo modelos
-  v3/v4; no se lee en voz alta). Los guiones se escriben como habla él (`TONADA_LOCUCION` en `historias-core.ts`).
+  **Tonada (06/12/2026):** Marco es bien tucumano y la voz salía neutra. Ajustes elegidos por él (prueba 17; `EL_AJUSTES` en
+  la fábrica: estabilidad 0,35, parecido 1, estilo 0,2; variables `ELEVENLABS_ESTABILIDAD|PARECIDO|ESTILO`) más la
+  indicación «[acento tucumano, del norte argentino, relajado]» al inicio del texto (`ELEVENLABS_INDICACION`, solo
+  modelos v3/v4; no se lee en voz alta). «Cantadito» la llevaba a lo cordobés. La voz se reentrenó el 06/12/2026 con
+  ~20 min de sus audios de WhatsApp (sin los bloques leídos, respaldados en la VPS en `/root/voz-marco-respaldo`);
+  cambiar las muestras deja la voz inutilizable hasta que Marco la verifica en la web y termina el entrenamiento.
+  Todavía falta la erre y la te erre arrastradas. Los guiones se escriben como habla él (`TONADA_LOCUCION` en `historias-core.ts`).
   Pruebas en `docs/redes/pruebas-acento/`. Lo que más sumaría: entrenar la voz con audios informales suyos.
 - **Formato único de avisos (05/12/2026, pedido de Marco: «quiero que sea uniforme»):** todo aviso de Contenidos
   (Telegram y push) sale de `_shared/aviso-core.ts` (puro, testeado en `aviso-core.test.ts`) y `_shared/avisos.ts`

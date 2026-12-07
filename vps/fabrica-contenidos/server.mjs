@@ -104,17 +104,17 @@ const VOZ_RITMO = Number(process.env.VOZ_RITMO || 1.06); // >1 = más lenta
 const EL_KEY = process.env.ELEVENLABS_API_KEY || '';
 const EL_VOZ = process.env.ELEVENLABS_VOICE_ID || '';
 const EL_MODELO = process.env.ELEVENLABS_MODELO || 'eleven_v4';
-// Ajustes de la voz de Marco (06/12/2026, Marco eligió las pruebas 7 y 8: estabilidad baja, parecido al máximo y
-// estilo alto sacan más su tonada tucumana; la indicación entre corchetes la entienden los modelos v3/v4).
+// Ajustes de la voz de Marco (06/12/2026, Marco eligió la prueba 17: «cantadito» la llevaba a lo cordobés y el estilo
+// alto la sobreactuaba; la indicación entre corchetes la entienden los modelos v3/v4).
 const numEnv = (k, d) => { const n = Number(process.env[k]); return Number.isFinite(n) && process.env[k] !== '' ? n : d; };
 const EL_AJUSTES = {
-  stability: numEnv('ELEVENLABS_ESTABILIDAD', 0.25),
+  stability: numEnv('ELEVENLABS_ESTABILIDAD', 0.35),
   similarity_boost: numEnv('ELEVENLABS_PARECIDO', 1.0),
-  style: numEnv('ELEVENLABS_ESTILO', 0.45),
+  style: numEnv('ELEVENLABS_ESTILO', 0.2),
   use_speaker_boost: true,
 };
 const EL_INDICACION = /^eleven_v[34]/.test(EL_MODELO)
-  ? (process.env.ELEVENLABS_INDICACION ?? '[con tonada tucumana, cantadito, relajado]').trim()
+  ? (process.env.ELEVENLABS_INDICACION ?? '[acento tucumano, del norte argentino, relajado]').trim()
   : '';
 // Video por escenas: subtítulos con la fuente de la fábrica de reels (Montserrat ExtraBold).
 const FUENTES = process.env.DIR_FUENTES || '/opt/fabrica-reels/fuentes';
