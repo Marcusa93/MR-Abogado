@@ -25,6 +25,11 @@
 // { tipo: 'informe_resello_guardar', numero, resello: { hora, huella, sellos, ots? }, proximo_resello? }
 //   → { ok } agrega el resello al final de `resellos` (hasta 50; 409 si ya hay 50) y fija
 //     proximo_resello (ISO, o null para no programar otro; si no viene, no se toca). 404 si no existe.
+// { tipo: 'informe_aviso_guardar', numero, email }
+//   → { ok, guardado } Mail de quien pidió «tu informe y qué hacer ahora» y además selló en Bitcoin: se guarda solo
+//     para avisarle cuando se confirme el bloque (aviso_email, vence a los 30 días: aviso_hasta). guardado = false si
+//     el informe no tiene comprobante pendiente. 404 si no existe.
+//     informe_ots_guardar, cuando anota el bloque, devuelve `aviso` con ese mail (si no venció) y lo borra.
 //
 // La verificación criptográfica de los sellos la hace el servidor de la web
 // con OpenSSL al mostrarlos; acá solo se guardan.
@@ -44,7 +49,10 @@ export const TIPOS_INFORME = new Set([
   'informe_ots_guardar',
   'informe_resello_pendientes',
   'informe_resello_guardar',
+  'informe_aviso_guardar',
 ])
+
+const EMAIL = /^[^\s@<>()[\],;:"]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$/
 
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/
 const MAX_OTS = 20_000
@@ -104,6 +112,9 @@ const fallo = (que: string) => ({ estado: 500, cuerpo: { ok: false, error: `No s
 
 async function otsPendientes(admin: Admin, body: Record<string, unknown>) {
   const ahora = Date.now()
+  // Los mails para el aviso de Bitcoin no se guardan más de 30 días.
+  await admin.from('informes_integridad').update({ aviso_email: null, aviso_hasta: null })
+    .not('aviso_email', 'is', null).lt('aviso_hasta', new Date(ahora).toISOString())
   const { data, error } = await admin
     .from('informes_integridad')
     .select('numero, ots')
@@ -143,7 +154,20 @@ async function otsGuardar(admin: Admin, body: Record<string, unknown>) {
   }
   if (!data?.length) return noExiste
   console.log(`[ingesta-web] informe ${numero}: ots ${cambios.ots_bloque ? `en el bloque ${cambios.ots_bloque}` : 'actualizado'}`)
-  return { estado: 200, cuerpo: { ok: true } }
+  // Confirmado en Bitcoin: si alguien pidió el aviso, la web lo manda y el mail se borra acá mismo.
+  let aviso: string | null = null
+  if (cambios.ots_bloque) {
+    const { data: a } = await admin.from('informes_integridad').select('aviso_email')
+      .eq('numero', numero).gt('aviso_hasta', new Date().toISOString()).maybeSingle()
+    const email = (a as { aviso_email?: string | null } | null)?.aviso_email ?? null
+    if (email) {
+      // Se borra solo si sigue siendo el mismo: dos controles a la vez no mandan dos avisos.
+      const { data: borrado } = await admin.from('informes_integridad').update({ aviso_email: null, aviso_hasta: null })
+        .eq('numero', numero).eq('aviso_email', email).select('numero')
+      if (borrado?.length) aviso = email
+    }
+  }
+  return { estado: 200, cuerpo: { ok: true, ...(aviso ? { aviso } : {}) } }
 }
 
 async function reselloPendientes(admin: Admin, body: Record<string, unknown>) {
@@ -201,12 +225,29 @@ async function reselloGuardar(admin: Admin, body: Record<string, unknown>) {
   return { estado: 200, cuerpo: { ok: true } }
 }
 
+async function avisoGuardar(admin: Admin, body: Record<string, unknown>) {
+  const numero = String(body.numero ?? '').toUpperCase()
+  const email = String(body.email ?? '').trim().toLowerCase()
+  if (!NUMERO.test(numero) || email.length > 254 || !EMAIL.test(email)) return invalido
+  const { data, error } = await admin.from('informes_integridad').select('ots, ots_bloque').eq('numero', numero).maybeSingle()
+  if (error) return fallo('consultar')
+  if (!data) return noExiste
+  const f = data as { ots: string | null; ots_bloque: number | null }
+  if (!f.ots || f.ots_bloque) return { estado: 200, cuerpo: { ok: true, guardado: false } }
+  const { error: e2 } = await admin.from('informes_integridad')
+    .update({ aviso_email: email, aviso_hasta: new Date(Date.now() + 30 * DIA_MS).toISOString() }).eq('numero', numero)
+  if (e2) return fallo('guardar')
+  console.log(`[ingesta-web] informe ${numero}: aviso de Bitcoin pedido`)
+  return { estado: 200, cuerpo: { ok: true, guardado: true } }
+}
+
 export async function manejarInforme(
   admin: Admin,
   body: Record<string, unknown>,
 ): Promise<{ estado: number; cuerpo: unknown }> {
   if (body.tipo === 'informe_ots_pendientes') return otsPendientes(admin, body)
   if (body.tipo === 'informe_ots_guardar') return otsGuardar(admin, body)
+  if (body.tipo === 'informe_aviso_guardar') return avisoGuardar(admin, body)
   if (body.tipo === 'informe_resello_pendientes') return reselloPendientes(admin, body)
   if (body.tipo === 'informe_resello_guardar') return reselloGuardar(admin, body)
 
