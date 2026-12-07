@@ -30,6 +30,11 @@
 //     para avisarle cuando se confirme el bloque (aviso_email, vence a los 30 días: aviso_hasta). guardado = false si
 //     el informe no tiene comprobante pendiente. 404 si no existe.
 //     informe_ots_guardar, cuando anota el bloque, devuelve `aviso` con ese mail (si no venció) y lo borra.
+// { tipo: 'informe_contacto_guardar', numero, email, novedades?, origen? }
+//   → { ok, baja } Registra el pedido del mail en herramientas_contactos (la base del estudio; novedades = casilla
+//     aparte y sin marcar). `baja` es el token para el link de baja de cada mail.
+// { tipo: 'contacto_baja', token }
+//   → { ok, email? } Da de baja las novedades de ese mail (todas sus filas). Idempotente.
 //
 // La verificación criptográfica de los sellos la hace el servidor de la web
 // con OpenSSL al mostrarlos; acá solo se guardan.
@@ -50,6 +55,8 @@ export const TIPOS_INFORME = new Set([
   'informe_resello_pendientes',
   'informe_resello_guardar',
   'informe_aviso_guardar',
+  'informe_contacto_guardar',
+  'contacto_baja',
 ])
 
 const EMAIL = /^[^\s@<>()[\],;:"]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$/
@@ -241,6 +248,42 @@ async function avisoGuardar(admin: Admin, body: Record<string, unknown>) {
   return { estado: 200, cuerpo: { ok: true, guardado: true } }
 }
 
+async function contactoGuardar(admin: Admin, body: Record<string, unknown>) {
+  const numero = String(body.numero ?? '').toUpperCase()
+  const email = String(body.email ?? '').trim().toLowerCase()
+  if (!NUMERO.test(numero) || email.length > 254 || !EMAIL.test(email)) return invalido
+  const { data: inf } = await admin.from('informes_integridad').select('tipo').eq('numero', numero).maybeSingle()
+  if (!inf) return noExiste
+  const origen = body.origen === 'extension' ? 'extension' : body.origen === 'web' ? 'web' : null
+  // Quien ya se dio de baja no vuelve a quedar suscripto por pedir otro informe, salvo que vuelva a tildar la casilla.
+  const novedades = body.novedades === true
+  const { data, error } = await admin.from('herramientas_contactos')
+    .insert({ email, numero, tipo_informe: (inf as { tipo: string }).tipo, origen, novedades })
+    .select('baja_token').single()
+  if (error) {
+    console.error('[ingesta-web] contacto:', error.message)
+    return fallo('guardar')
+  }
+  if (novedades) await admin.from('herramientas_contactos').update({ baja_at: null }).ilike('email', email).not('baja_at', 'is', null)
+  console.log(`[ingesta-web] informe ${numero}: contacto guardado${novedades ? ' (con novedades)' : ''}`)
+  return { estado: 200, cuerpo: { ok: true, baja: (data as { baja_token: string }).baja_token } }
+}
+
+async function contactoBaja(admin: Admin, body: Record<string, unknown>) {
+  const token = String(body.token ?? '')
+  if (!/^[0-9a-f-]{36}$/i.test(token)) return invalido
+  const { data } = await admin.from('herramientas_contactos').select('email').eq('baja_token', token).maybeSingle()
+  const email = (data as { email?: string } | null)?.email
+  if (!email) return noExiste
+  const { error } = await admin.from('herramientas_contactos').update({ novedades: false, baja_at: new Date().toISOString() })
+    .ilike('email', email).is('baja_at', null)
+  if (error) return fallo('guardar')
+  // Tampoco recibe el aviso de Bitcoin pendiente.
+  await admin.from('informes_integridad').update({ aviso_email: null, aviso_hasta: null }).eq('aviso_email', email)
+  console.log('[ingesta-web] contacto dado de baja')
+  return { estado: 200, cuerpo: { ok: true } }
+}
+
 export async function manejarInforme(
   admin: Admin,
   body: Record<string, unknown>,
@@ -248,6 +291,8 @@ export async function manejarInforme(
   if (body.tipo === 'informe_ots_pendientes') return otsPendientes(admin, body)
   if (body.tipo === 'informe_ots_guardar') return otsGuardar(admin, body)
   if (body.tipo === 'informe_aviso_guardar') return avisoGuardar(admin, body)
+  if (body.tipo === 'informe_contacto_guardar') return contactoGuardar(admin, body)
+  if (body.tipo === 'contacto_baja') return contactoBaja(admin, body)
   if (body.tipo === 'informe_resello_pendientes') return reselloPendientes(admin, body)
   if (body.tipo === 'informe_resello_guardar') return reselloGuardar(admin, body)
 

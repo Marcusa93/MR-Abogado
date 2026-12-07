@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { createClient } from '@/lib/supabase/client'
@@ -40,6 +41,42 @@ function useHerramientas(dias: number) {
   })
 }
 
+interface Contactos { pedidos: number; mails: number; novedades: number; total_mails: number; total_novedades: number; bajas: number }
+
+// Base de contactos (07/12/2026): quienes pidieron el informe por mail. Novedades = casilla aparte y sin marcar.
+function useContactos(dias: number) {
+  return useQuery({
+    queryKey: ['herramientas-contactos', dias],
+    queryFn: async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data, error } = await (createClient() as any).rpc('herramientas_contactos_resumen', { dias })
+      if (error) throw error
+      return data as Contactos
+    },
+    staleTime: 5 * 60_000,
+  })
+}
+
+/** Copia los mails que aceptaron novedades y no se dieron de baja (para pegarlos en la herramienta de envío). */
+function CopiarNovedades() {
+  const [estado, setEstado] = useState('')
+  async function copiar() {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data, error } = await (createClient() as any).from('herramientas_contactos').select('email, novedades, baja_at')
+    if (error) { setEstado('No se pudo leer'); return }
+    const filas = (data ?? []) as { email: string; novedades: boolean; baja_at: string | null }[]
+    const bajas = new Set(filas.filter((f) => f.baja_at).map((f) => f.email.toLowerCase()))
+    const mails = [...new Set(filas.filter((f) => f.novedades && !f.baja_at).map((f) => f.email.toLowerCase()))].filter((m) => !bajas.has(m))
+    await navigator.clipboard.writeText(mails.join('\n')).catch(() => undefined)
+    setEstado(mails.length ? `${mails.length} copiados` : 'Todavía no hay')
+  }
+  return (
+    <button type="button" onClick={() => void copiar()} className="text-[11.5px] font-semibold text-[var(--brand-accent)] hover:underline">
+      {estado || 'Copiar mails con novedades'}
+    </button>
+  )
+}
+
 function Numero({ titulo, valor, detalle }: { titulo: string; valor: string; detalle?: string }) {
   return (
     <div className="rounded-xl border border-zinc-200/70 p-3 dark:border-white/10">
@@ -52,6 +89,7 @@ function Numero({ titulo, valor, detalle }: { titulo: string; valor: string; det
 
 export function SellaTuPrueba({ dias }: { dias: number }) {
   const { data, isLoading, error } = useHerramientas(dias)
+  const { data: contactos } = useContactos(dias)
   if (error) return null
   const ext = data?.por_origen.extension ?? 0
   const web = data?.por_origen.web ?? 0
@@ -102,6 +140,16 @@ export function SellaTuPrueba({ dias }: { dias: number }) {
                   <Bar dataKey="sin_dato" name="Sin dato" stackId="a" fill="#a1a1aa" />
                 </BarChart>
               </ResponsiveContainer>
+            </div>
+          )}
+          {contactos && (
+            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-zinc-500">
+              <span>
+                Pidieron el informe por mail: <b className="text-zinc-700 dark:text-zinc-200">{fmt(contactos.mails)}</b> en {dias} días
+                ({fmt(contactos.novedades)} aceptaron novedades) · en la base: {fmt(contactos.total_mails)} mails,{' '}
+                {fmt(contactos.total_novedades)} con novedades{contactos.bajas ? `, ${fmt(contactos.bajas)} bajas` : ''}
+              </span>
+              <CopiarNovedades />
             </div>
           )}
           {estados.length > 0 && (
