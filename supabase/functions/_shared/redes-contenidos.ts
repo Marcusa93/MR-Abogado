@@ -337,9 +337,12 @@ export async function publicarOtrasRedes(admin: Admin, supabaseUrl: string, hast
     out.push(...await terminarPendientes(admin, ctx, hasta))
     if (!activas.has(red)) continue
 
-    const { data, error } = await admin.from('contenidos')
-      .select(`${COLUMNAS_CONTENIDO}, redes_omitidas`)
-      .not('instagram_media_id', 'is', null)
+    // Lo publicado en Instagram y, en Facebook, también los posts de LinkedIn (07/12/2026).
+    let q = admin.from('contenidos').select(`${COLUMNAS_CONTENIDO}, redes_omitidas`)
+    q = red === 'facebook'
+      ? q.or('instagram_media_id.not.is.null,and(categoria.eq.linkedin,estado.eq.publicado)')
+      : q.not('instagram_media_id', 'is', null)
+    const { data, error } = await q
       .gte('publicado_at', new Date(desdeDe(ctx)).toISOString())
       .is('deleted_at', null)
       .order('publicado_at', { ascending: true })

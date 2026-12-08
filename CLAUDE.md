@@ -253,7 +253,9 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   `FACEBOOK_SYSTEM_TOKEN` + `instagram-token-refresh` con `{ "conectar_facebook": true }`).
   Lo publicado en Instagram se publica también en las redes conectadas (`_shared/redes-contenidos.ts` + `redes-facebook.ts`,
   fase 3 de `instagram-programados`, interruptor `REDES_PUBLICAR_ACTIVO`); estado por contenido y red en `contenido_redes`,
-  `contenidos.redes_omitidas` para excluir; el botón es `instagram-publish` con `{ contenido_id, red }`. Métricas:
+  `contenidos.redes_omitidas` para excluir; el botón es `instagram-publish` con `{ contenido_id, red }`. En Facebook
+  salen también los posts de LinkedIn ya publicados (07/12/2026, Marco: «que se suban todas las cosas»): texto en el muro
+  con sus imágenes (`publicarTextoEnFacebook`). Métricas:
   `_shared/redes-metricas.ts` (control diario `instagram-token-refresh` con `{ "metricas": true }`, cron `redes-metricas`
   7:00 y 20:00 AR) → `redes_publicaciones` (toda la cuenta, también lo subido desde el celular), `redes_metricas` (una foto
   por día), `redes_seguidores`; vista `redes_resultados`; pestaña «Resultados» de Contenidos. Vistas, alcance y guardados

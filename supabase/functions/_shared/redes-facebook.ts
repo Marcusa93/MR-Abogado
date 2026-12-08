@@ -119,8 +119,10 @@ export function esVideoSinTerminar(e: unknown): boolean {
 
 /** Publica el contenido en la página. Reels e historias en video pueden quedar 'procesando'. */
 export async function publicarEnFacebook(
-  pageId: string, token: string, c: ContenidoInstagram, op: OpcionesFacebook,
+  pageId: string, token: string, c: ContenidoInstagram & { categoria?: string | null }, op: OpcionesFacebook,
 ): Promise<ResultadoFacebook> {
+  // Los posts de LinkedIn (07/12/2026, Marco: «que se suban todas las cosas»): texto en el muro, con sus imágenes.
+  if (c.categoria === 'linkedin') return await publicarTextoEnFacebook(pageId, token, c, op)
   const media = elegirMedia(c)
   const texto = c.instagram_formato === 'historia' ? '' : armarCaption(c.cuerpo, c.hashtags)
 
@@ -151,6 +153,27 @@ export async function publicarEnFacebook(
     if (esVideoSinTerminar(e)) return { estado: 'procesando', videoId, tipo }
     throw e
   }
+}
+
+/** Un post de texto (LinkedIn) en la página: solo texto, con una foto o con varias. */
+async function publicarTextoEnFacebook(
+  pageId: string, token: string, c: ContenidoInstagram, op: OpcionesFacebook,
+): Promise<ResultadoFacebook> {
+  const texto = armarCaption(c.cuerpo, c.hashtags)
+  if (!texto.trim()) throw new IgError('El post no tiene texto.')
+  const urls = (c.imagenes?.length ? c.imagenes : c.imagen_url ? [c.imagen_url] : [])
+    .filter((u): u is string => typeof u === 'string' && u.startsWith('https://')).slice(0, 10)
+  if (urls.length === 1) {
+    const r = await subirFoto(pageId, token, await op.resolverUrl(urls[0]), true, texto)
+    const id = r.post_id ?? r.id
+    return { estado: 'publicado', externoId: id, url: `https://www.facebook.com/${id}` }
+  }
+  const fotos: string[] = []
+  for (const u of urls) fotos.push((await subirFoto(pageId, token, await op.resolverUrl(u), false)).id)
+  const r = await fb<{ id: string }>(`${pageId}/feed`, token, 'la publicación', {
+    json: fotos.length ? { message: texto, attached_media: fotos.map((id) => ({ media_fbid: id })) } : { message: texto },
+  })
+  return { estado: 'publicado', externoId: r.id, url: `https://www.facebook.com/${r.id}` }
 }
 
 // ── Métricas ────────────────────────────────────────────────────────────────
