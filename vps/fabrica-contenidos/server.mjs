@@ -83,6 +83,7 @@ import { tmpdir } from 'node:os';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { claveTomas, claveVoz, crearReuso } from './reuso.mjs';
 
 const PORT = Number(process.env.PORT || 8725);
 const TOKEN = process.env.FABRICA_TOKEN || '';
@@ -124,6 +125,8 @@ const CONSTRUIR_3D = process.env.CONSTRUIR_3D || '/opt/escenas-3d/construir.py';
 // Render con placa de video en Modal (luz real); si falla o no está configurado, Workbench en la VPS.
 const RENDER_MODAL = process.env.RENDER_MODAL || '/opt/escenas-3d/render_modal.py';
 const PYTHON_MODAL = process.env.PYTHON_MODAL || '/opt/modal/bin/python';
+// Voces y tomas 3D guardadas para no pagarlas dos veces (reuso.mjs; REUSO=no lo apaga, vencen a los 60 días sin uso).
+const REUSO = crearReuso(join(process.env.DIR_TRABAJO || process.env.STATE_DIRECTORY || '/var/lib/fabrica-contenidos', 'reuso'));
 const USAR_MODAL = process.env.MODAL_ESCENARIO !== 'no' && Boolean(process.env.MODAL_TOKEN_ID) && existsSync(PYTHON_MODAL);
 const MAX_OBJETOS_3D = 60;
 const NAVY = '0x0a1929';
@@ -302,6 +305,14 @@ async function locucion(texto, dir, salida = join(dir, 'assets', 'voz.wav'), pie
 async function locucionMarco(texto, dir, salida, pieza) {
   const t = String(texto).slice(0, 1500);
   const pedido = EL_INDICACION ? `${EL_INDICACION} ${t}` : t;
+  const v = pieza._voz?.proveedor === 'elevenlabs' ? pieza._voz : { de: 'marco', proveedor: 'elevenlabs', modelo: EL_MODELO, caracteres: 0 };
+  pieza._voz = v;
+  // La misma frase con la misma voz y los mismos ajustes ya se pagó: se reutiliza (y suena igual que la vez anterior).
+  const clave = claveVoz({ proveedor: 'elevenlabs', voz: EL_VOZ, modelo: EL_MODELO, ajustes: EL_AJUSTES, texto: pedido });
+  if (REUSO.traerVoz(clave, salida)) {
+    v.reusadas = (v.reusadas || 0) + 1;
+    return duracionDe(salida);
+  }
   const cruda = join(dir, `voz-cruda-${randomUUID().slice(0, 8)}.mp3`);
   let ultimo = null;
   for (let intento = 0; intento < 2; intento++) {
@@ -321,9 +332,7 @@ async function locucionMarco(texto, dir, salida, pieza) {
     }
   }
   if (ultimo) throw new Error(`no pude generar la voz de Marco (${String(ultimo.message || ultimo).slice(0, 220)})`);
-  const v = pieza._voz?.proveedor === 'elevenlabs' ? pieza._voz : { de: 'marco', proveedor: 'elevenlabs', modelo: EL_MODELO, caracteres: 0 };
   v.caracteres += pedido.length;
-  pieza._voz = v;
   // Ya viene limpia: solo graves y volumen parejo (igual nivel que Daniela).
   await correr('ffmpeg', [
     '-y', '-hide_banner', '-loglevel', 'error', '-i', cruda,
@@ -331,6 +340,7 @@ async function locucionMarco(texto, dir, salida, pieza) {
     '-ar', '44100', '-ac', '1', salida,
   ]);
   rmSync(cruda, { force: true });
+  REUSO.guardarVoz(clave, salida);
   return duracionDe(salida);
 }
 
@@ -1102,8 +1112,21 @@ async function hacerEscenario(pieza, dirTrabajo) {
   if (USAR_MODAL) {
     // 2a. Modal: cada toma en paralelo en una placa de video; vuelven los clips toma-N.mp4 ya armados.
     try {
+      const script = readFileSync(CONSTRUIR_3D);
+      const variables = {
+        MOTOR_3D: 'EEVEE', REUSO_VERSION: process.env.REUSO_VERSION || '1',
+        ...Object.fromEntries(String(process.env.VARIABLES_3D || '').split(',').filter((kv) => kv.includes('=')).map((kv) => kv.split(/=(.*)/s).slice(0, 2))),
+      };
       const porParte = await Promise.all(specs.map(async (spec, k) => {
         const clipsModal = join(dir, `modal-${k + 1}`);
+        const n = mundos[k].tomas.length;
+        // El mismo lugar con las mismas tomas ya se renderizó: no se paga la placa de nuevo.
+        const clave = claveTomas({ mundo: mundos[k], script, variables });
+        if (REUSO.traerTomas(clave, n, clipsModal)) {
+          pieza._tomas_reusadas = (pieza._tomas_reusadas || 0) + n;
+          console.log(`[contenidos] escenario ${pieza.id}: lugar ${k + 1} reutilizado (${n} tomas)`);
+          return mundos[k].tomas.map((_, j) => join(clipsModal, `toma-${j + 1}.mp4`));
+        }
         const salida = await correr(PYTHON_MODAL, [RENDER_MODAL, CONSTRUIR_3D, spec, clipsModal], {
           env: { ...process.env, HOME: dir }, timeout: 40 * 60_000,
         });
@@ -1116,6 +1139,7 @@ async function hacerEscenario(pieza, dirTrabajo) {
             pieza._gpu = { proveedor: 'modal', tomas: (pieza._gpu?.tomas || 0) + Object.keys(r.tomas || {}).length, segundos: (pieza._gpu?.segundos || 0) + seg };
           } catch { /* sin dato de costo */ }
         }
+        REUSO.guardarTomas(clave, n, clipsModal);
         return mundos[k].tomas.map((_, j) => join(clipsModal, `toma-${j + 1}.mp4`));
       }));
       clips.push(...porParte.flat());
@@ -1196,7 +1220,10 @@ async function hacerEscenario(pieza, dirTrabajo) {
         .slice(0, 1).map((x) => ({ texto: x.texto.trim().slice(0, 30), en: Math.max(0, Math.min(30, Number(x.en) || 0)) })),
     })),
   }, dirTrabajo);
-  return { ...hecho, segundos: Math.round((Date.now() - inicio) / 1000), segundos_3d: segundos3d, motor_3d: motor, control_3d: control3d, fallas_3d: fallas3d, cuadros };
+  return {
+    ...hecho, segundos: Math.round((Date.now() - inicio) / 1000), segundos_3d: segundos3d, motor_3d: motor, control_3d: control3d,
+    fallas_3d: fallas3d, cuadros, reusado: { tomas: pieza._tomas_reusadas || 0, voces: pieza._voz?.reusadas || 0 },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1558,3 +1585,8 @@ http
     json(res, 404, { error: 'No existe' });
   })
   .listen(PORT, '127.0.0.1', () => console.log(`[contenidos] escuchando en 127.0.0.1:${PORT}`));
+
+// Lo guardado que no se usó en 60 días se borra: al arrancar y una vez por día.
+const podarReuso = () => { const n = REUSO.podar(); if (n) console.log(`[contenidos] reuso: ${n} vencidas borradas`); };
+podarReuso();
+setInterval(podarReuso, 24 * 3600_000).unref();

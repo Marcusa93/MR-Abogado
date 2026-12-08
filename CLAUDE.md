@@ -497,6 +497,13 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   (pisa `video.mp4` y `portada.jpg`). Sirve cuando cambia la fábrica y un capítulo hecho tiene que salir con lo nuevo.
   Lo hecho antes de esa fecha no tiene el mundo: el capítulo de la heladera (#DE6F) se pasó a celeste recoloreando
   el video (`video-celeste.mp4`, `portada-celeste.jpg`).
+  **Voz y tomas reutilizadas (08/12/2026):** la fábrica de contenidos guarda en el disco de la VPS
+  (`/var/lib/fabrica-contenidos/reuso`, `vps/fabrica-contenidos/reuso.mjs`, testeado en `reuso-fabrica.test.ts`) la voz de
+  cada escena (huella de voz, modelo, ajustes y texto) y las tomas de Modal de cada lugar (huella del mundo sin gráficos
+  ni historia, de `construir.py` y de `VARIABLES_3D`). Lo mismo pedido otra vez se copia sin pagar ElevenLabs ni placa:
+  `reproducir`, cambiar un gráfico o corregir una frase (se vuelve a leer solo esa escena; el lugar se renderiza de
+  nuevo si cambió su duración). Vence a los 60 días sin uso (`DIAS_REUSO`); `REUSO=no` lo apaga y `REUSO_VERSION`
+  fuerza renders nuevos (por ejemplo, si cambian los modelos de la imagen de Modal).
 - **Aprobaciones más firmes (06/12/2026, Marco: «venimos produciendo mal o guionando mal»):** cada capítulo de Martín
   se propone en seis pasos numerados (`PASOS_CAPITULO`, `pasosDeCapitulo` en `propuestas-core.ts`: qué pasa, qué lo
   complica, la duda, va al estudio, la regla con su matiz, cierre «Si te pasa algo parecido a Martín…») y el guionista
