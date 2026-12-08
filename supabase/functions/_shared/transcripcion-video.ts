@@ -3,7 +3,8 @@
 // extraerAudio: el compresor de audio de la VPS (vps/audio-compressor, el mismo que usa
 //   contenido-desde-video) recibe el video y devuelve Opus mono 16 kHz, liviano para Whisper.
 //   El video puede ir como ReadableStream: así no se carga entero en la memoria de la function.
-// transcribirConTiempos: Whisper con response_format=verbose_json (segmentos con inicio y fin).
+// transcribirConTiempos: Whisper con response_format=verbose_json (segmentos con inicio y fin y, desde el 07/12/2026,
+//   el tiempo de cada palabra: los reels lo usan para los subtítulos palabra por palabra).
 //   Groq whisper-large-v3-turbo y, si falla, OpenAI whisper-1 (igual que consulta-transcribir).
 //
 // Sin APIs de Deno: las claves y el registro del costo los pasa quien llama.
@@ -17,6 +18,8 @@ export interface SegmentoTranscripcion {
 export interface Transcripcion {
   texto: string
   segmentos: SegmentoTranscripcion[]
+  /** Cada palabra con su tiempo (solo las que caen en un segmento que quedó). Vacío si el proveedor no las dio. */
+  palabras: SegmentoTranscripcion[]
   /** Duración del audio en segundos (la del video). */
   duracion: number
   modelo: string
@@ -80,17 +83,23 @@ export async function transcribirConTiempos(
     f.append('language', 'es')
     f.append('response_format', 'verbose_json')
     f.append('temperature', '0')
+    f.append('timestamp_granularities[]', 'segment')
+    f.append('timestamp_granularities[]', 'word')
     const r = await fetch(p.url, { method: 'POST', headers: { Authorization: `Bearer ${p.key}` }, body: f })
     if (!r.ok) {
       ultimoError = `Transcripción ${p.model} ${r.status}: ${(await r.text().catch(() => '')).slice(0, 160)}`
       console.warn('[transcripcion-video]', ultimoError)
       continue
     }
-    const d = await r.json() as { text?: string; segments?: SegmentoWhisper[]; duration?: number }
+    const d = await r.json() as { text?: string; segments?: SegmentoWhisper[]; words?: { word?: string; start?: number; end?: number }[]; duration?: number }
     const segmentos = limpiarSegmentos(d.segments ?? [])
+    const palabras = (d.words ?? [])
+      .map((w) => ({ inicio: Number(w.start), fin: Number(w.end), texto: String(w.word ?? '').trim() }))
+      .filter((w) => w.texto && Number.isFinite(w.inicio) && Number.isFinite(w.fin) && w.fin >= w.inicio)
+      .filter((w) => segmentos.some((s) => w.inicio >= s.inicio - 0.3 && w.fin <= s.fin + 0.3))
     const duracion = typeof d.duration === 'number' && d.duration > 0 ? d.duration : (segmentos[segmentos.length - 1]?.fin ?? 0)
     if (registrarCosto && duracion) registrarCosto(p.model, duracion * p.usdPorSeg)
-    return { texto: (d.text ?? '').trim(), segmentos, duracion, modelo: p.model }
+    return { texto: (d.text ?? '').trim(), segmentos, palabras, duracion, modelo: p.model }
   }
   throw new Error(ultimoError)
 }

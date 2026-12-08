@@ -58,7 +58,11 @@ export interface ClipElegido {
  * Efectos de edición (06/12/2026, vps/fabrica-reels/efectos.mjs; cómo grabar para cada uno en
  * docs/contenidos/guia-grabacion.md). Tiempos del video fuente.
  */
-export const ESTILOS_PALABRA = ['liquido', 'mostaza', 'cielo', 'papel', 'navy'] as const
+// Colores del estudio (07/12/2026, Marco: «no uses la letra naranja», «tiene que ser azul como nuestro logo»):
+// 'mostaza' y 'dorado' quedaron como nombres viejos y salen 'azul'.
+export const ESTILOS_PALABRA = ['liquido', 'azul', 'cielo', 'papel', 'navy'] as const
+/** Cómo entra la palabra grande (la fábrica alterna si no viene). */
+export const ENTRADAS_PALABRA = ['golpe', 'desenfoque', 'letras', 'caida', 'barrido'] as const
 export const ICONOS_ETIQUETA = ['ley', 'documento', 'plazo', 'fecha', 'plata', 'casa', 'trabajo', 'familia', 'salud', 'celular', 'mensaje', 'alerta', 'auto'] as const
 export interface PalabraGrande {
   inicio: number
@@ -68,6 +72,7 @@ export interface PalabraGrande {
   estilo: (typeof ESTILOS_PALABRA)[number]
   /** Detrás de Marco (recorte de su figura). Solo la primera, en el gancho. */
   atras: boolean
+  entrada?: (typeof ENTRADAS_PALABRA)[number]
 }
 export interface EtiquetaClip {
   inicio: number
@@ -75,9 +80,39 @@ export interface EtiquetaClip {
   texto: string
   icono: (typeof ICONOS_ETIQUETA)[number]
 }
+/**
+ * Recursos temáticos (07/12/2026, vps/fabrica-reels/recursos.mjs; Marco: «si nombro WhatsApp, que salgan cosas de
+ * WhatsApp; si nombro un documento, que aparezca»). Van arriba del cuadro, sin pisar etiquetas ni tomas de apoyo.
+ */
+export const TIPOS_RECURSO = ['whatsapp', 'documento', 'lista', 'camara'] as const
+export interface RecursoClip {
+  tipo: (typeof TIPOS_RECURSO)[number]
+  inicio: number
+  fin: number
+  /** whatsapp: quién escribe (un rol, nunca un nombre: «Testigo», «Inmobiliaria», «Tu jefe»). */
+  de?: string
+  /** whatsapp: 1 o 2 mensajes cortos. */
+  mensajes?: string[]
+  /** documento: el título de la hoja; lista: el título arriba. */
+  titulo?: string
+  /** documento: el sello (una palabra). */
+  sello?: string
+  /** lista: de 2 a 5 ítems, cada uno cuando Marco lo dice. */
+  items?: { texto: string; inicio: number }[]
+}
 export interface EfectosClip {
   palabras: PalabraGrande[]
   etiquetas: EtiquetaClip[]
+  recursos: RecursoClip[]
+}
+/** Lo que tiene que decir Marco para que vaya cada recurso (normalizado, sin tildes). */
+const DISPARA_RECURSO: Record<Exclude<RecursoClip['tipo'], 'lista'>, string[]> = {
+  whatsapp: ['whatsapp', 'wasap', 'guasap', 'mensaje', 'mensajes', 'chat', 'chats', 'audio', 'audios'],
+  documento: ['documento', 'documentos', 'documentacion', 'contrato', 'contratos', 'recibo', 'recibos', 'telegrama',
+    'carta', 'escrito', 'acta', 'papel', 'papeles', 'factura', 'facturas', 'certificado', 'informe', 'informes',
+    'poder', 'testamento', 'escritura', 'instrumento', 'instrumentos', 'sentencia', 'demanda', 'boleto', 'pagare',
+    'cheque', 'ley', 'decreto', 'resolucion', 'notificacion', 'cedula'],
+  camara: ['camara', 'camaras', 'video', 'videos', 'grabacion', 'grabaciones', 'filmacion', 'grabo', 'grabaste', 'filmo', 'foto', 'fotos'],
 }
 
 /** Tomas de apoyo por clip: hasta 3, de 2 a 4,5 s, lejos del título (4 s) y del cierre (3 s). */
@@ -166,18 +201,39 @@ CAPTION (el texto del post en Instagram)
 - Los hashtags NO van en el caption.
 
 EFECTOS DE EDICIÓN (efectos)
-- "palabras": de 1 a 3 palabras grandes por momento. Cada una es UNA palabra que Marco dice en ese instante (tal cual,
+- Usá muchos recursos: el reel tiene que tener algo pasando cada 4 a 6 segundos (una palabra grande, una etiqueta o un
+  recurso), sin amontonarlos. Todo en los azules del logo del estudio. Cada efecto lleva su sonido (la fábrica lo pone:
+  golpe, soplido, pop, notificación de WhatsApp, obturador de cámara, papel, sello y caja registradora con la plata).
+- "palabras": de 2 a 4 palabras grandes por momento. Cada una es UNA palabra que Marco dice en ese instante (tal cual,
   la más fuerte de la idea, como "causa", "telegrama" o "plazo"; nunca un conector ni un artículo), en minúsculas y hasta 14 letras; "arriba"
   son las 1 a 4 palabras que dice justo antes (tal cual, opcional). Tiempos: los del segmento donde la dice.
   · La primera va en el gancho (empieza en el inicio del momento o hasta 1,5 s después), dura de 1,5 a 3,5 s, con
     "atras": true (se ve detrás de Marco) y "estilo": "liquido".
   · Las otras, "atras": false, de 1,2 a 2,5 s, separadas por al menos 4 s, nunca durante una toma de apoyo ni en los
-    últimos 3 s. "estilo": "mostaza" (lo normal), "cielo" (algo positivo o una salida), "papel" (un documento o una
-    norma) o "navy" (algo serio).
-- "etiquetas": de 0 a 3. Cuando nombra algo concreto (un plazo, un documento, una ley, plata, una casa, el trabajo, la
+    últimos 3 s. "estilo": "azul" (el del logo, lo normal), "cielo" (celeste: algo positivo o una salida), "papel" (un
+    documento o una norma) o "navy" (algo serio).
+  · "entrada" (opcional), cómo aparece: "golpe" (crece y rebota: una advertencia), "desenfoque" (se enfoca: algo que se
+    aclara), "letras" (se enciende letra por letra: un nombre o un término), "caida" (cae y se aplasta: un problema o
+    una pérdida) o "barrido" (se descubre de izquierda a derecha: un paso o una solución). Que no se repita seguida.
+- "etiquetas": de 1 a 5. Cuando nombra algo concreto (un plazo, un documento, una ley, plata, una casa, el trabajo, la
   familia, la salud, el celular, un mensaje, un auto), una píldora con ícono: "texto" de 1 a 3 palabras (hasta 22
   caracteres, con la cifra si la dice: "30 días"), "icono" uno de: ley, documento, plazo, fecha, plata, casa, trabajo,
-  familia, salud, celular, mensaje, alerta, auto. De 1,5 a 3 s, sin pisar las palabras grandes.
+  familia, salud, celular, mensaje, alerta, auto. De 1,5 a 3 s, sin pisar las palabras grandes. Cuando nombra plata
+  (un sueldo, una indemnización, una deuda, un monto), siempre una etiqueta con "icono": "plata": suena la caja.
+- "recursos": de 0 a 4, cada vez que Marco nombra una de estas cosas (es lo que más impacto hace: no lo dejes pasar).
+  Van arriba del cuadro, duran 1,5 s o más, nunca en los primeros 4 s ni en los últimos 2, sin pisar etiquetas ni
+  tomas de apoyo (pueden convivir con una palabra grande de adelante).
+  · {"tipo":"whatsapp","inicio","fin","de","mensajes"}: cuando dice WhatsApp, un mensaje, un chat o un audio. Hasta 6 s.
+    "de": quién escribe, un rol y nunca un nombre ("Testigo", "Inmobiliaria", "Tu jefe", "Cliente"). "mensajes": 1 o 2,
+    de hasta 60 caracteres, como los escribiría esa persona y con lo que cuenta Marco (sin inventar hechos, montos,
+    nombres ni fechas).
+  · {"tipo":"documento","inicio","fin","titulo","sello"}: cuando nombra un documento concreto (contrato, recibo,
+    telegrama, acta, informe, sentencia, escrito). Hasta 4,5 s. "titulo": cómo se llama (hasta 40 caracteres);
+    "sello": una palabra opcional ("PRUEBA", "FIRMADO", "VENCIDO", "RECIBIDO").
+  · {"tipo":"lista","inicio","fin","titulo","items":[{"texto","inicio"}]}: cuando enumera tres o más cosas seguidas.
+    Hasta 9 s. Cada ítem (1 a 3 palabras, hasta 22 caracteres) con el segundo en que lo dice; de 2 a 5 ítems; "titulo"
+    corto opcional ("Medios de prueba").
+  · {"tipo":"camara","inicio","fin"}: cuando habla de una cámara, un video, una grabación o una foto. Hasta 4,5 s.
 
 TOMAS DE APOYO (inserciones)
 - Para cada momento, de 0 a ${INSERCIONES_MAX} tomas de apoyo: unos segundos de video de stock que tapan la imagen de Marco mientras su voz sigue. Van donde menciona algo concreto y visual (documentos, un contrato, un recibo, la oficina, un calendario, un celular, la ciudad), nunca mientras hace el punto principal mirando a cámara.
@@ -192,7 +248,7 @@ POR QUÉ
 - Una o dos frases para Marco: por qué elegiste ese momento y qué lo hace funcionar.
 
 Devolvé SOLO un JSON válido, sin markdown, con esta forma exacta:
-{"clips":[{"inicio":12.4,"fin":51.8,"titulo":"…","caption":"…","hashtags":"#… #…","por_que":"…","inserciones":[{"inicio":20.5,"fin":24.0,"busqueda":"recibo de sueldo","busqueda_en":"payslip"}],"efectos":{"palabras":[{"inicio":12.4,"fin":14.9,"arriba":"te despidieron sin","palabra":"causa","estilo":"liquido","atras":true}],"etiquetas":[{"inicio":30.2,"fin":32.6,"texto":"30 días","icono":"plazo"}]}}]}`
+{"clips":[{"inicio":12.4,"fin":51.8,"titulo":"…","caption":"…","hashtags":"#… #…","por_que":"…","inserciones":[{"inicio":20.5,"fin":24.0,"busqueda":"recibo de sueldo","busqueda_en":"payslip"}],"efectos":{"palabras":[{"inicio":12.4,"fin":14.9,"arriba":"te despidieron sin","palabra":"causa","estilo":"liquido","atras":true,"entrada":"caida"}],"etiquetas":[{"inicio":30.2,"fin":32.6,"texto":"30 días","icono":"plazo"}],"recursos":[{"tipo":"whatsapp","inicio":36.0,"fin":40.5,"de":"Tu jefe","mensajes":["Mañana no vengas más"]},{"tipo":"documento","inicio":42.1,"fin":45.8,"titulo":"Telegrama laboral","sello":"ENVIADO"}]}}]}`
 
 /**
  * Transcripción con tiempos para el pedido, una línea por segmento: "[12.4-18.9] texto".
@@ -434,12 +490,15 @@ export function leerEfectos(crudos: unknown, inicio: number, fin: number, segs: 
     if (!dichoEntre(segs, ini, f).split(' ').includes(palabra)) continue
     const arribaCrudo = normalizar(texto(p.arriba)).split(' ').filter(Boolean).slice(-4).join(' ')
     const arriba = arribaCrudo && dichoEntre(segs, ini - 3, f).includes(arribaCrudo) ? texto(p.arriba).trim().toLowerCase().split(/\s+/).slice(-4).join(' ').slice(0, 32) : ''
-    const estiloPedido = texto(p.estilo) as PalabraGrande['estilo']
-    const estilo = (ESTILOS_PALABRA as readonly string[]).includes(estiloPedido) ? estiloPedido : atras ? 'liquido' : 'mostaza'
+    const crudo = texto(p.estilo)
+    const estiloPedido = (crudo === 'mostaza' || crudo === 'dorado' ? 'azul' : crudo) as PalabraGrande['estilo']
+    const estilo = (ESTILOS_PALABRA as readonly string[]).includes(estiloPedido) ? estiloPedido : atras ? 'liquido' : 'azul'
     // La palabra tal como la escribió la IA (con tildes), si coincide con lo dicho.
     const escrita = texto(p.palabra).trim().toLowerCase().split(/\s+/)[0]
-    palabras.push({ inicio: redondear(ini), fin: redondear(f), palabra: normalizar(escrita) === palabra ? escrita : palabra, arriba, estilo, atras })
-    if (palabras.length === 3) break
+    const entradaPedida = texto(p.entrada) as NonNullable<PalabraGrande['entrada']>
+    const entrada = (ENTRADAS_PALABRA as readonly string[]).includes(entradaPedida) ? { entrada: entradaPedida } : {}
+    palabras.push({ inicio: redondear(ini), fin: redondear(f), palabra: normalizar(escrita) === palabra ? escrita : palabra, arriba, estilo, atras, ...entrada })
+    if (palabras.length === 4) break
   }
   const etiquetas: EtiquetaClip[] = []
   for (const c of Array.isArray(o.etiquetas) ? o.etiquetas : []) {
@@ -455,9 +514,67 @@ export function leerEfectos(crudos: unknown, inicio: number, fin: number, segs: 
     const iconoPedido = texto(e.icono) as EtiquetaClip['icono']
     const icono = (ICONOS_ETIQUETA as readonly string[]).includes(iconoPedido) ? iconoPedido : 'alerta'
     etiquetas.push({ inicio: redondear(ini), fin: redondear(f), texto: textoE, icono })
-    if (etiquetas.length === 3) break
+    if (etiquetas.length === 5) break
   }
-  return { palabras, etiquetas }
+  const recursos = leerRecursos(o.recursos, inicio, fin, segs, [...etiquetas, ...inserciones, ...palabras.filter((x) => x.atras)])
+  return { palabras, etiquetas, recursos }
+}
+
+/**
+ * Recursos válidos: hasta 4, lejos del título (4 s) y del final (2 s), sin pisarse con lo ocupado. Cada uno va solo si
+ * Marco nombra eso en ese momento (WhatsApp o un mensaje, un documento, una cámara o un video); la lista, si dice
+ * cada ítem cerca de su tiempo.
+ */
+export function leerRecursos(crudos: unknown, inicio: number, fin: number, segs: Segmento[], ocupado: { inicio: number; fin: number }[] = []): RecursoClip[] {
+  const recursos: RecursoClip[] = []
+  const choca = (a: number, b: number) => [...ocupado, ...recursos].some((x) => Math.min(x.fin, b) - Math.max(x.inicio, a) > 0.05)
+  const limpio = (v: unknown, max: number) => texto(v).replace(/[<>{}\\"]/g, '').replace(/\s+/g, ' ').trim().slice(0, max)
+  const tope = { whatsapp: 6, documento: 4.5, lista: 9, camara: 4.5 }
+  for (const c of Array.isArray(crudos) ? crudos : []) {
+    if (!c || typeof c !== 'object') continue
+    const r = c as Record<string, unknown>
+    const tipo = texto(r.tipo) as RecursoClip['tipo']
+    if (!(TIPOS_RECURSO as readonly string[]).includes(tipo)) continue
+    const ini = leerSegundos(r.inicio)
+    let f = leerSegundos(r.fin)
+    if (ini == null || f == null || ini < inicio + 4 || ini > fin - 3.5) continue
+    f = Math.min(f, ini + tope[tipo], fin - 2)
+    if (f - ini < 1.5 || choca(ini, f)) continue
+    const rec: RecursoClip = { tipo, inicio: redondear(ini), fin: redondear(f) }
+    if (tipo === 'lista') {
+      const items = (Array.isArray(r.items) ? r.items : [])
+        .map((x) => (x && typeof x === 'object' ? x as Record<string, unknown> : {}))
+        .map((x) => ({ texto: limpio(x.texto, 22), inicio: leerSegundos(x.inicio) }))
+        .filter((x): x is { texto: string; inicio: number } => !!x.texto && x.inicio != null && x.inicio >= ini - 0.3 && x.inicio < f - 0.5)
+        .filter((x) => {
+          const dicho = dichoEntre(segs, x.inicio - 1, x.inicio + 2).split(' ')
+          return normalizar(x.texto).split(' ').some((w) => w.length > 3 && dicho.some((d) => d.startsWith(w.slice(0, Math.max(4, w.length - 2)))))
+        })
+        .sort((a, b) => a.inicio - b.inicio)
+        .slice(0, 5)
+        .map((x) => ({ texto: x.texto, inicio: redondear(Math.max(ini, x.inicio)) }))
+      if (items.length < 2) continue
+      rec.items = items
+      const titulo = limpio(r.titulo, 28)
+      if (titulo) rec.titulo = titulo
+    } else {
+      const dicho = dichoEntre(segs, ini - 1.5, f).split(' ')
+      if (!DISPARA_RECURSO[tipo].some((w) => dicho.includes(w))) continue
+      if (tipo === 'whatsapp') {
+        const mensajes = (Array.isArray(r.mensajes) ? r.mensajes : [r.mensaje]).map((m) => limpio(m, 90)).filter(Boolean).slice(0, 2)
+        if (!mensajes.length) continue
+        rec.mensajes = mensajes
+        rec.de = limpio(r.de, 26) || 'WhatsApp'
+      } else if (tipo === 'documento') {
+        rec.titulo = limpio(r.titulo, 48) || 'Documento'
+        const sello = limpio(r.sello, 12)
+        if (sello) rec.sello = sello
+      }
+    }
+    recursos.push(rec)
+    if (recursos.length === 4) break
+  }
+  return recursos.sort((a, b) => a.inicio - b.inicio)
 }
 
 // ── Subtítulos ──────────────────────────────────────────────────────────────

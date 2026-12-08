@@ -173,10 +173,10 @@ async function leerJson(req, max = 512 * 1024) {
 
 // Portada de los reels (05/12/2026): el mismo diseño en todos para que la grilla del perfil se vea prolija. Un cuadro
 // del video (sin subtítulos cuando se puede; si el cuadro ya trae texto, desenfocado), oscurecido, con el título en
-// una caja navy en el centro y «MARCO ROSSI · ABOGADO» en mostaza arriba. Instagram muestra en la grilla el centro
+// una caja navy en el centro y «MARCO ROSSI · ABOGADO» en celeste arriba. Instagram muestra en la grilla el centro
 // 3:4 de la portada 9:16: todo va ahí. Sin título, el cuadro solo (como antes). PORTADA_TITULO=no lo apaga.
 // Portadas del feed (05/12/2026, versión B que eligió Marco: cada formato con su cara, todas con el logo).
-//   'tipografica' (reels cortos e historias): fondo navy liso, título grande con una palabra en mostaza.
+//   'tipografica' (reels cortos e historias): fondo navy liso, título grande con una palabra en celeste (hasta el 07/12/2026, mostaza).
 //   'imagen' (videos por escenas y el Escenario 3D): el cuadro nítido, una banda oscura abajo con el título y arriba
 //   «LOS CASOS DE MARTÍN · CAP. N» en la serie o «MARCO ROSSI · ABOGADO». La grilla del perfil muestra el centro 3:4
 //   (y de 240 a 1680): todo lo importante va adentro.
@@ -211,11 +211,11 @@ async function hacerPortada(video, dir, seg, titulo, { estilo = 'imagen', serie 
     return portada;
   }
   const navy = '&H0029190A';
-  const mostaza = '&H0044B5F2';
+  const celeste = '&H00CCAC66'; // celeste del estudio (#66ACCC): nada dorado ni mostaza (Marco, 07/12/2026)
   const blanco = '&H00FFFFFF';
   const estilos = [
-    `Style: Ante,Montserrat ExtraBold,34,${mostaza},${mostaza},&H00000000,&H00000000,-1,0,0,0,100,100,6,0,1,0,0,7,90,90,0,1`,
-    `Style: Pill,Montserrat ExtraBold,36,${navy},${navy},${mostaza},${mostaza},-1,0,0,0,100,100,4,0,3,16,0,7,70,70,0,1`,
+    `Style: Ante,Montserrat ExtraBold,34,${celeste},${celeste},&H00000000,&H00000000,-1,0,0,0,100,100,6,0,1,0,0,7,90,90,0,1`,
+    `Style: Pill,Montserrat ExtraBold,36,${navy},${navy},${celeste},${celeste},-1,0,0,0,100,100,4,0,3,16,0,7,70,70,0,1`,
     `Style: Grande,Montserrat ExtraBold,${limpio.length > 46 ? 92 : 108},${blanco},${blanco},&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,4,90,90,0,1`,
     `Style: Banda,Montserrat ExtraBold,${limpio.length > 46 ? 76 : 88},${blanco},${blanco},&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,0,4,1,80,80,0,1`,
   ];
@@ -223,7 +223,7 @@ async function hacerPortada(video, dir, seg, titulo, { estilo = 'imagen', serie 
   if (estilo === 'tipografica') {
     const clave = palabraDestacada(limpio);
     const k = clave ? limpio.indexOf(clave) : -1;
-    const texto = k < 0 ? limpio : `${limpio.slice(0, k)}{\\c${mostaza}&}${clave}{\\c${blanco}&}${limpio.slice(k + clave.length)}`;
+    const texto = k < 0 ? limpio : `${limpio.slice(0, k)}{\\c${celeste}&}${clave}{\\c${blanco}&}${limpio.slice(k + clave.length)}`;
     eventos = [['Ante', '{\\an7\\pos(90,330)}MARCO ROSSI · ABOGADO'], ['Grande', `{\\an4\\pos(90,930)}${texto}`]];
   } else {
     const ante = serie === 'martin' ? `LOS CASOS DE MARTÍN${capitulo ? ` · CAP. ${capitulo}` : ''}` : 'MARCO ROSSI · ABOGADO';
@@ -515,8 +515,10 @@ async function hacerPieza(pieza, dirTrabajo) {
   await subir(pieza.subir_video_a, salida, 'video/mp4');
   if (pieza.subir_portada_a) {
     // Reels cortos e historias: portada tipográfica navy con el logo (el cuadro ya trae los textos de la plantilla).
-    const portada = await hacerPortada(salida, dir, 7, pieza.variables?.titulo ?? pieza.titulo, { estilo: 'tipografica' })
-      .catch(async () => hacerPortada(salida, dir, 7, null));
+    // Sin portada del estudio no sale (el cuadro suelto rompía la grilla): si falla, se reintenta una vez.
+    const tituloP = pieza.variables?.titulo ?? pieza.titulo;
+    const portada = await hacerPortada(salida, dir, 7, tituloP, { estilo: 'tipografica' })
+      .catch(async () => hacerPortada(salida, dir, 7, tituloP, { estilo: 'tipografica' }));
     await subir(pieza.subir_portada_a, portada, 'image/jpeg');
   }
   return { duracion, segundos: Math.round((Date.now() - inicio) / 1000), musica: conMusica };
@@ -663,7 +665,7 @@ function trozosGrandes(texto, inicio, fin) {
 
 /**
  * Gráficos de una escena (Escenario), como los explicativos profesionales: titular arriba en caja navy con la palabra
- * clave en mostaza, cifra grande con su aclaración y la fuente abajo a la izquierda. Ya vienen validados de MR System
+ * clave en celeste, cifra grande con su aclaración y la fuente abajo a la izquierda. Ya vienen validados de MR System
  * (cifras dichas por la voz, fuente de las normas encontradas).
  */
 /**
@@ -688,13 +690,13 @@ function eventosGrafico(g, inicio, fin) {
   if (!g.titular && !g.cifra) return mensaje;
   if (g.visual === 'plata' && g.cifra) return [...eventosPlata(g, inicio, fin), ...mensaje];
   const ev = [...mensaje];
-  const MOSTAZA = '&H0032B6F2&';
+  const CELESTE = '&H00CCAC66&';
   const linea = (capa, desde, estilo, texto) => ev.push(`Dialogue: ${capa},${tiempoAss(desde)},${tiempoAss(fin)},${estilo},,0,0,0,,${texto}`);
   if (g.titular) {
     let t = escaparAss(g.titular);
     const d = g.destacar ? escaparAss(g.destacar) : '';
     const k = d ? t.toLowerCase().indexOf(d.toLowerCase()) : -1;
-    if (k >= 0) t = `${t.slice(0, k)}{\\c${MOSTAZA}}${t.slice(k, k + d.length)}{\\c&H00FFFFFF&}${t.slice(k + d.length)}`;
+    if (k >= 0) t = `${t.slice(0, k)}{\\c${CELESTE}}${t.slice(k, k + d.length)}{\\c&H00FFFFFF&}${t.slice(k + d.length)}`;
     linea(3, inicio, 'Titular', `{\\fad(200,150)\\move(540,190,540,230,0,260)}${t}`);
   }
   if (g.cifra) {
@@ -715,17 +717,17 @@ const PLATA_LISTA = 1.75;
 
 /**
  * Un monto del ejemplo, para que se vea la plata: el titular arriba, la cuenta en una o dos líneas que entran de a
- * una, el total ENORME en mostaza que sube desde cero y cierra con un golpe, y billetes que caen por la pantalla.
+ * una, el total ENORME en celeste que sube desde cero y cierra con un golpe, y billetes que caen por la pantalla.
  */
 function eventosPlata(g, inicio, fin) {
   const ev = [];
-  const MOSTAZA = '&H0032B6F2&';
+  const CELESTE = '&H00CCAC66&';
   const hasta = tiempoAss(fin);
   if (g.titular) {
     let t = escaparAss(g.titular);
     const d = g.destacar ? escaparAss(g.destacar) : '';
     const k = d ? t.toLowerCase().indexOf(d.toLowerCase()) : -1;
-    if (k >= 0) t = `${t.slice(0, k)}{\\c${MOSTAZA}}${t.slice(k, k + d.length)}{\\c&H00FFFFFF&}${t.slice(k + d.length)}`;
+    if (k >= 0) t = `${t.slice(0, k)}{\\c${CELESTE}}${t.slice(k, k + d.length)}{\\c&H00FFFFFF&}${t.slice(k + d.length)}`;
     ev.push(`Dialogue: 3,${tiempoAss(inicio)},${hasta},Titular,,0,0,0,,{\\fad(200,150)\\move(540,190,540,230,0,260)}${t}`);
   }
   let y = g.titular ? 345 : 240;
@@ -870,12 +872,12 @@ function assEscenas({ titulo, subtitulos, duracion, cierre, grandes = false, gra
     'Style: Grande,Montserrat ExtraBold,118,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H96000000,-1,0,0,0,100,100,0,0,1,11,4,2,70,70,600,1',
     'Style: Titulo,Montserrat ExtraBold,66,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H0029190A,-1,0,0,0,100,100,0,0,3,22,0,8,80,80,230,1',
     'Style: Cierre,Montserrat ExtraBold,76,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H0029190A,-1,0,0,0,100,100,0,0,3,34,0,5,80,80,0,1',
-    // Gráficos del Escenario: titular en caja navy, cifra mostaza enorme con borde navy, aclaración y fuente chica.
+    // Gráficos del Escenario: titular en caja navy, cifra celeste enorme con borde navy, aclaración y fuente chica.
     'Style: Titular,Montserrat ExtraBold,70,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H0029190A,-1,0,0,0,100,100,0,0,3,26,0,8,90,90,0,1',
-    // Montos del ejemplo (visual plata): la cuenta en blanco y el total enorme en mostaza.
+    // Montos del ejemplo (visual plata): la cuenta en blanco y el total enorme en celeste.
     'Style: Cuenta,Montserrat ExtraBold,72,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H96000000,-1,0,0,0,100,100,0,0,1,9,4,8,60,60,0,1',
-    'Style: Plata,Montserrat ExtraBold,215,&H0032B6F2,&H0032B6F2,&H0029190A,&H96000000,-1,0,0,0,100,100,-3,0,1,14,8,8,30,30,0,1',
-    'Style: Cifra,Montserrat ExtraBold,170,&H0032B6F2,&H0032B6F2,&H0029190A,&H96000000,-1,0,0,0,100,100,-2,0,1,12,6,8,60,60,0,1',
+    'Style: Plata,Montserrat ExtraBold,215,&H00CCAC66,&H00CCAC66,&H0029190A,&H96000000,-1,0,0,0,100,100,-3,0,1,14,8,8,30,30,0,1',
+    'Style: Cifra,Montserrat ExtraBold,170,&H00CCAC66,&H00CCAC66,&H0029190A,&H96000000,-1,0,0,0,100,100,-2,0,1,12,6,8,60,60,0,1',
     'Style: Detalle,Montserrat ExtraBold,66,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H96000000,-1,0,0,0,100,100,0,0,1,7,3,8,80,80,0,1',
     'Style: Pildora,Montserrat ExtraBold,52,&H0029190A,&H0029190A,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,1,0,3,20,0,8,80,80,0,1',
     'Style: Icono,Montserrat ExtraBold,40,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H00000000,-1,0,0,0,100,100,0,0,1,5,0,5,0,0,0,1',
@@ -1031,8 +1033,9 @@ async function hacerEscenas(pieza, dirTrabajo) {
   if (pieza.subir_portada_a) {
     // Del video sin subtítulos (mudo), en la mitad de la primera escena: el 3D o el dibujo, limpio, bajo el título.
     const seg = Math.max(0.8, Math.min(4, (pieza.escenas?.[0]?.duracion ?? 3) / 2));
+    // Si la portada con imagen falla, la tipográfica (no depende del cuadro); nunca el cuadro suelto sin título.
     const portada = await hacerPortada(mudo, dir, seg, pieza.titulo, { estilo: 'imagen', serie: pieza.serie, capitulo: pieza.capitulo })
-      .catch(async () => hacerPortada(salida, dir, 1.2, null));
+      .catch(async () => hacerPortada(salida, dir, 1.2, pieza.titulo, { estilo: 'tipografica' }));
     await subir(pieza.subir_portada_a, portada, 'image/jpeg');
   }
   return { duracion: Number(total.toFixed(1)), segundos: Math.round((Date.now() - inicio) / 1000), escenas: pieza.escenas.length, musica: conMusica };

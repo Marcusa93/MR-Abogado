@@ -343,14 +343,16 @@ describe('leerEfectos', () => {
     const fx = leerEfectos({
       palabras: [
         { inicio: 10.2, fin: 12.8, arriba: 'te despidieron sin', palabra: 'causa', estilo: 'liquido', atras: true },
-        { inicio: 15, fin: 17, arriba: 'mandar el', palabra: 'telegrama', estilo: 'papel', atras: true },
+        { inicio: 15, fin: 17, arriba: 'mandar el', palabra: 'telegrama', estilo: 'papel', atras: true, entrada: 'barrido' },
       ],
       etiquetas: [{ inicio: 20, fin: 22.5, texto: 'Recibos', icono: 'documento' }],
     }, 10, 40, segs)
     expect(fx.palabras).toHaveLength(2)
     expect(fx.palabras[0]).toMatchObject({ palabra: 'causa', atras: true, estilo: 'liquido', arriba: 'te despidieron sin' })
     // Solo la primera puede ir detrás.
-    expect(fx.palabras[1]).toMatchObject({ palabra: 'telegrama', atras: false, estilo: 'papel' })
+    expect(fx.palabras[1]).toMatchObject({ palabra: 'telegrama', atras: false, estilo: 'papel', entrada: 'barrido' })
+    // Sin entrada pedida, la elige la fábrica.
+    expect(fx.palabras[0].entrada).toBeUndefined()
     expect(fx.etiquetas).toEqual([{ inicio: 20, fin: 22.5, texto: 'Recibos', icono: 'documento' }])
   })
   it('descarta una palabra que Marco no dice en ese momento y un ícono fuera de la lista', () => {
@@ -372,7 +374,51 @@ describe('leerEfectos', () => {
     expect(fx.palabras.map((p) => p.palabra)).toEqual(['telegrama'])
   })
   it('sin efectos, listas vacías', () => {
-    expect(leerEfectos(undefined, 10, 40, segs)).toEqual({ palabras: [], etiquetas: [] })
+    expect(leerEfectos(undefined, 10, 40, segs)).toEqual({ palabras: [], etiquetas: [], recursos: [] })
+  })
+  it('mostaza y dorado (nombres viejos) salen en el azul del logo', () => {
+    const fx = leerEfectos({ palabras: [
+      { inicio: 15, fin: 17, palabra: 'telegrama', estilo: 'mostaza' },
+      { inicio: 20, fin: 22, palabra: 'recibos', estilo: 'dorado' },
+      { inicio: 25, fin: 27, palabra: 'abogado' },
+    ] }, 10, 40, segs)
+    expect(fx.palabras.map((p) => p.estilo)).toEqual(['azul', 'azul', 'azul'])
+  })
+  it('recursos: WhatsApp y documento solo cuando Marco los nombra; la lista con lo que dice', () => {
+    const largos = [
+      { inicio: 10, fin: 14, texto: 'Te cuento cómo se prueba un despido.' },
+      { inicio: 14, fin: 18, texto: 'Primero, el telegrama que mandaste.' },
+      { inicio: 18, fin: 24, texto: 'Después, los recibos, los testigos y los mensajes.' },
+      { inicio: 24, fin: 29, texto: 'Si tu jefe te escribió por WhatsApp, guardalo.' },
+      { inicio: 29, fin: 40, texto: 'Con eso ya tenés mucho para arrancar.' },
+    ]
+    const fx = leerEfectos({
+      recursos: [
+        { tipo: 'documento', inicio: 14.2, fin: 17.5, titulo: 'Telegrama laboral', sello: 'ENVIADO' },
+        { tipo: 'lista', inicio: 18, fin: 23.5, titulo: 'Pruebas', items: [
+          { texto: 'Recibos', inicio: 19 }, { texto: 'Testigos', inicio: 20.5 }, { texto: 'Mensajes', inicio: 22 }, { texto: 'Cámaras', inicio: 22.5 },
+        ] },
+        { tipo: 'whatsapp', inicio: 24.5, fin: 32, de: 'Tu jefe', mensajes: ['Mañana no vengas más'] },
+        { tipo: 'camara', inicio: 30, fin: 33 },
+        { tipo: 'cohete', inicio: 34, fin: 36 },
+      ],
+    }, 10, 40, largos)
+    expect(fx.recursos.map((r) => r.tipo)).toEqual(['documento', 'lista', 'whatsapp'])
+    expect(fx.recursos[0]).toMatchObject({ titulo: 'Telegrama laboral', sello: 'ENVIADO' })
+    // «Cámaras» no se dice: queda afuera de la lista.
+    expect(fx.recursos[1].items?.map((i) => i.texto)).toEqual(['Recibos', 'Testigos', 'Mensajes'])
+    // Hasta 6 s.
+    expect(fx.recursos[2]).toMatchObject({ de: 'Tu jefe', fin: 30.5 })
+  })
+  it('recursos: no en el título ni encima de una etiqueta', () => {
+    const fx = leerEfectos({
+      etiquetas: [{ inicio: 20, fin: 22.5, texto: 'Mensajes', icono: 'mensaje' }],
+      recursos: [
+        { tipo: 'documento', inicio: 11, fin: 13, titulo: 'Telegrama' },
+        { tipo: 'whatsapp', inicio: 21, fin: 24, mensajes: ['Hola'] },
+      ],
+    }, 10, 40, segs)
+    expect(fx.recursos).toEqual([])
   })
 })
 

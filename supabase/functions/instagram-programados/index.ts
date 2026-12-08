@@ -29,11 +29,12 @@ import { secretoIgual } from '../_shared/secreto.ts'
 import { ahoraEnArgentina, sumarDias, tocaPublicar } from '../_shared/instagram.ts'
 import {
   type Admin, avisar, COLUMNAS_CONTENIDO, conexionPara, type ContenidoRow, continuarContenido, publicarContenido,
-  type Resultado,
+  type Resultado, resolverUrlStorage,
 } from '../_shared/instagram-contenidos.ts'
 import { publicarOtrasRedes, type ResultadoRed } from '../_shared/redes-contenidos.ts'
 import { avisoDiaVacio } from '../_shared/ritmo-contenidos.ts'
 import { avisoGrilla } from '../_shared/grilla-feed.ts'
+import { avisoEsteticaManana } from '../_shared/estetica.ts'
 import { AVISO_ERROR_PROGRAMADO_MENSAJE, AVISO_ERROR_PROGRAMADO_TITULO, completar } from '../_shared/instagram-textos.ts'
 import { avisar as avisarMarco } from '../_shared/avisos.ts'
 
@@ -178,9 +179,23 @@ Deno.serve(async (req) => {
       console.error(`[${FN}] grilla:`, e instanceof Error ? e.message : e)
     }
 
+    // 6. Control estético de mañana (18:00 AR): lo que no pasaría el control, a Marco, para corregirlo a tiempo.
+    let estetica: unknown = null
+    if (Date.now() - inicio < PRESUPUESTO_MS) {
+      try {
+        estetica = await avisoEsteticaManana(admin, ahora, resolverUrlStorage(admin, SUPABASE_URL), avisarMarco, COLUMNAS_CONTENIDO,
+          (d) => {
+            const { fecha, hora } = ahoraEnArgentina(d)
+            return hora >= '18:00' && hora < '18:15' ? { manana: sumarDias(fecha, 1) } : null
+          })
+      } catch (e) {
+        console.error(`[${FN}] estética:`, e instanceof Error ? e.message : e)
+      }
+    }
+
     const cuenta = (e: string) => resultados.filter((r) => r.estado === e).length
     console.log(`[${FN}] ${cuenta('publicado')} publicados, ${cuenta('en_proceso')} en proceso, ${cuenta('error')} con error, ${cuenta('ocupado')} ocupados; otras redes: ${otrasRedes.length}`)
-    return json(req, { ok: true, resultados, otras_redes: otrasRedes, dia_vacio: diaVacio, grilla })
+    return json(req, { ok: true, resultados, otras_redes: otrasRedes, dia_vacio: diaVacio, grilla, estetica })
   } catch (e) {
     console.error(`[${FN}] error:`, e instanceof Error ? e.message : e)
     return json(req, { error: 'Error interno' }, 500)

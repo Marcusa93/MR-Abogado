@@ -17,6 +17,8 @@ import {
   CONTENEDOR_MAX_MIN, errorDeContenedor, estadoContenedor, IgError, publicarContenedor, publicarEnInstagram,
   type ResultadoInstagram,
 } from './instagram.ts'
+import { controlEstetico } from './estetica.ts'
+import { textoFreno } from './estetica-core.ts'
 import { ERROR_CONEXION_VENCIDA, ERROR_SIN_CONEXION } from './instagram-textos.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -167,6 +169,14 @@ export async function publicarContenido(
   if (errConn) {
     await guardarError(admin, c.id, errConn)
     return { estado: 'error', error: errConn }
+  }
+  // Control estético (estetica.ts): sin la portada del estudio, con la oferta vieja o con algo grave en la imagen de
+  // la grilla, no sale. El motivo queda en instagram_error y le llega a Marco.
+  const estetica = await controlEstetico(admin, c, resolverUrlStorage(admin, supabaseUrl))
+  if (!estetica.ok) {
+    const msg = textoFreno(estetica.problemas)
+    await guardarError(admin, c.id, msg)
+    return { estado: 'error', error: msg }
   }
   if (!(await tomar(admin, c.id))) return { estado: 'ocupado' }
   try {

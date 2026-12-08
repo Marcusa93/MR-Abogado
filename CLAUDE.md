@@ -507,9 +507,27 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   `avisoPiezas` los guarda en `banco_medios` con las etiquetas `escenario-3d`, `capitulo`.
 - **Efectos en los reels que graba Marco (06/12/2026, pedido de Marco: «ediciones así de impacto»):** al elegir los
   momentos, la IA marca `efectos` por clip (`REELS_SYSTEM`, validados en `leerEfectos` de `reels-core.ts`: la palabra
-  tiene que estar dicha en ese momento): de 1 a 3 palabras grandes con una chica arriba (estilos `liquido` gris que se
-  llena de mostaza, `mostaza`, `cielo`, `papel`, `navy`; la primera, en el gancho, detrás de Marco) y hasta 3 etiquetas
-  con ícono (píldora navy con borde mostaza; íconos en `ICONOS_ETIQUETA`). La fábrica los arma con ffmpeg
+  tiene que estar dicha en ese momento): de 2 a 4 palabras grandes con una chica arriba (estilos `liquido` gris que se
+  llena del azul del logo, `azul` (lo normal), `cielo` celeste, `papel`, `navy` con halo claro; la primera, en el gancho, detrás de Marco), hasta
+  5 etiquetas con ícono (píldora navy con borde celeste; íconos en `ICONOS_ETIQUETA`) y hasta 4 **recursos** (07/12/2026,
+  Marco: «si nombro WhatsApp, que salgan cosas de WhatsApp»; `leerRecursos`, solo si Marco nombra eso en ese momento:
+  `whatsapp` chat con «escribiendo…» y mensajes, `documento` hoja con sello, `lista` que se arma cuando enumera, `camara`
+  visor con REC; `vps/fabrica-reels/recursos.mjs`, SVG con Montserrat registrada en fontconfig). **Colores: los azules
+  del logo (#01101E, degradé `#3F7FCB`→`#0A1F3D`), navy y celeste `#66ACCC`; nada dorado, mostaza ni naranja** (Marco,
+  07/12/2026: el dorado se veía naranja; `mostaza` y `dorado` viejos salen `azul`). **Sonidos** (`sonidos.mjs`,
+  `DIR_SONIDOS` = `/opt/fabrica-reels/sonidos`): cada efecto suena (golpe, soplido, pop, WhatsApp, cámara, papel, sello,
+  caja registradora con la etiqueta de plata), mezclados bajo la voz; si falta un .wav se sintetiza, y uno con licencia
+  con el mismo nombre lo reemplaza. `SONIDOS_REELS=no` los apaga. **Ritmo** (`ritmo.mjs`, 07/12/2026, Marco: «mucho más impacto, la
+  mejor calidad»): saca los silencios entre frases (`apretar`, corre todos los tiempos), cambia de plano en cada corte
+  con zoompan (1,00 a 1,20, tope 1,30, la cara a 0,3 de la altura; nada de zoom con la palabra de atrás), golpe de zoom
+  con sacudida y destello en las palabras grandes, subtítulos palabra por palabra en mayúsculas con la palabra activa en
+  caja azul (`palabras_tiempo`: Whisper con `timestamp_granularities` word; medidas reales de Montserrat en `AVANCE`),
+  barra de progreso celeste. **Color (07/12/2026, Marco: «no me saques el color, si de última aclarame los ojos»):**
+  el video del iPhone viene en HDR (HLG) y se pasa a SDR con hable a 160 nits, calibrado contra cómo lo muestra el iPhone (`A_SDR` en `server.mjs`; `probar` devuelve `hdr` y
+  endereza la rotación); no se toca contraste, saturación ni balance, solo una luz suave en la cara (`luzCara`,
+  `LUZ_CARA=no` la apaga). Las palabras grandes entran de cinco maneras (`ENTRADAS` en `efectos.mjs`: golpe,
+  desenfoque, letras, caida, barrido; la IA puede pedir una con `entrada`, si no se alternan). `RITMO_REELS=no` lo apaga, `SIN_SILENCIOS=no` deja los silencios. Un reel de 55 s
+  tarda ~3,5 min en la VPS. La fábrica los arma con ffmpeg
   (`vps/fabrica-reels/efectos.mjs`: máscaras ASS, `gradients`, `alphamerge`), saca los subtítulos mientras está la
   palabra y el título si hay una palabra en los primeros 4 s, y con efectos sube un poco el color y limpia la voz
   (-14 LUFS). Palabra detrás: recorte de la figura con RobustVideoMatting por CPU (`recorte.py`, en
@@ -553,6 +571,17 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   tarjetas (`CodigoPieza`); el gasto de IA del mes está arriba de Para revisar (`GastoDelMes`). Guía para Marco:
   `docs/contenidos/como-funciona.md`. Un aviso nuevo de Contenidos usa `avisar()`, nunca `sendMessage` suelto; los módulos
   que testea vitest reciben `avisar` por parámetro (ej. `avisoGrilla(…, { avisar })`).
+- **Control estético antes de publicar (07/12/2026, Marco: «encargate de que sí o sí quede estético lo que viene»):**
+  `publicarContenido` (botón y cron) pasa cada pieza por `_shared/estetica.ts` (`estetica-core.ts`, testeado en
+  `estetica-core.test.ts`): un reel del feed sin portada JPG del estudio, un texto con «20 min» o «consulta gratis», o
+  algo grave que ve la IA en la imagen de la grilla (`MODELO.liviano`: dorado, amarillo, mostaza o naranja en textos o
+  gráficos, sin logo, texto cortado, un cuadro sin diseño, imagen rota) no se publica: el motivo queda en
+  `instagram_error` y le llega a Marco. A las 18:00 AR `instagram-programados` revisa lo de mañana y avisa antes
+  (`avisoEsteticaManana`). `ESTETICA_CONTROL=no` lo apaga, `ESTETICA_IA=no` deja solo las reglas. Las fábricas ya no
+  dejan un cuadro suelto como portada (reintentan con la tipográfica) y todo lo dorado o mostaza de portadas, gráficos
+  del Escenario, placa crema y cierre del logo pasó al celeste `#66ACCC` (el cierre hay que re-renderizarlo en la VPS).
+  Afinado de cara en los reels de Marco: `vps/fabrica-reels/cara.mjs` + `afinar.py` (YuNet de OpenCV, 12 %,
+  `AFINAR_CARA`), necesita `opencv-python-headless` en `/opt/recorte/venv` y `modelos/yunet.onnx`.
 - **Antes de pushear algo de `frontend/`**, `cd frontend && npm run build` tiene que pasar. **Después**, verificá que la Action quedó en verde: `gh run list --workflow deploy-frontend-cloudflare.yml -L 1`. Si falla, producción sigue con la versión anterior sin avisar a nadie.
 
 ## Comandos útiles

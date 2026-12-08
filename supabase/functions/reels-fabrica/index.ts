@@ -364,6 +364,8 @@ async function iniciar(req: Request, admin: Admin, userId: string, body: { path?
           titulo: c.titulo,
           recorte_x: 0.5,
           subtitulos: subtitulosDelClip(t.segmentos, c.inicio, c.fin),
+          // Subtítulos palabra por palabra en la fábrica (vps/fabrica-reels/ritmo.mjs).
+          palabras_tiempo: t.palabras.filter((p) => p.fin > c.inicio && p.inicio < c.fin),
           inserciones: apoyos[i],
           efectos: c.efectos,
           subir_video_a: v.data.signedUrl,

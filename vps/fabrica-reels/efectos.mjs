@@ -4,8 +4,11 @@
 //
 //   palabras: la palabra fuerte de una idea, gigante, con una palabra chica arriba («te despidieron sin» CAUSA).
 //     - atras: true  → va DETRÁS de Marco (recorte de su figura con recorte.py). Sin el recorte instalado, va adelante.
-//     - estilo: 'liquido' (gris que se llena de mostaza), 'mostaza', 'cielo', 'papel' o 'navy' (relleno de la letra).
-//   etiquetas: una píldora navy con borde mostaza, ícono y texto cuando nombra algo concreto (un plazo, un telegrama).
+//     - estilo: 'liquido' (gris que se llena del azul del logo), 'azul' (el del logo, lo normal), 'cielo' (celeste),
+//       'papel' o 'navy'. Desde el 07/12/2026 todo en los azules del estudio (Marco: el dorado y el mostaza se veían
+//       naranja): 'mostaza' y 'dorado', los nombres viejos, salen azul.
+//   etiquetas: una píldora navy con borde celeste, ícono y texto cuando nombra algo concreto (un plazo, un telegrama).
+//   recursos: WhatsApp, documento, lista y visor de cámara (recursos.mjs).
 //
 // Todo con ffmpeg (ass, gradients, alphamerge) y, para el recorte, RobustVideoMatting en ONNX por CPU.
 // Los tiempos que llegan son del video fuente; acá se pasan a tiempos del clip.
@@ -13,13 +16,46 @@
 
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { leerRecursosClip, prepararRecursos } from './recursos.mjs';
+import { sonidoDeEtiqueta } from './sonidos.mjs';
 
 const RECORTE_PY = process.env.RECORTE_PY || '/opt/recorte/venv/bin/python';
 const RECORTE_SCRIPT = process.env.RECORTE_SCRIPT || '/opt/fabrica-reels/recorte.py';
 const RECORTE_MODELO = process.env.RECORTE_MODELO || '/opt/recorte/rvm_mobilenetv3_fp32.onnx';
 
-export const ESTILOS = ['liquido', 'mostaza', 'cielo', 'papel', 'navy'];
+export const ESTILOS = ['liquido', 'azul', 'cielo', 'papel', 'navy'];
+// Azul del logo (#01101E) con luz arriba, para que se lea azul y no negro.
+const AZUL = '0x3F7FCB:c1=0x1C4A86:c2=0x0A1F3D:n=3';
 export const ICONOS = ['ley', 'documento', 'plazo', 'fecha', 'plata', 'casa', 'trabajo', 'familia', 'salud', 'celular', 'mensaje', 'alerta', 'auto'];
+
+/**
+ * Cómo aparece la palabra grande (se anima la máscara, así que la sombra y el relleno la siguen):
+ *   golpe: crece de golpe y rebota; desenfoque: llega fuera de foco y se enfoca achicándose;
+ *   letras: las letras se encienden de a una; caida: cae desde arriba con rebote; barrido: se descubre de izquierda a
+ *   derecha.
+ */
+export const ENTRADAS = ['golpe', 'desenfoque', 'letras', 'caida', 'barrido'];
+
+export function lineaMascara(palabra, entrada, y, dur) {
+  const ini = (tags) => `Dialogue: 0,${tiempo(0)},${tiempo(dur)},P,,0,0,0,,{\\an5\\pos(540,${y})\\fad(0,180)${tags}}`;
+  switch (entrada) {
+    case 'desenfoque':
+      return `${ini('\\blur40\\fscx135\\fscy135\\alpha&H80&\\t(0,320,0.6,\\blur0\\fscx100\\fscy100\\alpha&H00&)')}${palabra}`;
+    case 'letras': {
+      const letras = [...palabra];
+      const paso = Math.min(90, Math.round(520 / Math.max(1, letras.length)));
+      const cuerpo = letras.map((c, i) => `{\\alpha&HFF&\\blur10\\t(${i * paso},${i * paso + 160},\\alpha&H00&\\blur0)}${c}`).join('');
+      return `${ini('\\fscx92\\fscy92\\t(0,600,\\fscx100\\fscy100)')}${cuerpo}`;
+    }
+    case 'caida':
+      // Cae en 0,2 s, se aplasta al tocar y vuelve a su forma.
+      return `Dialogue: 0,${tiempo(0)},${tiempo(dur)},P,,0,0,0,,{\\an5\\move(540,${y - 260},540,${y},0,200)\\fad(60,180)\\frz6\\t(0,200,\\frz0)\\t(200,260,\\fscx108\\fscy86)\\t(260,380,\\fscx100\\fscy100)}${palabra}`;
+    case 'barrido':
+      return `${ini('\\clip(0,0,0,1920)\\t(0,380,0.7,\\clip(0,0,1080,1920))\\fscx106\\fscy106\\t(0,500,\\fscx100\\fscy100)')}${palabra}`;
+    default:
+      return `${ini('\\fscx78\\fscy78\\t(0,200,\\fscx104\\fscy104)\\t(200,300,\\fscx100\\fscy100)')}${palabra}`;
+  }
+}
 
 export function recorteDisponible() {
   return process.env.RECORTE !== 'no' && existsSync(RECORTE_PY) && existsSync(RECORTE_SCRIPT) && existsSync(RECORTE_MODELO);
@@ -111,7 +147,7 @@ const CABECERA_ASS = (estilos) => [
 
 /**
  * Lee y ordena los efectos del clip (tiempos del clip, 0 = inicio del corte). Descarta lo que no entra:
- * palabras de 1 a 3 (una sola detrás), etiquetas de 0 a 3, sin pisarse entre sí ni con las tomas de apoyo.
+ * palabras de 1 a 4 (una sola detrás), etiquetas de 0 a 5 y recursos de 0 a 4, sin pisarse con las tomas de apoyo.
  */
 export function leerEfectosClip(efectos, inicio, duracion, apoyos = []) {
   const ocupado = apoyos.map((a) => [a.ini, a.ini + a.dur]);
@@ -125,9 +161,12 @@ export function leerEfectosClip(efectos, inicio, duracion, apoyos = []) {
     if (fin - ini < 0.8 || ini >= duracion - 1 || choca(ini, fin)) continue;
     if (palabras.some((q) => Math.min(q.fin, fin) - Math.max(q.ini, ini) > 0)) continue;
     const atras = !!p.atras && !palabras.some((q) => q.atras);
-    const estilo = ESTILOS.includes(p.estilo) ? p.estilo : atras ? 'liquido' : 'mostaza';
-    palabras.push({ ini, fin: Math.min(fin, ini + 4), palabra, arriba: limpiar(p.arriba).slice(0, 32), atras, estilo });
-    if (palabras.length >= 3) break;
+    const pedido = p.estilo === 'mostaza' || p.estilo === 'dorado' ? 'azul' : p.estilo;
+    const estilo = ESTILOS.includes(pedido) ? pedido : atras ? 'liquido' : 'azul';
+    // Entrada: la que pide la IA o, si no, una distinta por palabra (no se repiten seguidas).
+    const entrada = ENTRADAS.includes(p.entrada) ? p.entrada : ENTRADAS[palabras.length % ENTRADAS.length];
+    palabras.push({ ini, fin: Math.min(fin, ini + 4), palabra, arriba: limpiar(p.arriba).slice(0, 32), atras, estilo, entrada });
+    if (palabras.length >= 4) break;
   }
   const etiquetas = [];
   for (const e of Array.isArray(efectos?.etiquetas) ? efectos.etiquetas : []) {
@@ -137,10 +176,14 @@ export function leerEfectosClip(efectos, inicio, duracion, apoyos = []) {
     const fin = r2(Math.min(duracion - 0.5, num(e.fin, -1) - inicio, ini + 3.5));
     if (fin - ini < 1 || ini >= duracion - 1) continue;
     if ([...palabras, ...etiquetas].some((q) => Math.min(q.fin, fin) - Math.max(q.ini, ini) > 0)) continue;
+    if (fin - ini < 1) continue;
     etiquetas.push({ ini, fin, texto, icono: ICONOS.includes(e.icono) ? e.icono : 'alerta' });
-    if (etiquetas.length >= 3) break;
+    if (etiquetas.length >= 5) break;
   }
-  return { palabras, etiquetas };
+  // Los recursos van arriba: no se pisan con etiquetas, la palabra de atrás ni las tomas de apoyo.
+  const ocupadoRec = [...etiquetas, ...palabras.filter((p) => p.atras), ...ocupado.map(([a, b]) => ({ ini: a, fin: b }))];
+  const recursos = leerRecursosClip(efectos?.recursos, inicio, duracion, ocupadoRec);
+  return { palabras, etiquetas, recursos };
 }
 
 /**
@@ -189,7 +232,7 @@ export async function prepararEfectos({ fx, clipId, dirTrabajo, fuente, inicio, 
     const assMascara = join(dirTrabajo, `${clipId}-palabra-${k}.ass`);
     writeFileSync(assMascara, [
       ...CABECERA_ASS([`Style: P,Montserrat ExtraBold,${fs},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,-2,0,1,0,0,5,0,0,0,1`]),
-      `Dialogue: 0,${tiempo(0)},${tiempo(dur)},P,,0,0,0,,{\\an5\\pos(540,${y})\\fad(0,180)\\fscx78\\fscy78\\t(0,200,\\fscx104\\fscy104)\\t(200,300,\\fscx100\\fscy100)}${p.palabra}`,
+      lineaMascara(p.palabra, p.entrada, y, dur),
       '',
     ].join('\n'));
     const mascaraP = `color=c=black:s=1080x1920:r=30:d=${dur},ass=${assMascara}:fontsdir=${fuentes},format=gray`;
@@ -211,13 +254,25 @@ export async function prepararEfectos({ fx, clipId, dirTrabajo, fuente, inicio, 
       const ini = p.ini.toFixed(2);
       const finS = p.fin.toFixed(2);
       const en = (etq) => `setpts=PTS-STARTPTS+${ini}/TB[${etq}]`;
+      // Sombra suave debajo de la palabra para que se lea sobre cualquier fondo (pared clara, traje). Va primero, sola.
+      // El navy lleva un halo claro (si no, se pierde sobre el traje o un fondo oscuro).
+      {
+        const claro = ['navy', 'azul'].includes(p.estilo);
+        const halo = claro ? 'white' : 'black';
+        const aa = claro ? 0.7 : p.estilo === 'liquido' ? 0.45 : 0.55;
+        f.push(`${mascaraP},gblur=sigma=14[ms${n}]`);
+        f.push(`color=c=${halo}:s=1080x1920:r=30:d=${dur},format=rgba[sn${n}]`);
+        f.push(`[sn${n}][ms${n}]alphamerge,colorchannelmixer=aa=${aa},${en(`sh${n}`)}`);
+        f.push(`[${cur}][sh${n}]overlay=x=0:y=${claro ? 0 : 8}:enable='between(t,${ini},${finS})':eof_action=pass[xs${n}]`);
+        cur = `xs${n}`;
+      }
       if (p.estilo === 'liquido') {
-        // Gris translúcido que se llena de mostaza de abajo hacia arriba (sube en 0,9 s hasta el 62 % y ondula).
-        // Color opaco (gris arriba, mostaza abajo) y alfa = máscara × (0,72 arriba, 1 abajo).
+        // Gris translúcido que se llena del azul del logo de abajo hacia arriba (sube en 0,9 s hasta el 62 % y ondula).
+        // Color opaco (gris arriba, azul abajo) y alfa = máscara × (0,72 arriba, 1 abajo).
         const nivel = `y='${bottom}-min(1\\,t/0.9)*${Math.round(alto * 0.55)}+5*sin(t*9)':eval=frame`;
         f.push(`${mascaraP}[m${n}]`);
-        f.push(`color=c=0xC9CDD3:s=1080x1920:r=30:d=${dur}[g${n}]`);
-        f.push(`color=c=0xF2B544:s=1080x1920:r=30:d=${dur}[y${n}]`);
+        f.push(`color=c=0xAEB6C0:s=1080x1920:r=30:d=${dur}[g${n}]`);
+        f.push(`gradients=s=1080x1920:c0=${AZUL}:x0=540:y0=${top}:x1=540:y1=${bottom}:r=30:d=${dur}:speed=0.00001[y${n}]`);
         f.push(`[g${n}][y${n}]overlay=x=0:${nivel},format=rgba[c${n}]`);
         f.push(`color=c=black:s=1080x1920:r=30:d=${dur}[rn${n}]`);
         f.push(`color=c=white:s=1080x1920:r=30:d=${dur}[rb${n}]`);
@@ -227,27 +282,21 @@ export async function prepararEfectos({ fx, clipId, dirTrabajo, fuente, inicio, 
       } else {
         const quieto = `r=30:d=${dur}:speed=0.00001`;
         const tex = {
-          mostaza: `gradients=s=1080x1920:c0=0xFFD25E:c1=0xE09A1B:x0=540:y0=${top}:x1=540:y1=${bottom}:${quieto}`,
-          cielo: `gradients=s=1080x1920:c0=0x6FA8FF:c1=0xE8F1FF:c2=0x9B87FF:n=3:x0=200:y0=${top}:x1=900:y1=${bottom}:r=30:d=${dur}:speed=0.02,noise=alls=14,gblur=sigma=5`,
+          azul: `gradients=s=1080x1920:c0=${AZUL}:x0=540:y0=${top}:x1=540:y1=${bottom}:${quieto}`,
+          cielo: `gradients=s=1080x1920:c0=0xE4EFF6:c1=0x66ACCC:c2=0x2C5AA0:n=3:x0=540:y0=${top}:x1=540:y1=${bottom}:${quieto}`,
           papel: `gradients=s=1080x1920:c0=0xF7EEDB:c1=0xE6D7B8:x0=540:y0=${top}:x1=540:y1=${bottom}:${quieto},noise=alls=8`,
           navy: `gradients=s=1080x1920:c0=0x2C5AA0:c1=0x0A1929:x0=540:y0=${top}:x1=540:y1=${bottom}:${quieto}`,
         }[p.estilo];
-        f.push(`${mascaraP},split[m${n}a][m${n}s]`);
+        f.push(`${mascaraP}[m${n}a]`);
         f.push(`${tex},format=rgba[t${n}]`);
         f.push(`[t${n}][m${n}a]alphamerge,${en(`w${n}`)}`);
-        // Sombra suave debajo para que se lea sobre cualquier fondo (adelante va sobre el traje). Va primero, sola.
-        f.push(`[m${n}s]gblur=sigma=14[ms${n}]`);
-        f.push(`color=c=black:s=1080x1920:r=30:d=${dur},format=rgba[sn${n}]`);
-        f.push(`[sn${n}][ms${n}]alphamerge,colorchannelmixer=aa=0.55,${en(`sh${n}`)}`);
-        f.push(`[${cur}][sh${n}]overlay=x=0:y=8:enable='between(t,${ini},${finS})':eof_action=pass[xs${n}]`);
-        cur = `xs${n}`;
       }
       f.push(`[${cur}][w${n}]overlay=enable='between(t,${ini},${finS})':eof_action=pass[x${n}]`);
       return { filtros: f, salida: `x${n}`, entradasUsadas: 0, atras: p.atras };
     });
   }
 
-  // Etiquetas: píldora con brillo, ícono mostaza y texto blanco, arriba de la cabeza.
+  // Etiquetas: píldora con brillo, ícono celeste y texto blanco, arriba de la cabeza.
   const etiquetasPasos = [];
   for (const [k, e] of fx.etiquetas.entries()) {
     const fsT = 64;
@@ -260,11 +309,11 @@ export async function prepararEfectos({ fx, clipId, dirTrabajo, fuente, inicio, 
     estilos.add(ESTILO_ETIQUETA);
     const t0 = tiempo(e.ini);
     const t1 = tiempo(e.fin);
-    eventos.push(`Dialogue: 4,${t0},${t1},Pildora,,0,0,0,,{\\an7\\pos(${x0 - 8},${y0 - 8})\\fad(150,150)\\p1\\bord0\\shad0\\blur14\\1c&H44B5F2&\\1a&H50&}${pildora(w + 16, h + 16)}`);
-    eventos.push(`Dialogue: 5,${t0},${t1},Pildora,,0,0,0,,{\\an7\\pos(${x0},${y0})\\fad(150,150)\\p1\\bord4\\shad0\\1c&H0029190A&\\3c&H44B5F2&}${pildora(w, h)}`);
+    eventos.push(`Dialogue: 4,${t0},${t1},Pildora,,0,0,0,,{\\an7\\pos(${x0 - 8},${y0 - 8})\\fad(150,150)\\p1\\bord0\\shad0\\blur14\\1c&HCCAC66&\\1a&H50&}${pildora(w + 16, h + 16)}`);
+    eventos.push(`Dialogue: 5,${t0},${t1},Pildora,,0,0,0,,{\\an7\\pos(${x0},${y0})\\fad(150,150)\\p1\\bord4\\shad0\\1c&H0029190A&\\3c&HCCAC66&}${pildora(w, h)}`);
     eventos.push(`Dialogue: 6,${t0},${t1},Etiqueta,,0,0,0,,{\\an4\\pos(${x0 + 30 + 72 + 26},${y0 + h / 2})\\fad(150,150)}${e.texto}`);
     const svg = join(dirTrabajo, `${clipId}-icono-${k}.svg`);
-    writeFileSync(svg, svgIcono(e.icono, '#F2B544'));
+    writeFileSync(svg, svgIcono(e.icono, '#7FBDD8'));
     const dur = r2(e.fin - e.ini);
     entradas.push('-loop', '1', '-framerate', '30', '-t', String(dur), '-width', '72', '-height', '72', '-i', svg);
     etiquetasPasos.push((cur, idx, n) => ({
@@ -277,6 +326,14 @@ export async function prepararEfectos({ fx, clipId, dirTrabajo, fuente, inicio, 
     }));
   }
   if (mascara) entradas.push('-i', mascara);
+  // Recursos (WhatsApp, documento, lista, visor): después de la máscara en las entradas, encima de todo en la cadena.
+  const rec = fx.recursos?.length
+    ? await prepararRecursos({ recursos: fx.recursos, clipId, dirTrabajo, correr, tiempo })
+    : { entradas: [], pasos: [], eventos: [], estilos: [], sonidos: [] };
+  const primerRecurso = etiquetasPasos.length + (mascara ? 1 : 0);
+  entradas.push(...rec.entradas);
+  eventos.push(...rec.eventos);
+  rec.estilos.forEach((e) => estilos.add(e));
 
   /**
    * Arma la cadena: palabras de atrás → texto chico de atrás → Marco encima (recorte) → palabras de adelante.
@@ -326,10 +383,21 @@ export async function prepararEfectos({ fx, clipId, dirTrabajo, fuente, inicio, 
       filtros.push(...r.filtros);
       cur = r.salida;
     });
+    rec.pasos.forEach((paso, k) => {
+      const r = paso(cur, primerInput + primerRecurso + k);
+      filtros.push(...r.filtros);
+      cur = r.salida;
+    });
     return { filtros, salida: cur };
   }
 
   const ventanas = fx.palabras.map((p) => [p.ini, p.fin]);
+  // Sonidos (sonidos.mjs): golpe en la palabra del gancho, soplido en las otras, el de cada etiqueta y los de los recursos.
+  const sonidos = [
+    ...fx.palabras.map((p) => ({ nombre: p.atras || p.estilo === 'liquido' ? 'impacto' : 'whoosh', t: Math.max(0, p.ini - (p.atras ? 0 : 0.12)) })),
+    ...fx.etiquetas.map((e) => ({ nombre: sonidoDeEtiqueta(e.icono), t: e.ini })),
+    ...rec.sonidos,
+  ];
   return {
     entradas,
     cadena,
@@ -337,10 +405,11 @@ export async function prepararEfectos({ fx, clipId, dirTrabajo, fuente, inicio, 
     estilos: [...estilos],
     eventos,
     ventanas,
+    sonidos,
     sinTitulo: fx.palabras.some((p) => p.ini < 4),
   };
 }
 
 const ESTILO_ARRIBA = 'Style: Arriba,Montserrat ExtraBold,66,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H64000000,-1,0,0,0,100,100,0,0,1,0,3,1,0,0,0,1';
-const ESTILO_PILDORA = 'Style: Pildora,Montserrat ExtraBold,40,&H0029190A,&H0029190A,&H0044B5F2,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1';
+const ESTILO_PILDORA = 'Style: Pildora,Montserrat ExtraBold,40,&H0029190A,&H0029190A,&H00CCAC66,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1';
 const ESTILO_ETIQUETA = 'Style: Etiqueta,Montserrat ExtraBold,64,&H00FFFFFF,&H00FFFFFF,&H0029190A,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,4,0,0,0,1';

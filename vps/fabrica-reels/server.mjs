@@ -55,6 +55,9 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { leerEfectosClip, prepararEfectos } from './efectos.mjs';
+import { asegurarSonidos, mezclaSonidos, ordenarSonidos } from './sonidos.mjs';
+import { afinadoDisponible, afinarCara } from './cara.mjs';
+import { apretar, barraDeProgreso, ESTILOS_KARAOKE, eventosKaraoke, luzCara, palabrasDelClip, planDeCamara } from './ritmo.mjs';
 
 const PORT = Number(process.env.PORT || 8724);
 const TOKEN = process.env.FABRICA_TOKEN || '';
@@ -129,18 +132,28 @@ function correr(cmd, args) {
   });
 }
 
+// Los iPhone graban en HDR (HLG). Sin convertirlo, ffmpeg lo pasa a SDR lavado y frío. Se mapea con hable (npl 160),
+// sin desaturar: comparado cuadro por cuadro con el que muestra Apple (07/12/2026) es lo que más se le parece; mobius
+// con npl 203 dejaba la piel blanca y rosada (Marco).
+const TRANSFER_HDR = ['arib-std-b67', 'smpte2084'];
+export const A_SDR = 'zscale=t=linear:npl=160,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p';
+const conSdr = (info, filtro) => (info.hdr ? `${filtro},${A_SDR}` : filtro);
+
 function probar(ruta) {
   return new Promise((resolve, reject) => {
-    const p = spawn('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,width,height', '-show_entries', 'format=duration', '-of', 'json', ruta]);
+    const p = spawn('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,width,height,color_transfer:stream_side_data=rotation', '-show_entries', 'format=duration', '-of', 'json', ruta]);
     let out = '';
     p.stdout.on('data', (d) => (out += d));
     p.on('close', (code) => {
       if (code !== 0) return reject(new Error('ffprobe no pudo leer el video'));
       const j = JSON.parse(out);
       const v = (j.streams || []).find((s) => s.codec_type === 'video') || {};
+      // Los celulares guardan el video acostado con una rotación: ffmpeg lo endereza, así que se miden de pie.
+      const girado = Math.abs(Number((v.side_data_list || []).find((d) => d.rotation !== undefined)?.rotation)) === 90;
       resolve({
-        ancho: v.width, alto: v.height, duracion: Number(j.format?.duration),
+        ancho: girado ? v.height : v.width, alto: girado ? v.width : v.height, duracion: Number(j.format?.duration),
         audio: (j.streams || []).some((s) => s.codec_type === 'audio'),
+        hdr: TRANSFER_HDR.includes(v.color_transfer),
       });
     });
   });
@@ -231,7 +244,7 @@ async function descargar(url, destino) {
 
 // Portada versión B (05/12/2026, la misma cara que los videos por escenas de la fábrica de contenidos): un cuadro
 // limpio del video de Marco (de la fuente, sin subtítulos), nítido, con una banda oscura abajo con el título, arriba
-// «MARCO ROSSI · ABOGADO» en una píldora mostaza y el logo blanco a la derecha. La grilla del perfil muestra el centro
+// «MARCO ROSSI · ABOGADO» en una píldora celeste y el logo blanco a la derecha. La grilla del perfil muestra el centro
 // 3:4 (y de 240 a 1680): todo va adentro. Sin título o con PORTADA_TITULO=no, el cuadro solo, como antes.
 const LOGO_PORTADA = process.env.LOGO_PORTADA || '/opt/fabrica-contenidos/plantillas/placa/assets/mr-logo-blanco.svg';
 let logoBlanco = null;
@@ -253,14 +266,14 @@ async function hacerPortadaReel({ fuente, seg, encuadre, titulo, salida, dirTrab
     return;
   }
   const navy = '&H0029190A';
-  const mostaza = '&H0044B5F2';
+  const celeste = '&H00CCAC66';
   const blanco = '&H00FFFFFF';
   const a = join(dirTrabajo, `${id}-portada.ass`);
   writeFileSync(a, [
     '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 1080', 'PlayResY: 1920', 'WrapStyle: 0', '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Pill,Montserrat ExtraBold,36,${navy},${navy},${mostaza},${mostaza},-1,0,0,0,100,100,4,0,3,16,0,7,70,70,0,1`,
+    `Style: Pill,Montserrat ExtraBold,36,${navy},${navy},${celeste},${celeste},-1,0,0,0,100,100,4,0,3,16,0,7,70,70,0,1`,
     `Style: Banda,Montserrat ExtraBold,${limpio.length > 46 ? 76 : 88},${blanco},${blanco},&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,0,4,1,80,80,0,1`,
     '',
     '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
@@ -268,7 +281,7 @@ async function hacerPortadaReel({ fuente, seg, encuadre, titulo, salida, dirTrab
     `Dialogue: 1,0:00:00.00,0:00:05.00,Banda,,0,0,0,,{\\an1\\pos(80,1600)}${limpio}`,
   ].join('\n'));
   const logo = await logoParaPortada();
-  const base = `[0:v]${cuadro},eq=contrast=1.06:saturation=1.08,vignette=PI/6,`
+  const base = `[0:v]${cuadro},vignette=PI/6,`
     + 'drawbox=y=1180:w=iw:h=740:color=black@0.45:t=fill,'
     + `ass=${a}:fontsdir=${FUENTES}`;
   const grafo = logo ? `${base}[b];[1:v]format=rgba[l];[b][l]overlay=x=W-w-80:y=290` : base;
@@ -284,6 +297,30 @@ async function subir(url, ruta, tipo) {
 }
 
 async function hacerClip(fuente, info, clip, dirTrabajo, cierre) {
+  // Ritmo (ritmo.mjs): sin silencios entre frases; los tiempos del pedido se corren al clip apretado.
+  const ritmo = process.env.RITMO_REELS !== 'no';
+  let cortes = [];
+  if (ritmo && process.env.SIN_SILENCIOS !== 'no') {
+    try {
+      const ini0 = limitar(numero(clip.inicio, 0), 0, info.duracion);
+      const fin0 = limitar(numero(clip.fin, ini0 + 30), ini0 + 3, Math.min(info.duracion, ini0 + 90));
+      const a = await apretar({ fuente, inicio: ini0, fin: fin0, clip, dirTrabajo, correr, probar, aSdr: info.hdr ? A_SDR : '' });
+      if (a) ({ fuente, info, clip, cortes } = a);
+    } catch (e) {
+      console.warn(`[reels] silencios de ${clip.id}: ${String(e.message || e).slice(0, 200)}; sigue con el video entero`);
+    }
+  }
+  // Cara un poco más fina (cara.mjs). Corre sobre el tramo del clip; si falla, sigue sin afinar.
+  if (afinadoDisponible()) {
+    try {
+      const ini1 = limitar(numero(clip.inicio, 0), 0, info.duracion);
+      const fin1 = limitar(numero(clip.fin, ini1 + 30), ini1 + 3, Math.min(info.duracion, ini1 + 90));
+      const a = await afinarCara({ fuente, info, inicio: ini1, fin: fin1, clip, dirTrabajo, correr, probar, aSdr: info.hdr ? A_SDR : '' });
+      if (a) ({ fuente, info, clip } = a);
+    } catch (e) {
+      console.warn(`[reels] afinado de ${clip.id}: ${String(e.message || e).slice(0, 200)}; sigue sin afinar`);
+    }
+  }
   const inicio = limitar(numero(clip.inicio, 0), 0, info.duracion);
   const fin = limitar(numero(clip.fin, inicio + 30), inicio + 3, Math.min(info.duracion, inicio + 90));
   const duracion = fin - inicio;
@@ -293,9 +330,9 @@ async function hacerClip(fuente, info, clip, dirTrabajo, cierre) {
   // Recorte vertical 9:16. Si la fuente ya es vertical, solo se escala.
   const vertical = info.alto / info.ancho >= 16 / 9 - 0.01;
   const x = limitar(numero(clip.recorte_x, 0.5), 0, 1).toFixed(3);
-  const encuadre = vertical
+  const encuadre = conSdr(info, vertical
     ? 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920'
-    : `crop=w=ih*9/16:h=ih:x=(iw-ih*9/16)*${x}:y=0,scale=1080:1920`;
+    : `crop=w=ih*9/16:h=ih:x=(iw-ih*9/16)*${x}:y=0,scale=1080:1920`);
   // Tomas de apoyo: se bajan y se ponen encima del video en sus tiempos (relativos al clip); la voz sigue.
   // Si una no baja, esa toma no va.
   const apoyos = [];
@@ -316,19 +353,44 @@ async function hacerClip(fuente, info, clip, dirTrabajo, cierre) {
   // el reel sale como antes.
   const fx = leerEfectosClip(clip.efectos, inicio, duracion, apoyos);
   let efectos = null;
-  if (process.env.EFECTOS_REELS !== 'no' && (fx.palabras.length || fx.etiquetas.length)) {
+  if (process.env.EFECTOS_REELS !== 'no' && (fx.palabras.length || fx.etiquetas.length || fx.recursos.length)) {
     try {
       efectos = await prepararEfectos({ fx, clipId: clip.id, dirTrabajo, fuente, inicio, fin, encuadre, fuentes: FUENTES, correr });
     } catch (e) {
       console.warn(`[reels] efectos de ${clip.id}: ${String(e.message || e).slice(0, 200)}; sale sin efectos`);
     }
   }
+  // Subtítulos palabra por palabra (la que se dice en una caja azul) en lugar de los de siempre.
+  const palabrasK = ritmo
+    ? palabrasDelClip(clip, fin).map((p) => ({ ini: p.ini - inicio, fin: p.fin - inicio, texto: p.texto })).filter((p) => p.fin > 0 && p.ini < duracion)
+    : [];
+  let extra = efectos;
+  if (palabrasK.length) {
+    const karaoke = eventosKaraoke(palabrasK, { tapado: efectos?.ventanas ?? [], hasta: duracion, tiempo: tiempoAss });
+    extra = { ventanas: [], sinTitulo: false, ...(efectos ?? {}), eventos: [...(efectos?.eventos ?? []), ...karaoke], estilos: [...(efectos?.estilos ?? []), ...ESTILOS_KARAOKE] };
+  }
   writeFileSync(ass, armarAss({
-    titulo: clip.titulo, subtitulos: trocear(clip.subtitulos || [], inicio, fin), duracion, cierre: conLogo ? null : cierre, extra: efectos,
+    titulo: clip.titulo, subtitulos: palabrasK.length ? [] : trocear(clip.subtitulos || [], inicio, fin), duracion, cierre: conLogo ? null : cierre, extra,
   }));
-  // Con efectos, un color apenas más vivo (contraste y saturación) y la voz limpia y pareja.
-  const grado = efectos ? ',eq=contrast=1.05:saturation=1.07' : '';
-  const cadena = [`[0:v]${encuadre},setsar=1,fps=30${grado}[v0]`];
+  // Cámara (ritmo.mjs): un plano por corte, golpe de zoom con sacudida y destello en las palabras grandes, y color.
+  // El color de la fuente no se toca (solo la luz de la cara, más abajo). La voz, limpia y pareja.
+  let camara = null;
+  if (ritmo) {
+    try {
+      camara = planDeCamara({
+        duracion, cortes,
+        frases: (clip.subtitulos || []).map((s) => numero(s.inicio, 0) - inicio),
+        palabras: fx.palabras, etiquetas: fx.etiquetas,
+      });
+    } catch (e) {
+      console.warn(`[reels] cámara de ${clip.id}: ${String(e.message || e).slice(0, 160)}`);
+    }
+  }
+  const grado = camara ? `,${camara.filtros}` : '';
+  // Luz suave en la cara (antes del zoom) y después la cámara; el color de la fuente queda como está.
+  const cadena = (efectos || camara) && process.env.LUZ_CARA !== 'no'
+    ? [`[0:v]${encuadre},setsar=1,fps=30[vf]`, luzCara('vf', 'vl', duracion), `[vl]null${grado}[v0]`]
+    : [`[0:v]${encuadre},setsar=1,fps=30${grado}[v0]`];
   apoyos.forEach((a, k) => {
     cadena.push(`[${k + 1}:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30,setpts=PTS-STARTPTS+${a.ini.toFixed(2)}/TB[b${k}]`);
     cadena.push(`[v${k}][b${k}]overlay=enable='between(t,${a.ini.toFixed(2)},${(a.ini + a.dur).toFixed(2)})':eof_action=pass[v${k + 1}]`);
@@ -348,22 +410,51 @@ async function hacerClip(fuente, info, clip, dirTrabajo, cierre) {
     cadena.push(...r.filtros);
     actual = r.salida;
   }
+  if (ritmo) {
+    const b = barraDeProgreso(actual, duracion);
+    cadena.push(...b.filtros);
+    actual = b.salida;
+  }
   const entradasFx = efectos?.entradas ?? [];
   const nFx = entradasFx.filter((a) => a === '-i').length;
   // Con el cierre del logo: se pega al final (video) y la voz sigue en silencio mientras dura.
   const iLogo = apoyos.length + 1 + nFx;
   const tieneAudio = info.audio !== false;
   const durLogo = conLogo ? (await probar(CIERRE_LOGO).catch(() => ({ duracion: 4.5 }))).duracion || 4.5 : 0;
-  const voz = efectos ? 'highpass=f=80,afftdn=nf=-25,loudnorm=I=-14:TP=-1.5:LRA=11,' : '';
+  const voz = efectos || ritmo ? 'highpass=f=80,afftdn=nf=-25,loudnorm=I=-14:TP=-1.5:LRA=11,' : '';
+  // Sonidos de los efectos (sonidos.mjs): un archivo por sonido usado, después del logo; si algo falla, sin sonidos.
+  let entradasSon = [];
+  let nombresSon = [];
+  let listaSon = [];
+  if (efectos?.sonidos?.length && tieneAudio && process.env.SONIDOS_REELS !== 'no') {
+    try {
+      const rutas = await asegurarSonidos(correr);
+      listaSon = ordenarSonidos(efectos.sonidos, duracion);
+      nombresSon = [...new Set(listaSon.map((x) => x.nombre))];
+      entradasSon = nombresSon.flatMap((n) => ['-i', rutas[n]]);
+    } catch (e) {
+      console.warn(`[reels] sonidos de ${clip.id}: ${String(e.message || e).slice(0, 160)}; sale sin sonidos`);
+      listaSon = [];
+      nombresSon = [];
+    }
+  }
+  const iSon = iLogo + (conLogo ? 1 : 0);
+  const conSonidos = nombresSon.length > 0;
   if (conLogo) {
     cadena.push(`[${actual}]null[vsub]`);
     cadena.push(`[${iLogo}:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30[vlogo]`);
     cadena.push('[vsub][vlogo]concat=n=2:v=1:a=0[vout]');
     cadena.push(tieneAudio
-      ? `[0:a]${voz}aformat=sample_rates=44100:channel_layouts=stereo,apad=whole_dur=${(duracion + durLogo).toFixed(2)}[aout]`
-      : `anullsrc=r=44100:cl=stereo,atrim=duration=${(duracion + durLogo).toFixed(2)}[aout]`);
+      ? `[0:a]${voz}aformat=sample_rates=44100:channel_layouts=stereo,apad=whole_dur=${(duracion + durLogo).toFixed(2)}[abase]`
+      : `anullsrc=r=44100:cl=stereo,atrim=duration=${(duracion + durLogo).toFixed(2)}[abase]`);
   } else {
     cadena.push(`[${actual}]null[vout]`);
+    if (conSonidos) cadena.push(`[0:a]${voz}aformat=sample_rates=44100:channel_layouts=stereo[abase]`);
+  }
+  const conAudioPropio = conLogo || conSonidos;
+  if (conAudioPropio) {
+    const m = conSonidos ? mezclaSonidos('abase', listaSon, iSon, nombresSon) : { filtros: [], salida: 'abase' };
+    cadena.push(...m.filtros, `[${m.salida}]anull[aout]`);
   }
   const salida = join(dirTrabajo, `${clip.id}.mp4`);
   await correr('ffmpeg', [
@@ -372,7 +463,8 @@ async function hacerClip(fuente, info, clip, dirTrabajo, cierre) {
     ...entradasApoyo,
     ...entradasFx,
     ...(conLogo ? ['-i', CIERRE_LOGO] : []),
-    '-filter_complex', cadena.join(';'), '-map', '[vout]', ...(conLogo ? ['-map', '[aout]'] : ['-map', '0:a?']),
+    ...entradasSon,
+    '-filter_complex', cadena.join(';'), '-map', '[vout]', ...(conAudioPropio ? ['-map', '[aout]'] : ['-map', '0:a?']),
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-profile:v', 'high',
     '-c:a', 'aac', '-b:a', '128k', '-ar', '44100',
     '-movflags', '+faststart', '-threads', '2',
@@ -386,8 +478,12 @@ async function hacerClip(fuente, info, clip, dirTrabajo, cierre) {
         fuente, seg: inicio + Math.min(1.5, duracion / 2), encuadre, titulo: clip.titulo, salida: portada, dirTrabajo, id: clip.id,
       });
     } catch (e) {
-      console.warn(`[reels] portada de ${clip.id}: ${String(e.message || e).slice(0, 160)}; va el cuadro del clip`);
-      await correr('ffmpeg', ['-y', '-loglevel', 'error', '-ss', Math.min(1, duracion / 2).toFixed(2), '-i', salida, '-frames:v', '1', '-q:v', '3', portada]);
+      // Sin portada del estudio no sale (el cuadro suelto rompía la grilla): se arma con un cuadro del reel terminado.
+      console.warn(`[reels] portada de ${clip.id}: ${String(e.message || e).slice(0, 160)}; se arma con el reel terminado`);
+      await hacerPortadaReel({
+        fuente: salida, seg: Math.min(duracion / 2, 6), encuadre: 'scale=1080:1920', titulo: clip.titulo || 'Marco Rossi · Abogado',
+        salida: portada, dirTrabajo, id: `${clip.id}-b`,
+      });
     }
     await subir(clip.subir_portada_a, portada, 'image/jpeg');
   }
@@ -446,9 +542,9 @@ async function procesarUnir(id, pedido) {
       const info = await probar(fuente);
       const { ini, fin } = info.audio ? dondeSeHabla(await silencios(fuente), info.duracion) : { ini: 0, fin: info.duracion };
       const vertical = info.alto / info.ancho >= 16 / 9 - 0.01;
-      const encuadre = vertical
+      const encuadre = conSdr(info, vertical
         ? 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920'
-        : 'crop=w=ih*9/16:h=ih:x=(iw-ih*9/16)/2:y=0,scale=1080:1920';
+        : 'crop=w=ih*9/16:h=ih:x=(iw-ih*9/16)/2:y=0,scale=1080:1920');
       const parte = join(dirTrabajo, `parte-${k}.mp4`);
       await correr('ffmpeg', [
         '-y', '-hide_banner', '-loglevel', 'error', '-ss', ini.toFixed(2), '-to', fin.toFixed(2), '-i', fuente,

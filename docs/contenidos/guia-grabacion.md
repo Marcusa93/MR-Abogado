@@ -2,16 +2,20 @@
 
 Cada toma está pensada para una edición. Si la toma sale como se indica, la edición luce; si no, el efecto se nota armado.
 
-Lo que hace hoy la fábrica sola, sin que pidas nada: la palabra grande con relleno (gris que se llena de mostaza,
-degradé mostaza, cielo, papel o navy), la palabra chica arriba, las etiquetas con ícono, subtítulos, tomas de apoyo,
-color, voz limpia, música y cierre con el logo. La palabra **detrás tuyo** (la del gancho) también sale sola:
+Lo que hace hoy la fábrica sola, sin que pidas nada: la palabra grande con relleno en los azules del logo (gris
+que se llena de azul, azul, celeste, papel o navy; nada naranja ni dorado desde el 07/12/2026), la palabra chica arriba, las
+etiquetas con ícono, los recursos según lo que nombrás (un chat de WhatsApp si hablás de mensajes, una hoja con sello
+si nombrás un documento, una lista que se arma cuando enumerás, un visor de cámara si hablás de un video), sonidos de cada efecto (WhatsApp, cámara,
+caja registradora, papel, sello), subtítulos, silencios recortados, un plano distinto en cada corte con golpes de zoom, subtítulos palabra por palabra, barra de
+progreso, tomas de apoyo, color, voz limpia, música y cierre con el logo. Para que los recursos luzcan, dejá libre el tercio de
+arriba del cuadro. La palabra **detrás tuyo** (la del gancho) también sale sola:
 el sistema recorta tu figura cuadro por cuadro. Las transiciones con IA (zoom out, día a noche) todavía no están.
 
 ## La receta: un reel de 30 a 45 segundos, cinco tomas
 
 | Toma | Cómo se graba | Qué edición lleva |
 |---|---|---|
-| **1. Gancho** (3 a 6 s) | De frente, plano medio (de la cintura para arriba), dando dos o tres pasos hacia la cámara mientras decís la primera frase. Arriba de tu cabeza queda libre un tercio del cuadro. | La palabra clave gigante **detrás tuyo**, en mostaza, con una palabra chica arriba («te despidieron sin»… **CAUSA**). |
+| **1. Gancho** (3 a 6 s) | De frente, plano medio (de la cintura para arriba), dando dos o tres pasos hacia la cámara mientras decís la primera frase. Arriba de tu cabeza queda libre un tercio del cuadro. | La palabra clave gigante **detrás tuyo**, en azul, con una palabra chica arriba («te despidieron sin»… **CAUSA**). |
 | **2. Explicación** (15 a 25 s) | De frente y quieto, mismo plano. Frases cortas, de una idea cada una, con medio segundo de silencio entre una y otra. | Subtítulos grandes, una palabra con imagen adentro (por ejemplo **TELEGRAMA** con papel adentro) y etiquetas con ícono cuando nombrás algo (un plazo, una ley, un documento). |
 | **3. Tomas de apoyo** (3 o 4 tomas de 4 s, sin hablar) | Caminando de perfil por el estudio, sentado leyendo un expediente, las manos firmando o escribiendo, mirando por la ventana. | Van debajo de tu voz para cortar la toma de frente, y sirven de base para una transición con IA (por ejemplo, el estudio de día a noche). |
 | **4. Plano abierto** (5 s, quieto) | La cámara lejos y fija: se te ve entero en el lugar. Sin hablar. | El «zoom out» con IA: la cámara se aleja del estudio hasta Tucumán. La cara queda chica, así que la IA no la cambia. |
