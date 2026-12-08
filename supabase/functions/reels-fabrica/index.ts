@@ -1861,6 +1861,12 @@ async function videoEscenario(
         fuentes,
       }),
     }).catch(() => {})
+    // Lo necesario para volver a producir el capítulo sin escribirlo de nuevo (action 'reproducir', 08/12/2026): con
+    // el mundo perdido, corregir un color del capítulo de la heladera obligaba a rehacer guion y storyboard.
+    await guardarProduccion(admin, id, {
+      version: 1, autor: autorId, g, material: o.material.slice(0, 10000), fuentes, frase_central: o.frase_central ?? null,
+      serie: o.serie ?? null, mundo, guardado_at: new Date().toISOString(),
+    })
     const r = await mandarEscenas(pieza as unknown as PiezaEscenas)
     const { data: c } = await admin.from('contenidos').select('notas_internas').eq('id', id).maybeSingle()
     await admin.from('contenidos').update({
@@ -2028,6 +2034,39 @@ async function storyboardAprobar(req: Request, admin: Admin, autorId: string, bo
   return await videoEscenario(req, admin, d.autor || autorId, {
     id: f.contenido_id, g: d.g, material: d.material, fuentes: d.fuentes ?? [], frase_central: d.frase_central, serie: d.serie ?? null,
     apiKey: Deno.env.get('OPENROUTER_API_KEY') ?? '', mundo: f.mundo,
+  })
+}
+
+/** Lo que hace falta para volver a producir un capítulo 3D tal cual (contenido_expedientes.produccion). */
+interface Produccion3d {
+  version: 1; autor: string; g: GuionVideo; material: string; fuentes: string[]; frase_central: string | null
+  serie: string | null; mundo: Mundo3d; guardado_at: string
+}
+
+async function guardarProduccion(admin: Admin, contenidoId: string, p: Produccion3d) {
+  const { error } = await admin.from('contenido_expedientes').update({ produccion: p }).eq('contenido_id', contenidoId)
+  if (error) console.warn(`[${FUNCTION_NAME}] produccion ${contenidoId}:`, error.message)
+}
+
+/**
+ * 'reproducir' (08/12/2026): vuelve a producir un capítulo 3D con el mismo guion y el mismo mundo (voz, Blender en
+ * Modal y armado), sin IA de texto ni storyboard. Sirve cuando cambia la fábrica (colores, gráficos, portada) y un
+ * capítulo ya hecho tiene que salir con lo nuevo. Mantiene el estado y la fecha: la fábrica pisa video.mp4 y
+ * portada.jpg y avisoPiezas vuelve a apuntar el contenido ahí. Solo el sistema o quien administra la caja (Marco).
+ */
+async function reproducir(req: Request, admin: Admin, body: { contenido_id?: string }) {
+  const id = String(body.contenido_id ?? '')
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return json(req, { error: 'contenido_id inválido' }, 400)
+  const { data: e } = await admin.from('contenido_expedientes').select('produccion').eq('contenido_id', id).maybeSingle()
+  const p = (e as { produccion?: Produccion3d | null } | null)?.produccion
+  if (!p?.mundo || !p.g) return json(req, { error: 'Ese video no tiene guardado el mundo 3D (se produjo antes del 08/12/2026).' }, 409)
+  const { data: c } = await admin.from('contenidos').update({ reel_estado: 'procesando' })
+    .eq('id', id).neq('reel_estado', 'procesando').is('deleted_at', null).select('id').maybeSingle()
+  if (!c) return json(req, { error: 'Ese contenido no existe o ya se está fabricando.' }, 409)
+  await asignarCostos(id)
+  return await videoEscenario(req, admin, p.autor, {
+    id, g: p.g, material: p.material, fuentes: p.fuentes ?? [], frase_central: p.frase_central ?? undefined,
+    serie: p.serie, apiKey: Deno.env.get('OPENROUTER_API_KEY') ?? '', mundo: p.mundo,
   })
 }
 
@@ -3056,7 +3095,7 @@ async function atender(req: Request): Promise<Response> {
       return json(req, { ...r, account_id: await cuentaCloudflare() })
     }
     const acciones = ['historia', 'pieza', 'proponer', 'hacer_propuesta', 'aprobar_lote', 'video', 'banco_subida', 'banco_etiquetar', 'guiones_semana',
-      'guion_aprobar', 'guion_corregir', 'guion_descartar', 'storyboard_aprobar', 'storyboard_corregir', 'storyboard_descartar']
+      'guion_aprobar', 'guion_corregir', 'guion_descartar', 'storyboard_aprobar', 'storyboard_corregir', 'storyboard_descartar', 'reproducir']
     if (body?.action && acciones.includes(body.action)) {
       // El sistema (bot, cron) indica a nombre de quién queda el borrador; tiene que ser un perfil activo. Para
       // 'proponer' sin autor_id (el cron) se usa el director.
@@ -3065,7 +3104,7 @@ async function atender(req: Request): Promise<Response> {
         const { data: pa } = await admin.from('profiles').select('id, activo').eq('id', body.autor_id!).maybeSingle()
         if ((pa as { activo?: boolean } | null)?.activo) autor = body.autor_id!
       }
-      if (!autor && esSistema && ['proponer', 'aprobar_lote', 'guiones_semana', 'guion_aprobar', 'guion_corregir', 'guion_descartar', 'storyboard_aprobar', 'storyboard_corregir', 'storyboard_descartar'].includes(body.action)) {
+      if (!autor && esSistema && ['proponer', 'aprobar_lote', 'guiones_semana', 'guion_aprobar', 'guion_corregir', 'guion_descartar', 'storyboard_aprobar', 'storyboard_corregir', 'storyboard_descartar', 'reproducir'].includes(body.action)) {
         const { data: dir } = await admin.from('profiles').select('id').eq('rol', 'DIRECTOR').eq('activo', true)
           .order('created_at', { ascending: true }).limit(1).maybeSingle()
         autor = (dir as { id?: string } | null)?.id ?? null
@@ -3097,6 +3136,13 @@ async function atender(req: Request): Promise<Response> {
       if (body.action === 'storyboard_aprobar') return await conCostoDe(null, () => storyboardAprobar(req, admin, autor!, body as { storyboard_id?: string }))
       if (body.action === 'storyboard_corregir') return await storyboardCorregir(req, admin, autor, body as { storyboard_id?: string; cambio?: string })
       if (body.action === 'storyboard_descartar') return await storyboardDescartar(req, admin, autor, body as { storyboard_id?: string })
+      if (body.action === 'reproducir') {
+        if (!esSistema) {
+          const { data: pf } = await admin.from('profiles').select('caja_admin').eq('id', autor).maybeSingle()
+          if (!(pf as { caja_admin?: boolean } | null)?.caja_admin) return json(req, { error: 'Solo Marco puede volver a producir un video' }, 403)
+        }
+        return await conCostoDe(null, () => reproducir(req, admin, body as { contenido_id?: string }))
+      }
       if (body.action === 'video') {
         // Etapas encadenadas (encadenar): responden enseguida y siguen en segundo plano con sus propios 150 s.
         const b = body as Record<string, unknown>

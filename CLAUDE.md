@@ -491,6 +491,12 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   Aprobar y producir (`sb_ok`), Corregir (`sb_cor`, texto o audio: el director rehace el mundo con el pedido y el mundo
   anterior) y Descartar (`sb_no`); bot en `_shared/storyboard-bot.ts`. Aprobado, se produce ese mismo mundo sin volver a
   escribirlo (`storyboard_aprobar`). `STORYBOARD_CON_OK=no` lo saltea.
+  **Volver a producir (08/12/2026):** cada capítulo 3D guarda guion, material, serie, autor y mundo en
+  `contenido_expedientes.produccion` al mandarlo a la fábrica; `reels-fabrica` action `reproducir` `{ contenido_id }`
+  (sistema o `caja_admin`) lo vuelve a fabricar tal cual, sin IA de texto ni storyboard, y conserva estado y fecha
+  (pisa `video.mp4` y `portada.jpg`). Sirve cuando cambia la fábrica y un capítulo hecho tiene que salir con lo nuevo.
+  Lo hecho antes de esa fecha no tiene el mundo: el capítulo de la heladera (#DE6F) se pasó a celeste recoloreando
+  el video (`video-celeste.mp4`, `portada-celeste.jpg`).
 - **Aprobaciones más firmes (06/12/2026, Marco: «venimos produciendo mal o guionando mal»):** cada capítulo de Martín
   se propone en seis pasos numerados (`PASOS_CAPITULO`, `pasosDeCapitulo` en `propuestas-core.ts`: qué pasa, qué lo
   complica, la duda, va al estudio, la regla con su matiz, cierre «Si te pasa algo parecido a Martín…») y el guionista
