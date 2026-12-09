@@ -126,6 +126,8 @@ import {
   esFormato, esVideo, type FormatoPieza, HISTORIAS_BUCKET, leerAvisoPiezas, llevaCaption, NOMBRE_FORMATO, piezaSystem,
   PLANTILLA_HISTORIA, PLANTILLA_PLACA, placasDe, rutasPieza, textoPlaca, validarPieza, type PiezaTextos,
 } from '../_shared/historias-core.ts'
+import { configR2, subidaMedio, urlMedio } from '../_shared/r2-deno.ts'
+import { subidaR2, urlFirmada, urlPublicaR2 } from '../_shared/r2.ts'
 import {
   avisoAutorizado, leerAviso, leerJsonClips, mensajeUsuario, mmss, REELS_BUCKET,
   REELS_DURACION_DESCARTE, REELS_DURACION_MAX_TOMAS, REELS_SYSTEM, resultadosDelAviso, rutasReel, subtitulosDelClip, sumarInvitacion, tituloDelVideo, ubicarApoyos, urlStorage, validarClips,
@@ -351,7 +353,8 @@ async function iniciar(req: Request, admin: Admin, userId: string, body: { path?
       pedidoClips = await Promise.all(clips.map(async (c, i) => {
         const rutas = rutasReel(ids[i])
         const [v, p] = await Promise.all([
-          admin.storage.from(REELS_BUCKET).createSignedUploadUrl(rutas.video, { upsert: true }),
+          subidaMedio(admin, REELS_BUCKET, rutas.video).then((signedUrl) => ({ data: { signedUrl }, error: null }),
+            (e: Error) => ({ data: null, error: e })),
           admin.storage.from(REELS_BUCKET).createSignedUploadUrl(rutas.portada, { upsert: true }),
         ])
         if (v.error || !v.data?.signedUrl || p.error || !p.data?.signedUrl) {
@@ -566,7 +569,7 @@ async function aviso(req: Request, admin: Admin) {
     if (r.listo) {
       const rutas = rutasReel(r.id)
       const { error } = await admin.from('contenidos').update({
-        video_url: urlStorage(SUPABASE_URL, REELS_BUCKET, rutas.video),
+        video_url: await urlMedio(SUPABASE_URL, REELS_BUCKET, rutas.video),
         imagen_url: urlStorage(SUPABASE_URL, REELS_BUCKET, rutas.portada),
         reel_estado: 'listo',
         instagram_error: null,
@@ -836,11 +839,7 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
 
   try {
     const rutas = rutasPieza(id)
-    const subida = async (ruta: string) => {
-      const { data, error } = await admin.storage.from(HISTORIAS_BUCKET).createSignedUploadUrl(ruta, { upsert: true })
-      if (error || !data?.signedUrl) throw new Error(`no se pudo preparar la subida (${error?.message ?? 'sin link'})`)
-      return data.signedUrl
-    }
+    const subida = (ruta: string) => subidaMedio(admin, HISTORIAS_BUCKET, ruta)
     // Los medios del banco del estudio van con link firmado.
     let fondoUrl = await urlParaFabrica(admin, fondo)
     await marcarUso(admin, fondo)
@@ -1013,10 +1012,11 @@ async function avisoPiezas(req: Request, admin: Admin, cuerpo: unknown) {
     const placas = esVideo(formato) ? [] : Array.from({ length: Math.max(1, p.placas ?? 1) }, (_, i) => rutas.placa(i + 1))
 
     let listo = p.listo
+    let cambiosVideo: string | null = null
     if (listo) {
       const cambios: Record<string, unknown> = { reel_estado: 'listo', instagram_error: null }
       if (esVideo(formato)) {
-        cambios.video_url = urlStorage(SUPABASE_URL, HISTORIAS_BUCKET, rutas.video)
+        cambios.video_url = cambiosVideo = await urlMedio(SUPABASE_URL, HISTORIAS_BUCKET, rutas.video)
         cambios.imagen_url = urlStorage(SUPABASE_URL, HISTORIAS_BUCKET, rutas.portada)
       } else {
         cambios.imagen_url = urlStorage(SUPABASE_URL, HISTORIAS_BUCKET, placas[0])
@@ -1086,7 +1086,9 @@ async function avisoPiezas(req: Request, admin: Admin, cuerpo: unknown) {
     if (listo && bot) {
       const firmar = async (ruta: string) =>
         (await admin.storage.from(HISTORIAS_BUCKET).createSignedUrl(ruta, 3600)).data?.signedUrl ?? null
-      if (esVideo(formato)) medio.video = (await firmar(rutas.video)) ?? undefined
+      // Un video en R2 ya es público; uno en Supabase va firmado.
+      const enR2 = typeof cambiosVideo === 'string' && !cambiosVideo.includes('/storage/v1/object/')
+      if (esVideo(formato)) medio.video = enR2 ? cambiosVideo! : (await firmar(rutas.video)) ?? undefined
       else medio.fotos = (await Promise.all(placas.map(firmar))).filter((u): u is string => !!u)
     }
     aviso.costo = await costoPieza(admin, p.id).catch(() => null)
@@ -1626,11 +1628,7 @@ async function video(
   try {
     const { visuales, detalle, primerStock, rutasIA } = await fondosDeEscenas(admin, id, g, estilo, estiloVisual, universo)
     const rutas = rutasPieza(id)
-    const subida = async (ruta: string) => {
-      const { data, error } = await admin.storage.from(HISTORIAS_BUCKET).createSignedUploadUrl(ruta, { upsert: true })
-      if (error || !data?.signedUrl) throw new Error(`no se pudo preparar la subida (${error?.message ?? 'sin link'})`)
-      return data.signedUrl
-    }
+    const subida = (ruta: string) => subidaMedio(admin, HISTORIAS_BUCKET, ruta)
     const [subirVideo, subirPortada] = await Promise.all([subida(rutas.video), subida(rutas.portada)])
     await admin.from('contenidos').update({
       fondo_stock: primerStock ? claveFondo(primerStock) : null,
@@ -1818,11 +1816,7 @@ async function videoEscenario(
   }
   try {
     const rutas = rutasPieza(id)
-    const subida = async (ruta: string) => {
-      const { data, error } = await admin.storage.from(HISTORIAS_BUCKET).createSignedUploadUrl(ruta, { upsert: true })
-      if (error || !data?.signedUrl) throw new Error(`no se pudo preparar la subida (${error?.message ?? 'sin link'})`)
-      return data.signedUrl
-    }
+    const subida = (ruta: string) => subidaMedio(admin, HISTORIAS_BUCKET, ruta)
     const [subirVideo, subirPortada] = await Promise.all([subida(rutas.video), subida(rutas.portada)])
     // Tres cuadros limpios del capítulo (sin subtítulos ni gráficos) van al banco: fondos 3D para historias y placas.
     const cuadrosBanco = (await Promise.all([0, 1, 2].map(async () => {
@@ -3017,6 +3011,33 @@ async function atender(req: Request): Promise<Response> {
     // El sistema (armado automático de historias) llama con x-cron-secret; la app, con el JWT.
     const cronSecret = Deno.env.get('CRON_SECRET')
     const esSistema = !!cronSecret && req.headers.get('x-cron-secret') === cronSecret
+    // Prueba de R2 (09/12/2026): sube un archivo chico con una URL firmada y lo lee por el dominio público.
+    // Con la clave de servicio, para diagnosticar sin el CRON_SECRET.
+    // La clave vale si la API de administración la acepta (solo responde con una clave de servicio).
+    const portador = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '')
+    const conServicio = async () => portador.length > 100 && await createClient(Deno.env.get('SUPABASE_URL')!, portador, {
+      auth: { persistSession: false },
+    }).auth.admin.listUsers({ perPage: 1 }).then((r) => !r.error, () => false)
+    const pideR2 = await req.clone().json().then((b) => b?.action === 'verificar_r2', () => false)
+    const pruebaR2 = pideR2 && (esSistema || await conServicio())
+    if (pruebaR2) {
+      const c = configR2(true)
+      if (!c) return json(req, { ok: false, error: 'faltan secretos R2_*' }, 200)
+      const ruta = `pruebas/r2-${Date.now()}.mp4`
+      // Lectura firmada de algo que no existe: 404 = la credencial lee el bucket; 403 = no lo ve.
+      const leer = await fetch(await urlFirmada({
+        metodo: 'GET', host: `${c.cuenta}.r2.cloudflarestorage.com`, ruta: `/${c.bucket}/${ruta}`, region: 'auto',
+        claveId: c.claveId, secreto: c.secreto, fecha: new Date(), segundos: 600,
+      }))
+      const lecturaFirmada = { status: leer.status, codigo: (await leer.text()).match(/<Code>([^<]+)/)?.[1] ?? null }
+      const put = await fetch(await subidaR2(c, ruta, 600), {
+        method: 'PUT', headers: { 'Content-Type': 'video/mp4', 'x-upsert': 'true' }, body: 'prueba',
+      })
+      const subida = { status: put.status, error: put.ok ? null : (await put.text()).slice(0, 300) }
+      const get = put.ok ? await fetch(urlPublicaR2(c, ruta)) : null
+      const lectura = get ? { status: get.status, cuerpo: (await get.text()).slice(0, 20) } : null
+      return json(req, { ok: put.ok && get?.ok === true, ruta, lecturaFirmada, subida, lectura, url: urlPublicaR2(c, ruta) })
+    }
     let userId: string | null = null
     if (!esSistema) {
       const anon = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, {

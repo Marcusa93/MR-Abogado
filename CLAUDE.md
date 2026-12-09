@@ -595,6 +595,18 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   del Escenario, placa crema y cierre del logo pasó al celeste `#66ACCC` (el cierre hay que re-renderizarlo en la VPS).
   Afinado de cara en los reels de Marco: `vps/fabrica-reels/cara.mjs` + `afinar.py` (YuNet de OpenCV, 12 %,
   `AFINAR_CARA`), necesita `opencv-python-headless` en `/opt/recorte/venv` y `modelos/yunet.onnx`.
+- **Videos en Cloudflare R2 (09/12/2026, aviso de Supabase: Storage en 1,11 GB del plan gratis, restricción desde el
+  09/01/2027; pagar no es opción):** se borraron los `video.mp4` de las piezas archivadas (423 MB, quedó en 0,64 GB) y los
+  `.mp4` que fabrican las fábricas pasan a R2 (`_shared/r2.ts` puro, firma SigV4 testeada en `r2.test.ts`;
+  `_shared/r2-deno.ts`: `subidaMedio` y `urlMedio`, que mira con HEAD si el video está en R2 y si no usa la URL de
+  Supabase). Portadas, placas, adjuntos y SAE siguen en Supabase. Secretos `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
+  `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_URL`; sin ellos o con `R2_VIDEOS=no`, todo va a Supabase como antes.
+  Bucket `mr-videos` (cuenta de Cloudflare del estudio), dominio público `media.marcorossi.com.ar`, token R2
+  `mr-videos-2` (Object Read & Write; el primero, `mr-videos`, nunca tuvo acceso). Prueba sin tocar nada:
+  `reels-fabrica` `{ "action": "verificar_r2" }` con la clave de servicio. El 09/12/2026 se pasaron a R2 los 25 videos
+  publicados y en borrador (243 MB) y se actualizó su `video_url`: Storage quedó en 0,40 GB.
+  Una subida nueva a Storage de algo pesado tiene que pasar por `subidaMedio`. Control del tamaño:
+  `select bucket_id, round(sum((metadata->>'size')::bigint)/1048576.0) mb from storage.objects group by 1 order by 2 desc`.
 - **Antes de pushear algo de `frontend/`**, `cd frontend && npm run build` tiene que pasar. **Después**, verificá que la Action quedó en verde: `gh run list --workflow deploy-frontend-cloudflare.yml -L 1`. Si falla, producción sigue con la versión anterior sin avisar a nadie.
 
 ## Comandos útiles

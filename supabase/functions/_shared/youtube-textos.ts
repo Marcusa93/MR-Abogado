@@ -6,6 +6,8 @@
 import { fetchOpenRouter } from './openrouter.ts'
 import { MODELO, RAZONAMIENTO_BAJO } from './modelos-ia.ts'
 import { hashtagsDe, leerTextoYoutube, type TextoYoutube, textoYoutubeBasico, YOUTUBE_SYSTEM } from './youtube-core.ts'
+import { subidaR2, urlPublicaR2 } from './r2.ts'
+import { configR2 } from './r2-deno.ts'
 
 // deno-lint-ignore no-explicit-any
 type Admin = any
@@ -50,13 +52,15 @@ export async function videoSinCierre(admin: Admin, id: string, videoFirmado: str
   if (apagado('YOUTUBE_SIN_CIERRE')) return null
   try {
     const ruta = `youtube/${id}.mp4`
-    const { data: up } = await admin.storage.from(BUCKET).createSignedUploadUrl(ruta, { upsert: true })
-    if (!up?.signedUrl) return null
+    const r2 = configR2()
+    const subirA = r2 ? await subidaR2(r2, ruta)
+      : (await admin.storage.from(BUCKET).createSignedUploadUrl(ruta, { upsert: true })).data?.signedUrl
+    if (!subirA) return null
     const base = (Deno.env.get('FABRICA_CONTENIDOS_URL') || CONTENIDOS_DEFAULT).replace(/\/$/, '')
     const r = await fetch(`${base}/sin-cierre`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${Deno.env.get('FABRICA_REELS_TOKEN') ?? ''}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: videoFirmado, subir_a: up.signedUrl }),
+      body: JSON.stringify({ url: videoFirmado, subir_a: subirA }),
       signal: AbortSignal.timeout(60_000),
     })
     const j = await r.json().catch(() => ({})) as { recortado?: boolean; duracion?: number; error?: string; motivo?: string }
@@ -64,9 +68,10 @@ export async function videoSinCierre(admin: Admin, id: string, videoFirmado: str
       console.log(`[youtube] ${id}: sale con el cierre (${j.error ?? j.motivo ?? r.status})`)
       return null
     }
-    const { data: firma } = await admin.storage.from(BUCKET).createSignedUrl(ruta, 6 * 3600)
-    if (firma?.signedUrl) console.log(`[youtube] ${id}: sin el cierre (${j.duracion} s)`)
-    return firma?.signedUrl ?? null
+    const listo = r2 ? urlPublicaR2(r2, ruta)
+      : (await admin.storage.from(BUCKET).createSignedUrl(ruta, 6 * 3600)).data?.signedUrl ?? null
+    if (listo) console.log(`[youtube] ${id}: sin el cierre (${j.duracion} s)`)
+    return listo
   } catch (e) {
     console.warn('[youtube] sin cierre:', e instanceof Error ? e.message : e)
     return null
