@@ -247,6 +247,13 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   sin ese paso. El mapa de servicios (Calendario) cruza cada área con las consultas de 90 días (y las que vinieron por
   redes, `consultas.origen`) y las causas en trámite (`cruceDeServicios`). Las guías se corrigen por página desde la app
   y el motivo de descarte queda en `web_guias.correcciones` (`descarte`), que las guías nuevas leen.
+- **Reparto por área y origen obligatorio (10/12/2026, Marco: «hacé las dos»):** las propuestas automáticas (no los
+  pedidos a medida) reciben `bloqueReparto` (`_shared/servicios-core.ts`, testeado en `servicios-core.test.ts`):
+  `repartoDelLote` en `reels-fabrica` cuenta lo publicado, programado y propuesto de 30 días (feed o historias) y
+  `cuposDelLote` reparte el lote hacia laboral 30, civil 30, previsional 20, familia 15 y el estudio 5 % (penal 0).
+  Mismas palabras y pesos que el mapa de Calendario (`lote-semana.tsx`; el test compara las dos). «Cómo nos conoció»
+  es obligatorio al cargar una consulta (alta y agendar reunión, `components/consultas/origen-consulta.tsx`) y la ficha
+  de las que no lo tienen lo pregunta en un toque (`PreguntaOrigen`).
 - **Circuito y costo por pieza (05/12/2026, pedido de Marco: no entendía dónde aprobar y dónde programar):** «Para
   revisar» abre con `Circuito` (`para-revisar.tsx`, `pasosDe`): 1 Aprobar ideas (propuestas; «Aprobar y fabricar» no
   publica), 2 Se fabrica, 3 Para programar (lo terminado sin día: lo hecho a mano), 4 Programado (lista con «No
