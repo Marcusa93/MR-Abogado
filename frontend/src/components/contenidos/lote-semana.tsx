@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Box, Check, ChevronDown, Clapperboard, Images, Linkedin, Loader2, PenSquare, Smartphone, Sparkles, X } from 'lucide-react'
 import type { Contenido } from '@/hooks/use-contenidos'
@@ -66,7 +66,21 @@ export function diasDeLaSemana(fechas: (string | null)[], hoy = hoyAR()): string
   return Array.from({ length: n }, (_, i) => sumarDia(desde, i))
 }
 
+/** Pantalla ancha (la tira en siete columnas): el detalle va abajo de la tira; en el celular, abajo del día. */
+function useAncho(): boolean {
+  const consulta = '(min-width: 1024px)'
+  const [ancho, setAncho] = useState(() => typeof window !== 'undefined' && window.matchMedia(consulta).matches)
+  useEffect(() => {
+    const m = window.matchMedia(consulta)
+    const cambio = () => setAncho(m.matches)
+    m.addEventListener('change', cambio)
+    return () => m.removeEventListener('change', cambio)
+  }, [])
+  return ancho
+}
+
 export function LoteSemana({ contenidos }: { contenidos: Contenido[] }) {
+  const ancho = useAncho()
   const qc = useQueryClient()
   const { data: propuestas = [] } = usePropuestasContenido()
   const [abierta, setAbierta] = useState<string | null>(null)
@@ -134,6 +148,17 @@ export function LoteSemana({ contenidos }: { contenidos: Contenido[] }) {
   }
 
   const propAbierta = esperando.find((p) => p.id === abierta) ?? null
+  const detalle = propAbierta ? (
+        <div className="rounded-xl border border-cyan-500/40 p-2">
+          <div className="mb-2 flex items-center justify-between px-1">
+            <span className="text-[12.5px] font-semibold text-zinc-700 dark:text-zinc-200">Detalle</span>
+            <button type="button" onClick={() => setAbierta(null)} aria-label="Cerrar el detalle" className="rounded-lg p-1 hover:bg-zinc-100 dark:hover:bg-white/10">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <ul><TarjetaPropuesta key={propAbierta.id} p={propAbierta} sabado onDecidida={() => setAbierta(null)} /></ul>
+        </div>
+  ) : null
 
   return (
     <section aria-labelledby="lote-semana-titulo" className="app-card space-y-4 p-4">
@@ -221,6 +246,7 @@ export function LoteSemana({ contenidos }: { contenidos: Contenido[] }) {
                   <Linkedin className="h-3 w-3 shrink-0" aria-hidden /> <span className="truncate">{c.titulo}</span>
                 </span>
               ))}
+              {!ancho && propAbierta?.publicar_el === dia && detalle}
             </li>
           )
         })}
@@ -235,17 +261,7 @@ export function LoteSemana({ contenidos }: { contenidos: Contenido[] }) {
         </div>
       )}
 
-      {propAbierta && (
-        <div className="rounded-xl border border-cyan-500/40 p-2">
-          <div className="mb-2 flex items-center justify-between px-1">
-            <span className="text-[12.5px] font-semibold text-zinc-700 dark:text-zinc-200">Detalle</span>
-            <button type="button" onClick={() => setAbierta(null)} aria-label="Cerrar el detalle" className="rounded-lg p-1 hover:bg-zinc-100 dark:hover:bg-white/10">
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-          <ul><TarjetaPropuesta key={propAbierta.id} p={propAbierta} sabado onDecidida={() => setAbierta(null)} /></ul>
-        </div>
-      )}
+      {(ancho || !dias.includes(propAbierta?.publicar_el ?? '')) && detalle}
     </section>
   )
 }
