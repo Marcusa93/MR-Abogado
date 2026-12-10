@@ -192,7 +192,7 @@ export function LoteSemana({ contenidos }: { contenidos: Contenido[] }) {
           const domingo = diaDe(dia) === 0
           const vacio = !delDia.length && !liDia.length && !yaDia.length
           return (
-            <li key={dia} className={cn('flex min-h-28 flex-col gap-1.5 rounded-xl border p-2',
+            <li key={dia} className={cn('flex flex-col gap-1.5 rounded-xl border p-2 lg:min-h-28', vacio && 'py-1.5',
               vacio ? 'border-dashed border-zinc-300 dark:border-white/15' : 'border-zinc-200 dark:border-white/10')}>
               <div className="flex items-baseline justify-between">
                 <span className="text-[13px] font-bold text-zinc-900 dark:text-white">{DIA_CORTO[diaDe(dia)]} {Number(dia.slice(8))}</span>
@@ -211,7 +211,7 @@ export function LoteSemana({ contenidos }: { contenidos: Contenido[] }) {
                       title={p.titulo}
                       className={cn('inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold focus-visible:outline-2 focus-visible:outline-cyan-500',
                         p.aviso_juridico ? 'border-amber-500/60 text-amber-800 dark:text-amber-200' : 'border-zinc-300 text-zinc-700 dark:border-white/15 dark:text-zinc-300')}>
-                      <Smartphone className="h-3 w-3" aria-hidden /> {(p.publicar_hora ?? '').slice(0, 5) || 'Historia'}
+                      <Smartphone className="h-3 w-3" aria-hidden /> Historia {(p.publicar_hora ?? '').slice(0, 5)}
                     </button>
                   ))}
                 </div>
