@@ -281,6 +281,7 @@ export default function ContenidosPage() {
   const [vistaCalendario, setVistaCalendario] = useState<VistaCalendario>('proximos')
   const [piezaFormato, setPiezaFormato] = useState<'historia' | 'video'>('historia')
   const [piezaEstilo, setPiezaEstilo] = useState<string | null>(null)
+  const [piezaTexto, setPiezaTexto] = useState('')
   const videoInputRef = useRef<HTMLInputElement>(null)
   const [genStage, setGenStage] = useState<string | null>(null)
   const [filtrosOpen, setFiltrosOpen] = useState(false)
@@ -553,7 +554,8 @@ export default function ContenidosPage() {
 
       {pestana === 'marcha' && (
         isLoading ? cargando : (
-          <EnMarcha contenidos={contenidos} onAbrir={abrirContenido} propuestas={propuestasEnMarcha ? <PropuestasEnMarcha /> : undefined} />
+          <EnMarcha contenidos={contenidos} onAbrir={abrirContenido}
+            onRehacer={(t) => { setPiezaFormato('video'); setPiezaEstilo(null); setPiezaTexto(t); setPiezaOpen(true) }} propuestas={propuestasEnMarcha ? <PropuestasEnMarcha /> : undefined} />
         )
       )}
 
@@ -611,6 +613,7 @@ export default function ContenidosPage() {
             pedirPropuestas={<PedirPropuestas />}
             onVideo={() => { setPiezaFormato('video'); setPiezaEstilo(null); setPiezaOpen(true) }}
             onUniverso={(estilo) => { setPiezaFormato('video'); setPiezaEstilo(estilo); setPiezaOpen(true) }}
+            onServicio={(t) => { setPiezaFormato('video'); setPiezaEstilo(null); setPiezaTexto(t); setPiezaOpen(true) }}
             onPieza={() => { setPiezaFormato('historia'); setPiezaOpen(true) }}
             onReels={() => setReelsOpen(true)}
             onGuion={() => setGuionDialogOpen(true)}
@@ -712,7 +715,7 @@ export default function ContenidosPage() {
       {dialogOpen && <ContenidoDialog editing={editing} defaultPublicarEl={initialPublicarEl} onClose={() => { setDialogOpen(false); setEditing(null); setInitialPublicarEl('') }} />}
       {guionDialogOpen && <GuionReelDialog onClose={() => setGuionDialogOpen(false)} />}
       {reelsOpen && <HacerReelsDialog onClose={() => setReelsOpen(false)} />}
-      {piezaOpen && <HacerPiezaDialog formatoInicial={piezaFormato} estiloInicial={piezaEstilo} onClose={() => setPiezaOpen(false)} />}
+      {piezaOpen && <HacerPiezaDialog formatoInicial={piezaFormato} estiloInicial={piezaEstilo} textoInicial={piezaTexto} onClose={() => { setPiezaOpen(false); setPiezaTexto('') }} />}
       {viewingGuion && <GuionReelViewer contenido={viewingGuion} onClose={() => setViewingGuion(null)} />}
       {calendarioOpen && (
         <CalendarioGenerarDialog
@@ -858,6 +861,15 @@ function ListaContenidos({ contenidos, onAbrir, onEliminar, seleccion, onToggle 
 // ── Crear: una tarjeta por forma de hacer contenido ──────────────────────────
 
 // Los universos a la vista (informe de flujos, 10/12/2026): antes estaban escondidos entre los estilos de dibujo.
+// Crear por servicio: el área del estudio y qué suele preguntar la gente, para arrancar el video con el servicio claro.
+const SERVICIOS_CREAR: { area: string; temas: string; peso: string }[] = [
+  { area: 'Laboral', temas: 'despidos, indemnización, trabajo en negro, accidentes y ART', peso: '30 %' },
+  { area: 'Civil', temas: 'choques, daños, consumidor, contratos, alquileres y sucesiones', peso: '30 %' },
+  { area: 'Previsional', temas: 'jubilación, pensión, reajustes y trámites en ANSES', peso: '20 %' },
+  { area: 'Familia', temas: 'cuota alimentaria, divorcio, régimen de comunicación', peso: '15 %' },
+  { area: 'El estudio', temas: 'cómo es la primera consulta virtual sin cargo, cómo trabajamos', peso: '5 %' },
+]
+
 const UNIVERSOS_CREAR: { estilo: string; nombre: string; para: string; ejemplo: string; icono: React.ComponentType<{ className?: string }>; fondo: string }[] = [
   { estilo: 'stickman', nombre: '¿Es legal si…?', para: 'Llegar a gente nueva', ejemplo: 'Una duda cotidiana con muñequitos: «¿es legal que no te registren?».', icono: PersonStanding, fondo: 'bg-amber-300 text-zinc-900' },
   { estilo: 'escenario', nombre: 'Escena 3D', para: 'Que se identifiquen', ejemplo: 'Una historia en 3D: alguien con un problema que llega al estudio.', icono: Box, fondo: 'bg-sky-700 text-white' },
@@ -882,8 +894,8 @@ function TarjetaCrear({ icono: Icono, titulo, detalle, children }: {
   )
 }
 
-function CrearPanel({ pedirPropuestas, onVideo, onUniverso, onPieza, onReels, onGuion, onPlanMes, onAMano, onIdeas, desdeVideo }: {
-  pedirPropuestas: React.ReactNode; onVideo: () => void; onUniverso: (estilo: string) => void; onPieza: () => void; onReels: () => void; onGuion: () => void
+function CrearPanel({ pedirPropuestas, onVideo, onUniverso, onServicio, onPieza, onReels, onGuion, onPlanMes, onAMano, onIdeas, desdeVideo }: {
+  pedirPropuestas: React.ReactNode; onVideo: () => void; onUniverso: (estilo: string) => void; onServicio: (texto: string) => void; onPieza: () => void; onReels: () => void; onGuion: () => void
   onPlanMes: () => void; onAMano: () => void; onIdeas: () => void; desdeVideo: React.ReactNode
 }) {
   return (
@@ -902,6 +914,22 @@ function CrearPanel({ pedirPropuestas, onVideo, onUniverso, onPieza, onReels, on
           <button onClick={onPieza} className="btn btn-primary btn-sm"><Wand2 className="h-4 w-4" /> Crear pieza</button>
         </TarjetaCrear>
       </div>
+
+      <section className="app-card p-4">
+        <h2 className="text-sm font-bold text-zinc-900 dark:text-white">Un video por servicio del estudio</h2>
+        <p className="mt-0.5 text-[12px] text-zinc-500">Elegí el área: el pedido arranca con el servicio escrito y vos sumás el caso o la duda. El porcentaje es cuánto del mes le toca.</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {SERVICIOS_CREAR.map((sv) => (
+            <button key={sv.area} type="button"
+              onClick={() => onServicio(`Servicio del estudio: ${sv.area} (${sv.temas}).\nQué le pasa a la persona: `)}
+              className="rounded-xl border border-zinc-200 px-3 py-2 text-left hover:border-cyan-500/50 hover:bg-cyan-500/[0.05] dark:border-white/10">
+              <span className="flex items-baseline gap-2 text-[13px] font-semibold text-zinc-900 dark:text-white">{sv.area}
+                <span className="text-[10.5px] font-normal tabular-nums text-zinc-500">{sv.peso}</span></span>
+              <span className="block max-w-[220px] text-[11px] leading-snug text-zinc-500">{sv.temas}</span>
+            </button>
+          ))}
+        </div>
+      </section>
 
       <section className="app-card p-4">
         <h2 className="text-sm font-bold text-zinc-900 dark:text-white">Un video en cada universo</h2>

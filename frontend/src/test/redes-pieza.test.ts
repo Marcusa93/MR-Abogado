@@ -81,3 +81,11 @@ describe('motivoFalla sin falla escrita', () => {
     expect(motivoFalla({ instagram_error: null, notas_internas: 'Auditoría: aprobada. Idea central: x\n\nMundo 3D: 5 tomas.' })).toBe('La fábrica no pudo armarla.')
   })
 })
+
+describe('textoParaRehacer', () => {
+  it('deja el título y el guion, sin las notas de la fábrica', async () => {
+    const { textoParaRehacer } = await import('@/components/contenidos/para-revisar')
+    const t = textoParaRehacer({ titulo: 'Despido', cuerpo: null, notas_internas: 'Auditoría: aprobada.\n\n1. Te despiden.\n2. Consultá.\n\nMundo 3D: 5 tomas.\n\nLa fábrica no pudo armar el reel: x' })
+    expect(t).toBe('Despido\n\n1. Te despiden.\n2. Consultá.')
+  })
+})

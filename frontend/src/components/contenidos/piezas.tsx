@@ -56,10 +56,10 @@ const EJEMPLOS: Record<FormatoDialogo, string[]> = {
   ],
 }
 
-export function HacerPiezaDialog({ onClose, formatoInicial = 'historia', estiloInicial = null }: { onClose: () => void; formatoInicial?: FormatoDialogo; estiloInicial?: string | null }) {
+export function HacerPiezaDialog({ onClose, formatoInicial = 'historia', estiloInicial = null, textoInicial = '' }: { onClose: () => void; formatoInicial?: FormatoDialogo; estiloInicial?: string | null; textoInicial?: string }) {
   const hacer = useHacerPieza()
   const [formato, setFormato] = useState<FormatoDialogo>(formatoInicial)
-  const [texto, setTexto] = useState('')
+  const [texto, setTexto] = useState(textoInicial)
   const [conVoz, setConVoz] = useState(false)
   const [caption, setCaption] = useState('')
   // Sin elección explícita: foto o banco en las piezas cortas y «Variar» en el video largo.

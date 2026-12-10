@@ -423,6 +423,13 @@ export function motivoFalla(c: Pick<Contenido, 'instagram_error' | 'notas_intern
   return falla ? falla.replace(/^La fábrica no pudo armar (el|la|los|las) [^:]+:\s*/i, '').slice(0, 220) : 'La fábrica no pudo armarla.'
 }
 
+/** El texto con que se vuelve a pedir una pieza que falló: título y guion, sin las notas técnicas de la fábrica. */
+export function textoParaRehacer(c: Pick<Contenido, 'titulo' | 'cuerpo' | 'notas_internas'>): string {
+  const notas = (c.notas_internas ?? '').split(/\n\s*\n/).map((x) => x.trim())
+    .filter((x) => x && !/^(Mundo 3D|La fábrica no pudo|No se pudo|Auditoría|Estilo de dibujo|Costo)/i.test(x))
+  return [c.titulo, ...(notas.length ? notas : [c.cuerpo ?? ''])].filter(Boolean).join('\n\n').slice(0, 4000)
+}
+
 /** Clave de un título para reconocer versiones de la misma pieza («Te despidieron sin causa: ¿qué te corresponde?» y
  * «Te despidieron sin causa: qué te corresponde» son la misma). */
 export function claveTitulo(t: string): string {
@@ -507,8 +514,13 @@ export function ParaProgramar({ contenidos, onAbrir }: { contenidos: Contenido[]
 }
 
 /** En marcha › lo que falló (con el motivo) y lo que se está fabricando. Solo para mirar. */
-export function EnMarcha({ contenidos, onAbrir, propuestas }: { contenidos: Contenido[]; onAbrir: (c: Contenido) => void; propuestas?: React.ReactNode }) {
+export function EnMarcha({ contenidos, onAbrir, propuestas, onRehacer }: { contenidos: Contenido[]; onAbrir: (c: Contenido) => void; propuestas?: React.ReactNode; onRehacer?: (texto: string) => void }) {
   const { armando, conError } = useMemo(() => pasosDe(contenidos), [contenidos])
+  const actualizar = useUpdateContenido()
+  const archivar = async (c: Contenido) => {
+    try { await actualizar.mutateAsync({ id: c.id, estado: 'archivado' }); toast.success(`«${c.titulo}» archivada`) }
+    catch { toast.error('No se pudo archivar') }
+  }
   const { data: costos = {} } = useCostosContenidos(armando.map((c) => c.id))
   return (
     <div className="space-y-6">
@@ -517,16 +529,29 @@ export function EnMarcha({ contenidos, onAbrir, propuestas }: { contenidos: Cont
           <ul className="space-y-1.5">
             {conError.map((c) => (
               <li key={c.id} id={`pieza-${c.id}`} className="scroll-mt-24">
-                <button type="button" onClick={() => onAbrir(c)}
-                  className="flex w-full items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/[0.05] px-3 py-2 text-left hover:bg-rose-500/[0.09]">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-300" />
-                  <span className="min-w-0">
-                    <span className="block text-[13px] font-semibold text-zinc-900 dark:text-white">{c.titulo} <CodigoPieza id={c.id} /></span>
-                    <span className="line-clamp-2 text-[11.5px] text-rose-700 dark:text-rose-300">
-                      {motivoFalla(c)}
+                <div className="rounded-xl border border-rose-500/30 bg-rose-500/[0.05]">
+                  <button type="button" onClick={() => onAbrir(c)} className="flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-rose-500/[0.09]">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-300" />
+                    <span className="min-w-0">
+                      <span className="block text-[13px] font-semibold text-zinc-900 dark:text-white">{c.titulo} <CodigoPieza id={c.id} /></span>
+                      <span className="line-clamp-2 text-[11.5px] text-rose-700 dark:text-rose-300">
+                        {motivoFalla(c)}
+                      </span>
                     </span>
-                  </span>
-                </button>
+                  </button>
+                  <div className="flex flex-wrap gap-2 px-3 pb-2 pl-9">
+                    {onRehacer && (
+                      <button type="button" onClick={() => onRehacer(textoParaRehacer(c))}
+                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 px-2 py-1 text-[11.5px] font-semibold text-zinc-800 hover:bg-zinc-100 dark:border-white/15 dark:text-zinc-100 dark:hover:bg-white/10">
+                        <Undo2 className="h-3 w-3" /> Hacer de nuevo
+                      </button>
+                    )}
+                    <button type="button" disabled={actualizar.isPending} onClick={() => archivar(c)}
+                      className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-white/10">
+                      <Archive className="h-3 w-3" /> Archivar
+                    </button>
+                  </div>
+                </div>
               </li>
             ))}
           </ul>
