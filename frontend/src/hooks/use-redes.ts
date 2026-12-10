@@ -40,6 +40,8 @@ export interface Resultado {
   url: string | null
   texto: string | null
   miniatura: string | null
+  /** Portada propia de la pieza (contenidos.imagen_url), para lo que no trae miniatura. */
+  portada?: string | null
   publicado_at: string | null
   fecha: string | null
   vistas: number | null
@@ -64,7 +66,16 @@ export function useResultados(dias: number) {
       const { data, error } = await (supabase.from as any)('redes_resultados')
         .select('*').gte('publicado_at', desde).order('publicado_at', { ascending: false }).limit(500)
       if (error) throw error
-      return (data ?? []) as Resultado[]
+      const filas = (data ?? []) as Resultado[]
+      // Sin miniatura guardada (YouTube): la portada propia de la pieza del estudio.
+      const ids = [...new Set(filas.filter((f) => !f.miniatura && f.contenido_id).map((f) => f.contenido_id as string))]
+      if (ids.length) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const { data: cs } = await (supabase.from as any)('contenidos').select('id, imagen_url').in('id', ids)
+        const portada = new Map(((cs ?? []) as { id: string; imagen_url: string | null }[]).map((c) => [c.id, c.imagen_url]))
+        for (const f of filas) if (!f.miniatura && f.contenido_id) f.portada = portada.get(f.contenido_id) ?? null
+      }
+      return filas
     },
   })
 }
