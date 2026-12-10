@@ -96,7 +96,7 @@ describe('miniaturaDe', () => {
     const { rutaReelEnStorage } = await import('@/hooks/use-contenidos')
     const ig = miniaturaDe({ red: 'instagram', externo_id: '1', miniatura: 'redes/instagram/1.jpg' })!
     expect(rutaReelEnStorage(ig)).toBe('redes/instagram/1.jpg')
-    expect(miniaturaDe({ red: 'youtube', externo_id: 'abcDEF12345', miniatura: null })).toBe('https://i.ytimg.com/vi/abcDEF12345/hqdefault.jpg')
+    expect(miniaturaDe({ red: 'youtube', externo_id: '4aa49e2c', miniatura: null, url: 'https://www.youtube.com/watch?v=abcDEF12345' })).toBe('https://i.ytimg.com/vi/abcDEF12345/hqdefault.jpg')
     expect(miniaturaDe({ red: 'tiktok', externo_id: 'x', miniatura: null })).toBeNull()
   })
 })

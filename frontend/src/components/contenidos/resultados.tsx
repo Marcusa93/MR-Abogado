@@ -339,8 +339,12 @@ export default ResultadosPanel
  * La miniatura de una publicación: la guardada en el bucket (privado: ImagenFirmada la firma) o, en YouTube, la que
  * sirve YouTube para el video (no se guarda ninguna).
  */
-export function miniaturaDe(x: { red: string; externo_id: string; miniatura: string | null }): string | null {
+export function miniaturaDe(x: { red: string; externo_id: string; miniatura: string | null; url?: string | null }): string | null {
   if (x.miniatura) return x.miniatura.startsWith('http') ? x.miniatura : urlBanco(x.miniatura)
-  if (x.red === 'youtube' && /^[\w-]{6,20}$/.test(x.externo_id)) return `https://i.ytimg.com/vi/${x.externo_id}/hqdefault.jpg`
+  if (x.red === 'youtube') {
+    // El id del video sale del link (externo_id es el de Upload-Post).
+    const id = x.url?.match(/(?:[?&]v=|youtu\.be\/|\/shorts\/)([\w-]{6,20})/)?.[1]
+    if (id) return `https://i.ytimg.com/vi/${id}/hqdefault.jpg`
+  }
   return null
 }
