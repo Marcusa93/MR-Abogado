@@ -50,8 +50,12 @@ function useActuacion(id: string | null) {
     queryKey: ['caso-actuacion', id],
     enabled: !!id,
     queryFn: async () => {
-      const { data } = await createClient().from('sae_movements').select('id, expediente_id, titulo, fecha, tipo_movimiento').eq('id', id!).maybeSingle()
-      return data as { id: string; expediente_id: string; titulo: string | null; fecha: string | null; tipo_movimiento: string | null } | null
+      const db = createClient()
+      const { data } = await db.from('sae_movements').select('id, expediente_id, titulo, fecha, tipo_movimiento').eq('id', id!).maybeSingle()
+      const m = data as { id: string; expediente_id: string; titulo: string | null; fecha: string | null; tipo_movimiento: string | null } | null
+      if (!m) return null
+      const { data: e } = await db.from('expedientes').select('caratula').eq('id', m.expediente_id).maybeSingle()
+      return { ...m, caratula: (e as { caratula: string | null } | null)?.caratula ?? '' }
     },
   })
 }
@@ -77,7 +81,7 @@ export function DesdeUnCasoDialog({ actuacionInicial, onListo, onClose }: {
   useEffect(() => {
     const a = inicial.data
     if (!a || expediente) return
-    setExpediente({ id: a.expediente_id, caratula: '' })
+    setExpediente({ id: a.expediente_id, caratula: a.caratula })
     setFuente({ tipo: 'movimiento', id: a.id, titulo: a.titulo || 'Actuación', fecha: a.fecha, detalle: a.tipo_movimiento ?? 'actuación' })
   }, [inicial.data, expediente])
 
