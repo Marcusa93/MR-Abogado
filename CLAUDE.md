@@ -237,6 +237,16 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   storyboard (`pideStoryboard` en `auditoria-core.ts`; `STORYBOARD_SIEMPRE=si` lo vuelve a pedir siempre). Crear suma
   «Desde un fallo o una noticia» (carrusel con plantilla) y «Un video por servicio»; se sacaron el plan del mes, el
   guion manual para grabar y los textos por red desde un video de Drive (sin uso).
+- **Contenido desde un caso del estudio (10/12/2026, Marco: «si mando una actuación, que se genere un contenido del caso
+  anonimizado o con el prompt que yo le agregue»):** Crear › «Desde un caso del estudio» o el megáfono de cada actuación
+  (`HacerContenidoBoton` → `/contenidos?tab=crear&actuacion=<id>`) abre `components/contenidos/desde-un-caso.tsx`:
+  1 elegir expediente y actuación, documento o texto pegado; 2 `reels-fabrica` action `caso_anonimo` la lee con los
+  permisos del usuario (RLS) y la cuenta sin datos (`_shared/caso-anonimo.ts`: `ANONIMIZAR_SYSTEM`, y `restos`/`tapar`
+  sacan con reglas fijas los nombres de la carátula y del cliente, DNI, CUIT, expedientes y mails; testeado en
+  `caso-anonimo.test.ts`); Marco lo revisa y corrige; 3 el texto va al diálogo de la pieza de siempre. No se fabrica nada
+  sin ese paso. El mapa de servicios (Calendario) cruza cada área con las consultas de 90 días (y las que vinieron por
+  redes, `consultas.origen`) y las causas en trámite (`cruceDeServicios`). Las guías se corrigen por página desde la app
+  y el motivo de descarte queda en `web_guias.correcciones` (`descarte`), que las guías nuevas leen.
 - **Circuito y costo por pieza (05/12/2026, pedido de Marco: no entendía dónde aprobar y dónde programar):** «Para
   revisar» abre con `Circuito` (`para-revisar.tsx`, `pasosDe`): 1 Aprobar ideas (propuestas; «Aprobar y fabricar» no
   publica), 2 Se fabrica, 3 Para programar (lo terminado sin día: lo hecho a mano), 4 Programado (lista con «No
