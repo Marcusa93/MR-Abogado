@@ -286,3 +286,61 @@ function TarjetaDia({ p, activa, onToggle }: { p: PropuestaContenido; activa: bo
     </button>
   )
 }
+
+// ── Mapa de servicios (etapa 3 del informe) ─────────────────────────────────
+/** La parte del mes que le toca a cada servicio (estrategia del 10/12/2026: más clientes en lo que más consulta trae). */
+export const PESO_SERVICIO: Record<Servicio, number> = { laboral: 30, civil: 30, previsional: 20, familia: 15, penal: 0, estudio: 5 }
+
+/** Cuántas piezas del feed hubo de cada servicio entre `desde` y `hasta` (publicadas o programadas). */
+export function repartoPorServicio(
+  piezas: { titulo: string; cuerpo?: string | null; publicar_el?: string | null; estado?: string; instagram_formato?: string | null; categoria?: string }[],
+  desde: string, hasta: string,
+): Record<Servicio, number> {
+  const r: Record<Servicio, number> = { laboral: 0, civil: 0, previsional: 0, familia: 0, penal: 0, estudio: 0 }
+  for (const c of piezas) {
+    if (c.categoria !== 'instagram' || c.instagram_formato === 'historia') continue
+    if (c.estado !== 'publicado' && c.estado !== 'aprobado') continue
+    if (!c.publicar_el || c.publicar_el < desde || c.publicar_el > hasta) continue
+    r[servicioDe({ titulo: c.titulo, material: c.cuerpo })]++
+  }
+  return r
+}
+
+export function MapaServicios({ contenidos }: { contenidos: Contenido[] }) {
+  const hoy = hoyAR()
+  const desde = sumarDia(hoy, -30)
+  const hasta = sumarDia(hoy, 14)
+  const r = repartoPorServicio(contenidos, desde, hasta)
+  const total = Object.values(r).reduce((a, b) => a + b, 0)
+  const servicios = (Object.keys(SERVICIOS) as Servicio[]).filter((s) => PESO_SERVICIO[s] > 0 || r[s] > 0)
+  return (
+    <section aria-labelledby="mapa-servicios" className="app-card p-4">
+      <h2 id="mapa-servicios" className="text-sm font-bold text-zinc-900 dark:text-white">Qué servicios se están mostrando</h2>
+      <p className="mt-0.5 text-[12px] text-zinc-600 dark:text-zinc-400">
+        Feed publicado y programado del último mes y las próximas dos semanas ({total} piezas). La raya marca la parte que le toca a cada servicio.
+      </p>
+      <ul className="mt-3 space-y-2.5">
+        {servicios.map((s) => {
+          const pct = total ? Math.round((r[s] / total) * 100) : 0
+          const meta = PESO_SERVICIO[s]
+          const falta = meta - pct >= 10
+          return (
+            <li key={s}>
+              <div className="flex items-baseline justify-between text-[12.5px]">
+                <span className="font-semibold text-zinc-800 dark:text-zinc-200">{SERVICIOS[s].nombre}</span>
+                <span className={cn('tabular-nums', falta ? 'font-semibold text-amber-700 dark:text-amber-300' : 'text-zinc-500')}>
+                  {r[s]} · {pct} %{meta ? ` de ${meta} %` : ''}{falta ? ' · falta' : ''}
+                </span>
+              </div>
+              <div className="relative mt-1 h-2.5 rounded-full bg-zinc-200 dark:bg-white/10" role="img"
+                aria-label={`${SERVICIOS[s].nombre}: ${pct} por ciento, objetivo ${meta} por ciento`}>
+                <div className={cn('h-full rounded-full', SERVICIOS[s].barra)} style={{ width: `${Math.min(100, pct)}%` }} />
+                {meta > 0 && <span aria-hidden className="absolute -top-0.5 h-3.5 w-0.5 bg-zinc-900 dark:bg-white" style={{ left: `${meta}%` }} />}
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}

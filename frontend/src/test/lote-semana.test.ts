@@ -23,3 +23,19 @@ describe('diasDeLaSemana', () => {
     expect(diasDeLaSemana(['2027-01-30'], '2026-12-10')).toHaveLength(14)
   })
 })
+
+describe('repartoPorServicio', () => {
+  it('cuenta solo el feed publicado o programado dentro del rango', async () => {
+    const { repartoPorServicio } = await import('@/components/contenidos/lote-semana')
+    const base = { categoria: 'instagram', estado: 'publicado', publicar_el: '2026-12-05' }
+    const r = repartoPorServicio([
+      { ...base, titulo: 'Te despidieron sin causa' },
+      { ...base, titulo: 'Jubilación: qué papeles', estado: 'aprobado' },
+      { ...base, titulo: 'Despido', instagram_formato: 'historia' },
+      { ...base, titulo: 'Despido', estado: 'borrador' },
+      { ...base, titulo: 'Despido', publicar_el: '2026-10-01' },
+    ], '2026-11-10', '2026-12-24')
+    expect(r.laboral).toBe(1)
+    expect(r.previsional).toBe(1)
+  })
+})

@@ -30,7 +30,7 @@ import { BancoEstudioPanel } from '@/components/contenidos/banco-estudio'
 import { OtrasRedesDeContenido } from '@/components/contenidos/otras-redes'
 import { agruparVersiones, EnMarcha, HoyYManana, ParaProgramar, ProximosDias, pasosDe } from '@/components/contenidos/para-revisar'
 import { GuionesParaAprobar, useGuionesVideo } from '@/components/contenidos/guiones-video'
-import { LoteSemana } from '@/components/contenidos/lote-semana'
+import { LoteSemana, MapaServicios } from '@/components/contenidos/lote-semana'
 import { StoryboardsParaAprobar, useStoryboards } from '@/components/contenidos/storyboards'
 import { DondeSale, RedesPieza } from '@/components/contenidos/redes-pieza'
 import { useRedesDePiezas } from '@/hooks/use-redes'
@@ -424,6 +424,7 @@ export default function ContenidosPage() {
 
       {pestana === 'calendario' && (
         <div className="space-y-4">
+          {!isLoading && <MapaServicios contenidos={contenidos} />}
           <div className="segmented inline-flex" role="group" aria-label="Vista del calendario">
             {([
               ['proximos', 'Próximos días', ListIcon], ['grilla', 'Cómo queda el perfil', Grid3x3], ['mes', 'Mes', CalendarDays],
