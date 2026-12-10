@@ -47,3 +47,12 @@ describe('repartoPorServicio con lo publicado a mano', () => {
     expect(r.familia).toBe(1)
   })
 })
+
+describe('nombrePagina', () => {
+  it('nombra las páginas de la guía', async () => {
+    const { nombrePagina } = await import('@/components/contenidos/guias')
+    expect(nombrePagina({ tipo: 'portada', titulo: 'x' }, 0)).toBe('Portada')
+    expect(nombrePagina({ tipo: 'pasos', titulo: 'Cómo pedirla' }, 2)).toBe('3. Cómo pedirla')
+    expect(nombrePagina(undefined, 4)).toBe('Página 5')
+  })
+})

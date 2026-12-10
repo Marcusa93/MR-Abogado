@@ -15,6 +15,8 @@ export interface WebGuia {
   estado: EstadoGuia
   error: string | null
   imagenes: string[]
+  /** Las páginas tal como las escribió la IA (tipo y título), en el mismo orden que `imagenes`. */
+  paginas: { tipo: string; titulo?: string; titulo_guia?: string }[] | null
   pdf_path: string | null
   contenido_id: string | null
   created_at: string
@@ -37,7 +39,7 @@ export function useGuias() {
       const db = createClient() as any
       const [{ data, error }, { data: pedidos }] = await Promise.all([
         db.from('web_guias')
-          .select('id, slug, titulo, bajada, publico, palabra_clave, estado, error, imagenes, pdf_path, contenido_id, created_at, publicada_at')
+          .select('id, slug, titulo, bajada, publico, palabra_clave, estado, error, imagenes, paginas, pdf_path, contenido_id, created_at, publicada_at')
           .neq('estado', 'descartada').order('created_at', { ascending: false }).limit(60),
         db.from('guia_pedidos').select('guia_id').not('guia_id', 'is', null).limit(5000),
       ])

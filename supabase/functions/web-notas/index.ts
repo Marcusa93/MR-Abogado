@@ -17,7 +17,7 @@
 //   guia_corregir  { guia_id, instrucciones }: la rehace y la vuelve a dibujar.
 //   guia_enviar    { guia_id }: le vuelve a mandar la guía a Marco por el bot de contenidos.
 //   guia_publicar  { guia_id } (Marco o el bot): queda en la web y se arma el carrusel que la anuncia.
-//   guia_descartar { guia_id }.
+//   guia_descartar { guia_id, motivo? }: el motivo queda en correcciones.
 //   Aviso de la fábrica (header x-fabrica-secreto): arma el PDF y se la manda a Marco (estado 'en_aprobacion').
 //
 // Nunca publica: publicar lo hace Marco (botón del bot o la app; ver migración web_notas).
@@ -586,7 +586,11 @@ async function modoGuia(
 
   if (modo === 'guia_descartar') {
     if (f.estado === 'publicada' && !(await aprueba())) return json(req, { error: 'Solo Marco baja una guía publicada' }, 403)
-    await admin.from('web_guias').update({ estado: 'descartada' }).eq('id', f.id)
+    // El motivo (10/12/2026, como en propuestas y piezas) queda en el historial de correcciones de la guía.
+    const motivo = typeof body.motivo === 'string' ? body.motivo.trim().slice(0, 300) : ''
+    const historial = [...(Array.isArray(f.correcciones) ? f.correcciones : []),
+      ...(motivo ? [{ at: new Date().toISOString(), descarte: motivo, texto: `Descartada: ${motivo}` }] : [])]
+    await admin.from('web_guias').update({ estado: 'descartada', correcciones: historial }).eq('id', f.id)
     return json(req, { ok: true })
   }
 

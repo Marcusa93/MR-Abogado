@@ -1,10 +1,9 @@
-import { confirmar } from '@/lib/confirmar'
 // Guías para descargar: «comentá DIGITAL y te la mando». Se piden acá o por el bot (/guia …); antes de escribir, la IA
 // le hace a Marco unas preguntas (guia-entrevistas.tsx); después las redacta con su criterio y la normativa de la base,
 // la fábrica dibuja las páginas con el diseño del estudio y llegan a Marco por Telegram.
 // Publicadas, quedan en marcorossi.com.ar/guias y ManyChat manda el link a quien comenta la palabra clave.
 import { useState } from 'react'
-import { BookOpenText, ExternalLink, FileDown, Loader2, MessageCircle, Send, Trash2 } from 'lucide-react'
+import { BookOpenText, ExternalLink, FileDown, Loader2, MessageCircle, PenLine, Send, Trash2, X } from 'lucide-react'
 import { toast } from '@/stores/toast-store'
 import { useAuth } from '@/hooks/use-auth'
 import { type EstadoGuia, useGuiaIA, useGuias, urlGuia, webGuia, type WebGuia } from '@/hooks/use-guias'
@@ -42,8 +41,10 @@ export function GuiasPanel() {
     })
   }
 
-  const accion = (g: WebGuia, modo: 'guia_enviar' | 'guia_publicar' | 'guia_descartar' | 'guia_redibujar', ok: string) =>
-    ia.mutate({ modo, guia_id: g.id }, {
+  const [corrigiendo, setCorrigiendo] = useState<string | null>(null)
+  const [descartando, setDescartando] = useState<string | null>(null)
+  const accion = (g: WebGuia, modo: 'guia_enviar' | 'guia_publicar' | 'guia_descartar' | 'guia_redibujar', ok: string, extra: Record<string, string> = {}) =>
+    ia.mutate({ modo, guia_id: g.id, ...extra }, {
       onSuccess: () => toast.success(ok),
       onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudo'),
     })
@@ -146,21 +147,106 @@ export function GuiasPanel() {
                         Reintentar
                       </button>
                     )}
+                    {(g.estado === 'en_aprobacion' || (g.estado === 'publicada' && esMarco)) && (
+                      <button onClick={() => { setCorrigiendo(corrigiendo === g.id ? null : g.id); setDescartando(null) }} aria-expanded={corrigiendo === g.id}
+                        disabled={ia.isPending} className="btn btn-ghost btn-sm">
+                        <PenLine className="h-3.5 w-3.5" /> Corregir
+                      </button>
+                    )}
                     {(g.estado !== 'publicada' || esMarco) && (
-                      <button
-                        onClick={() => { void confirmar({ titulo: `¿Descartar «${g.titulo}»?`, descripcion: g.estado === 'publicada' ? 'Sale de la web.' : 'No se va a publicar.', confirmar: 'Descartar' }).then((ok) => { if (ok) accion(g, 'guia_descartar', 'Descartada') }) }}
-                        disabled={ia.isPending} className="btn btn-ghost btn-sm text-red-600"
-                      >
+                      <button onClick={() => { setDescartando(descartando === g.id ? null : g.id); setCorrigiendo(null) }} aria-expanded={descartando === g.id}
+                        disabled={ia.isPending} className="btn btn-ghost btn-sm text-red-600">
                         <Trash2 className="h-3.5 w-3.5" /> Descartar
                       </button>
                     )}
                   </div>
+                  {corrigiendo === g.id && (
+                    <CorregirGuia g={g} ocupado={ia.isPending} onCerrar={() => setCorrigiendo(null)}
+                      onEnviar={(instrucciones) => ia.mutate({ modo: 'guia_corregir', guia_id: g.id, instrucciones }, {
+                        onSuccess: () => { toast.success('La reescribo con tus cambios y la vuelvo a dibujar. Te llega por Telegram.'); setCorrigiendo(null) },
+                        onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudo corregir'),
+                      })} />
+                  )}
+                  {descartando === g.id && (
+                    <div className="space-y-2 rounded-xl border border-red-500/30 bg-red-500/[0.04] p-3">
+                      <p className="text-[12.5px] font-semibold text-zinc-800 dark:text-zinc-200">
+                        {g.estado === 'publicada' ? 'Sale de la web. ' : ''}¿Por qué la descartás? Las próximas guías lo tienen en cuenta.
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {MOTIVOS_GUIA.map((m) => (
+                          <button key={m} type="button" disabled={ia.isPending}
+                            onClick={() => { accion(g, 'guia_descartar', 'Descartada', { motivo: m }); setDescartando(null) }}
+                            className="rounded-full border border-zinc-300 px-2.5 py-1 text-[12px] font-semibold text-zinc-800 hover:bg-zinc-100 dark:border-white/15 dark:text-zinc-100 dark:hover:bg-white/10">
+                            {m}
+                          </button>
+                        ))}
+                        <button type="button" onClick={() => setDescartando(null)} className="rounded-full px-2.5 py-1 text-[12px] text-zinc-500 hover:underline">Cancelar</button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </article>
             )
           })}
         </div>
       )}
+    </div>
+  )
+}
+
+const MOTIVOS_GUIA = ['El tema', 'El texto', 'Las imágenes', 'Repetida', 'No es el momento', 'Otro']
+
+/** Cómo se llama cada página de la guía en el corrector. */
+export function nombrePagina(p: { tipo: string; titulo?: string; titulo_guia?: string } | undefined, i: number): string {
+  if (!p) return `Página ${i + 1}`
+  if (p.tipo === 'portada') return 'Portada'
+  if (p.tipo === 'cierre') return 'Cierre'
+  if (p.tipo === 'anuncio') return 'Anuncio'
+  return p.titulo ? `${i + 1}. ${p.titulo}` : `Página ${i + 1}`
+}
+
+/** Corregir la guía entera o una página: la IA la reescribe (guia_corregir) y se vuelve a dibujar. */
+function CorregirGuia({ g, ocupado, onEnviar, onCerrar }: { g: WebGuia; ocupado: boolean; onEnviar: (instrucciones: string) => void; onCerrar: () => void }) {
+  const [pagina, setPagina] = useState<number | null>(null)
+  const [texto, setTexto] = useState('')
+  const total = Math.max(g.imagenes.length, g.paginas?.length ?? 0)
+  const enviar = () => {
+    const t = texto.trim()
+    if (t.length < 3) { toast.error('Contá qué cambiar'); return }
+    onEnviar(pagina === null ? t
+      : `Cambiá solo la página ${pagina + 1} («${nombrePagina(g.paginas?.[pagina], pagina)}»); el resto queda igual. ${t}`)
+  }
+  return (
+    <div className="space-y-2 rounded-xl border border-cyan-500/40 p-3">
+      <div className="flex items-center justify-between">
+        <p className="text-[12.5px] font-semibold text-zinc-800 dark:text-zinc-200">¿Qué cambio?</p>
+        <button type="button" onClick={onCerrar} aria-label="Cerrar" className="rounded-lg p-1 hover:bg-zinc-100 dark:hover:bg-white/10"><X className="h-4 w-4" /></button>
+      </div>
+      <div className="flex gap-1.5 overflow-x-auto pb-1" role="radiogroup" aria-label="Qué parte">
+        <button type="button" role="radio" aria-checked={pagina === null} onClick={() => setPagina(null)}
+          className={cn('flex-none rounded-lg border px-2.5 py-1 text-[12px] font-semibold',
+            pagina === null ? 'border-cyan-500 bg-cyan-500/10 text-cyan-800 dark:text-cyan-200' : 'border-zinc-300 text-zinc-700 dark:border-white/15 dark:text-zinc-300')}>
+          Toda la guía
+        </button>
+        {Array.from({ length: total }, (_, i) => (
+          <button key={i} type="button" role="radio" aria-checked={pagina === i} onClick={() => setPagina(i)}
+            title={nombrePagina(g.paginas?.[i], i)}
+            className={cn('w-16 flex-none overflow-hidden rounded-lg border text-left',
+              pagina === i ? 'border-cyan-500 ring-2 ring-cyan-500/40' : 'border-zinc-300 dark:border-white/15')}>
+            {g.imagenes[i] ? <img src={urlGuia(g.imagenes[i])} alt="" className="aspect-[4/5] w-full object-cover" loading="lazy" />
+              : <span className="block aspect-[4/5] bg-zinc-200 dark:bg-white/10" />}
+            <span className="block truncate px-1 py-0.5 text-[10px] text-zinc-600 dark:text-zinc-400">{nombrePagina(g.paginas?.[i], i)}</span>
+          </button>
+        ))}
+      </div>
+      <textarea value={texto} onChange={(e) => setTexto(e.target.value)} rows={3}
+        aria-label={pagina === null ? 'Qué cambiar en la guía' : `Qué cambiar en ${nombrePagina(g.paginas?.[pagina], pagina)}`}
+        placeholder={pagina === null ? 'Ej.: más corta, sumá un ejemplo de WhatsApp, sacá la comparativa…' : 'Ej.: el paso 2 dice mal el plazo; son 5 días hábiles'}
+        className="w-full rounded-lg border border-zinc-300 bg-transparent px-2.5 py-2 text-[13px] dark:border-white/15" />
+      <button type="button" onClick={enviar} disabled={ocupado} className="btn btn-primary btn-sm">
+        {ocupado ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PenLine className="h-3.5 w-3.5" />}
+        {pagina === null ? 'Reescribir la guía' : 'Reescribir esa página'}
+      </button>
     </div>
   )
 }
