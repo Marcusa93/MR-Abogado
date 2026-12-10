@@ -221,6 +221,13 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   `PedirPropuestas`, video con guion = `HacerPiezaDialog` con `formatoInicial: 'video'`, pieza desde un texto) y «Más
   opciones». Biblioteca: Todo lo hecho (filtros, lista o tablero, «Elegir varias»), Guías, Palabras clave, Ideas y Banco.
   Resultados: `GastoDelMes` arriba. Piezas en `components/contenidos/para-revisar.tsx`.
+  **Informe de flujos (10/12/2026, `docs/contenidos/informe-flujos-contenidos.html`):** Pendientes abre con «Hoy y
+  mañana en las redes» (`HoyYManana`, `piezasDeHoy`); cada pieza muestra cuadritos por red IG/FB/TT/YT o IN
+  (`components/contenidos/redes-pieza.tsx`, `cuadritosDe` puro y testeado en `redes-pieza.test.ts`; `useRedesDePiezas`)
+  en Biblioteca, lo programado y Hoy. Las piezas listas con el mismo título y formato se agrupan (`agruparVersiones`:
+  la más nueva adelante, «Archivarlas» para las anteriores). Los storyboards se aprueban también en la app
+  (`components/contenidos/storyboards.tsx`, `StoryboardsParaAprobar`). `reel_estado` acepta `storyboard` desde la
+  migración `20261210060000` (antes el update fallaba sin aviso y la pieza figuraba «fabricándose»).
 - **Circuito y costo por pieza (05/12/2026, pedido de Marco: no entendía dónde aprobar y dónde programar):** «Para
   revisar» abre con `Circuito` (`para-revisar.tsx`, `pasosDe`): 1 Aprobar ideas (propuestas; «Aprobar y fabricar» no
   publica), 2 Se fabrica, 3 Para programar (lo terminado sin día: lo hecho a mano), 4 Programado (lista con «No
@@ -504,6 +511,22 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   `reproducir`, cambiar un gráfico o corregir una frase (se vuelve a leer solo esa escena; el lugar se renderiza de
   nuevo si cambió su duración). Vence a los 60 días sin uso (`DIAS_REUSO`); `REUSO=no` lo apaga y `REUSO_VERSION`
   fuerza renders nuevos (por ejemplo, si cambian los modelos de la imagen de Modal).
+- **Universo stickman «¿Es legal si…?» (08/12/2026, pedido de Marco con su ejemplo del súper):** muñequitos de palito
+  dibujados con canvas en la VPS (`vps/fabrica-contenidos/stickman`, `@napi-rs/canvas`; sin IA de imagen ni placa), que
+  conviven con el Escenario 3D y conservan sus colores amarillos (Marco: «no cambies los colores»). `video` con
+  `universo: 'stickman'` (Crear › «¿Es legal?»): guion con OK de seis pasos (pregunta, caso, dudas, «Depende…»,
+  «consultá a un abogado», estudio) → director `STICKMAN_SYSTEM` + `leerStickman` (`_shared/stickman-core.ts`, listas
+  cerradas, cifras solo si la voz las dice; test compara con las listas del dibujante) → pieza `stickman` en la VPS
+  (`hacerStickman`: voz por escena, una toma por escena con su duración, armado de `hacerEscenas` con
+  `subtitulos: 'no'` y portada de un cuadro limpio). Elenco de 16 sin barbas; Martín fuera hasta que Marco decida su
+  universo. Detalle y pendientes en `docs/contenidos/stickman.md`.
+- **Universo «Archivo», collage de época (08/12/2026, pedido de Marco con su zip):** orígenes de institutos,
+  etimologías, días de derechos y códigos, con una pregunta a quien mira al final. `video` con `universo: 'archivo'`
+  (Crear › «Archivo»): guion con OK (rigor: lo discutido va como «se suele decir») → director `ARCHIVO_SYSTEM` +
+  `leerArchivo` (`_shared/archivo-core.ts`) → recortes con IA (estilo `recorte` de `ia-imagenes.ts`, con medida por
+  forma) → pieza `archivo` en la VPS (`hacerArchivo`: `archivo/motor.mjs` arma el HTML con GSAP sobre el núcleo del zip,
+  `archivo/render.mjs` lo graba con Chrome, un clip por escena, armado de `hacerEscenas` con `subtitulos: 'no'`).
+  Conserva sus colores (kraft, sepia, rojo). Diagnóstico: action `archivo_tablero`. Detalle en `docs/contenidos/archivo.md`.
 - **Aprobaciones más firmes (06/12/2026, Marco: «venimos produciendo mal o guionando mal»):** cada capítulo de Martín
   se propone en seis pasos numerados (`PASOS_CAPITULO`, `pasosDeCapitulo` en `propuestas-core.ts`: qué pasa, qué lo
   complica, la duda, va al estudio, la regla con su matiz, cierre «Si te pasa algo parecido a Martín…») y el guionista

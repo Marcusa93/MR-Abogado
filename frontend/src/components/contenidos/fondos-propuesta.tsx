@@ -172,7 +172,7 @@ export function FondosPropuesta({ fondos, elegido, onElegir, onAgregar, onQuitar
       <p className="text-[10px] text-zinc-500">
         {!actual ? 'Sin fondo: va el de la marca. Podés agregar uno.'
           : actual.proveedor === 'estudio'
-            ? <>Fondo del banco del estudio{actual.pagina ? ` («${actual.pagina}»)` : ''} · tocalo para verlo en grande</>
+            ? <>Fondo del banco del estudio{actual.pagina && !actual.pagina.includes(':') ? ` («${actual.pagina}»)` : ''} · tocalo para verlo en grande</>
             : <>Fondo de <a href={actual.pagina} target="_blank" rel="noreferrer" className="underline">{actual.autor} en Pixabay</a> · tocalo para verlo en grande</>}
       </p>
       {viendo && <VerFondo f={viendo} elegido={viendo.id === actual?.id} onElegir={() => onElegir(viendo)} onQuitar={() => onQuitar(viendo)} onClose={() => setViendo(null)} />}

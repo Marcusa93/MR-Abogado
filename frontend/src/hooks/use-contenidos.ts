@@ -43,7 +43,7 @@ export interface Contenido {
   instagram_error?: string | null
   instagram_container_id?: string | null
   // "Hacer reels": borrador de un reel que corta la fábrica de la VPS (edge function reels-fabrica).
-  reel_estado?: 'guion' | 'procesando' | 'listo' | 'error' | null
+  reel_estado?: 'guion' | 'storyboard' | 'procesando' | 'listo' | 'error' | null
   reel_trabajo_id?: string | null
   // Piezas que arma la fábrica de contenidos de la VPS desde un texto (reels-fabrica, action 'pieza'):
   // 'historia' se publica como historia; 'carrusel', con las placas de `imagenes`; 'reel' y 'publicacion',
@@ -260,6 +260,10 @@ export function useHacerPieza() {
           ? (estiloVisual === 'foto' ? { action: 'video', texto, estilo: 'real' }
             // 'escenario': escenas armadas en Blender, vestidas y filmadas con IA (universo Escenario).
             : estiloVisual === 'escenario' ? { action: 'video', texto, universo: 'escenario' }
+            // 'stickman': «¿Es legal si…?» con muñequitos dibujados en la VPS (universo stickman).
+            : estiloVisual === 'stickman' ? { action: 'video', texto, universo: 'stickman' }
+            // 'archivo': collage de recortes antiguos (orígenes, etimologías, efemérides, códigos).
+            : estiloVisual === 'archivo' ? { action: 'video', texto, universo: 'archivo' }
               : { action: 'video', texto, estilo_visual: estiloVisual })
           : {
             action: 'pieza', formato, texto, con_voz: conVoz, caption: caption || undefined,

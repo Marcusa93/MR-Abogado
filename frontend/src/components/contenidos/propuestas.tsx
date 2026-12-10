@@ -171,7 +171,7 @@ export function TarjetaPropuesta({ p, sabado = false, onDecidida, registrar }: {
       {esVideo && !esSerie && (
         <label className="flex cursor-pointer items-center gap-2 text-[12px] text-zinc-700 dark:text-zinc-300">
           <input type="checkbox" checked={conVoz} disabled={busy} onChange={(e) => { setConVoz(e.target.checked); guardar({ id: p.id, con_voz: e.target.checked }) }} className="h-4 w-4 accent-cyan-600" />
-          <Mic className="h-3.5 w-3.5" /> Con voz (Daniela)
+          <Mic className="h-3.5 w-3.5" /> Con tu voz
         </label>
       )}
 

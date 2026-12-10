@@ -80,6 +80,7 @@ import { spawn } from 'node:child_process';
 import { cpSync, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -134,6 +135,9 @@ const CIERRE_ESCENAS = 'Primera consulta virtual sin cargo\\NLlevate un diagnós
 // Cierre con el logo animado (plantilla vps/plantillas-video/cierre-logo, renderizada una vez). Si no está, cierre de
 // texto sobre el fondo de la marca.
 const CIERRE_LOGO = process.env.CIERRE_LOGO || join(PLANTILLAS, 'cierre-logo', 'cierre.mp4');
+// Universo stickman: el dibujante (canvas) vive al lado del servidor; npm install en esa carpeta (@napi-rs/canvas).
+const ARCHIVO = process.env.DIR_ARCHIVO || join(dirname(new URL(import.meta.url).pathname), 'archivo');
+const STICKMAN = process.env.DIR_STICKMAN || join(dirname(new URL(import.meta.url).pathname), 'stickman');
 // Videos de fondo: solo de los bancos de stock y del Storage de MR System.
 const HOSTS_FONDO = [
   /^cdn\.pixabay\.com$/, /^pixabay\.com$/, /^videos\.pexels\.com$/, /^images\.pexels\.com$/, /^[a-z0-9]+\.supabase\.co$/,
@@ -988,7 +992,8 @@ async function hacerEscenas(pieza, dirTrabajo) {
     const seg = join(dir, `seg-${i}.mp4`);
     await fondoEscena(e.visual, dir, i, dur, seg);
     segmentos.push(seg);
-    subtitulos.push(...(pieza.subtitulos === 'grandes' ? trozosGrandes(e.texto, t, t + segVoz) : trozosTexto(e.texto, t, t + segVoz)));
+    // 'no': el fondo ya trae sus propios subtítulos (stickman).
+    if (pieza.subtitulos !== 'no') subtitulos.push(...(pieza.subtitulos === 'grandes' ? trozosGrandes(e.texto, t, t + segVoz) : trozosTexto(e.texto, t, t + segVoz)));
     if (e.grafico || e.etiquetas?.length || e.globos?.length) graficos.push({ grafico: e.grafico, etiquetas: e.etiquetas, globos: e.globos, inicio: t, fin: t + dur });
     // Sonido de edición: un soplido en cada corte de cámara y un «pop» cuando entra un gráfico o un globo.
     if (i > 0 && e.cortes) efectos.push({ tipo: 'whoosh', t: t - 0.15 });
@@ -1025,7 +1030,7 @@ async function hacerEscenas(pieza, dirTrabajo) {
   const ass = join(dir, 'subtitulos.ass');
   writeFileSync(ass, assEscenas({
     // Si la primera escena trae su titular, ese es el título (no se pisan).
-    titulo: pieza.escenas[0]?.grafico?.titular ? null : pieza.titulo, subtitulos, duracion: total,
+    titulo: pieza.escenas[0]?.grafico?.titular || pieza.subtitulos === 'no' ? null : pieza.titulo, subtitulos, duracion: total,
     grandes: pieza.subtitulos === 'grandes', graficos,
     cierre: logo ? null : (pieza.cierre ? escaparAss(pieza.cierre) : CIERRE_ESCENAS),
   }));
@@ -1044,7 +1049,8 @@ async function hacerEscenas(pieza, dirTrabajo) {
     // Del video sin subtítulos (mudo), en la mitad de la primera escena: el 3D o el dibujo, limpio, bajo el título.
     const seg = Math.max(0.8, Math.min(4, (pieza.escenas?.[0]?.duracion ?? 3) / 2));
     // Si la portada con imagen falla, la tipográfica (no depende del cuadro); nunca el cuadro suelto sin título.
-    const portada = await hacerPortada(mudo, dir, seg, pieza.titulo, { estilo: 'imagen', serie: pieza.serie, capitulo: pieza.capitulo })
+    // portada_de: un clip limpio aparte (stickman: el cuadro de la escena trae su subtítulo dibujado).
+    const portada = await hacerPortada(pieza.portada_de || mudo, dir, pieza.portada_de ? 1.2 : seg, pieza.titulo, { estilo: 'imagen', serie: pieza.serie, capitulo: pieza.capitulo })
       .catch(async () => hacerPortada(salida, dir, 1.2, pieza.titulo, { estilo: 'tipografica' }));
     await subir(pieza.subir_portada_a, portada, 'image/jpeg');
   }
@@ -1227,6 +1233,134 @@ async function hacerEscenario(pieza, dirTrabajo) {
 }
 
 // ---------------------------------------------------------------------------
+// Archivo (tipo 'archivo', 08/12/2026): collage de época. MR System manda una toma por escena con los recortes ya
+// dibujados con IA (links firmados del bucket); acá se lee la voz de cada escena, se arma el tablero en HTML con GSAP
+// (archivo/motor.mjs), Chrome lo graba cuadro por cuadro (archivo/render.mjs), se corta en un clip por escena y el resto
+// (voz, música, cierre del logo, portada, subida) es el armado de siempre con subtitulos: 'no' (las tiras de papel son
+// los subtítulos).
+// ---------------------------------------------------------------------------
+
+async function hacerArchivo(pieza, dirTrabajo) {
+  const inicio = Date.now();
+  const dir = join(dirTrabajo, pieza.id);
+  mkdirSync(dir, { recursive: true });
+  const render = join(ARCHIVO, 'render.mjs');
+  if (!existsSync(render)) throw new Error('falta el motor del universo Archivo en la VPS');
+  const { armarHtml } = await import(pathToFileURL(join(ARCHIVO, 'motor.mjs')).href);
+  const tablero = join(dir, 'tablero');
+  mkdirSync(tablero, { recursive: true });
+  cpSync(join(ARCHIVO, 'fuentes'), join(tablero, 'fuentes'), { recursive: true });
+  cpSync(join(ARCHIVO, 'gsap.min.js'), join(tablero, 'gsap.min.js'));
+  const { tomas } = pieza.archivo;
+  // 1. Voces (una por escena) y recortes.
+  const voces = [];
+  for (const [i, e] of pieza.escenas.entries()) {
+    const ruta = join(dir, `voz-${i}.wav`);
+    voces.push({ ruta, seg: await locucion(e.texto, dir, ruta, pieza) });
+  }
+  let t = 0;
+  const escenas = [];
+  for (const [i, x] of tomas.entries()) {
+    const piezas = [];
+    for (const [k, p] of (x.piezas || []).entries()) {
+      const ext = (/\.(png|jpe?g|webp)(\?|$)/i.exec(p.url) || [, 'jpg'])[1].toLowerCase();
+      const archivo = `r${i}-${k}.${ext}`;
+      try { await descargar(p.url, join(tablero, archivo)); piezas.push({ src: archivo, forma: p.forma }); } catch (e) {
+        console.warn(`[contenidos] archivo ${pieza.id}: recorte ${i}-${k} sin bajar (${String(e.message || e).slice(0, 120)})`);
+      }
+    }
+    const seg = voces[i].seg;
+    const dur = Math.max(2.5, seg + 0.35); // igual que hacerEscenas: cada clip dura lo que su escena
+    escenas.push({ ...x, piezas, texto: pieza.escenas[i].texto, seg, inicio: t, fin: t + dur });
+    t += dur;
+  }
+  const html = join(tablero, 'index.html');
+  writeFileSync(html, armarHtml({ escenas, duracion: t }));
+  // 2. Chrome lo graba (unos 9 minutos por minuto de video con dos núcleos).
+  const mudo = join(dir, 'tablero.mp4');
+  await correr(process.execPath, [render, html, mudo], { timeout: 45 * 60_000 });
+  // 3. Un clip por escena.
+  const conVoz = [];
+  for (const [i, e] of escenas.entries()) {
+    const clip = join(dir, `archivo-${i}.mp4`);
+    await correr('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-ss', e.inicio.toFixed(3), '-i', mudo,
+      '-t', (e.fin - e.inicio).toFixed(3), '-an', ...X264, clip]);
+    conVoz.push({ texto: e.texto, voz_lista: voces[i], visual: { tipo: 'video', ruta: clip, sostener: true } });
+  }
+  // 4. Portada: el primer grupo con sus recortes, sin las tiras (el título lo pone la portada del estudio).
+  let portadaDe = null;
+  try {
+    const primero = escenas.findLast((e) => !e.final && e.grupo === escenas[0].grupo) || escenas[0];
+    const jpg = join(dir, 'portada-archivo.jpg');
+    await correr(process.execPath, [render, html, '--portada', String(Math.max(0.5, primero.fin - 0.4)), jpg], { timeout: 2 * 60_000 });
+    portadaDe = join(dir, 'portada-archivo.mp4');
+    await correr('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-loop', '1', '-i', jpg, '-t', '2', '-vf', 'scale=1080:1920,setsar=1,fps=30', ...X264, portadaDe]);
+  } catch (e) {
+    console.warn(`[contenidos] archivo ${pieza.id}: portada con el cuadro de siempre (${String(e.message || e).slice(0, 160)})`);
+    portadaDe = null;
+  }
+  const hecho = await hacerEscenas({ ...pieza, tipo: 'escenas', subtitulos: 'no', escenas: conVoz, portada_de: portadaDe }, dirTrabajo);
+  return { ...hecho, segundos: Math.round((Date.now() - inicio) / 1000), reusado: { voces: pieza._voz?.reusadas || 0 } };
+}
+
+// ---------------------------------------------------------------------------
+// Stickman «¿Es legal si…?» (tipo 'stickman', 08/12/2026): una toma dibujada por escena con canvas (stickman/), sin IA
+// de imagen ni placa. Cada toma dura lo que su voz; el subtítulo lo dibuja el propio estilo (Archivo Black) y el resto
+// (voz, música, cierre del logo, portada, subida) es el armado de siempre con subtitulos: 'no'.
+// ---------------------------------------------------------------------------
+
+/** La frase de la escena en uno o dos subtítulos, repartidos según las palabras, dentro de lo que dura la voz. */
+function subtitulosStick(texto, seg) {
+  const t = String(texto).trim();
+  const palabras = t.split(/\s+/);
+  if (palabras.length <= 9) return [[0, seg, t]];
+  const corte = t.slice(0, Math.floor(t.length * 0.65)).search(/[,.;:?!]\s[^,.;:?!]*$/);
+  let a, b;
+  if (corte > t.length * 0.25) { a = t.slice(0, corte + 1).trim(); b = t.slice(corte + 1).trim(); }
+  else { const m = Math.ceil(palabras.length / 2); a = palabras.slice(0, m).join(' '); b = palabras.slice(m).join(' '); }
+  const k = a.split(/\s+/).length / palabras.length;
+  return [[0, seg * k, a], [seg * k + 0.02, seg, b]];
+}
+
+async function hacerStickman(pieza, dirTrabajo) {
+  const inicio = Date.now();
+  const dir = join(dirTrabajo, pieza.id);
+  mkdirSync(dir, { recursive: true });
+  const render = join(STICKMAN, 'render.mjs');
+  if (!existsSync(render)) throw new Error('falta el dibujante stickman en la VPS');
+  const { franja, tomas } = pieza.stickman;
+  const escenas = [];
+  for (const [i, e] of pieza.escenas.entries()) {
+    const voz = join(dir, `voz-${i}.wav`);
+    const seg = await locucion(e.texto, dir, voz, pieza);
+    const dur = Math.max(2.5, seg + 0.35);
+    const spec = join(dir, `stick-${i}.json`);
+    writeFileSync(spec, JSON.stringify({
+      franja, subtitulos: subtitulosStick(e.texto, seg),
+      tomas: [{ ...tomas[i], desde: 0, hasta: dur, destello: i > 0 }],
+    }));
+    const clip = join(dir, `stick-${i}.mp4`);
+    await correr(process.execPath, [render, spec, clip], { timeout: 5 * 60_000 });
+    escenas.push({ texto: e.texto, voz_lista: { ruta: voz, seg }, visual: { tipo: 'video', ruta: clip, sostener: true } });
+  }
+  // La portada sale de la primera toma sin subtítulo ni franja (el título lo pone la portada del estudio).
+  let portadaDe = null;
+  try {
+    const spec = join(dir, 'stick-portada.json');
+    // Sin títulos, carteles ni etiquetas amarillas: la portada va a la grilla y pasa el control estético del estudio.
+    const objetos = (tomas[0].objetos || []).filter((o) => !['precio', 'versus', 'signos', 'exclamacion', 'sello'].includes(o.tipo));
+    writeFileSync(spec, JSON.stringify({ subtitulos: [], tomas: [{ ...tomas[0], desde: 0, hasta: 2, titulo: undefined, carteles: [], globo: undefined, objetos }] }));
+    portadaDe = join(dir, 'stick-portada.mp4');
+    await correr(process.execPath, [render, spec, portadaDe], { timeout: 60_000 });
+  } catch (e) {
+    console.warn(`[contenidos] stickman ${pieza.id}: portada con el cuadro de siempre (${String(e.message || e).slice(0, 160)})`);
+    portadaDe = null;
+  }
+  const hecho = await hacerEscenas({ ...pieza, tipo: 'escenas', subtitulos: 'no', escenas, portada_de: portadaDe }, dirTrabajo);
+  return { ...hecho, segundos: Math.round((Date.now() - inicio) / 1000), reusado: { voces: pieza._voz?.reusadas || 0 } };
+}
+
+// ---------------------------------------------------------------------------
 // Storyboard (tipo 'storyboard', 06/12/2026): antes de producir un video del Escenario, un cuadro real del medio de
 // cada plano (Blender con CUADRO_3D=planos, Eevee a mitad de resolución en la VPS, sin voz ni Modal: gratis) y las
 // páginas con el formato de la hoja de Marco (plantilla storyboard: Escena, Plano, Duración, cuadro, Acción, Diálogo
@@ -1345,6 +1479,8 @@ async function procesar(id, pedido) {
       estado.estado = 'procesando';
       try {
         const hecho = pieza.tipo === 'escenario' ? await hacerEscenario(pieza, dirTrabajo)
+          : pieza.tipo === 'stickman' ? await hacerStickman(pieza, dirTrabajo)
+          : pieza.tipo === 'archivo' ? await hacerArchivo(pieza, dirTrabajo)
           : pieza.tipo === 'storyboard' ? await hacerStoryboard(pieza, dirTrabajo)
           : pieza.tipo === 'imagenes' ? await hacerImagenes(pieza, dirTrabajo)
           : pieza.tipo === 'escenas' ? await hacerEscenas(pieza, dirTrabajo)
@@ -1403,6 +1539,7 @@ function validar(p) {
   if (p.piezas.length > MAX_PIEZAS) return `máximo ${MAX_PIEZAS} piezas por trabajo`;
   for (const x of p.piezas) {
     if (!x?.id || !/^[\w-]{1,64}$/.test(String(x.id))) return 'cada pieza necesita un id simple';
+    if (x.portada_de) return `la portada de ${x.id} la elige la fábrica`;
     if (x.tipo === 'escenario') {
       if (!Array.isArray(x.escenas) || x.escenas.length < 2 || x.escenas.length > MAX_ESCENAS) return `la pieza ${x.id} necesita de 2 a ${MAX_ESCENAS} escenas`;
       if (x.escenas.some((e) => !e || typeof e.texto !== 'string' || !e.texto.trim() || e.texto.length > 400 || e.visual || e.voz_lista)) {
@@ -1414,6 +1551,31 @@ function validar(p) {
         || (m.partes != null && !partesValidas(m.partes, x.escenas.length))) {
         return `el mundo 3D de ${x.id} no es válido (una toma por escena)`;
       }
+      if (!/^https:\/\//.test(x.subir_video_a || '')) return `a la pieza ${x.id} le falta subir_video_a`;
+      if (x.musica && !hostPermitido(x.musica.url || '')) return `la música de ${x.id} no viene del banco`;
+      continue;
+    }
+    if (x.tipo === 'archivo') {
+      if (!Array.isArray(x.escenas) || x.escenas.length < 4 || x.escenas.length > MAX_ESCENAS) return `la pieza ${x.id} necesita de 4 a ${MAX_ESCENAS} escenas`;
+      if (x.escenas.some((e) => !e || typeof e.texto !== 'string' || !e.texto.trim() || e.texto.length > 400 || e.visual || e.voz_lista)) {
+        return `cada escena de ${x.id} necesita solo un texto de hasta 400 caracteres`;
+      }
+      const ar = x.archivo;
+      if (!ar || typeof ar !== 'object' || !Array.isArray(ar.tomas) || ar.tomas.length !== x.escenas.length
+        || ar.tomas.some((t) => !t || typeof t !== 'object' || Array.isArray(t) || !Array.isArray(t.piezas) || t.piezas.length > 3
+          || t.piezas.some((p) => !p || !hostPermitido(p.url || '')))) return `el tablero de ${x.id} no es válido (una toma por escena, recortes del bucket)`;
+      if (!/^https:\/\//.test(x.subir_video_a || '')) return `a la pieza ${x.id} le falta subir_video_a`;
+      if (x.musica && !hostPermitido(x.musica.url || '')) return `la música de ${x.id} no viene del banco`;
+      continue;
+    }
+    if (x.tipo === 'stickman') {
+      if (!Array.isArray(x.escenas) || x.escenas.length < 2 || x.escenas.length > MAX_ESCENAS) return `la pieza ${x.id} necesita de 2 a ${MAX_ESCENAS} escenas`;
+      if (x.escenas.some((e) => !e || typeof e.texto !== 'string' || !e.texto.trim() || e.texto.length > 400 || e.visual || e.voz_lista)) {
+        return `cada escena de ${x.id} necesita solo un texto de hasta 400 caracteres`;
+      }
+      const st = x.stickman;
+      if (!st || typeof st !== 'object' || !Array.isArray(st.tomas) || st.tomas.length !== x.escenas.length
+        || st.tomas.some((t) => !t || typeof t !== 'object' || Array.isArray(t))) return `las tomas stickman de ${x.id} no son válidas (una por escena)`;
       if (!/^https:\/\//.test(x.subir_video_a || '')) return `a la pieza ${x.id} le falta subir_video_a`;
       if (x.musica && !hostPermitido(x.musica.url || '')) return `la música de ${x.id} no viene del banco`;
       continue;

@@ -11,6 +11,7 @@ import {
   BookOpen, Video, Hash, LayoutGrid, List as ListIcon, ChevronLeft, ChevronRight,
   CalendarDays, CalendarRange, FolderOpen, Clapperboard, ImagePlus, Clock, Scissors,
   Inbox, Library, Wand2, Factory, Film, Camera, PenLine, Lightbulb, BarChart3, BookOpenText, MessageSquareText, Grid3x3, CheckSquare, Archive,
+  PersonStanding, Box, ScrollText, Palette,
 } from 'lucide-react'
 import {
   useContenidos, useCreateContenido, useUpdateContenido, useDeleteContenido,
@@ -26,8 +27,11 @@ import { HacerPiezaDialog } from '@/components/contenidos/piezas'
 import { PedirPropuestas, PropuestasEnMarcha, PropuestasPanel } from '@/components/contenidos/propuestas'
 import { BancoEstudioPanel } from '@/components/contenidos/banco-estudio'
 import { OtrasRedesDeContenido } from '@/components/contenidos/otras-redes'
-import { Circuito, EnMarcha, ParaProgramar, ProximosDias, pasosDe, type PasoCircuito } from '@/components/contenidos/para-revisar'
+import { Circuito, EnMarcha, HoyYManana, ParaProgramar, ProximosDias, pasosDe, type PasoCircuito } from '@/components/contenidos/para-revisar'
 import { GuionesParaAprobar, useGuionesVideo } from '@/components/contenidos/guiones-video'
+import { StoryboardsParaAprobar, useStoryboards } from '@/components/contenidos/storyboards'
+import { RedesPieza } from '@/components/contenidos/redes-pieza'
+import { useRedesDePiezas } from '@/hooks/use-redes'
 import { GastoDelMes } from '@/components/contenidos/estado-sistema'
 import { GuiasPanel } from '@/components/contenidos/guias'
 import { useEntrevistasGuia, useGuias } from '@/hooks/use-guias'
@@ -276,6 +280,7 @@ export default function ContenidosPage() {
   const [verPublicadas, setVerPublicadas] = useState(false)
   const [vistaCalendario, setVistaCalendario] = useState<VistaCalendario>('proximos')
   const [piezaFormato, setPiezaFormato] = useState<'historia' | 'video'>('historia')
+  const [piezaEstilo, setPiezaEstilo] = useState<string | null>(null)
   const videoInputRef = useRef<HTMLInputElement>(null)
   const [genStage, setGenStage] = useState<string | null>(null)
   const [filtrosOpen, setFiltrosOpen] = useState(false)
@@ -387,12 +392,13 @@ export default function ContenidosPage() {
 
   // Cuántas cosas esperan el OK (pestaña Pendientes) y cuántas fallaron (En marcha).
   const { data: guionesVideo = [] } = useGuionesVideo()
+  const { data: storyboards = [] } = useStoryboards()
   const { data: guias = [] } = useGuias()
   const { data: entrevistas = [] } = useEntrevistasGuia()
   const pasos = useMemo(() => pasosDe(contenidos), [contenidos])
   const guiasEsperando = guias.filter((g) => g.estado === 'en_aprobacion').length + entrevistas.filter((e) => e.estado === 'preguntando').length
   const pendientesRevisar = propuestas.filter((p) => p.estado === 'propuesta').length + pasos.listas.length + pasos.linkedin.length
-    + guionesVideo.filter((g) => g.estado === 'esperando').length + guiasEsperando
+    + guionesVideo.filter((g) => g.estado === 'esperando').length + storyboards.filter((s) => s.estado === 'esperando').length + guiasEsperando
   const conProblemas = pasos.conError.length + propuestas.filter((p) => p.estado === 'error').length
   const propuestasEnMarcha = propuestas.some((p) => p.estado !== 'propuesta')
   const irAPaso = (paso: PasoCircuito) => {
@@ -515,8 +521,10 @@ export default function ContenidosPage() {
 
       {pestana === 'pendientes' && (
         <div className="space-y-6">
+          {!isLoading && <HoyYManana contenidos={contenidos} onAbrir={abrirContenido} onVerProblemas={() => irA('marcha')} />}
           <EntradaModoSabado contenidos={contenidos} onAbrir={abrirContenido} />
           <GuionesParaAprobar />
+          <StoryboardsParaAprobar />
           <PropuestasPanel />
           {isLoading ? cargando : <ParaProgramar contenidos={contenidos} onAbrir={abrirContenido} />}
           {guiasEsperando > 0 && (
@@ -601,7 +609,8 @@ export default function ContenidosPage() {
         <div className="space-y-6">
           <CrearPanel
             pedirPropuestas={<PedirPropuestas />}
-            onVideo={() => { setPiezaFormato('video'); setPiezaOpen(true) }}
+            onVideo={() => { setPiezaFormato('video'); setPiezaEstilo(null); setPiezaOpen(true) }}
+            onUniverso={(estilo) => { setPiezaFormato('video'); setPiezaEstilo(estilo); setPiezaOpen(true) }}
             onPieza={() => { setPiezaFormato('historia'); setPiezaOpen(true) }}
             onReels={() => setReelsOpen(true)}
             onGuion={() => setGuionDialogOpen(true)}
@@ -703,7 +712,7 @@ export default function ContenidosPage() {
       {dialogOpen && <ContenidoDialog editing={editing} defaultPublicarEl={initialPublicarEl} onClose={() => { setDialogOpen(false); setEditing(null); setInitialPublicarEl('') }} />}
       {guionDialogOpen && <GuionReelDialog onClose={() => setGuionDialogOpen(false)} />}
       {reelsOpen && <HacerReelsDialog onClose={() => setReelsOpen(false)} />}
-      {piezaOpen && <HacerPiezaDialog formatoInicial={piezaFormato} onClose={() => setPiezaOpen(false)} />}
+      {piezaOpen && <HacerPiezaDialog formatoInicial={piezaFormato} estiloInicial={piezaEstilo} onClose={() => setPiezaOpen(false)} />}
       {viewingGuion && <GuionReelViewer contenido={viewingGuion} onClose={() => setViewingGuion(null)} />}
       {calendarioOpen && (
         <CalendarioGenerarDialog
@@ -778,6 +787,7 @@ function ListaContenidos({ contenidos, onAbrir, onEliminar, seleccion, onToggle 
   contenidos: Contenido[]; onAbrir: (c: Contenido) => void; onEliminar: (id: string) => void
   seleccion?: Set<string> | null; onToggle?: (id: string) => void
 }) {
+  const { data: redes = {} } = useRedesDePiezas(contenidos.map((c) => c.id))
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
       {contenidos.map((c) => {
@@ -823,9 +833,10 @@ function ListaContenidos({ contenidos, onAbrir, onEliminar, seleccion, onToggle 
             )}
             <div className="mt-auto pt-2.5">
               <EstadoPipeline estado={c.estado} bar={tema.bar} />
+              {c.categoria !== 'linkedin' && <RedesPieza c={c} filas={redes[c.id]} className="mt-2" />}
               <div className="flex items-center justify-between gap-2 mt-2">
-                <p className="text-[11px] font-medium tabular-nums text-zinc-500">
-                  {c.publicar_el ? <>📅 {formatDate(c.publicar_el)}</> : ESTADO_LABEL[c.estado]}
+                <p className="inline-flex items-center gap-1 text-[11px] font-medium tabular-nums text-zinc-500">
+                  {c.publicar_el ? <><CalendarDays className="h-3 w-3" /> {formatDate(c.publicar_el)}</> : ESTADO_LABEL[c.estado]}
                 </p>
                 <div className="flex items-center gap-1 opacity-60 transition-opacity group-hover:opacity-100">
                   <button onClick={() => onAbrir(c)} className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-[var(--brand-accent)] dark:hover:bg-white/[0.06]" title={guion ? 'Ver guion' : 'Editar'}>
@@ -846,6 +857,14 @@ function ListaContenidos({ contenidos, onAbrir, onEliminar, seleccion, onToggle 
 
 // ── Crear: una tarjeta por forma de hacer contenido ──────────────────────────
 
+// Los universos a la vista (informe de flujos, 10/12/2026): antes estaban escondidos entre los estilos de dibujo.
+const UNIVERSOS_CREAR: { estilo: string; nombre: string; para: string; ejemplo: string; icono: React.ComponentType<{ className?: string }>; fondo: string }[] = [
+  { estilo: 'stickman', nombre: '¿Es legal si…?', para: 'Llegar a gente nueva', ejemplo: 'Una duda cotidiana con muñequitos: «¿es legal que no te registren?».', icono: PersonStanding, fondo: 'bg-amber-300 text-zinc-900' },
+  { estilo: 'escenario', nombre: 'Escena 3D', para: 'Que se identifiquen', ejemplo: 'Una historia en 3D: alguien con un problema que llega al estudio.', icono: Box, fondo: 'bg-sky-700 text-white' },
+  { estilo: 'archivo', nombre: 'Archivo', para: 'Autoridad y fechas', ejemplo: 'El origen de un derecho o una palabra, en collage de época.', icono: ScrollText, fondo: 'bg-[#cdb284] text-[#2a1a0e]' },
+  { estilo: 'variar', nombre: 'Ilustrado', para: 'Explicar paso a paso', ejemplo: 'Un trámite o un plazo explicado por escenas con dibujos.', icono: Palette, fondo: 'bg-cyan-600 text-white' },
+]
+
 function TarjetaCrear({ icono: Icono, titulo, detalle, children }: {
   icono: React.ComponentType<{ className?: string }>; titulo: string; detalle: string; children: React.ReactNode
 }) {
@@ -863,8 +882,8 @@ function TarjetaCrear({ icono: Icono, titulo, detalle, children }: {
   )
 }
 
-function CrearPanel({ pedirPropuestas, onVideo, onPieza, onReels, onGuion, onPlanMes, onAMano, onIdeas, desdeVideo }: {
-  pedirPropuestas: React.ReactNode; onVideo: () => void; onPieza: () => void; onReels: () => void; onGuion: () => void
+function CrearPanel({ pedirPropuestas, onVideo, onUniverso, onPieza, onReels, onGuion, onPlanMes, onAMano, onIdeas, desdeVideo }: {
+  pedirPropuestas: React.ReactNode; onVideo: () => void; onUniverso: (estilo: string) => void; onPieza: () => void; onReels: () => void; onGuion: () => void
   onPlanMes: () => void; onAMano: () => void; onIdeas: () => void; desdeVideo: React.ReactNode
 }) {
   return (
@@ -883,6 +902,22 @@ function CrearPanel({ pedirPropuestas, onVideo, onPieza, onReels, onGuion, onPla
           <button onClick={onPieza} className="btn btn-primary btn-sm"><Wand2 className="h-4 w-4" /> Crear pieza</button>
         </TarjetaCrear>
       </div>
+
+      <section className="app-card p-4">
+        <h2 className="text-sm font-bold text-zinc-900 dark:text-white">Un video en cada universo</h2>
+        <p className="mt-0.5 text-[12px] text-zinc-500">Cada universo cumple una función: elegí el que sirve para el tema. Primero llega el guion para aprobar.</p>
+        <div className="mt-3 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+          {UNIVERSOS_CREAR.map((u) => (
+            <button key={u.estilo} type="button" onClick={() => onUniverso(u.estilo)}
+              className="group flex flex-col rounded-xl border border-zinc-200 p-3 text-left transition hover:border-cyan-500 hover:bg-cyan-500/5 dark:border-white/10">
+              <span className={cn('mb-2 grid h-16 place-items-center rounded-lg', u.fondo)}><u.icono className="h-7 w-7" /></span>
+              <span className="text-[13px] font-bold text-zinc-900 dark:text-white">{u.nombre}</span>
+              <span className="text-[11.5px] font-semibold text-cyan-700 dark:text-cyan-300">{u.para}</span>
+              <span className="mt-1 text-[11.5px] leading-snug text-zinc-500">{u.ejemplo}</span>
+            </button>
+          ))}
+        </div>
+      </section>
 
       <details className="app-card p-4">
         <summary className="cursor-pointer text-sm font-bold text-zinc-900 dark:text-white">Más opciones</summary>

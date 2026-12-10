@@ -15,7 +15,7 @@ import { ESTILOS_VISUALES, esEstiloVisual } from './estilos-visuales.ts'
 const KLEIN = '@cf/black-forest-labs/flux-2-klein-4b'
 const SCHNELL = '@cf/black-forest-labs/flux-1-schnell'
 
-export type EstiloImagen = 'foto' | 'ilustrado'
+export type EstiloImagen = 'foto' | 'ilustrado' | 'recorte'
 
 /** Lo que se agrega a cada pedido según el estilo. Siempre sin texto, logos ni caras reconocibles. */
 export const ESTILOS_IMAGEN: Record<EstiloImagen, string> = {
@@ -27,6 +27,11 @@ export const ESTILOS_IMAGEN: Record<EstiloImagen, string> = {
     'flat 2D vector illustration, clean simple shapes, soft gradients, storybook editorial style, cinematic lighting, ' +
     'color palette of deep navy blue (#0a1929), soft teal (#66accc) and warm amber accents, simple characters with ' +
     'minimal faces, vertical composition, no text, no letters, no numbers, no logos, no watermarks',
+  // Universo Archivo (08/12/2026): recortes de revista o libro antiguo para el collage (archivo-core.ts).
+  recorte:
+    'antique 19th century print cut out from an old book or magazine, sepia and faded ink, visible halftone dot ' +
+    'texture and paper grain, engraving or old photograph look, single clear subject, plain light background, ' +
+    'no text, no letters, no numbers, no captions, no logos, no watermarks, no frame',
 }
 /** Compatibilidad. */
 export const ESTILO_IMAGEN = ESTILOS_IMAGEN.foto
@@ -65,6 +70,7 @@ const OPENROUTER_IMAGENES = 'https://openrouter.ai/api/v1/images'
 const MODELO_OPENROUTER: Record<EstiloImagen, string> = {
   ilustrado: 'recraft/recraft-v4.1-flash-v2',
   foto: 'qwen/qwen-image-2.1-turbo',
+  recorte: 'recraft/recraft-v4.1-flash-v2',
 }
 
 /** ¿Se pueden generar imágenes con IA? (Cloudflare, gratis, o OpenRouter, centavos). */
@@ -72,7 +78,7 @@ export function iaImagenesDisponible(): boolean {
   return cloudflareConfigurado() || !!Deno.env.get('OPENROUTER_API_KEY')
 }
 
-async function porOpenRouter(prompt: string, estilo: EstiloImagen): Promise<Uint8Array | null> {
+async function porOpenRouter(prompt: string, estilo: EstiloImagen, aspecto = '9:16'): Promise<Uint8Array | null> {
   const key = Deno.env.get('OPENROUTER_API_KEY')
   if (!key) return null
   const res = await fetchOpenRouter(`imagen-ia-${estilo}`, OPENROUTER_IMAGENES, {
@@ -81,7 +87,7 @@ async function porOpenRouter(prompt: string, estilo: EstiloImagen): Promise<Uint
       'Content-Type': 'application/json', Authorization: `Bearer ${key}`,
       'HTTP-Referer': 'https://app.marcorossi.com.ar', 'X-Title': 'MR Abogado Contenidos',
     },
-    body: JSON.stringify({ model: MODELO_OPENROUTER[estilo], prompt, aspect_ratio: '9:16', n: 1, response_format: 'b64_json' }),
+    body: JSON.stringify({ model: MODELO_OPENROUTER[estilo], prompt, aspect_ratio: aspecto, n: 1, response_format: 'b64_json' }),
     signal: AbortSignal.timeout(90_000),
   }).catch((e) => { console.warn('[ia-imagenes] openrouter:', e instanceof Error ? e.message : e); return null })
   if (!res) return null
@@ -136,25 +142,28 @@ async function correr(modelo: string, init: RequestInit): Promise<Uint8Array | n
  */
 export async function generarImagenIA(
   prompt: string, estilo: EstiloImagen = 'foto', estiloVisual?: string,
+  forma: 'vertical' | 'horizontal' | 'cuadrada' = 'vertical',
 ): Promise<{ bytes: Uint8Array; modelo: string } | null> {
+  const [ancho, alto] = forma === 'horizontal' ? [1344, 768] : forma === 'cuadrada' ? [1024, 1024] : [768, 1344]
+  const aspecto = forma === 'horizontal' ? '16:9' : forma === 'cuadrada' ? '1:1' : '9:16'
   // Ilustrado: el estilo de dibujo elegido (estilos-visuales.ts); si no viene, el plano de siempre.
   const sufijo = estilo === 'ilustrado' && esEstiloVisual(estiloVisual) ? ESTILOS_VISUALES[estiloVisual].imagen : ESTILOS_IMAGEN[estilo]
   const completo = `${sufijo}. ${prompt.trim().slice(0, 600)}`
   // IA_DIBUJOS=recraft: los dibujos salen de Recraft (más estilo editorial, centavos); Cloudflare queda de respaldo.
   if (estilo === 'ilustrado' && Deno.env.get('IA_DIBUJOS') === 'recraft') {
-    const b = await porOpenRouter(completo, estilo)
+    const b = await porOpenRouter(completo, estilo, aspecto)
     if (b) return { bytes: b, modelo: MODELO_OPENROUTER[estilo] }
   }
   if (!cloudflareConfigurado()) {
-    const b = await porOpenRouter(completo, estilo)
+    const b = await porOpenRouter(completo, estilo, aspecto)
     return b ? { bytes: b, modelo: MODELO_OPENROUTER[estilo] } : null
   }
   const t0 = Date.now()
 
   const form = new FormData()
   form.append('prompt', completo)
-  form.append('width', '768')
-  form.append('height', '1344')
+  form.append('width', String(ancho))
+  form.append('height', String(alto))
   let bytes = await correr(KLEIN, { method: 'POST', body: form }).catch(() => null)
   let modelo = KLEIN
   if (!bytes) {
@@ -165,7 +174,7 @@ export async function generarImagenIA(
   }
   if (!bytes) {
     // Cloudflare no pudo (cupo del día agotado, caído): OpenRouter.
-    const b = await porOpenRouter(completo, estilo)
+    const b = await porOpenRouter(completo, estilo, aspecto)
     return b ? { bytes: b, modelo: MODELO_OPENROUTER[estilo] } : null
   }
   registrarCosto('imagen-ia-cloudflare', modelo, { costo_usd: 0 }, Date.now() - t0)

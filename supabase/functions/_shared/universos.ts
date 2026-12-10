@@ -6,7 +6,7 @@
 // Cada etapa toma solo lo suyo (no la biblia entera): el guion, `reglasGuion`; el dibujo, `continuidadImagen`; la
 // fábrica, `musicaDe`. Sin APIs de Deno: lo testea vitest desde frontend/src/test/universos.test.ts.
 
-export type IdUniverso = 'institucional' | 'explicativo' | 'escenario'
+export type IdUniverso = 'institucional' | 'explicativo' | 'escenario' | 'stickman' | 'archivo'
 
 export interface Personaje {
   id: string
@@ -125,6 +125,46 @@ export const UNIVERSOS: Record<IdUniverso, BibliaUniverso> = {
     ],
     musica: { etiquetas: ['escenario', 'cinematica', 'ambiente'], volumen: 0.2, animo: 'liviana y en movimiento, pulso suave, que no tape la voz' },
     prohibido: ['logos o marcas', 'nombres de empresas o personas reales', 'cifras que no diga la voz', 'violencia'],
+  },
+  stickman: {
+    nombre: 'Stickman «¿Es legal si…?»',
+    para: 'videos cortos de muñequitos de palito que plantean una duda cotidiana y terminan en «consultá a un abogado»',
+    // Conserva sus propios colores (Marco, 08/12/2026: «no cambies los colores»): amarillo en títulos y precios.
+    paleta: { fondo: '#f2ece0', texto: '#16181b', acento: '#f6c445', apoyo: '#e0564f' },
+    letra: 'Archivo Black: subtítulo grande abajo, título amarillo con borde negro, franja oscura arriba «¿Es legal?»',
+    camara: 'fija con un acercamiento suave; destello blanco en cada corte; sacudón en el golpe de efecto',
+    ritmo: 'una toma por frase, de 3 a 5 segundos; corta en cuanto cambia la idea',
+    personajes: [],
+    guion: [
+      'FORMATO «¿ES LEGAL SI…?», de 25 a 45 segundos, en este orden: 1) La pregunta, tal cual la diría cualquiera («¿Es legal que el súper te cobre más que el precio de la góndola?»). 2) El caso corto: una persona con nombre (Lucía, Norma, Don Carlos, Laura, Diego, Valeria, Rodrigo) en una situación concreta y cotidiana, en presente, con el dato que la complica. 3) Las dudas: dos o tres preguntas que se haría ella («¿Tiene que pagar la diferencia? ¿Y si ya pagó?»). 4) «Depende…»: de qué depende, en una o dos frases, sin dar la respuesta cerrada ni prometer resultados. 5) «Ante cualquier duda, consultá a un abogado.» 6) «Estudio Jurídico Marco Rossi. Primera consulta virtual sin cargo.»',
+      'De 7 a 9 escenas de 6 a 16 palabras cada una (una frase). Voz en off que le habla a quien mira; la persona del caso puede decir una frase corta entre comillas.',
+      'Cada escena se tiene que poder dibujar: alguien hace algo (mira un precio, paga, recibe un mensaje, se agarra la cabeza, firma). Nada abstracto.',
+      'Si hay plata, montos redondos dichos en palabras o en cifras simples («mil pesos», «mil cuatrocientos»).',
+      'La protagonista no es Martín (su universo está pendiente) ni nadie real.',
+    ].join('\n'),
+    lugares: ['casa', 'súper y caja', 'comercio', 'repartición pública', 'tribunales', 'banco', 'mesa de entradas', 'oficina', 'calle', 'estudio jurídico'],
+    musica: { etiquetas: ['stickman', 'divertida', 'ukelele', 'liviana'], volumen: 0.16, animo: 'liviana y simpática, pulso marcado, que no tape la voz' },
+    prohibido: ['logos o marcas', 'nombres de empresas o personas reales', 'cifras que no diga la voz', 'respuestas cerradas («sí, es legal»)', 'prometer resultados'],
+  },
+  archivo: {
+    nombre: 'Archivo (collage de época)',
+    para: 'videos de orígenes de institutos del derecho, etimologías, días en que se celebran derechos y códigos, que terminan en una pregunta a quien mira y el estudio',
+    // Conserva los colores del collage de Marco (08/12/2026): papel kraft, tinta sepia y rojo de imprenta.
+    paleta: { fondo: '#cdb284', texto: '#2a1a0e', acento: '#8a1a10', apoyo: '#2c2a6a' },
+    letra: 'IM Fell English para fechas y palabras, Petit Formal Script en las tiras de papel rasgado; la palabra clave en rojo',
+    camara: 'un solo tablero; la cámara viaja de un grupo de recortes al siguiente y al final abre a todo el tablero',
+    ritmo: 'una frase por escena; los recortes caen mientras se dicen y quedan respirando',
+    personajes: [],
+    guion: [
+      'FORMATO «ARCHIVO», de 35 a 60 segundos, en este orden: 1) El gancho: una pregunta o un dato que sorprende sobre la palabra, el instituto, la fecha o el código («¿Sabías de dónde viene la palabra salario?»). 2) El origen, en dos a cuatro escenas, en orden de tiempo: de dónde viene, quién, cuándo y por qué, con una imagen concreta por escena (un objeto, un lugar, una escena de época). 3) El puente al presente: qué dice hoy la ley argentina sobre eso, en una o dos frases y con la norma solo si la conocés con certeza (Ley de Contrato de Trabajo 20.744, Código Civil y Comercial, Constitución Nacional). 4) La pregunta a quien mira, de su vida cotidiana y ligada al tema («¿Tuviste problemas en tu trabajo? ¿Alguna vez no te pagaron el sueldo?»). 5) «Estudio Jurídico Marco Rossi. Primera consulta virtual sin cargo.»',
+      'De 7 a 10 escenas de 8 a 18 palabras cada una (una frase). Voz en off que cuenta, en presente o pasado, como una buena anécdota.',
+      'RIGOR: solo hechos históricos y etimologías que figuran en diccionarios (RAE, Corominas) o en la historia del derecho. Si una historia es discutida o no está probada (salario y sal, trabajo y tripalium), decilo así: «se suele decir», «según la historia más contada», «hay quien lo discute». Nada de fechas, nombres ni cifras inventadas; si no estás seguro de un año, no lo digas.',
+      'Cada escena se tiene que poder ilustrar con un recorte antiguo: un objeto, un lugar, una escena o un retrato de época. Nada abstracto.',
+      'Nada de personas vivas ni de Martín: figuras históricas fallecidas hace mucho o gente anónima de época.',
+    ].join('\n'),
+    lugares: ['roman forum', 'old courtroom', '19th century factory', 'congress building of Argentina', 'old library with law books', 'colonial Tucumán street'],
+    musica: { etiquetas: ['archivo', 'documental', 'piano', 'cuerdas', 'ambiente'], volumen: 0.16, animo: 'de documental, piano o cuerdas suaves, que no tape la voz' },
+    prohibido: ['logos o marcas', 'personas vivas', 'fechas, nombres o cifras que no estén probados', 'etimologías dudosas contadas como hechos', 'prometer resultados'],
   },
 }
 

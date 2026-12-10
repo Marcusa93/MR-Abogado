@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Informe de flujos de Contenidos</title>
+<meta name="claude:search" content="Informe de procesos, flujos y diseño del sistema de contenidos de un estudio jurídico. Muestra la línea de producción actual y la propuesta como un diagrama de estaciones, el diagnóstico con datos reales, las recomendaciones en dos versiones y maquetas de pantallas de celular. Se parece a una auditoría de UX con prototipos.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE trabajo: informe para el dueño del estudio, claro y directo
+   IDEA una línea de producción dibujada como diagrama de estaciones: cada parada roja es un toque de Marco
+   PICTURE la línea de hoy (seis paradas rojas) contra la propuesta (una), y maquetas de celular de las pantallas nuevas
+   COLOUR blanco, navy del logo #0A1F3D, azul #3F7FCB, celeste #66ACCC; rojo solo para toques y fallas, verde para publicado
+   TYPE Montserrat (la letra de los reels del estudio) + Inter
+   LAYOUT título y cifras arriba, la línea a todo el ancho, después diagnóstico, recomendaciones v1 y v2, maquetas y plan */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#07111f);--ink:light-dark(#0a1f3d,#e8eef6);--soft:light-dark(#4a5a70,#a9b6c8);--line:light-dark(#dde4ec,#1f3350);--panel:light-dark(#f3f6fa,#0d1c31);--blue:#3f7fcb;--cel:#66accc;--red:#d43b3b;--ok:#1f9d6b;--warn:#c98a00;--navy:#0a1f3d}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Montserrat,system-ui,sans-serif;letter-spacing:-.02em;line-height:1.1;text-wrap:balance;margin:0}
+h1{font-size:clamp(30px,4.6vw,48px);font-weight:800}
+h2{font-size:clamp(24px,3vw,32px);font-weight:800;margin-bottom:14px}
+h3{font-size:18px;font-weight:700;margin-bottom:6px}
+p{margin:0 0 12px;max-width:70ch}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.hero{background:var(--navy);color:#fff}
+.hero p{color:#c9d6e6}
+.nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(9.5em,1fr));gap:10px;margin-top:22px}
+.num{background:#10294d;border-radius:12px;padding:12px 14px}
+.num b{display:block;font:800 clamp(28px,4vw,40px)/1 Montserrat,sans-serif;color:var(--cel)}
+.num.r b{color:#ff7b7b}
+.num span{font-size:13.5px;color:#c9d6e6}
+nav.scroll{display:flex;gap:8px;overflow-x:auto;padding:12px max(5vw,16px);border-bottom:1px solid var(--line);background:var(--bg)}
+nav.scroll a{flex:none;color:var(--ink);text-decoration:none;font-size:14px;font-weight:600;padding:8px 12px;border-radius:99px;background:var(--panel)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+.lineas{display:grid;gap:18px}
+.linea{background:var(--panel);border-radius:16px;padding:18px}
+.linea h3 span{font-weight:600;color:var(--soft);font-size:15px}
+.track{display:flex;align-items:flex-start;position:relative;margin-top:16px}
+.track::before{content:"";position:absolute;left:12px;right:12px;top:11px;height:8px;border-radius:4px;background:var(--line)}
+.linea.nueva .track::before{background:var(--cel)}
+.st{flex:1;position:relative;text-align:center;font-size:13px;padding:0 3px;color:var(--soft)}
+.st i{display:block;width:30px;height:30px;margin:0 auto 6px;border-radius:50%;background:var(--bg);border:5px solid var(--blue);position:relative}
+.st.t i{border-color:var(--red);background:var(--red)}
+.st.t i::after{content:"M";position:absolute;inset:0;display:grid;place-items:center;font:800 11px Montserrat,sans-serif;color:#fff}
+.st.v i{border-color:var(--warn)}
+.st.m i{border-color:var(--red);border-style:dashed}
+.st b{display:block;color:var(--ink);font-weight:600}
+.ley{display:flex;flex-wrap:wrap;gap:14px;font-size:13.5px;color:var(--soft);margin-top:12px}
+.ley em{font-style:normal;display:inline-flex;align-items:center;gap:6px}
+.ley em::before{content:"";width:12px;height:12px;border-radius:50%;border:3px solid var(--blue)}
+.ley .a::before{background:var(--red);border-color:var(--red)}.ley .b::before{border-color:var(--warn)}.ley .c::before{border-color:var(--red);border-style:dashed}
+@media(max-width:600px){.track{flex-direction:column;gap:10px}.track::before{left:12px;right:auto;top:8px;bottom:8px;width:8px;height:auto}.st{display:flex;gap:10px;text-align:left;align-items:center}.st i{margin:0;flex:none}}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px}
+.card{border:1px solid var(--line);border-radius:14px;padding:16px}
+.card .ev{font-size:13.5px;color:var(--soft);border-top:1px dashed var(--line);padding-top:8px;margin-top:8px}
+.tag{display:inline-block;font-size:12.5px;font-weight:600;border-radius:99px;padding:2px 9px;margin-right:6px;background:var(--panel);color:var(--soft)}
+.tag.f{color:#fff;background:var(--blue)}.tag.p{color:#fff;background:var(--navy)}.tag.d{color:var(--navy);background:var(--cel)}
+:root[data-theme=dark] .tag.p{background:#25446e}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13.5px;color:var(--soft);font-weight:600}
+td.v1{color:var(--soft)}
+.scroll{overflow-x:auto}
+.phones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:22px;align-items:start}
+.phone{background:#0b1830;color:#e6edf6;border-radius:30px;padding:14px 12px 16px;border:6px solid #1b2c47;font-size:13.5px;max-width:330px;margin:0 auto;width:100%}
+.phone .bar{display:flex;justify-content:space-between;font-size:12px;color:#8fa2bb;padding:0 8px 8px}
+.phone h4{font:700 17px Montserrat,sans-serif;margin:4px 6px 10px}
+.cap{font-size:13.5px;color:var(--soft);text-align:center;margin-top:8px;max-width:330px;margin-inline:auto}
+.blk{background:#12264a;border-radius:14px;padding:10px;margin-bottom:8px}
+.row{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.mut{color:#8fa2bb;font-size:12.5px}
+.dots{display:flex;gap:5px}
+.dot{width:24px;height:24px;border-radius:7px;display:grid;place-items:center;font:700 10px Inter;color:#fff;background:#2a3f62}
+.dot.ok{background:var(--ok)}.dot.pr{background:var(--blue)}.dot.er{background:var(--red)}.dot.no{background:transparent;border:1px dashed #4a6088;color:#6f84a3}
+.btn{display:inline-block;border-radius:10px;padding:7px 11px;font-weight:600;font-size:13px;background:#fff;color:var(--navy)}
+.btn.g{background:#1d355c;color:#e6edf6}
+.sem{display:grid;grid-template-columns:44px repeat(7,minmax(0,1fr));gap:4px;font-size:11px;text-align:center}
+.sem div{border-radius:6px;padding:5px 0}
+.c-lab{background:#3f7fcb}.c-civ{background:#66accc;color:#0a1f3d}.c-pre{background:#8a7fd6}.c-fam{background:#2fae8a}.c-est{background:#5b6f8f}.c-vac{border:1px dashed #4a6088;color:#6f84a3}
+.thumb{height:118px;border-radius:10px;background:linear-gradient(160deg,#1e4f8f,#0a1f3d);display:flex;align-items:flex-end;padding:8px;font:700 15px Montserrat,system-ui,sans-serif;margin-bottom:8px}
+.chk{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+.chk span{font-size:11.5px;border-radius:99px;padding:2px 8px;background:#173a2f;color:#7fe0b5}
+.chk span.w{background:#3a2f12;color:#ffd36b}
+.seg{display:flex;gap:4px;margin-bottom:8px}.seg span{flex:1;text-align:center;border-radius:8px;padding:5px 0;background:#1d355c;font-size:12px}.seg span.on{background:#fff;color:var(--navy);font-weight:600}
+ol.plan{padding-left:0;list-style:none;margin:0;display:grid;gap:12px}
+ol.plan li{display:grid;grid-template-columns:auto 1fr;gap:14px;align-items:start;border-left:6px solid var(--cel);padding:4px 0 4px 14px}
+ol.plan li b.w{font:800 15px Montserrat,sans-serif;color:var(--blue);white-space:nowrap}
+.fix{border-left:6px solid var(--red)}
+footer{font-size:13.5px;color:var(--soft)}
+</style>
+</head>
+<body>
+<header class="band hero"><div class="wrap">
+<h1>Contenidos produce mucho y publica poco: el cuello está en las aprobaciones, no en la fábrica</h1>
+<p style="margin-top:14px">Relevamiento del 10/12/2026 sobre la app en producción, la base de datos y el código. Un video puede pedirle a Marco hasta seis toques; esta semana hay piezas terminadas de sobra y ninguna programada.</p>
+<div class="nums">
+<div class="num r"><b>31</b><span>cosas esperando su OK</span></div>
+<div class="num r"><b>16</b><span>piezas terminadas sin fecha</span></div>
+<div class="num r"><b>0</b><span>programadas de hoy en adelante</span></div>
+<div class="num"><b>6</b><span>toques máximos por video</span></div>
+<div class="num"><b>18</b><span>versiones del reel de despido en 30 días</span></div>
+<div class="num"><b>3 de 4</b><span>envíos a TikTok sin subir</span></div>
+</div>
+</div></header>
+<nav class="scroll" aria-label="Secciones">
+<a href="#linea">La línea</a><a href="#diagnostico">Diagnóstico</a><a href="#recomendaciones">Recomendaciones</a><a href="#maquetas">Maquetas</a><a href="#plan">Plan</a><a href="#arreglos">Arreglos ya</a>
+</nav>
+
+<section class="band" id="linea"><div class="wrap">
+<h2>La línea de producción, hoy y propuesta</h2>
+<p>Cada parada roja es un momento en que el sistema se detiene hasta que Marco toca un botón. El caso es un capítulo de Martín que viene de una propuesta.</p>
+<div class="lineas">
+<div class="linea"><h3>Hoy <span>· 3 OK, 2 vetos y 1 tarea manual</span></h3>
+<div class="track">
+<div class="st t"><i></i><b>Idea</b>OK del lote</div>
+<div class="st t"><i></i><b>Guion</b>OK si no trae los 6 pasos</div>
+<div class="st t"><i></i><b>Storyboard</b>OK solo por Telegram</div>
+<div class="st"><i></i><b>Fábrica</b>voz, 3D, armado</div>
+<div class="st v"><i></i><b>Programada</b>aviso con veto</div>
+<div class="st v"><i></i><b>18:00</b>control con veto</div>
+<div class="st m"><i></i><b>TikTok</b>subir a mano</div>
+</div></div>
+<div class="linea nueva"><h3>Propuesta <span>· 1 OK por semana y vetos solo si algo sale mal</span></h3>
+<div class="track">
+<div class="st t"><i></i><b>Lote del sábado</b>un OK para toda la semana</div>
+<div class="st"><i></i><b>Guion</b>auditor jurídico y del universo</div>
+<div class="st"><i></i><b>Fábrica</b>con reintento solo</div>
+<div class="st"><i></i><b>Control</b>estético y de grilla</div>
+<div class="st"><i></i><b>Hueco libre</b>se programa solo</div>
+<div class="st"><i></i><b>Todas las redes</b>IG, FB, TikTok, YouTube</div>
+</div></div>
+</div>
+<div class="ley"><em class="a">toque de Marco</em><em class="b">veto: solo si quiere frenar</em><em class="c">tarea manual</em><em>automático</em></div>
+</div></section>
+
+<section class="band" id="diagnostico" style="background:var(--panel)"><div class="wrap">
+<h2>Diagnóstico: ocho problemas, con la prueba de cada uno</h2>
+<div class="grid2">
+<div class="card"><span class="tag f">Flujo</span><h3>Lo terminado no sale solo</h3><p>Una pieza hecha a mano queda «sin fecha» hasta que alguien toca «Programar». Mientras tanto, la semana está vacía.</p><div class="ev">16 piezas listas, 0 programadas, 16 huecos en «La semana».</div></div>
+<div class="card"><span class="tag f">Flujo</span><h3>Demasiadas paradas por video</h3><p>Idea, guion y storyboard se aprueban por separado. El storyboard no existe en la app: solo se aprueba por Telegram.</p><div class="ev">El storyboard no aparece en ninguna pantalla de la app; solo lo menciona un test.</div></div>
+<div class="card"><span class="tag p">Proceso</span><h3>Versiones repetidas que ensucian</h3><p>Cada prueba o reintento crea una pieza nueva con el mismo título. Pendientes se llena de copias y no se sabe cuál es la buena.</p><div class="ev">Despido: 11 + 4 + 3 piezas. Heladera: 7 + 4. Jubilación: 3.</div></div>
+<div class="card"><span class="tag p">Proceso</span><h3>TikTok depende de la memoria</h3><p>El video llega por Telegram para subirlo a mano y la app no deja marcarlo como subido.</p><div class="ev">contenido_redes, 30 días: TikTok con 3 pendientes y 1 publicado.</div></div>
+<div class="card"><span class="tag d">Diseño</span><h3>No hay una vista de «qué salió dónde»</h3><p>El estado de Facebook, TikTok y YouTube solo se ve al abrir el editor de cada pieza. Instagram y LinkedIn van por otro lado, y el link de lo publicado no se muestra.</p><div class="ev">Las tarjetas de Biblioteca muestran solo la etiqueta «Instagram».</div></div>
+<div class="card"><span class="tag d">Diseño</span><h3>Tarjetas pesadas y repetidas</h3><p>Cada propuesta repite el texto completo, el bloque «Editar con IA» con cuatro botones, el «Por qué», la «Fuente» y una línea técnica. Revisar seis capítulos lleva unas veinte pantallas.</p><div class="ev">Etiquetas internas a la vista: «escenario-3d:f-5-1», «Con voz (Daniela)».</div></div>
+<div class="card"><span class="tag f">Flujo</span><h3>Los universos están escondidos</h3><p>Stickman, Archivo y Escena 3D figuran como un «estilo de dibujo» más, mezclados con acuarela o plastilina. El lote de la semana trajo seis capítulos de Martín y nada de los otros universos.</p><div class="ev">Feed propuesto: 6 de 6 capítulos de Martín. Crear no tiene stickman ni Archivo publicados.</div></div>
+<div class="card"><span class="tag p">Proceso</span><h3>Errores sin motivo ni salida</h3><p>Si la fábrica falla, el motivo queda en una nota interna y la tarjeta dice «La fábrica no pudo armarla». Una pieza estuvo más de 40 minutos «armándose» sin reintento.</p><div class="ev">Resultados › Qué falló: 1 pieza; Fábrica: 1 hace más de 40 minutos.</div></div>
+</div>
+<p style="margin-top:16px">También: los contadores no coinciden entre Pendientes, «Revisar de a una» y Telegram. «Ideas» nombra dos cosas distintas. Para sacar una pieza hay cinco palabras (Descartar, No publicar, Archivar, A borrador, Eliminar). Y no se sabe qué trae clientes: de 23 consultas del mes, 18 no tienen cargado cómo nos conocieron.</p>
+</div></section>
+
+<section class="band" id="recomendaciones"><div class="wrap">
+<h2>Recomendaciones: primera versión y versión mejorada</h2>
+<p>La primera pasada salió del diagnóstico. Al revisarla apareció un problema: casi todo agregaba pantallas a una página que ya está sobrecargada. El problema no es dónde está cada decisión sino cuántas hay. La segunda versión elimina decisiones en lugar de reubicarlas.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Tema</th><th>Versión 1</th><th>Versión 2, la que se recomienda</th></tr></thead>
+<tbody>
+<tr><td><b>Aprobar</b></td><td class="v1">Juntar todas las aprobaciones en Pendientes y sumar el storyboard a la app.</td><td>Un solo OK por semana: el lote del sábado. El guion y el storyboard pasan a ser por excepción: llegan solo en tres casos: el auditor marca algo moderado o grave, una cita queda para revisar, o el servicio todavía no tiene criterio del estudio cargado.</td></tr>
+<tr><td><b>Programar</b></td><td class="v1">Destacar el botón «Programar todas».</td><td>Que «sin fecha» deje de existir. Todo lo que nació de una idea aprobada entra solo al primer hueco que le corresponde por formato y servicio; las pruebas y lo hecho a mano esperan un toque. Marco conserva el veto del día anterior a las 18:00.</td></tr>
+<tr><td><b>Ver las redes</b></td><td class="v1">Agregar el estado por red a cada tarjeta.</td><td>Una ficha por pieza con su línea de vida: idea, guion, fabricada, programada, y cinco cuadritos (IG, FB, TikTok, YouTube, LinkedIn) con estado y link. Los mismos cuadritos en todas las listas.</td></tr>
+<tr><td><b>Cómo queda</b></td><td class="v1">Vista previa por red.</td><td>Vista previa solo donde cambia algo (título de YouTube, texto de TikTok), y en cada pieza un semáforo de controles (jurídico, estético, grilla) que explica por qué puede salir sin mirarla.</td></tr>
+<tr><td><b>Copias</b></td><td class="v1">Limpiar los duplicados.</td><td>Evitarlos: las versiones se agrupan bajo una pieza («versión 3 de 5»). La elegida queda y las otras se archivan solas a los 7 días.</td></tr>
+<tr><td><b>Crear</b></td><td class="v1">Mostrar los universos en Crear.</td><td>Crear por objetivo: primero el servicio a empujar (laboral, civil, previsional, familia), después el universo como tarjeta con imagen. La semana tipo reparte servicios y universos sola.</td></tr>
+<tr><td><b>Errores</b></td><td class="v1">Mostrar el motivo de la falla.</td><td>Motivo en lenguaje claro y una salida de un toque: Reintentar, Rehacer o Descartar. Si la fábrica se traba más de 40 minutos, reintenta sola una vez antes de avisar.</td></tr>
+<tr><td><b>Telegram</b></td><td class="v1">Igualar los botones de la app y de Telegram.</td><td>Repartir los papeles: Telegram avisa solo excepciones y manda el lote del sábado; la app es el lugar para mirar. Menos mensajes y cada uno pide algo concreto.</td></tr>
+<tr><td><b>Medir</b></td><td class="v1">Más gráficos en Resultados.</td><td>Medir consultas, no vistas: una palabra clave por servicio y «Cómo nos conoció» obligatorio. Resultados empieza por «qué trajo consultas este mes».</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section class="band" id="maquetas" style="background:var(--panel)"><div class="wrap">
+<h2>Maquetas de las pantallas nuevas</h2>
+<p>En celular, que es donde Marco revisa. Los datos son de muestra, tomados de las piezas reales.</p>
+<div class="phones">
+<div><div class="phone"><div class="bar"><span>9:41</span><span>Contenidos</span></div>
+<h4>Hoy, jueves 10</h4>
+<div class="blk"><div class="row"><b>Sale hoy</b><span class="mut">2 piezas</span></div>
+<div class="row" style="margin-top:8px"><span>18:00 · Martín y el alquiler</span><div class="dots"><span class="dot pr">IG</span><span class="dot pr">FB</span><span class="dot pr">TT</span><span class="dot pr">YT</span></div></div>
+<div class="row" style="margin-top:6px"><span>10:00 · Historia jubilación</span><div class="dots"><span class="dot ok">IG</span><span class="dot ok">FB</span><span class="dot no">TT</span><span class="dot no">YT</span></div></div></div>
+<div class="blk" style="border:1px solid #6b2a2a"><div class="row"><b>Necesita algo</b><span class="mut">1</span></div><p class="mut" style="margin:6px 0">«Despido sin causa»: la voz no se generó dos veces.</p><span class="btn">Reintentar</span> <span class="btn g">Descartar</span></div>
+<div class="blk"><div class="row"><b>La semana</b><span class="mut">11 de 12 lugares</span></div>
+<div class="sem" style="margin-top:8px"><span></span><span>J</span><span>V</span><span>S</span><span>D</span><span>L</span><span>M</span><span>M</span>
+<span class="mut">Feed</span><div class="c-lab">Lab</div><div class="c-civ">Civ</div><div class="c-pre">Pre</div><div class="c-fam">Fam</div><div class="c-lab">Lab</div><div class="c-civ">Civ</div><div class="c-vac">+</div>
+<span class="mut">Feed</span><div class="c-civ">Civ</div><div class="c-lab">Lab</div><div class="c-est">Est</div><div class="c-pre">Pre</div><div class="c-fam">Fam</div><div class="c-lab">Lab</div><div class="c-pre">Pre</div></div></div>
+</div><p class="cap">Inicio de Contenidos: lo que sale hoy en cada red, lo único que necesita a Marco y la semana coloreada por servicio.</p></div>
+
+<div><div class="phone"><div class="bar"><span>9:41</span><span>Ficha</span></div>
+<div class="thumb">A Martín le llegó la heladera rota</div>
+<div class="row"><span class="mut">Capítulo 3D · Civil · consumidor</span><span class="mut">US$ 3,10</span></div>
+<div class="chk"><span>Jurídico: OK</span><span>Estético: OK</span><span>Grilla: OK</span><span class="w">Cita a revisar</span></div>
+<div class="blk"><b>Dónde sale</b>
+<div class="row" style="margin-top:8px"><span class="dot ok">IG</span><span style="flex:1">Publicado 08/12 · ver</span><span class="mut">77 me gusta</span></div>
+<div class="row" style="margin-top:6px"><span class="dot ok">YT</span><span style="flex:1">Short publicado · ver</span><span class="mut">1.148 vistas</span></div>
+<div class="row" style="margin-top:6px"><span class="dot pr">TT</span><span style="flex:1">Sale hoy 18:00</span><span class="mut">auto</span></div>
+<div class="row" style="margin-top:6px"><span class="dot er">FB</span><span style="flex:1">Falta conectar la página</span><span class="mut">Conectar</span></div></div>
+<div class="blk"><b>Línea de vida</b><p class="mut" style="margin:6px 0 0">Idea 06/12 · Guion auditado · Fabricado en 38 min · Programado solo · Publicado 08/12</p></div>
+</div><p class="cap">Ficha de la pieza: controles, cada red con su estado y link, y la historia completa en una línea.</p></div>
+
+<div><div class="phone"><div class="bar"><span>9:41</span><span>Sábado</span></div>
+<h4>La semana que viene</h4>
+<div class="seg"><span class="on">Ideas 12</span><span>Avisos 1</span></div>
+<div class="blk"><div class="row"><span class="tag f" style="margin:0">Laboral</span><span class="mut">Stickman · lunes</span></div><b style="display:block;margin:6px 0">¿Es legal que no te registren?</b><p class="mut" style="margin:0">Arranque: pregunta. Cierre: «Comentá DESPIDO».</p></div>
+<div class="blk"><div class="row"><span class="tag d" style="margin:0">Civil</span><span class="mut">Martín 3D · martes</span></div><b style="display:block;margin:6px 0">Martín y el choque en la avenida</b><p class="mut" style="margin:0">6 pasos · sin cifras · fuente: consultas</p></div>
+<div class="blk"><div class="row"><span class="tag" style="margin:0;background:#8a7fd6;color:#fff">Previsional</span><span class="mut">Archivo · sábado</span></div><b style="display:block;margin:6px 0">De dónde viene la jubilación</b><p class="mut" style="margin:0">Efeméride · «se suele decir»</p></div>
+<div class="row" style="margin-top:10px"><span class="btn" style="flex:1;text-align:center">Aprobar la semana</span></div>
+<p class="mut" style="margin:8px 2px 0">Tocá una para cambiarla o descartarla. Lo demás corre solo.</p>
+</div><p class="cap">El único OK de la semana: tarjetas cortas con servicio, universo y día. El detalle se abre al tocar.</p></div>
+</div>
+</div></section>
+
+<section class="band" id="plan"><div class="wrap">
+<h2>Plan en cuatro etapas, de mayor a menor impacto</h2>
+<ol class="plan">
+<li><b class="w">Etapa 1</b><div><h3>Que salga solo</h3><p>Programación automática de todo lo terminado; agrupar versiones y archivar copias; un OK por semana con guion y storyboard por excepción; TikTok y Shorts sin tope con Upload-Post Basic. Es lo que destraba la semana vacía.</p></div></li>
+<li><b class="w">Etapa 2</b><div><h3>Ver todo de un vistazo</h3><p>Inicio «Hoy» (maqueta 1), ficha de la pieza con sus redes y su línea de vida (maqueta 2), y los cinco cuadritos por red en todas las listas. Pendientes pasa a ser el lote del sábado (maqueta 3).</p></div></li>
+<li><b class="w">Etapa 3</b><div><h3>Crear por servicio</h3><p>Mapa de servicios con pesos semanales, universos como tarjetas con imagen, stickman y Archivo en la semana tipo, y una palabra clave por servicio.</p></div></li>
+<li><b class="w">Etapa 4</b><div><h3>Medir consultas</h3><p>«Cómo nos conoció» obligatorio, Resultados que empieza por las consultas que trajo cada servicio y cada universo, y propuestas que se ajustan a eso.</p></div></li>
+</ol>
+</div></section>
+
+<section class="band" id="arreglos" style="background:var(--panel)"><div class="wrap">
+<h2>Arreglos que conviene hacer ya</h2>
+<div class="grid2">
+<div class="card fix"><h3>El estado «storyboard» no se guarda</h3><p>La función escribe <code>reel_estado = 'storyboard'</code>, pero la base solo acepta guion, procesando, listo o error. El cambio falla sin aviso y la pieza figura «fabricándose» mientras espera el OK. Se arregla con una migración que agregue el valor.</p></div>
+<div class="card fix"><h3>Textos y etiquetas viejos</h3><p>«Lee Daniela» en el diálogo de video y «Con voz (Daniela)» en las historias, cuando la voz es la de Marco; nombres internos de fondos a la vista.</p></div>
+<div class="card fix"><h3>Contadores que no cuadran</h3><p>Pendientes suma las entrevistas de guías; «Revisar de a una» no cuenta los guiones de video. Un solo cálculo para todos.</p></div>
+<div class="card fix"><h3>Tipos de la base desactualizados</h3><p>Las tablas de contenidos no están en los tipos del frontend y los hooks las usan sin control. Regenerarlos evita errores silenciosos como el del storyboard.</p></div>
+</div>
+</div></section>
+<footer class="band"><div class="wrap">Fuentes: app.marcorossi.com.ar (pestañas de Contenidos), base de datos de producción (contenido_redes, contenidos, consultas) y código del repositorio, relevados el 10/12/2026. Las maquetas usan datos de muestra.</div></footer>
+</body>
+</html>

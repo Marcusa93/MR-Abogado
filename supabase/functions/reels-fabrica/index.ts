@@ -108,6 +108,8 @@ import { guionTexto, validarGuionVideo, VIDEO_SYSTEM, type GuionVideo } from '..
 import { criterioDeCorrecciones, editarAMano, lineasGuion, pedidoDeCambio } from '../_shared/guion-video.ts'
 import { continuidadImagen, IDS_UNIVERSOS, reglasGuion, UNIVERSOS, universoDe, type IdUniverso } from '../_shared/universos.ts'
 import { elegirMusica } from '../_shared/musica-banco.ts'
+import { ARCHIVO_SYSTEM, leerArchivo, resumenArchivo, type TableroArchivo } from '../_shared/archivo-core.ts'
+import { ELENCO_STICK, FONDOS_STICK, leerStickman, OBJETOS_STICK, CARAS_STICK, POSES_STICK, resumenStick, segundosStick, STICKMAN_SYSTEM, type PiezaStick } from '../_shared/stickman-core.ts'
 import {
   DIAS_VENCE_PROPUESTA, diasDelLote, describirMezcla, diaCorto, type FuentesPropuestas, horaDefecto, MEZCLA_HISTORIAS, MEZCLA_LOTE, mezclaDePlan, type TipoLote, turnoHistoria,
   bloqueTemporada, capitulosDePlan, CONTEXTO_SERIE_MARTIN, pasosDeCapitulo, diasDeTemporada, type PlanLote, planTemporada, FICCION_SERIE_MARTIN, planLote, propuestasMensaje, bloquePedido, leerPedido, pedidoSystem, planDePedido, type PedidoPropuestas, resumenPedido, propuestasSystem, rankingResultados, textoTelegramPropuesta, validarPropuestas,
@@ -1449,6 +1451,10 @@ async function video(
   const universo = universoDe('escenas', body.universo)
   // Escenario: cada escena se modela en Blender y se viste con IA (fase 3); no usa los fondos de siempre.
   const escenario = universo === 'escenario'
+  // Stickman «¿Es legal si…?»: lo dibuja la VPS con canvas a partir de una toma por escena (stickman-core.ts).
+  const stickman = universo === 'stickman'
+  // Archivo (collage de época): recortes antiguos hechos con IA sobre un tablero; lo arma la VPS (archivo-core.ts).
+  const archivo = universo === 'archivo'
   // Ilustrado (dibujos con IA, como los reels que se ven en todos lados) si hay IA de imágenes; si no, real (banco del
   // estudio). Ilustrado y con animar (por defecto, salvo IA_ANIMAR=no): cada dibujo se anima con IA antes de armar.
   const estilo: 'ilustrado' | 'real' = body.estilo === 'real' || !iaImagenesDisponible() ? 'real' : 'ilustrado'
@@ -1464,7 +1470,7 @@ async function video(
       .map((p) => /Estilo de dibujo: [^(]*\((\w+)\)/.exec(p.notas_internas ?? '')?.[1] ?? '').filter(Boolean)
     estiloVisual = elegirEstilo(body.estilo_visual, ultimos)
   }
-  const notaEstilo = [estilo === 'ilustrado' && !escenario ? `Estilo de dibujo: ${ESTILOS_VISUALES[estiloVisual].nombre} (${estiloVisual}).` : '',
+  const notaEstilo = [estilo === 'ilustrado' && !escenario && !stickman && !archivo ? `Estilo de dibujo: ${ESTILOS_VISUALES[estiloVisual].nombre} (${estiloVisual}).` : '',
     `Universo: ${UNIVERSOS[universo].nombre}.`].filter(Boolean).join(' ')
   const material = String(body.texto ?? '').trim()
   if (material.length < 40) return json(req, { error: 'Para un video largo hace falta más material: al menos un párrafo.' }, 400)
@@ -1622,6 +1628,34 @@ async function video(
       contenido: id, trabajo: null, formato: 'reel', armando: true,
       textos: { titulo: g.titulo, escenas: g.escenas.length, caption: g.caption },
       fondos: { escenas: g.escenas.length, estilo: 'escenario' },
+    })
+  }
+
+  if (archivo) {
+    // El director arma el tablero y se dibujan los recortes en otra llamada; el video llega por el aviso.
+    const ok = await encadenar({ action: 'video', autor_id: autorId, _archivo: { id, g, material, frase_central: auditoria?.auditoria?.frase_central } })
+    if (!ok) {
+      enSegundoPlano(videoArchivo(req, admin, autorId, { id, g, material, apiKey, frase_central: auditoria?.auditoria?.frase_central })
+        .catch((e) => console.error(`[${FUNCTION_NAME}] archivo ${id}:`, e)))
+    }
+    return json(req, {
+      contenido: id, trabajo: null, formato: 'reel', armando: true,
+      textos: { titulo: g.titulo, escenas: g.escenas.length, caption: g.caption },
+      fondos: { escenas: g.escenas.length, estilo: 'archivo' },
+    })
+  }
+
+  if (stickman) {
+    // El director escribe las tomas en otra llamada (esta ya gastó parte de sus 150 s); el video llega por el aviso.
+    const ok = await encadenar({ action: 'video', autor_id: autorId, _stickman: { id, g, material, frase_central: auditoria?.auditoria?.frase_central } })
+    if (!ok) {
+      enSegundoPlano(videoStickman(req, admin, autorId, { id, g, material, apiKey, frase_central: auditoria?.auditoria?.frase_central })
+        .catch((e) => console.error(`[${FUNCTION_NAME}] stickman ${id}:`, e)))
+    }
+    return json(req, {
+      contenido: id, trabajo: null, formato: 'reel', armando: true,
+      textos: { titulo: g.titulo, escenas: g.escenas.length, caption: g.caption },
+      fondos: { escenas: g.escenas.length, estilo: 'stickman' },
     })
   }
 
@@ -1873,6 +1907,192 @@ async function videoEscenario(
       textos: { titulo: g.titulo, escenas: g.escenas.length, caption: g.caption },
       fondos: { escenas: g.escenas.length, estilo: 'escenario', lugar: mundo.lugar, objetos: mundo.objetos.length },
     })
+  } catch (e) {
+    return await fallar(`No se pudo pedir el video a la fábrica: ${e instanceof Error ? e.message : String(e)}.`)
+  }
+}
+
+// ── Universo Archivo: collage de época (08/12/2026) ──────────────────────
+// El director (MODELO.equilibrado) arma el tablero con archivo-core.ts: una toma por escena, con los recortes que caen
+// (descriptos en inglés), fechas, palabras grandes y sellos que dice la voz. Cada recorte se dibuja con IA (estilo
+// 'recorte' de ia-imagenes.ts, gratis en Cloudflare o centavos en OpenRouter) y la VPS arma el HTML con GSAP y lo graba
+// con Chrome (vps/fabrica-contenidos/archivo). Voz, música y cierre del logo, con el armado de siempre.
+
+async function escribirArchivo(apiKey: string, g: GuionVideo, material: string): Promise<TableroArchivo | null> {
+  const locuciones = g.escenas.map((e) => e.locucion)
+  const mensaje = [
+    `Video: «${g.titulo}».`,
+    `Material (para entender el tema, no para copiar cifras): ${material.slice(0, 1500)}`,
+    ...g.escenas.map((e, i) => `Escena ${i + 1}${i >= g.escenas.length - 2 ? ' (final)' : ''}: dice «${e.locucion}». Idea visual: ${e.prompt_imagen || e.busqueda_en || e.busqueda || '-'}`),
+  ].join('\n')
+  const pedir = async (texto: string) => {
+    const res = await fetchOpenRouter(`${FUNCTION_NAME}-archivo`, OPENROUTER_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`,
+        'HTTP-Referer': 'https://app.marcorossi.com.ar', 'X-Title': 'MR Abogado Contenidos',
+      },
+      body: JSON.stringify({
+        model: MODELO.equilibrado,
+        messages: [{ role: 'system', content: ARCHIVO_SYSTEM }, { role: 'user', content: texto }],
+        max_tokens: 6000, reasoning: RAZONAMIENTO_BAJO, response_format: { type: 'json_object' },
+      }),
+      signal: AbortSignal.timeout(120_000),
+    }).catch(() => null)
+    if (!res?.ok) return null
+    const d = await res.json() as { choices?: { message?: { content?: string } }[] }
+    return leerArchivo(d.choices?.[0]?.message?.content ?? null, locuciones)
+  }
+  return await pedir(mensaje) ?? await pedir(`${mensaje}\n\nLa respuesta anterior no se pudo leer: devolvé SOLO el JSON pedido, con una toma por escena y al menos 4 recortes.`)
+}
+
+/** Dibuja los recortes (de a 4 por vez), los sube y devuelve el tablero con el link de cada uno. Los que fallan, afuera. */
+async function recortesArchivo(admin: Admin, id: string, t: TableroArchivo) {
+  const lista = t.tomas.flatMap((x, i) => x.piezas.map((p, k) => ({ i, k, p })))
+  const urls = new Map<string, string>()
+  for (let a = 0; a < lista.length; a += 4) {
+    await Promise.all(lista.slice(a, a + 4).map(async ({ i, k, p }) => {
+      const img = await generarImagenIA(`${p.tipo}: ${p.prompt}`, 'recorte', undefined, p.forma).catch(() => null)
+      if (!img) return
+      const { mime, ext } = tipoImagen(img.bytes)
+      const ruta = `piezas/${id}/archivo/r${i}-${k}.${ext}`
+      const { error } = await admin.storage.from(HISTORIAS_BUCKET).upload(ruta, img.bytes, { contentType: mime, upsert: true })
+      if (error) return
+      const { data } = await admin.storage.from(HISTORIAS_BUCKET).createSignedUrl(ruta, 6 * 3600)
+      if (data?.signedUrl) urls.set(`${i}-${k}`, data.signedUrl)
+    }))
+  }
+  const tomas = t.tomas.map((x, i) => ({
+    ...x,
+    piezas: x.piezas.map((p, k) => ({ url: urls.get(`${i}-${k}`), forma: p.forma })).filter((p) => p.url),
+  }))
+  return { tomas, hechas: urls.size, pedidas: lista.length }
+}
+
+async function videoArchivo(
+  req: Request, admin: Admin, autorId: string,
+  o: { id: string; g: GuionVideo; material: string; apiKey: string; frase_central?: string },
+) {
+  const { id, g } = o
+  const fallar = async (motivo: string) => {
+    await admin.from('contenidos').update({ reel_estado: 'error', notas_internas: `No se pudo armar el video Archivo: ${motivo}` }).eq('id', id)
+    await avisar({ tipo: 'error', formato: 'video', id, titulo: g.titulo, estado: 'No se pudo armar el video Archivo', lineas: [motivo] }, { admin }).catch(() => {})
+    return json(req, { error: `${motivo} El guion quedó como borrador.`, contenido: id }, 502)
+  }
+  const tablero = await escribirArchivo(o.apiKey, g, o.material)
+  logLlmCall(admin, autorId, FUNCTION_NAME, estimateBytes(ARCHIVO_SYSTEM + o.material.slice(0, 1500)))
+  if (!tablero) return await fallar('La IA no pudo armar el tablero.')
+  try {
+    const { tomas, hechas, pedidas } = await recortesArchivo(admin, id, tablero)
+    if (hechas < Math.min(3, pedidas)) return await fallar(`Se dibujaron ${hechas} de ${pedidas} recortes.`)
+    const rutas = rutasPieza(id)
+    const subida = (ruta: string) => subidaMedio(admin, HISTORIAS_BUCKET, ruta)
+    const [subirVideo, subirPortada] = await Promise.all([subida(rutas.video), subida(rutas.portada)])
+    const musica = await elegirMusica(admin, 'archivo').catch(() => null) ?? undefined
+    const pieza = {
+      id, tipo: 'archivo' as const, titulo: g.titulo,
+      escenas: g.escenas.map((e) => ({ texto: e.locucion })),
+      archivo: { tomas }, musica, voz_de: vozVideos(),
+      subir_video_a: subirVideo, subir_portada_a: subirPortada,
+    }
+    const resumen = resumenArchivo(tablero)
+    await guardarManifiesto(admin, {
+      contenido_id: id, formato: 'video', universo: 'archivo', material: o.material,
+      manifiesto: manifiestoEscenas(g, {
+        universo: 'archivo', frase_central: o.frase_central,
+        pista_id: (musica as { id?: string } | undefined)?.id ?? null, fondos: resumen,
+      }),
+    }).catch(() => {})
+    const r = await mandarEscenas(pieza as unknown as PiezaEscenas)
+    const { data: c } = await admin.from('contenidos').select('notas_internas').eq('id', id).maybeSingle()
+    await admin.from('contenidos').update({
+      reel_estado: 'procesando',
+      notas_internas: `${(c as { notas_internas?: string } | null)?.notas_internas ?? ''}\n\nTablero Archivo (${hechas} de ${pedidas} recortes):\n${resumen.join('\n')}`.trim().slice(0, 5000),
+    }).eq('id', id)
+    console.log(`[${FUNCTION_NAME}] video ${id}: archivo ${tomas.length} tomas, ${hechas} recortes, trabajo ${r.trabajo}`)
+    return json(req, { contenido: id, trabajo: r.trabajo, formato: 'reel', textos: { titulo: g.titulo, escenas: g.escenas.length } })
+  } catch (e) {
+    return await fallar(`No se pudo pedir el video a la fábrica: ${e instanceof Error ? e.message : String(e)}.`)
+  }
+}
+
+// ── Universo stickman «¿Es legal si…?» (08/12/2026) ──────────────────────
+// El director (MODELO.equilibrado) escribe una toma por escena con las listas cerradas de stickman-core.ts y la VPS la
+// dibuja con canvas (vps/fabrica-contenidos/stickman): voz por escena, cada toma dura lo que su voz, música y cierre
+// del logo con el armado de siempre. Sin IA de imagen ni placa de video: solo el texto del director y la voz.
+
+async function escribirStickman(apiKey: string, g: GuionVideo, material: string): Promise<PiezaStick | null> {
+  const locuciones = g.escenas.map((e) => e.locucion)
+  const mensaje = [
+    `Video: «${g.titulo}».`,
+    `FONDOS: ${FONDOS_STICK.join(', ')}.`,
+    `OBJETOS: ${OBJETOS_STICK.join(', ')}.`,
+    `CARAS: ${CARAS_STICK.join(', ')}. POSES: ${POSES_STICK.join(', ')}.`,
+    `ELENCO (id: quién es):\n${Object.entries(ELENCO_STICK).map(([id, q]) => `- ${id}: ${q}`).join('\n')}`,
+    `Material (para entender el caso, no para copiar cifras): ${material.slice(0, 1500)}`,
+    ...g.escenas.map((e, i) => `Escena ${i + 1} (${segundosStick(e.locucion).toFixed(1)} s): dice «${e.locucion}». Idea visual: ${e.prompt_imagen || e.busqueda_en || e.busqueda || '-'}`),
+  ].join('\n')
+  const pedir = async (texto: string) => {
+    const res = await fetchOpenRouter(`${FUNCTION_NAME}-stickman`, OPENROUTER_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`,
+        'HTTP-Referer': 'https://app.marcorossi.com.ar', 'X-Title': 'MR Abogado Contenidos',
+      },
+      body: JSON.stringify({
+        model: MODELO.equilibrado,
+        messages: [{ role: 'system', content: STICKMAN_SYSTEM }, { role: 'user', content: texto }],
+        max_tokens: 8000, reasoning: RAZONAMIENTO_BAJO, response_format: { type: 'json_object' },
+      }),
+      signal: AbortSignal.timeout(120_000),
+    }).catch(() => null)
+    if (!res?.ok) return null
+    const d = await res.json() as { choices?: { message?: { content?: string } }[] }
+    return leerStickman(d.choices?.[0]?.message?.content ?? null, locuciones)
+  }
+  return await pedir(mensaje) ?? await pedir(`${mensaje}\n\nLa respuesta anterior no se pudo leer: devolvé SOLO el JSON pedido, con una toma por escena.`)
+}
+
+async function videoStickman(
+  req: Request, admin: Admin, autorId: string,
+  o: { id: string; g: GuionVideo; material: string; apiKey: string; frase_central?: string },
+) {
+  const { id, g } = o
+  const fallar = async (motivo: string) => {
+    await admin.from('contenidos').update({ reel_estado: 'error', notas_internas: `No se pudo armar el video stickman: ${motivo}` }).eq('id', id)
+    await avisar({ tipo: 'error', formato: 'video', id, titulo: g.titulo, estado: 'No se pudo armar el video stickman', lineas: [motivo] }, { admin }).catch(() => {})
+    return json(req, { error: `${motivo} El guion quedó como borrador.`, contenido: id }, 502)
+  }
+  const tomas = await escribirStickman(o.apiKey, g, o.material)
+  logLlmCall(admin, autorId, FUNCTION_NAME, estimateBytes(STICKMAN_SYSTEM + o.material.slice(0, 1500)))
+  if (!tomas) return await fallar('La IA no pudo dirigir las tomas.')
+  try {
+    const rutas = rutasPieza(id)
+    const subida = (ruta: string) => subidaMedio(admin, HISTORIAS_BUCKET, ruta)
+    const [subirVideo, subirPortada] = await Promise.all([subida(rutas.video), subida(rutas.portada)])
+    const musica = await elegirMusica(admin, 'stickman').catch(() => null) ?? undefined
+    const pieza = {
+      id, tipo: 'stickman' as const, titulo: g.titulo,
+      escenas: g.escenas.map((e) => ({ texto: e.locucion })),
+      stickman: tomas, musica, voz_de: vozVideos(),
+      subir_video_a: subirVideo, subir_portada_a: subirPortada,
+    }
+    const resumen = resumenStick(tomas)
+    await guardarManifiesto(admin, {
+      contenido_id: id, formato: 'video', universo: 'stickman', material: o.material,
+      manifiesto: manifiestoEscenas(g, {
+        universo: 'stickman', frase_central: o.frase_central,
+        pista_id: (musica as { id?: string } | undefined)?.id ?? null, fondos: resumen,
+      }),
+    }).catch(() => {})
+    const r = await mandarEscenas(pieza as unknown as PiezaEscenas)
+    const { data: c } = await admin.from('contenidos').select('notas_internas').eq('id', id).maybeSingle()
+    await admin.from('contenidos').update({
+      reel_estado: 'procesando',
+      notas_internas: `${(c as { notas_internas?: string } | null)?.notas_internas ?? ''}\n\nTomas stickman:\n${resumen.join('\n')}`.trim().slice(0, 5000),
+    }).eq('id', id)
+    console.log(`[${FUNCTION_NAME}] video ${id}: stickman ${tomas.tomas.length} tomas, trabajo ${r.trabajo}`)
+    return json(req, { contenido: id, trabajo: r.trabajo, formato: 'reel', textos: { titulo: g.titulo, escenas: g.escenas.length } })
   } catch (e) {
     return await fallar(`No se pudo pedir el video a la fábrica: ${e instanceof Error ? e.message : String(e)}.`)
   }
@@ -3110,6 +3330,18 @@ async function atender(req: Request): Promise<Response> {
       }))
       return json(req, { ok: true, muestras: hechos })
     }
+    // Diagnóstico del universo Archivo: el director arma el tablero de un guion y se dibujan los recortes, sin producir
+    // el video (para probar la VPS con la voz gratis). Solo el sistema. { escenas: string[], titulo?, texto? }
+    if (body?.action === 'archivo_tablero' && esSistema) {
+      const b = body as { escenas?: unknown; titulo?: string; texto?: string }
+      const escenas = Array.isArray(b.escenas) ? (b.escenas as unknown[]).map(String).filter(Boolean).slice(0, 10) : []
+      if (escenas.length < 4) return json(req, { error: 'escenas: de 4 a 10 frases' }, 400)
+      const g = { titulo: String(b.titulo ?? 'Prueba Archivo'), escenas: escenas.map((locucion) => ({ locucion })) } as unknown as GuionVideo
+      const tablero = await escribirArchivo(Deno.env.get('OPENROUTER_API_KEY') ?? '', g, String(b.texto ?? ''))
+      if (!tablero) return json(req, { error: 'El director no armó el tablero' }, 502)
+      const r = await recortesArchivo(admin, `prueba-archivo-${Date.now()}`, tablero)
+      return json(req, { ok: true, tablero, archivo: { tomas: r.tomas }, hechas: r.hechas, pedidas: r.pedidas })
+    }
     if (body?.action === 'verificar_cloudflare') {
       // Diagnóstico: ¿el token ve la cuenta y genera un dibujo? (el Account ID no es secreto)
       const r = await probarCloudflare('a lawyer reviewing documents at a desk, warm lamp light')
@@ -3174,6 +3406,22 @@ async function atender(req: Request): Promise<Response> {
           enSegundoPlano(videoEscenario(req, admin, autor, { ...e, apiKey })
             .catch((x) => console.error(`[${FUNCTION_NAME}] escenario ${e.id}:`, x)))
           return json(req, { ok: true, etapa: 'escenario' }, 202)
+        }
+        if (esSistema && b._archivo) {
+          const e = b._archivo as { id: string; g: GuionVideo; material: string; frase_central?: string }
+          await asignarCostos(e.id)
+          const apiKey = Deno.env.get('OPENROUTER_API_KEY') ?? ''
+          enSegundoPlano(videoArchivo(req, admin, autor, { ...e, apiKey })
+            .catch((x) => console.error(`[${FUNCTION_NAME}] archivo ${e.id}:`, x)))
+          return json(req, { ok: true, etapa: 'archivo' }, 202)
+        }
+        if (esSistema && b._stickman) {
+          const e = b._stickman as { id: string; g: GuionVideo; material: string; frase_central?: string }
+          await asignarCostos(e.id)
+          const apiKey = Deno.env.get('OPENROUTER_API_KEY') ?? ''
+          enSegundoPlano(videoStickman(req, admin, autor, { ...e, apiKey })
+            .catch((x) => console.error(`[${FUNCTION_NAME}] stickman ${e.id}:`, x)))
+          return json(req, { ok: true, etapa: 'stickman' }, 202)
         }
         if (esSistema && b._auditoria && b._contenido) {
           const id = String(b._contenido)

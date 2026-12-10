@@ -1,3 +1,5 @@
+import { LeyendaRedes, RedesPieza } from '@/components/contenidos/redes-pieza'
+import { useRedesDePiezas, type PublicacionEnRed } from '@/hooks/use-redes'
 import { confirmar } from '@/lib/confirmar'
 import { useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -5,7 +7,7 @@ import { AlertTriangle, Archive, ArrowRight, CalendarCheck, CalendarRange, Check
 import { useUpdateContenido, type Contenido } from '@/hooks/use-contenidos'
 import { createClient } from '@/lib/supabase/client'
 import { MediaContenido } from '@/components/contenidos/reels'
-import { CodigoPieza, CostoBadge, useCostosContenidos, usd, type CostoPieza } from '@/components/contenidos/costo-pieza'
+import { CodigoPieza, codigoPieza, CostoBadge, useCostosContenidos, usd, type CostoPieza } from '@/components/contenidos/costo-pieza'
 import { usePropuestasContenido } from '@/hooks/use-propuestas'
 import { toast } from '@/stores/toast-store'
 import { pedirMotivoDescarte } from '@/lib/contenidos/motivo-descarte'
@@ -381,7 +383,7 @@ export function Circuito({ contenidos, onPaso }: { contenidos: Contenido[]; onPa
 
 // ── Lo programado ───────────────────────────────────────────────────────────
 
-function FilaProgramada({ c, costo, onAbrir }: { c: Contenido; costo?: CostoPieza; onAbrir: (c: Contenido) => void }) {
+function FilaProgramada({ c, costo, onAbrir, filas }: { c: Contenido; costo?: CostoPieza; onAbrir: (c: Contenido) => void; filas?: PublicacionEnRed[] }) {
   const actualizar = useUpdateContenido()
   const sacar = async () => {
     if (!(await confirmar({ titulo: '¿No publicar esta pieza?', descripcion: 'Vuelve a Pendientes para programarla otro día; no se borra.', confirmar: 'No publicar', variante: 'warning' }))) return
@@ -400,6 +402,7 @@ function FilaProgramada({ c, costo, onAbrir }: { c: Contenido; costo?: CostoPiez
       <span className={cn('rounded-full border px-2 text-[10.5px] font-semibold',
         c.categoria === 'linkedin' ? 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300' : 'border-pink-500/30 bg-pink-500/10 text-pink-700 dark:text-pink-300')}>{tipo}</span>
       <button type="button" onClick={() => onAbrir(c)} className="min-w-0 flex-1 truncate text-left text-[13px] font-medium text-zinc-900 hover:underline dark:text-white">{c.titulo}</button>
+      <RedesPieza c={c} filas={filas} />
       <CodigoPieza id={c.id} />
       <CostoBadge costo={costo} />
       <button type="button" onClick={sacar} disabled={actualizar.isPending} className="btn btn-ghost btn-sm border-transparent">
@@ -411,19 +414,76 @@ function FilaProgramada({ c, costo, onAbrir }: { c: Contenido; costo?: CostoPiez
 
 // ── Las pestañas ────────────────────────────────────────────────────────────
 
+/** Clave de un título para reconocer versiones de la misma pieza («Te despidieron sin causa: ¿qué te corresponde?» y
+ * «Te despidieron sin causa: qué te corresponde» son la misma). */
+export function claveTitulo(t: string): string {
+  return t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9ñ ]+/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
+/** Agrupa las piezas con el mismo título y formato: la más nueva queda adelante y las demás son versiones anteriores. */
+export function agruparVersiones<T extends { id: string; titulo: string; instagram_formato?: string | null; created_at: string }>(piezas: T[]): { pieza: T; anteriores: T[] }[] {
+  const grupos = new Map<string, T[]>()
+  for (const p of piezas) {
+    const k = `${p.instagram_formato ?? ''}|${claveTitulo(p.titulo)}`
+    grupos.set(k, [...(grupos.get(k) ?? []), p])
+  }
+  return [...grupos.values()].map((g) => {
+    const orden = [...g].sort((a, b) => b.created_at.localeCompare(a.created_at))
+    return { pieza: orden[0], anteriores: orden.slice(1) }
+  })
+}
+
+function VersionesAnteriores({ anteriores, onAbrir }: { anteriores: Contenido[]; onAbrir: (c: Contenido) => void }) {
+  const [abierto, setAbierto] = useState(false)
+  const actualizar = useUpdateContenido()
+  const archivar = async () => {
+    if (!(await confirmar({ titulo: `Archivar ${anteriores.length === 1 ? 'la versión anterior' : `las ${anteriores.length} versiones anteriores`}`,
+      descripcion: 'Quedan en Biblioteca › Todo lo hecho, como archivadas. No se publican.', confirmar: 'Archivar', variante: 'warning' }))) return
+    for (const c of anteriores) await actualizar.mutateAsync({ id: c.id, estado: 'archivado' })
+    toast.success('Versiones anteriores archivadas.')
+  }
+  return (
+    <div className="mt-1.5 text-[11.5px] text-zinc-500">
+      <button type="button" onClick={() => setAbierto((v) => !v)} className="font-semibold hover:underline">
+        {anteriores.length === 1 ? '1 versión anterior' : `${anteriores.length} versiones anteriores`} {abierto ? '▴' : '▾'}
+      </button>
+      {' · '}
+      <button type="button" onClick={archivar} disabled={actualizar.isPending} className="font-semibold text-rose-700 hover:underline dark:text-rose-300">
+        {actualizar.isPending ? 'Archivando…' : 'Archivarlas'}
+      </button>
+      {abierto && (
+        <ul className="mt-1 space-y-0.5">
+          {anteriores.map((c) => (
+            <li key={c.id}><button type="button" onClick={() => onAbrir(c)} className="hover:underline">
+              {new Date(c.created_at).toLocaleDateString('es-AR', { day: 'numeric', month: 'numeric' })} · {codigoPieza(c.id)}
+            </button></li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 /** Pendientes › lo terminado que espera día: piezas de Instagram para programar y posts de LinkedIn para aprobar. */
 export function ParaProgramar({ contenidos, onAbrir }: { contenidos: Contenido[]; onAbrir: (c: Contenido) => void }) {
   const { listas, linkedin } = useMemo(() => pasosDe(contenidos), [contenidos])
+  const grupos = useMemo(() => agruparVersiones(listas), [listas])
   const { data: costos = {} } = useCostosContenidos(listas.map((c) => c.id))
+  const repetidas = listas.length - grupos.length
   return (
     <>
       {listas.length > 0 && (
-        <Seccion id="paso-listas" titulo={`Piezas listas para programar (${listas.length})`}
-          detalle="Terminadas y sin día. «Programar» les pone la fecha sugerida (o el primer día libre) y salen solas."
-          accion={listas.length > 1 ? <ProgramarTodas listas={listas} /> : undefined}>
-          <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {listas.map((c) => <Tarjeta key={c.id} c={c} onAbrir={onAbrir} costo={costos[c.id]} />)}
-          </ul>
+        <Seccion id="paso-listas" titulo={`Piezas listas para programar (${grupos.length})`}
+          detalle={`Terminadas y sin día. «Programar» les pone la fecha sugerida (o el primer día libre) y salen solas.${repetidas > 0 ? ` Se muestra la versión más nueva de cada una; hay ${repetidas} anteriores debajo de sus tarjetas.` : ''}`}
+          accion={grupos.length > 1 ? <ProgramarTodas listas={grupos.map((g) => g.pieza)} /> : undefined}>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {grupos.map(({ pieza: c, anteriores }) => (
+              <ul key={c.id} className="flex flex-col">
+                <Tarjeta c={c} onAbrir={onAbrir} costo={costos[c.id]} />
+                {anteriores.length > 0 && <li className="list-none"><VersionesAnteriores anteriores={anteriores} onAbrir={onAbrir} /></li>}
+              </ul>
+            ))}
+          </div>
         </Seccion>
       )}
       {linkedin.length > 0 && (
@@ -491,6 +551,7 @@ export function EnMarcha({ contenidos, onAbrir, propuestas }: { contenidos: Cont
 export function ProximosDias({ contenidos, onAbrir }: { contenidos: Contenido[]; onAbrir: (c: Contenido) => void }) {
   const { programados } = useMemo(() => pasosDe(contenidos), [contenidos])
   const { data: costos = {} } = useCostosContenidos(programados.map((c) => c.id))
+  const { data: redes = {} } = useRedesDePiezas(programados.map((c) => c.id))
   const gasto = programados.reduce((t, c) => t + (costos[c.id]?.total ?? 0), 0)
   return (
     <div className="space-y-4">
@@ -499,10 +560,71 @@ export function ProximosDias({ contenidos, onAbrir }: { contenidos: Contenido[];
         detalle={`Sale solo en su día y hora.${gasto > 0 ? ` Costo de lo programado: ${usd(gasto)}.` : ''}`}>
         {programados.length > 0 ? (
           <ul className="space-y-1.5">
-            {programados.map((c) => <FilaProgramada key={c.id} c={c} costo={costos[c.id]} onAbrir={onAbrir} />)}
+            {programados.map((c) => <FilaProgramada key={c.id} c={c} costo={costos[c.id]} onAbrir={onAbrir} filas={redes[c.id]} />)}
           </ul>
         ) : <p className="text-[12px] text-zinc-500">No hay nada programado desde hoy.</p>}
       </Seccion>
     </div>
+  )
+}
+
+/** Lo que sale hoy y mañana y lo publicado hoy, con sus cuadritos por red (informe de flujos, 10/12/2026). */
+export function piezasDeHoy(contenidos: Contenido[], hoy = hoyAR()) {
+  const manana = sumarDia(hoy)
+  const delDia = (c: Contenido, d: string) => (c.publicar_el ?? '').slice(0, 10) === d
+  const orden = (a: Contenido, b: Contenido) => (a.publicar_hora ?? '10:00').localeCompare(b.publicar_hora ?? '10:00')
+  const { programados, conError } = pasosDe(contenidos)
+  const publicadasHoy = contenidos.filter((c) => c.categoria !== 'linkedin' && (c.publicado_at ?? '').slice(0, 10) === hoy)
+  return {
+    hoy: [...publicadasHoy, ...programados.filter((c) => delDia(c, hoy))].sort(orden),
+    manana: programados.filter((c) => delDia(c, manana)).sort(orden),
+    conError,
+  }
+}
+
+function FilaHoy({ c, filas, onAbrir }: { c: Contenido; filas?: PublicacionEnRed[]; onAbrir: (c: Contenido) => void }) {
+  const tipo = c.categoria === 'linkedin' ? 'LinkedIn' : FORMATO[c.instagram_formato ?? ''] ?? 'Publicación'
+  return (
+    <li className="flex flex-wrap items-center gap-x-2.5 gap-y-1 py-1.5">
+      <span className="w-11 shrink-0 text-[12px] font-semibold tabular-nums text-zinc-700 dark:text-zinc-200">{(c.publicar_hora ?? '10:00').slice(0, 5)}</span>
+      <button type="button" onClick={() => onAbrir(c)} className="min-w-0 flex-1 truncate text-left text-[13px] font-medium text-zinc-900 hover:underline dark:text-white">
+        {c.titulo} <span className="font-normal text-zinc-500">· {tipo}</span>
+      </button>
+      <RedesPieza c={c} filas={filas} />
+    </li>
+  )
+}
+
+/** Arriba de Pendientes: qué sale hoy y mañana en cada red y qué necesita algo. */
+export function HoyYManana({ contenidos, onAbrir, onVerProblemas }: { contenidos: Contenido[]; onAbrir: (c: Contenido) => void; onVerProblemas: () => void }) {
+  const { hoy, manana, conError } = useMemo(() => piezasDeHoy(contenidos), [contenidos])
+  const { data: redes = {} } = useRedesDePiezas([...hoy, ...manana].map((c) => c.id))
+  const bloque = (titulo: string, lista: Contenido[], vacio: string) => (
+    <div className="min-w-0">
+      <h3 className="text-[12.5px] font-semibold text-zinc-500">{titulo}</h3>
+      {lista.length ? (
+        <ul className="divide-y divide-zinc-100 dark:divide-white/5">{lista.map((c) => <FilaHoy key={c.id} c={c} filas={redes[c.id]} onAbrir={onAbrir} />)}</ul>
+      ) : <p className="py-1.5 text-[12.5px] text-amber-700 dark:text-amber-300">{vacio}</p>}
+    </div>
+  )
+  return (
+    <section className="app-card space-y-3 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-bold text-zinc-900 dark:text-white">Hoy y mañana en las redes</h2>
+        <LeyendaRedes />
+      </div>
+      <div className="grid gap-3 md:grid-cols-2">
+        {bloque('Hoy', hoy, 'Hoy no sale nada.')}
+        {bloque('Mañana', manana, 'Mañana no hay nada programado.')}
+      </div>
+      {conError.length > 0 && (
+        <button type="button" onClick={onVerProblemas}
+          className="flex w-full items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/5 px-3 py-2 text-left text-[12.5px] text-rose-700 dark:text-rose-300">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span className="flex-1">{conError.length === 1 ? '1 pieza necesita algo' : `${conError.length} piezas necesitan algo`}: {conError.slice(0, 2).map((c) => `«${c.titulo}»`).join(', ')}{conError.length > 2 ? '…' : ''}</span>
+          <ArrowRight className="h-4 w-4 shrink-0" />
+        </button>
+      )}
+    </section>
   )
 }

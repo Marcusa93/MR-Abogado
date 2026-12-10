@@ -153,3 +153,25 @@ export function usePublicarEnRed() {
     },
   })
 }
+
+/** Estado en Facebook, TikTok y YouTube de varias piezas a la vez (los cuadritos por red de las listas). */
+export function useRedesDePiezas(ids: string[]) {
+  const supabase = createClient()
+  const clave = [...ids].sort().join(',')
+  return useQuery({
+    queryKey: ['contenido-redes', 'lote', clave],
+    enabled: ids.length > 0,
+    staleTime: 60_000,
+    queryFn: async (): Promise<Record<string, PublicacionEnRed[]>> => {
+      const mapa: Record<string, PublicacionEnRed[]> = {}
+      for (let i = 0; i < ids.length; i += 150) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const { data, error } = await (supabase.from as any)('contenido_redes')
+          .select('contenido_id, red, estado, url, error, publicado_at').in('contenido_id', ids.slice(i, i + 150))
+        if (error) throw error
+        for (const f of (data ?? []) as (PublicacionEnRed & { contenido_id: string })[]) (mapa[f.contenido_id] ??= []).push(f)
+      }
+      return mapa
+    },
+  })
+}

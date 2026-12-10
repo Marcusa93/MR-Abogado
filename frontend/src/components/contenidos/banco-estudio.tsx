@@ -19,6 +19,8 @@ const UNIVERSOS_MUSICA: { id: string; nombre: string }[] = [
   { id: 'institucional', nombre: 'Institucional' },
   { id: 'explicativo', nombre: 'Explicativo' },
   { id: 'escenario', nombre: 'Escenario 3D' },
+  { id: 'stickman', nombre: 'Stickman ¿Es legal?' },
+  { id: 'archivo', nombre: 'Archivo (collage)' },
 ]
 
 /** Pista de música: se escucha acá y se marca para qué universos va. */

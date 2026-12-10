@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Box, Clapperboard, Film, GalleryHorizontal, Image as ImageIcon, Loader2, Mic, Smartphone, Sparkles, X, type LucideIcon } from 'lucide-react'
+import { Box, Clapperboard, ScrollText, Film, GalleryHorizontal, Image as ImageIcon, Loader2, Mic, PersonStanding, Smartphone, Sparkles, X, type LucideIcon } from 'lucide-react'
 import { useHacerPieza, type FormatoPieza } from '@/hooks/use-contenidos'
 import { toast } from '@/stores/toast-store'
 import { cn } from '@/lib/utils'
@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils'
 // ─────────────────────────────────────────────────────────────────────────────
 // "Crear pieza": de un texto corto a una pieza de Instagram con la marca del estudio, en el formato que se elija:
 // historia o reel (video 9:16, con voz si se quiere), publicación (placa 4:5), carrusel (portada, puntos y cierre) o
-// video largo (reel de 45 a 90 s por escenas, con la voz de Daniela, un fondo por escena y subtítulos).
+// video largo (reel de 45 a 90 s por escenas, con la voz de Marco, un fondo por escena y subtítulos).
 // La IA escribe las placas y el texto de la publicación, Pixabay pone el fondo y la fábrica de contenidos de la
 // VPS la arma. Edge function: reels-fabrica (action 'pieza').
 // ─────────────────────────────────────────────────────────────────────────────
@@ -19,7 +19,7 @@ const FORMATOS: { id: FormatoDialogo; nombre: string; icono: LucideIcon; detalle
   { id: 'reel', nombre: 'Reel', icono: Clapperboard, detalle: 'El mismo video vertical, con texto de publicación y hashtags.', listo: 'lo está armando' },
   { id: 'publicacion', nombre: 'Publicación', icono: ImageIcon, detalle: 'Una placa fija 4:5 para el feed, con texto de publicación y hashtags.', listo: 'la está armando' },
   { id: 'carrusel', nombre: 'Carrusel', icono: GalleryHorizontal, detalle: 'Portada, de 2 a 5 placas con un punto cada una y cierre. Con texto de publicación y hashtags.', listo: 'lo está armando' },
-  { id: 'video', nombre: 'Video largo', icono: Film, detalle: 'Reel de 45 a 90 segundos que lee Daniela, por escenas: cada escena con su fondo (video de stock o imagen con IA) y subtítulos. Con texto de publicación y hashtags.', listo: 'lo está armando (tarda unos minutos)' },
+  { id: 'video', nombre: 'Video largo', icono: Film, detalle: 'Reel de 45 a 90 segundos con tu voz, por escenas: cada escena con su fondo (dibujo o foto del banco) y subtítulos. Con texto de publicación y hashtags.', listo: 'lo está armando (tarda unos minutos)' },
 ]
 
 /** Estilos de dibujo del video largo (los mismos ids que supabase/functions/_shared/estilos-visuales.ts). */
@@ -56,15 +56,15 @@ const EJEMPLOS: Record<FormatoDialogo, string[]> = {
   ],
 }
 
-export function HacerPiezaDialog({ onClose, formatoInicial = 'historia' }: { onClose: () => void; formatoInicial?: FormatoDialogo }) {
+export function HacerPiezaDialog({ onClose, formatoInicial = 'historia', estiloInicial = null }: { onClose: () => void; formatoInicial?: FormatoDialogo; estiloInicial?: string | null }) {
   const hacer = useHacerPieza()
   const [formato, setFormato] = useState<FormatoDialogo>(formatoInicial)
   const [texto, setTexto] = useState('')
   const [conVoz, setConVoz] = useState(false)
   const [caption, setCaption] = useState('')
   // Sin elección explícita: foto o banco en las piezas cortas y «Variar» en el video largo.
-  const [estiloElegido, setEstiloVisual] = useState<string | null>(null)
-  const estiloVisual = estiloElegido === 'escenario' && formato !== 'video' ? 'foto' : estiloElegido ?? (formato === 'video' ? 'variar' : 'foto')
+  const [estiloElegido, setEstiloVisual] = useState<string | null>(estiloInicial)
+  const estiloVisual = (estiloElegido === 'escenario' || estiloElegido === 'stickman' || estiloElegido === 'archivo') && formato !== 'video' ? 'foto' : estiloElegido ?? (formato === 'video' ? 'variar' : 'foto')
   const busy = hacer.isPending
   const elegido = FORMATOS.find((f) => f.id === formato) ?? FORMATOS[0]
   const esVideo = formato === 'historia' || formato === 'reel'
@@ -201,6 +201,32 @@ export function HacerPiezaDialog({ onClose, formatoInicial = 'historia' }: { onC
                   <Box className="h-4 w-4" /> Escena 3D
                 </button>
               )}
+              {formato === 'video' && (
+                <button
+                  type="button" role="radio" aria-checked={estiloVisual === 'stickman'} disabled={busy}
+                  onClick={() => setEstiloVisual('stickman')}
+                  title="«¿Es legal si…?»: muñequitos de palito que plantean una duda cotidiana y terminan en «consultá a un abogado». Tarda unos 3 minutos."
+                  className={cn(
+                    'flex aspect-[9/16] flex-col items-center justify-center gap-1 rounded-lg border-2 px-1 text-center text-[10px] font-bold transition',
+                    estiloVisual === 'stickman' ? 'border-cyan-500 bg-cyan-500/10 text-cyan-800 dark:text-cyan-200' : 'border-zinc-200 text-zinc-600 dark:border-white/10 dark:text-zinc-400',
+                  )}
+                >
+                  <PersonStanding className="h-4 w-4" /> ¿Es legal?
+                </button>
+              )}
+              {formato === 'video' && (
+                <button
+                  type="button" role="radio" aria-checked={estiloVisual === 'archivo'} disabled={busy}
+                  onClick={() => setEstiloVisual('archivo')}
+                  title="Archivo: collage de recortes antiguos para orígenes, etimologías, días de derechos y códigos, con una pregunta al final. Tarda unos 12 minutos."
+                  className={cn(
+                    'flex aspect-[9/16] flex-col items-center justify-center gap-1 rounded-lg border-2 px-1 text-center text-[10px] font-bold transition',
+                    estiloVisual === 'archivo' ? 'border-cyan-500 bg-cyan-500/10 text-cyan-800 dark:text-cyan-200' : 'border-zinc-200 text-zinc-600 dark:border-white/10 dark:text-zinc-400',
+                  )}
+                >
+                  <ScrollText className="h-4 w-4" /> Archivo
+                </button>
+              )}
               {ESTILOS_DIBUJO.map((e) => (
                 <button
                   key={e.id} type="button" role="radio" aria-checked={estiloVisual === e.id} disabled={busy}
@@ -232,7 +258,7 @@ export function HacerPiezaDialog({ onClose, formatoInicial = 'historia' }: { onC
               <Mic className={cn('h-4 w-4 shrink-0', conVoz ? 'text-cyan-700 dark:text-cyan-300' : 'text-zinc-500')} />
               <div className="min-w-0">
                 <p className="text-[13px] font-bold text-zinc-900 dark:text-white">Con voz</p>
-                <p className="text-[11px] text-zinc-500">La lee Daniela, voz argentina. El video dura lo que dure la locución.</p>
+                <p className="text-[11px] text-zinc-500">La lee tu voz clonada. El video dura lo que dure la locución.</p>
               </div>
             </label>
           )}

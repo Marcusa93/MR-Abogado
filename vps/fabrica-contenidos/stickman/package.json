@@ -1,0 +1,9 @@
+{
+  "name": "fabrica-stickman",
+  "private": true,
+  "type": "module",
+  "description": "Universo stickman de la fábrica de contenidos: dibuja cada toma con canvas y la pasa a ffmpeg.",
+  "dependencies": {
+    "@napi-rs/canvas": "^0.1.65"
+  }
+}
