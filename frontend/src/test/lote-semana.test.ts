@@ -48,11 +48,10 @@ describe('repartoPorServicio con lo publicado a mano', () => {
   })
 })
 
-describe('nombrePagina', () => {
-  it('nombra las páginas de la guía', async () => {
-    const { nombrePagina } = await import('@/components/contenidos/guias')
-    expect(nombrePagina({ tipo: 'portada', titulo: 'x' }, 0)).toBe('Portada')
-    expect(nombrePagina({ tipo: 'pasos', titulo: 'Cómo pedirla' }, 2)).toBe('3. Cómo pedirla')
-    expect(nombrePagina(undefined, 4)).toBe('Página 5')
+describe('nombresDePaginas', () => {
+  it('portada, páginas de la IA, cierre y anuncio', async () => {
+    const { nombresDePaginas } = await import('@/components/contenidos/guias')
+    expect(nombresDePaginas([{ tipo: 'problema', titulo: 'El problema' }, { tipo: 'pasos', titulo: 'Cómo' }], 5))
+      .toEqual(['Portada', '2. El problema', '3. Cómo', 'Cierre', 'Anuncio'])
   })
 })

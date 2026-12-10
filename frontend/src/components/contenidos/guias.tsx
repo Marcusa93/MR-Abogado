@@ -196,25 +196,33 @@ export function GuiasPanel() {
 
 const MOTIVOS_GUIA = ['El tema', 'El texto', 'Las imágenes', 'Repetida', 'No es el momento', 'Otro']
 
-/** Cómo se llama cada página de la guía en el corrector. */
-export function nombrePagina(p: { tipo: string; titulo?: string; titulo_guia?: string } | undefined, i: number): string {
-  if (!p) return `Página ${i + 1}`
-  if (p.tipo === 'portada') return 'Portada'
-  if (p.tipo === 'cierre') return 'Cierre'
-  if (p.tipo === 'anuncio') return 'Anuncio'
-  return p.titulo ? `${i + 1}. ${p.titulo}` : `Página ${i + 1}`
+/**
+ * Cómo se llama cada página dibujada de la guía. Las imágenes son: portada, las páginas que escribió la IA (`paginas`),
+ * el cierre y la página del anuncio; `paginas` no trae portada, cierre ni anuncio.
+ */
+export function nombresDePaginas(paginas: { tipo: string; titulo?: string }[] | null | undefined, imagenes: number): string[] {
+  const ps = paginas ?? []
+  const total = Math.max(imagenes, ps.length + 1)
+  return Array.from({ length: total }, (_, i) => {
+    if (i === 0) return 'Portada'
+    const p = ps[i - 1]
+    if (p) return p.titulo ? `${i + 1}. ${p.titulo}` : `Página ${i + 1}`
+    if (i === ps.length + 1) return 'Cierre'
+    if (i === ps.length + 2) return 'Anuncio'
+    return `Página ${i + 1}`
+  })
 }
 
 /** Corregir la guía entera o una página: la IA la reescribe (guia_corregir) y se vuelve a dibujar. */
 function CorregirGuia({ g, ocupado, onEnviar, onCerrar }: { g: WebGuia; ocupado: boolean; onEnviar: (instrucciones: string) => void; onCerrar: () => void }) {
   const [pagina, setPagina] = useState<number | null>(null)
   const [texto, setTexto] = useState('')
-  const total = Math.max(g.imagenes.length, g.paginas?.length ?? 0)
+  const nombres = nombresDePaginas(g.paginas, g.imagenes.length)
   const enviar = () => {
     const t = texto.trim()
     if (t.length < 3) { toast.error('Contá qué cambiar'); return }
     onEnviar(pagina === null ? t
-      : `Cambiá solo la página ${pagina + 1} («${nombrePagina(g.paginas?.[pagina], pagina)}»); el resto queda igual. ${t}`)
+      : `Cambiá solo la página ${pagina + 1} («${nombres[pagina]}»); el resto queda igual. ${t}`)
   }
   return (
     <div className="space-y-2 rounded-xl border border-cyan-500/40 p-3">
@@ -228,19 +236,19 @@ function CorregirGuia({ g, ocupado, onEnviar, onCerrar }: { g: WebGuia; ocupado:
             pagina === null ? 'border-cyan-500 bg-cyan-500/10 text-cyan-800 dark:text-cyan-200' : 'border-zinc-300 text-zinc-700 dark:border-white/15 dark:text-zinc-300')}>
           Toda la guía
         </button>
-        {Array.from({ length: total }, (_, i) => (
+        {nombres.map((_, i) => (
           <button key={i} type="button" role="radio" aria-checked={pagina === i} onClick={() => setPagina(i)}
-            title={nombrePagina(g.paginas?.[i], i)}
+            title={nombres[i]}
             className={cn('w-16 flex-none overflow-hidden rounded-lg border text-left',
               pagina === i ? 'border-cyan-500 ring-2 ring-cyan-500/40' : 'border-zinc-300 dark:border-white/15')}>
             {g.imagenes[i] ? <img src={urlGuia(g.imagenes[i])} alt="" className="aspect-[4/5] w-full object-cover" loading="lazy" />
               : <span className="block aspect-[4/5] bg-zinc-200 dark:bg-white/10" />}
-            <span className="block truncate px-1 py-0.5 text-[10px] text-zinc-600 dark:text-zinc-400">{nombrePagina(g.paginas?.[i], i)}</span>
+            <span className="block truncate px-1 py-0.5 text-[10px] text-zinc-600 dark:text-zinc-400">{nombres[i]}</span>
           </button>
         ))}
       </div>
       <textarea value={texto} onChange={(e) => setTexto(e.target.value)} rows={3}
-        aria-label={pagina === null ? 'Qué cambiar en la guía' : `Qué cambiar en ${nombrePagina(g.paginas?.[pagina], pagina)}`}
+        aria-label={pagina === null ? 'Qué cambiar en la guía' : `Qué cambiar en ${nombres[pagina]}`}
         placeholder={pagina === null ? 'Ej.: más corta, sumá un ejemplo de WhatsApp, sacá la comparativa…' : 'Ej.: el paso 2 dice mal el plazo; son 5 días hábiles'}
         className="w-full rounded-lg border border-zinc-300 bg-transparent px-2.5 py-2 text-[13px] dark:border-white/15" />
       <button type="button" onClick={enviar} disabled={ocupado} className="btn btn-primary btn-sm">
