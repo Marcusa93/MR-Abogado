@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Box, Check, ChevronDown, Clapperboard, Images, Linkedin, Loader2, PenSquare, Smartphone, Sparkles, X } from 'lucide-react'
 import type { Contenido } from '@/hooks/use-contenidos'
 import { usePropuestasContenido, type PropuestaContenido } from '@/hooks/use-propuestas'
@@ -307,6 +307,61 @@ export function repartoPorServicio(
   return r
 }
 
+/** El área de una consulta (`tipo_asunto`, `areas_derecho`) o de una causa (`fuero`) como servicio del estudio. */
+export function servicioDeArea(area: string | null | undefined): Servicio | null {
+  const a = (area ?? '').toLowerCase()
+  if (a.startsWith('laboral')) return 'laboral'
+  if (a === 'civil' || a === 'documentos_locaciones' || a === 'mediacion') return 'civil'
+  if (a === 'previsional' || a === 'administrativo') return 'previsional'
+  if (a === 'familia') return 'familia'
+  if (a === 'penal') return 'penal'
+  return null
+}
+
+const ORIGEN_REDES = ['instagram', 'facebook', 'tiktok', 'youtube', 'linkedin', 'redes']
+const CAUSAS_ACTIVAS = ['PARA_INICIAR', 'INICIADO', 'APELACION', 'SENTENCIA']
+
+export interface Cruce { consultas: number; deRedes: number; causas: number }
+
+/** Cuenta consultas de los últimos 90 días (y cuántas vinieron por redes) y causas activas por servicio. */
+export function cruceDeServicios(
+  consultas: { tipo_asunto: string | null; areas_derecho: string[] | null; origen: string | null }[],
+  causas: { fuero: string | null; estado_interno: string | null }[],
+): Record<Servicio, Cruce> {
+  const r = Object.fromEntries((Object.keys(SERVICIOS) as Servicio[]).map((s) => [s, { consultas: 0, deRedes: 0, causas: 0 }])) as Record<Servicio, Cruce>
+  for (const c of consultas) {
+    const s = servicioDeArea(c.tipo_asunto) ?? servicioDeArea(c.areas_derecho?.[0])
+    if (!s) continue
+    r[s].consultas++
+    if (ORIGEN_REDES.includes((c.origen ?? '').toLowerCase())) r[s].deRedes++
+  }
+  for (const e of causas) {
+    const s = servicioDeArea(e.fuero)
+    if (s && CAUSAS_ACTIVAS.includes(e.estado_interno ?? '')) r[s].causas++
+  }
+  return r
+}
+
+function useCruceServicios() {
+  return useQuery({
+    queryKey: ['contenidos-cruce-servicios'],
+    staleTime: 10 * 60_000,
+    queryFn: async () => {
+      const db = createClient()
+      const desde = new Date(Date.now() - 90 * 86_400_000).toISOString()
+      const [c, e] = await Promise.all([
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (db.from as any)('consultas').select('tipo_asunto, areas_derecho, origen').gte('created_at', desde).limit(2000),
+        db.from('expedientes').select('fuero, estado_interno').is('deleted_at', null).limit(5000),
+      ])
+      return cruceDeServicios(
+        (c.data ?? []) as unknown as { tipo_asunto: string | null; areas_derecho: string[] | null; origen: string | null }[],
+        (e.data ?? []) as unknown as { fuero: string | null; estado_interno: string | null }[],
+      )
+    },
+  })
+}
+
 export function MapaServicios({ contenidos }: { contenidos: Contenido[] }) {
   const hoy = hoyAR()
   const desde = sumarDia(hoy, -30)
@@ -314,11 +369,13 @@ export function MapaServicios({ contenidos }: { contenidos: Contenido[] }) {
   const r = repartoPorServicio(contenidos, desde, hasta)
   const total = Object.values(r).reduce((a, b) => a + b, 0)
   const servicios = (Object.keys(SERVICIOS) as Servicio[]).filter((s) => PESO_SERVICIO[s] > 0 || r[s] > 0)
+  const cruce = useCruceServicios().data
   return (
     <section aria-labelledby="mapa-servicios" className="app-card p-4">
       <h2 id="mapa-servicios" className="text-sm font-bold text-zinc-900 dark:text-white">Qué servicios se están mostrando</h2>
       <p className="mt-0.5 text-[12px] text-zinc-600 dark:text-zinc-400">
         Feed publicado y programado del último mes y las próximas dos semanas ({total} piezas). La raya marca la parte que le toca a cada servicio.
+        {cruce ? ' Abajo de cada barra: las consultas de los últimos 90 días y las causas en trámite de esa área.' : ''}
       </p>
       <ul className="mt-3 space-y-2.5">
         {servicios.map((s) => {
@@ -338,6 +395,13 @@ export function MapaServicios({ contenidos }: { contenidos: Contenido[] }) {
                 <div className={cn('h-full rounded-full', SERVICIOS[s].barra)} style={{ width: `${Math.min(100, pct)}%` }} />
                 {meta > 0 && <span aria-hidden className="absolute -top-0.5 h-3.5 w-0.5 bg-zinc-900 dark:bg-white" style={{ left: `${meta}%` }} />}
               </div>
+              {cruce && s !== 'estudio' && (
+                <p className="mt-1 text-[11.5px] tabular-nums text-zinc-500">
+                  {cruce[s].consultas} {cruce[s].consultas === 1 ? 'consulta' : 'consultas'}
+                  {cruce[s].deRedes > 0 ? ` (${cruce[s].deRedes} por redes)` : ''} · {cruce[s].causas} {cruce[s].causas === 1 ? 'causa' : 'causas'} en trámite
+                  {cruce[s].consultas >= 5 && pct < meta ? ' · la gente pregunta por esto: conviene mostrarlo más' : ''}
+                </p>
+              )}
             </li>
           )
         })}

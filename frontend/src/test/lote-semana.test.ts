@@ -55,3 +55,18 @@ describe('nombresDePaginas', () => {
       .toEqual(['Portada', '2. El problema', '3. Cómo', 'Cierre', 'Anuncio'])
   })
 })
+
+describe('cruceDeServicios', () => {
+  it('cuenta consultas, las de redes y causas activas por servicio', async () => {
+    const { cruceDeServicios, servicioDeArea } = await import('@/components/contenidos/lote-semana')
+    expect(servicioDeArea('laboral_trabajador')).toBe('laboral')
+    expect(servicioDeArea('otro')).toBeNull()
+    const r = cruceDeServicios(
+      [{ tipo_asunto: 'civil', areas_derecho: null, origen: 'instagram' }, { tipo_asunto: null, areas_derecho: ['familia'], origen: null }],
+      [{ fuero: 'laboral', estado_interno: 'INICIADO' }, { fuero: 'laboral', estado_interno: 'FINALIZADO' }],
+    )
+    expect(r.civil).toEqual({ consultas: 1, deRedes: 1, causas: 0 })
+    expect(r.familia.consultas).toBe(1)
+    expect(r.laboral.causas).toBe(1)
+  })
+})

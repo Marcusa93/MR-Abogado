@@ -12,6 +12,7 @@ import {
   CalendarDays, Clapperboard, ImagePlus, Clock, Scissors,
   Inbox, Library, Wand2, Factory, Film, Camera, PenLine, Lightbulb, BarChart3, BookOpenText, MessageSquareText, Grid3x3, CheckSquare, Archive,
   PersonStanding, Box, ScrollText, Palette,
+  FolderOpen,
   Gavel,
 } from 'lucide-react'
 import {
@@ -25,6 +26,7 @@ import { GuionReelViewer } from '@/components/contenidos/guion-reel'
 import { IdeasQueue } from '@/components/contenidos/ideas-queue'
 import { HacerReelsDialog, ImagenFirmada, MediaContenido, TiraCarrusel } from '@/components/contenidos/reels'
 import { HacerPiezaDialog } from '@/components/contenidos/piezas'
+import { DesdeUnCasoDialog } from '@/components/contenidos/desde-un-caso'
 import { PedirPropuestas, PropuestasEnMarcha, PropuestasPanel } from '@/components/contenidos/propuestas'
 import { BancoEstudioPanel } from '@/components/contenidos/banco-estudio'
 import { OtrasRedesDeContenido } from '@/components/contenidos/otras-redes'
@@ -192,6 +194,9 @@ export default function ContenidosPage() {
   const [piezaFormato, setPiezaFormato] = useState<'historia' | 'video' | 'carrusel'>('historia')
   const [piezaEstilo, setPiezaEstilo] = useState<string | null>(null)
   const [piezaTexto, setPiezaTexto] = useState('')
+  // Desde un caso del estudio; desde una actuación se llega con ?actuacion=<id>.
+  const actuacionUrl = searchParams.get('actuacion')
+  const [casoOpen, setCasoOpen] = useState(!!actuacionUrl)
   const [filtrosOpen, setFiltrosOpen] = useState(false)
   // Elegir varias (agenda y «Todo»): reprogramar, quitar la fecha, pasar a borrador o archivar de una vez.
   const [seleccion, setSeleccion] = useState<Set<string> | null>(null)
@@ -479,6 +484,7 @@ export default function ContenidosPage() {
             onUniverso={(estilo) => { setPiezaFormato('video'); setPiezaEstilo(estilo); setPiezaOpen(true) }}
             onServicio={(t) => { setPiezaFormato('video'); setPiezaEstilo(null); setPiezaTexto(t); setPiezaOpen(true) }}
             onFallo={() => { setPiezaFormato('carrusel'); setPiezaEstilo(null); setPiezaTexto(PLANTILLA_FALLO); setPiezaOpen(true) }}
+            onCaso={() => setCasoOpen(true)}
             onPieza={() => { setPiezaFormato('historia'); setPiezaOpen(true) }}
             onReels={() => setReelsOpen(true)}
             onAMano={() => { setEditing(null); setDialogOpen(true) }}
@@ -542,6 +548,15 @@ export default function ContenidosPage() {
 
       {dialogOpen && <ContenidoDialog editing={editing} defaultPublicarEl={initialPublicarEl} onClose={() => { setDialogOpen(false); setEditing(null); setInitialPublicarEl('') }} />}
       {reelsOpen && <HacerReelsDialog onClose={() => setReelsOpen(false)} />}
+      {casoOpen && (
+        <DesdeUnCasoDialog actuacionInicial={actuacionUrl}
+          onClose={() => { setCasoOpen(false); if (actuacionUrl) setSearchParams((prev) => { const p = new URLSearchParams(prev); p.delete('actuacion'); return p }, { replace: true }) }}
+          onListo={(texto) => {
+            setCasoOpen(false)
+            if (actuacionUrl) setSearchParams((prev) => { const p = new URLSearchParams(prev); p.delete('actuacion'); return p }, { replace: true })
+            setPiezaFormato('carrusel'); setPiezaEstilo(null); setPiezaTexto(texto); setPiezaOpen(true)
+          }} />
+      )}
       {piezaOpen && <HacerPiezaDialog formatoInicial={piezaFormato} estiloInicial={piezaEstilo} textoInicial={piezaTexto} onClose={() => { setPiezaOpen(false); setPiezaTexto('') }} />}
       {viewingGuion && <GuionReelViewer contenido={viewingGuion} onClose={() => setViewingGuion(null)} />}
 
@@ -719,9 +734,9 @@ function TarjetaCrear({ icono: Icono, titulo, detalle, children }: {
 // contenido»): el pedido arranca con una guía corta; la IA escribe solo con lo que se pegue.
 const PLANTILLA_FALLO = 'Fallo o noticia (pegá el texto, lo principal o el link con lo que dice):\n\n\nQué resolvió o qué pasó, en simple:\n\nA quién le sirve saberlo:\n'
 
-function CrearPanel({ pedirPropuestas, onVideo, onUniverso, onServicio, onFallo, onPieza, onReels, onAMano }: {
+function CrearPanel({ pedirPropuestas, onVideo, onUniverso, onServicio, onFallo, onCaso, onPieza, onReels, onAMano }: {
   pedirPropuestas: React.ReactNode; onVideo: () => void; onUniverso: (estilo: string) => void; onServicio: (texto: string) => void
-  onFallo: () => void; onPieza: () => void; onReels: () => void; onAMano: () => void
+  onFallo: () => void; onCaso: () => void; onPieza: () => void; onReels: () => void; onAMano: () => void
 }) {
   return (
     <div className="space-y-4">
@@ -733,6 +748,10 @@ function CrearPanel({ pedirPropuestas, onVideo, onUniverso, onServicio, onFallo,
         <TarjetaCrear icono={Gavel} titulo="Desde un fallo o una noticia"
           detalle="Pegás el fallo, la noticia o lo principal: sale un carrusel para guardar (o el formato que elijas) explicado en simple.">
           <button onClick={onFallo} className="btn btn-primary btn-sm"><Gavel className="h-4 w-4" /> Pegar fallo o noticia</button>
+        </TarjetaCrear>
+        <TarjetaCrear icono={FolderOpen} titulo="Desde un caso del estudio"
+          detalle="Elegís una demanda, sentencia o escrito de un expediente; la IA lo cuenta sin datos de nadie, lo revisás y se arma la pieza.">
+          <button onClick={onCaso} className="btn btn-primary btn-sm"><FolderOpen className="h-4 w-4" /> Elegir actuación</button>
         </TarjetaCrear>
         <TarjetaCrear icono={Film} titulo="Video con guion"
           detalle="Contás el tema; la IA escribe el guion y te lo manda para aprobar. Con tu OK se graba la voz y se arma.">

@@ -48,6 +48,7 @@ import { CrearTareaDialog } from './crear-tarea-dialog'
 import { CrearTurnoDialog } from './crear-turno-dialog'
 import { SaeIntelligencePanel } from './sae-intelligence-panel'
 import { ProponerArticuloBoton } from '@/components/editorial/proponer-articulo-boton'
+import { HacerContenidoBoton } from '@/components/contenidos/hacer-contenido-boton'
 import { extractPdfText } from '@/lib/utils/pdf-text'
 
 type MovementType = Tables<'sae_movements'>['tipo_movimiento']
@@ -469,6 +470,7 @@ function ActuacionRow({
           >
             <ListTodo className="h-3.5 w-3.5" />
           </button>
+          {(hasCuerpo || attachments.length > 0) && <HacerContenidoBoton movementId={movement.id} />}
           {(movement.tipo_movimiento === 'sentencia' || movement.tipo_movimiento === 'decreto') && (
             <ProponerArticuloBoton movementId={movement.id} tieneTexto={hasCuerpo} />
           )}

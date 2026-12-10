@@ -123,6 +123,7 @@ import {
   type ResultadoAuditoria,
 } from '../_shared/auditoria-contenidos.ts'
 import { manifiestoEscenas, manifiestoPieza } from '../_shared/manifiesto.ts'
+import { ANONIMIZAR_SYSTEM, leerAnonimo, nombresDelCaso, restos, tapar } from '../_shared/caso-anonimo.ts'
 import { motivoBloqueo, pideStoryboard, resumenAuditoria, type TextosAuditables } from '../_shared/auditoria-core.ts'
 import {
   esFormato, esVideo, type FormatoPieza, HISTORIAS_BUCKET, leerAvisoPiezas, llevaCaption, NOMBRE_FORMATO, piezaSystem,
@@ -3286,6 +3287,11 @@ async function atender(req: Request): Promise<Response> {
       }
       | null
     if (body?.action === 'stock') return await stock(req, admin, body)
+    // Contenido desde un caso del estudio: la actuación contada sin datos de nadie, para revisar antes de fabricar.
+    if (body?.action === 'caso_anonimo') {
+      if (!userId) return json(req, { error: 'Solo desde la app' }, 403)
+      return await casoAnonimo(req, admin, userId, body as PedidoCaso)
+    }
     // Prueba de animación de un dibujo (imagen → video con IA). Solo el sistema: cuesta unos centavos por clip.
     if (body?.action === 'animar_prueba' && esSistema) {
       const ruta = String((body as { ruta?: string }).ruta ?? '')
@@ -3468,4 +3474,81 @@ async function atender(req: Request): Promise<Response> {
     console.error(`[${FUNCTION_NAME}]`, err)
     return json(req, { error: err instanceof Error ? err.message : 'Error interno' }, 500)
   }
+}
+
+
+interface PedidoCaso { expediente_id?: string; movement_id?: string; adjunto_id?: string; texto?: string }
+
+/**
+ * 'caso_anonimo': lee una actuación (sae_movements con el texto de sus documentos), un adjunto o un texto pegado, con
+ * los permisos de quien lo pide (RLS: solo lo que puede ver en el expediente), la IA lo cuenta sin datos de nadie y un
+ * control fijo tapa lo que haya quedado (nombres de la carátula y del cliente, documentos, expedientes, mails).
+ * No fabrica nada: devuelve el texto para que Marco lo revise y después lo mande a 'pieza' o 'video'.
+ */
+async function casoAnonimo(req: Request, admin: Admin, userId: string, b: PedidoCaso) {
+  const apiKey = Deno.env.get('OPENROUTER_API_KEY')
+  if (!apiKey) return json(req, { error: 'OPENROUTER_API_KEY no configurada' }, 500)
+  const comoUsuario = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, {
+    global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } },
+  })
+  const uuid = (x: unknown) => typeof x === 'string' && /^[0-9a-f-]{36}$/i.test(x) ? x : null
+  let expedienteId = uuid(b.expediente_id)
+  let texto = String(b.texto ?? '').trim()
+  let origen = 'texto pegado'
+  if (uuid(b.movement_id)) {
+    const { data: m } = await comoUsuario.from('sae_movements').select('id, expediente_id, titulo, cuerpo, fecha')
+      .eq('id', b.movement_id!).maybeSingle()
+    if (!m) return json(req, { error: 'No encontré esa actuación o no tenés acceso al expediente' }, 404)
+    const mv = m as { expediente_id: string; titulo: string | null; cuerpo: string | null }
+    const { data: docs } = await comoUsuario.from('sae_documento_textos').select('texto').eq('movement_id', b.movement_id!).eq('estado', 'ok')
+    texto = [mv.titulo, mv.cuerpo, ...((docs ?? []) as { texto: string | null }[]).map((d) => d.texto)].filter(Boolean).join('\n\n')
+    expedienteId = mv.expediente_id
+    origen = `actuación «${(mv.titulo ?? '').slice(0, 80)}»`
+  } else if (uuid(b.adjunto_id)) {
+    const { data: a } = await comoUsuario.from('adjuntos').select('expediente_id, nombre_archivo, ai_full_text')
+      .eq('id', b.adjunto_id!).is('deleted_at', null).maybeSingle()
+    if (!a) return json(req, { error: 'No encontré ese documento o no tenés acceso' }, 404)
+    const ad = a as { expediente_id: string | null; nombre_archivo: string; ai_full_text: string | null }
+    texto = ad.ai_full_text ?? ''
+    expedienteId = ad.expediente_id ?? expedienteId
+    origen = `documento «${ad.nombre_archivo.slice(0, 80)}»`
+  }
+  if (texto.length < 80) return json(req, { error: 'La actuación no tiene texto para leer (cargá el texto o pegalo a mano).' }, 400)
+
+  // Nombres a sacar sí o sí: carátula y cliente del expediente (leídos con los permisos del usuario).
+  let nombres: string[] = []
+  if (expedienteId) {
+    const { data: e } = await comoUsuario.from('expedientes').select('caratula, numero, numero_sae, juez, cliente_id').eq('id', expedienteId).maybeSingle()
+    if (!e) return json(req, { error: 'No tenés acceso a ese expediente' }, 403)
+    const ex = e as { caratula: string | null; numero: string | null; numero_sae: string | null; juez: string | null; cliente_id: string | null }
+    let cliente = ''
+    if (ex.cliente_id) {
+      const { data: c } = await comoUsuario.from('clientes').select('*').eq('id', ex.cliente_id).maybeSingle()
+      const cl = (c ?? {}) as Record<string, unknown>
+      cliente = ['nombre', 'apellido', 'razon_social', 'nombre_completo'].map((k) => typeof cl[k] === 'string' ? cl[k] : '').join(' ')
+    }
+    nombres = nombresDelCaso(ex.caratula, cliente, ex.juez)
+  }
+
+  const mensaje = `ACTUACIÓN (${origen}):\n\n${texto.slice(0, 40_000)}`
+  const inputBytes = estimateBytes(ANONIMIZAR_SYSTEM + mensaje)
+  const guard = await checkLlmGuard(admin, userId, FUNCTION_NAME, inputBytes)
+  if (!guard.ok) return json(req, { error: guard.error }, guard.status)
+  const res = await fetchOpenRouter(`${FUNCTION_NAME}-caso`, OPENROUTER_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, 'HTTP-Referer': 'https://app.marcorossi.com.ar', 'X-Title': 'MR Abogado Contenidos' },
+    body: JSON.stringify({
+      model: MODELO.equilibrado,
+      messages: [{ role: 'system', content: ANONIMIZAR_SYSTEM }, { role: 'user', content: mensaje }],
+      max_tokens: 2000, reasoning: RAZONAMIENTO_BAJO, response_format: { type: 'json_object' },
+    }),
+  })
+  logLlmCall(admin, userId, FUNCTION_NAME, inputBytes)
+  if (!res.ok) return json(req, { error: 'La IA no respondió. Probá de nuevo en un rato.' }, 502)
+  const d = await res.json() as { choices?: { message?: { content?: string } }[] }
+  const caso = leerAnonimo(d.choices?.[0]?.message?.content)
+  if (!caso) return json(req, { error: 'La IA no pudo contar el caso. Probá con otra actuación o pegá el texto.' }, 422)
+  const encontrados = restos(caso.material, nombres)
+  const material = encontrados.length ? tapar(caso.material, nombres) : caso.material
+  return json(req, { ok: true, ...caso, material, alertas: restos(material, nombres), tapados: encontrados, origen })
 }

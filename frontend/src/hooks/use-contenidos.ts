@@ -117,7 +117,7 @@ export function useCreateContenido() {
   })
 }
 
-async function fnErr(error: unknown): Promise<Error> {
+export async function fnErr(error: unknown): Promise<Error> {
   const ctx = (error as { context?: unknown })?.context
   if (ctx instanceof Response) {
     const b = await ctx.json().catch(() => null)
