@@ -299,8 +299,8 @@ export function ResultadosPanel() {
                 const { icono: Icono, color } = RED[x.red] ?? RED.instagram
                 return (
                   <li key={`${x.red}-${x.externo_id}`} className="flex items-center gap-3 py-2">
-                    {x.miniatura && !x.miniatura.startsWith('http') ? (
-                      <ImagenFirmada src={urlBanco(x.miniatura)} className="h-14 w-11 shrink-0 rounded-md object-cover" />
+                    {miniaturaDe(x) ? (
+                      <ImagenFirmada src={miniaturaDe(x)!} alt="" className="h-14 w-11 shrink-0 rounded-md object-cover" />
                     ) : <span className="h-14 w-11 shrink-0 rounded-md bg-zinc-100 dark:bg-white/[0.04]" />}
                     <div className="min-w-0 flex-1">
                       <p className="flex items-center gap-1.5 text-[11px] text-zinc-500">
@@ -334,3 +334,13 @@ export function ResultadosPanel() {
 }
 
 export default ResultadosPanel
+
+/**
+ * La miniatura de una publicación: la guardada en el bucket (privado: ImagenFirmada la firma) o, en YouTube, la que
+ * sirve YouTube para el video (no se guarda ninguna).
+ */
+export function miniaturaDe(x: { red: string; externo_id: string; miniatura: string | null }): string | null {
+  if (x.miniatura) return x.miniatura.startsWith('http') ? x.miniatura : urlBanco(x.miniatura)
+  if (x.red === 'youtube' && /^[\w-]{6,20}$/.test(x.externo_id)) return `https://i.ytimg.com/vi/${x.externo_id}/hqdefault.jpg`
+  return null
+}

@@ -89,3 +89,14 @@ describe('textoParaRehacer', () => {
     expect(t).toBe('Despido\n\n1. Te despiden.\n2. Consultá.')
   })
 })
+
+describe('miniaturaDe', () => {
+  it('firma las del bucket y usa la de YouTube', async () => {
+    const { miniaturaDe } = await import('@/components/contenidos/resultados')
+    const { rutaReelEnStorage } = await import('@/hooks/use-contenidos')
+    const ig = miniaturaDe({ red: 'instagram', externo_id: '1', miniatura: 'redes/instagram/1.jpg' })!
+    expect(rutaReelEnStorage(ig)).toBe('redes/instagram/1.jpg')
+    expect(miniaturaDe({ red: 'youtube', externo_id: 'abcDEF12345', miniatura: null })).toBe('https://i.ytimg.com/vi/abcDEF12345/hqdefault.jpg')
+    expect(miniaturaDe({ red: 'tiktok', externo_id: 'x', miniatura: null })).toBeNull()
+  })
+})
