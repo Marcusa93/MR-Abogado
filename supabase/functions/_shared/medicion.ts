@@ -166,22 +166,27 @@ export async function informeSemana(admin: Admin, o: { sinEnviar?: boolean } = {
  * dos días sin video le manda el guion de la semana sin grabar. Un video ya recibido desde el sábado (reel cortado o
  * tomas) cuenta como hecho.
  */
-export async function pedirVideoMarco(admin: Admin, o: { sinEnviar?: boolean } = {}): Promise<{ pedido: boolean; motivo: string; dia?: string }> {
+export async function pedirVideoMarco(admin: Admin, o: { sinEnviar?: boolean; forzar?: boolean } = {}): Promise<{ pedido: boolean; motivo: string; dia?: string }> {
   const { fecha: hoy } = ahoraEnArgentina(new Date())
-  const lunes = lunesDe(hoy)
   const rend = (await datosMedicion(admin, hoy).catch(() => null))?.rend_mundo ?? {}
-  const dias = Object.entries(mundosDeLaSemana(lunes, rend).dias).filter(([, m]) => m === 'marco').map(([f]) => f).sort()
-  const proximo = dias.find((f) => f > hoy && f <= sumarDias(hoy, 2))
-  if (!proximo) return { pedido: false, motivo: 'No hay un día de Marco en los próximos dos días' }
-  const indice = dias.indexOf(proximo) + 1
+  // { forzar: true } (prueba a mano): el próximo día de Marco de esta semana o la que viene, aunque falten más de 2 días.
+  const semanas = o.forzar ? [lunesDe(hoy), sumarDias(lunesDe(hoy), 7)] : [lunesDe(hoy)]
+  const dias = semanas.flatMap((l) => Object.entries(mundosDeLaSemana(l, rend).dias)).filter(([, m]) => m === 'marco').map(([f]) => f).sort()
+  // El primero de los próximos días de Marco que todavía no tiene pieza programada.
+  let proximo: string | undefined
+  for (const f of dias.filter((x) => x > hoy && (o.forzar || x <= sumarDias(hoy, 2)))) {
+    const { data } = await admin.from('contenidos').select('id').eq('categoria', 'instagram').is('deleted_at', null)
+      .in('estado', ['aprobado', 'publicado']).eq('publicar_el', f).neq('instagram_formato', 'historia').limit(1)
+    if (!(data ?? []).length) { proximo = f; break }
+  }
+  if (!proximo) return { pedido: false, motivo: 'Los próximos días de Marco ya tienen pieza o no hay en los próximos dos días' }
+  const lunes = lunesDe(proximo)
+  const indice = dias.filter((f) => lunesDe(f) === lunes).indexOf(proximo) + 1
   const sabadoAnterior = sumarDias(lunes, -2)
-  const [prog, grabados, tomas] = await Promise.all([
-    admin.from('contenidos').select('id').eq('categoria', 'instagram').is('deleted_at', null).in('estado', ['aprobado', 'publicado'])
-      .eq('publicar_el', proximo).neq('instagram_formato', 'historia').limit(1),
+  const [grabados, tomas] = await Promise.all([
     admin.from('contenidos').select('id', { count: 'exact', head: true }).not('reel_trabajo_id', 'is', null).gte('created_at', `${sabadoAnterior}T03:00:00Z`),
     admin.from('grabacion_tomas').select('guion_id').gte('created_at', `${sabadoAnterior}T03:00:00Z`).limit(50),
   ])
-  if ((prog.data ?? []).length) return { pedido: false, motivo: 'Ese día ya tiene pieza', dia: proximo }
   const guionesGrabados = new Set(((tomas.data ?? []) as { guion_id: string }[]).map((t) => t.guion_id))
   if ((grabados.count ?? 0) + guionesGrabados.size >= indice) return { pedido: false, motivo: 'Ya mandó el video', dia: proximo }
 

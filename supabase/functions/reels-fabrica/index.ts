@@ -3352,7 +3352,7 @@ async function atender(req: Request): Promise<Response> {
     }
     if (body?.action === 'informe_semana' || body?.action === 'pedir_video') {
       const sinEnviar = !esSistema || (body as { sin_enviar?: boolean }).sin_enviar === true
-      return json(req, body.action === 'informe_semana' ? await informeSemana(admin, { sinEnviar }) : await pedirVideoMarco(admin, { sinEnviar }))
+      return json(req, body.action === 'informe_semana' ? await informeSemana(admin, { sinEnviar }) : await pedirVideoMarco(admin, { sinEnviar, forzar: esSistema && (body as { forzar?: boolean }).forzar === true }))
     }
     // Prueba de animación de un dibujo (imagen → video con IA). Solo el sistema: cuesta unos centavos por clip.
     if (body?.action === 'animar_prueba' && esSistema) {
