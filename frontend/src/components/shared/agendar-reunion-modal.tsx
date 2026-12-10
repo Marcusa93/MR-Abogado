@@ -5,6 +5,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
 import { useAuthStore } from '@/stores/auth-store'
 import { toast } from '@/stores/toast-store'
+import { OrigenChips } from '@/components/consultas/origen-consulta'
+import type { ConsultaOrigen } from '@/hooks/use-consultas'
 
 // ---------------------------------------------------------------------------
 // Tipos
@@ -44,6 +46,7 @@ function useAgendarReunion() {
       telefono: string
       tipo_reunion: TipoReunion
       tipo_asunto: string
+      origen: ConsultaOrigen
       fecha: string
       hora: string
       notas: string
@@ -60,6 +63,7 @@ function useAgendarReunion() {
         telefono: data.telefono.trim() || null,
         canal: data.tipo_reunion,
         tipo_asunto: data.tipo_asunto,
+        origen: data.origen,
         notas_libres: data.notas.trim() || null,
         fecha_turno: fechaTurno,
         estado: 'pendiente',
@@ -96,6 +100,8 @@ export function AgendarReuniónModal({ open, onClose, defaultFecha }: Props) {
   const [telefono, setTelefono] = useState('')
   const [tipoReunion, setTipoReunion] = useState<TipoReunion>('presencial')
   const [tipoAsunto, setTipoAsunto] = useState('civil')
+  const [origen, setOrigen] = useState<ConsultaOrigen | ''>('')
+  const [faltaOrigen, setFaltaOrigen] = useState(false)
   const [fecha, setFecha] = useState(defaultFecha ?? hoy)
   const [hora, setHora] = useState('')
   const [notas, setNotas] = useState('')
@@ -104,14 +110,15 @@ export function AgendarReuniónModal({ open, onClose, defaultFecha }: Props) {
 
   function reset() {
     setNombre(''); setApellido(''); setTelefono('')
-    setTipoReunion('presencial'); setTipoAsunto('civil')
+    setTipoReunion('presencial'); setTipoAsunto('civil'); setOrigen(''); setFaltaOrigen(false)
     setFecha(defaultFecha ?? hoy); setHora(''); setNotas('')
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (!nombre.trim() || !fecha) return
-    await mutation.mutateAsync({ nombre, apellido, telefono, tipo_reunion: tipoReunion, tipo_asunto: tipoAsunto, fecha, hora, notas })
+    if (!origen) { setFaltaOrigen(true); toast.error('Falta «Cómo nos conoció»', 'Si no lo sabe, elegí «Otro».'); return }
+    await mutation.mutateAsync({ nombre, apellido, telefono, tipo_reunion: tipoReunion, tipo_asunto: tipoAsunto, origen, fecha, hora, notas })
     reset()
     onClose()
   }
@@ -237,6 +244,11 @@ export function AgendarReuniónModal({ open, onClose, defaultFecha }: Props) {
                 ))}
               </select>
             </div>
+          </div>
+
+          <div>
+            <label className={labelClass}>Cómo nos conoció <span className="text-amber-600">*</span></label>
+            <OrigenChips value={origen} falta={faltaOrigen && !origen} onChange={(o) => { setOrigen(o); setFaltaOrigen(false) }} />
           </div>
 
           {/* Notas */}

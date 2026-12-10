@@ -1,3 +1,4 @@
+import { PreguntaOrigen } from '@/components/consultas/origen-consulta'
 import { confirmar } from '@/lib/confirmar'
 import { avisoConDeshacer } from '@/stores/toast-store'
 import { useState, useRef, useCallback, useEffect } from 'react'
@@ -1419,6 +1420,7 @@ export default function ConsultaDetallePage() {
                 {consulta.email && <><span className="text-zinc-400 dark:text-zinc-600" aria-hidden>·</span><span className="flex min-w-0 items-center gap-1 break-all"><Mail className="h-3.5 w-3.5 shrink-0" />{consulta.email}</span></>}
               </div>
               <BotonesContacto telefono={consulta.telefono} email={consulta.email} className="mt-2.5" />
+              {!consulta.origen && <PreguntaOrigen consultaId={consulta.id} />}
               {origenWeb && consulta.origen_web && (
                 <div className="mt-2 flex min-w-0">
                   <span className="tag-mono max-w-full" title={detalleOrigenWeb(consulta.origen_web) || undefined}>

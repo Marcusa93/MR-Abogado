@@ -123,6 +123,7 @@ import {
   type ResultadoAuditoria,
 } from '../_shared/auditoria-contenidos.ts'
 import { manifiestoEscenas, manifiestoPieza } from '../_shared/manifiesto.ts'
+import { bloqueReparto, contarPorServicio, cuposDelLote } from '../_shared/servicios-core.ts'
 import { ANONIMIZAR_SYSTEM, leerAnonimo, nombresDelCaso, restos, tapar } from '../_shared/caso-anonimo.ts'
 import { motivoBloqueo, pideStoryboard, resumenAuditoria, type TextosAuditables } from '../_shared/auditoria-core.ts'
 import {
@@ -2769,6 +2770,36 @@ async function proponer(
 }
 
 /** El resto de 'proponer' con el plan ya armado: la IA, la validación, los fondos, guardar y avisar. */
+/**
+ * Cuántas piezas del lote van a cada área (_shared/servicios-core.ts): cuenta lo publicado, lo programado y lo
+ * propuesto de los últimos 30 días del mismo tipo (feed o historias) y reparte las piezas nuevas.
+ */
+async function repartoDelLote(admin: Admin, hoy: string, mezcla: FormatoPieza[]): Promise<string> {
+  try {
+    const historias = mezcla.every((f) => f === 'historia')
+    const desde = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10)
+    const [cont, props] = await Promise.all([
+      admin.from('contenidos').select('titulo, cuerpo, instagram_formato, publicar_el, publicado_at')
+        .eq('categoria', 'instagram').is('deleted_at', null).in('estado', ['aprobado', 'publicado'])
+        .or(`publicar_el.gte.${desde},publicado_at.gte.${desde}`).limit(300),
+      admin.from('contenido_propuestas').select('titulo, material, formato')
+        .in('estado', ['propuesta', 'en_cola', 'en_fabrica']).gte('publicar_el', hoy).limit(100),
+    ])
+    const esDelTipo = (f: string | null) => historias ? f === 'historia' : f !== 'historia'
+    const piezas = [
+      ...((cont.data ?? []) as { titulo: string; cuerpo: string | null; instagram_formato: string | null }[])
+        .filter((c) => esDelTipo(c.instagram_formato)),
+      ...((props.data ?? []) as { titulo: string; material: string | null; formato: string | null }[])
+        .filter((p) => esDelTipo(p.formato)).map((p) => ({ titulo: p.titulo, cuerpo: p.material })),
+    ]
+    const hecho = contarPorServicio(piezas)
+    return bloqueReparto(hecho, cuposDelLote(hecho, mezcla.length))
+  } catch (e) {
+    console.error(`[${FUNCTION_NAME}] reparto por área:`, e)
+    return ''
+  }
+}
+
 async function proponerConPlan(
   req: Request, admin: Admin, autorId: string, apiKey: string, hoy: string, ahora: Date, origen: 'auto' | 'manual',
   dias: string[], plan: PlanLote, extra: string,
@@ -2779,7 +2810,9 @@ async function proponerConPlan(
   if (!mezcla.length) return json(req, { ok: true, lote: null, propuestas: 0, motivo: 'Esos días ya tienen piezas o propuestas' })
   const fuentes = await juntarFuentes(admin, hoy)
   const system = propuestasSystem(mezcla, capitulosDePlan(plan))
-  const mensaje = propuestasMensaje(fuentes, dias) + extra
+  // Reparto por área (no en los pedidos a medida, donde manda lo que pide Marco).
+  const reparto = evitarDado === null ? await repartoDelLote(admin, hoy, mezcla) : ''
+  const mensaje = propuestasMensaje(fuentes, dias) + (reparto ? `\n\n${reparto}` : '') + extra
   const inputBytes = estimateBytes(system + mensaje)
   const guard = await checkLlmGuard(admin, autorId, FUNCTION_NAME, inputBytes)
   if (!guard.ok) return json(req, { error: guard.error }, guard.status)

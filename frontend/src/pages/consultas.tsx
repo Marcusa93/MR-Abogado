@@ -1,3 +1,4 @@
+import { OrigenChips } from '@/components/consultas/origen-consulta'
 import { useFiltroUrl } from '@/hooks/use-filtro-url'
 import { useState } from 'react'
 import { useAbrirPorUrl } from '@/hooks/use-abrir-por-url'
@@ -87,10 +88,12 @@ function NuevaConsultaDialog({ onClose, onCreated }: { onClose: () => void; onCr
     tipo_asunto: 'civil' as ConsultaTipoAsunto,
     origen: '' as ConsultaOrigen | '',
   })
+  const [faltaOrigen, setFaltaOrigen] = useState(false)
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (!form.nombre.trim()) { toast.error('El nombre es obligatorio'); return }
+    if (!form.origen) { setFaltaOrigen(true); toast.error('Falta «Cómo nos conoció»', 'Si no lo sabe, elegí «Otro».'); return }
     try {
       const { id } = await create.mutateAsync({ ...form, origen: form.origen || null })
       toast.success('Consulta creada')
@@ -185,15 +188,9 @@ function NuevaConsultaDialog({ onClose, onCreated }: { onClose: () => void; onCr
             </div>
           </div>
           <div>
-            <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-400">Cómo nos conoció</label>
-            <select
-              value={form.origen}
-              onChange={e => setForm(f => ({ ...f, origen: e.target.value as ConsultaOrigen | '' }))}
-              className="field h-11"
-            >
-              <option value="">Sin dato</option>
-              {Object.entries(ORIGEN_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
+            <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-400">Cómo nos conoció <span className="text-amber-600">*</span></label>
+            <OrigenChips value={form.origen} falta={faltaOrigen && !form.origen}
+              onChange={(o) => { setForm(f => ({ ...f, origen: o })); setFaltaOrigen(false) }} />
           </div>
           <div className="flex justify-end gap-2 pt-2 pb-[env(safe-area-inset-bottom)] sm:pb-0">
             <button type="button" onClick={onClose} className="btn btn-ghost border-transparent">
