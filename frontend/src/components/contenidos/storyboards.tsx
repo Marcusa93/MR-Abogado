@@ -35,7 +35,19 @@ export function useStoryboards() {
   })
 }
 
-const urlMedio = (ruta: string) => `${import.meta.env.VITE_SUPABASE_URL}/storage/v1/object/public/contenidos-media/${ruta}`
+// El depósito contenidos-media es privado: las páginas y el PDF van con links firmados por una hora.
+function useLinksFirmados(rutas: string[]) {
+  return useQuery({
+    queryKey: ['storyboard-links', rutas.join('|')],
+    enabled: rutas.length > 0,
+    staleTime: 50 * 60_000,
+    queryFn: async () => {
+      const { data, error } = await createClient().storage.from('contenidos-media').createSignedUrls(rutas, 3600)
+      if (error) throw error
+      return Object.fromEntries((data ?? []).map((d) => [d.path ?? '', d.signedUrl])) as Record<string, string>
+    },
+  })
+}
 
 async function accion(action: string, body: Record<string, unknown>) {
   const { data, error } = await createClient().functions.invoke('reels-fabrica', { body: { action, ...body } })
@@ -54,6 +66,7 @@ function TarjetaStoryboard({ s }: { s: Storyboard }) {
   const [trabajando, setTrabajando] = useState<string | null>(null)
   const ocupado = !!trabajando || s.estado === 'corrigiendo'
   const titulo = s.datos?.g?.titulo || 'Capítulo 3D'
+  const { data: links = {} } = useLinksFirmados([...s.paginas, ...(s.pdf ? [s.pdf] : [])])
   const refrescar = () => { qc.invalidateQueries({ queryKey: ['video-storyboards'] }); qc.invalidateQueries({ queryKey: ['contenidos'] }) }
 
   const correr = async (nombre: string, fn: () => Promise<void>) => {
@@ -87,8 +100,8 @@ function TarjetaStoryboard({ s }: { s: Storyboard }) {
       {s.paginas.length > 0 && (
         <div className="mt-2 flex snap-x snap-mandatory gap-2 overflow-x-auto pb-1">
           {s.paginas.map((p, i) => (
-            <a key={p} href={urlMedio(p)} target="_blank" rel="noreferrer" className="w-[46%] max-w-[220px] flex-none snap-start">
-              <img src={urlMedio(p)} alt={`Página ${i + 1} del storyboard`} loading="lazy"
+            <a key={p} href={links[p]} target="_blank" rel="noreferrer" className="w-[46%] max-w-[220px] flex-none snap-start">
+              <img src={links[p]} alt={`Página ${i + 1} del storyboard`} loading="lazy"
                 className="aspect-[1/1.414] w-full rounded-lg border border-zinc-200 bg-white object-cover dark:border-white/10" />
             </a>
           ))}
@@ -115,7 +128,7 @@ function TarjetaStoryboard({ s }: { s: Storyboard }) {
             {trabajando === 'ok' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />} Aprobar y producir
           </button>
           <button type="button" onClick={() => setCorrigiendo(true)} disabled={ocupado} className="btn btn-secondary btn-sm"><Wand2 className="h-3.5 w-3.5" /> Corregir</button>
-          {s.pdf && <a href={urlMedio(s.pdf)} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm"><FileDown className="h-3.5 w-3.5" /> PDF</a>}
+          {s.pdf && links[s.pdf] && <a href={links[s.pdf]} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm"><FileDown className="h-3.5 w-3.5" /> PDF</a>}
           <button type="button" onClick={descartar} disabled={ocupado} className="btn btn-ghost btn-sm"><Trash2 className="h-3.5 w-3.5" /> Descartar</button>
         </div>
       )}
