@@ -293,14 +293,15 @@ export const PESO_SERVICIO: Record<Servicio, number> = { laboral: 30, civil: 30,
 
 /** Cuántas piezas del feed hubo de cada servicio entre `desde` y `hasta` (publicadas o programadas). */
 export function repartoPorServicio(
-  piezas: { titulo: string; cuerpo?: string | null; publicar_el?: string | null; estado?: string; instagram_formato?: string | null; categoria?: string }[],
+  piezas: { titulo: string; cuerpo?: string | null; publicar_el?: string | null; publicado_at?: string | null; estado?: string; instagram_formato?: string | null; categoria?: string }[],
   desde: string, hasta: string,
 ): Record<Servicio, number> {
   const r: Record<Servicio, number> = { laboral: 0, civil: 0, previsional: 0, familia: 0, penal: 0, estudio: 0 }
   for (const c of piezas) {
     if (c.categoria !== 'instagram' || c.instagram_formato === 'historia') continue
     if (c.estado !== 'publicado' && c.estado !== 'aprobado') continue
-    if (!c.publicar_el || c.publicar_el < desde || c.publicar_el > hasta) continue
+    const dia = c.publicar_el ?? c.publicado_at?.slice(0, 10) ?? null
+    if (!dia || dia < desde || dia > hasta) continue
     r[servicioDe({ titulo: c.titulo, material: c.cuerpo })]++
   }
   return r

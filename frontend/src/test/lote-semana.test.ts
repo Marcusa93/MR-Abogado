@@ -39,3 +39,11 @@ describe('repartoPorServicio', () => {
     expect(r.previsional).toBe(1)
   })
 })
+
+describe('repartoPorServicio con lo publicado a mano', () => {
+  it('usa la fecha de publicación si no tiene día programado', async () => {
+    const { repartoPorServicio } = await import('@/components/contenidos/lote-semana')
+    const r = repartoPorServicio([{ categoria: 'instagram', estado: 'publicado', publicar_el: null, publicado_at: '2026-12-01T15:00:00Z', titulo: 'Divorcio' }], '2026-11-10', '2026-12-24')
+    expect(r.familia).toBe(1)
+  })
+})
