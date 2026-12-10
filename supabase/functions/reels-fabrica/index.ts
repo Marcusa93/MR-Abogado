@@ -123,7 +123,7 @@ import {
   type ResultadoAuditoria,
 } from '../_shared/auditoria-contenidos.ts'
 import { manifiestoEscenas, manifiestoPieza } from '../_shared/manifiesto.ts'
-import { motivoBloqueo, resumenAuditoria, type TextosAuditables } from '../_shared/auditoria-core.ts'
+import { motivoBloqueo, pideStoryboard, resumenAuditoria, type TextosAuditables } from '../_shared/auditoria-core.ts'
 import {
   esFormato, esVideo, type FormatoPieza, HISTORIAS_BUCKET, leerAvisoPiezas, llevaCaption, NOMBRE_FORMATO, piezaSystem,
   PLANTILLA_HISTORIA, PLANTILLA_PLACA, placasDe, rutasPieza, textoPlaca, validarPieza, type PiezaTextos,
@@ -1618,9 +1618,11 @@ async function video(
     // El mundo 3D lo escribe la IA en otra llamada (puede tardar un par de minutos y esta ya gastó parte de sus
     // 150 s); el borrador ya está creado y el video llega por el aviso de la fábrica, como cualquier otro.
     const fuentes = [...new Set((auditoria?.normas ?? []).map((n) => `${n.titulo}${n.articulo ? ` art. ${n.articulo}` : ''}`))].slice(0, 12)
-    const ok = await encadenar({ action: 'video', autor_id: autorId, _escenario: { id, g, material, fuentes, frase_central: auditoria?.auditoria?.frase_central, serie: body.serie ?? null } })
+    // Storyboard por excepción: una idea aprobada sin observaciones del auditor se produce sin esperar otro OK.
+    const sin_storyboard = !pideStoryboard(auditoria?.auditoria, !!body._ok_propuesta)
+    const ok = await encadenar({ action: 'video', autor_id: autorId, _escenario: { id, g, material, fuentes, frase_central: auditoria?.auditoria?.frase_central, serie: body.serie ?? null, sin_storyboard } })
     if (!ok) {
-      const tarea = videoEscenario(req, admin, autorId, { id, g, material, apiKey, fuentes, frase_central: auditoria?.auditoria?.frase_central, serie: body.serie ?? null })
+      const tarea = videoEscenario(req, admin, autorId, { id, g, material, apiKey, fuentes, frase_central: auditoria?.auditoria?.frase_central, serie: body.serie ?? null, sin_storyboard })
         .catch((e) => console.error(`[${FUNCTION_NAME}] escenario ${id}:`, e))
       enSegundoPlano(tarea)
     }
@@ -1830,6 +1832,8 @@ async function videoEscenario(
     mundo?: Mundo3d
     /** Corrección de Marco sobre el storyboard anterior (el director rehace el mundo y vuelve a esperar el OK). */
     cambio?: string; anterior?: Mundo3d
+    /** Idea aprobada sin observaciones del auditor: no espera el OK del storyboard (pideStoryboard). */
+    sin_storyboard?: boolean
   },
 ) {
   const { id, g, fuentes } = o
@@ -1846,7 +1850,9 @@ async function videoEscenario(
     logLlmCall(admin, autorId, FUNCTION_NAME, estimateBytes(ESCENARIO_SYSTEM + o.material.slice(0, 1500) + extra))
     if (!mundo) return await fallar('La IA no pudo describir el mundo 3D.')
     // Antes de producir, el storyboard espera el OK de Marco (06/12/2026). STORYBOARD_CON_OK=no lo saltea.
-    if (storyboardConOk()) return await pedirStoryboard(req, admin, autorId, { ...o, mundo })
+    // Por excepción desde el 10/12/2026: una idea aprobada sin observaciones sigue derecho (STORYBOARD_SIEMPRE=si lo vuelve a pedir siempre).
+    const siempre = (Deno.env.get('STORYBOARD_SIEMPRE') ?? '').trim().toLowerCase() === 'si'
+    if (storyboardConOk() && (siempre || !o.sin_storyboard || o.cambio)) return await pedirStoryboard(req, admin, autorId, { ...o, mundo })
   }
   try {
     const rutas = rutasPieza(id)
@@ -3400,7 +3406,7 @@ async function atender(req: Request): Promise<Response> {
         // Etapas encadenadas (encadenar): responden enseguida y siguen en segundo plano con sus propios 150 s.
         const b = body as Record<string, unknown>
         if (esSistema && b._escenario) {
-          const e = b._escenario as { id: string; g: GuionVideo; material: string; fuentes: string[]; frase_central?: string; serie?: string | null }
+          const e = b._escenario as { id: string; g: GuionVideo; material: string; fuentes: string[]; frase_central?: string; serie?: string | null; sin_storyboard?: boolean }
           await asignarCostos(e.id)
           const apiKey = Deno.env.get('OPENROUTER_API_KEY') ?? ''
           enSegundoPlano(videoEscenario(req, admin, autor, { ...e, apiKey })

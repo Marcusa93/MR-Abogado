@@ -9,26 +9,28 @@ import {
   Sparkles, Plus, Edit2, Trash2, Loader2, X, FileText,
   Instagram, Linkedin, Facebook, Twitter, Mail, Send, MessageSquare,
   BookOpen, Video, Hash, LayoutGrid, List as ListIcon, ChevronLeft, ChevronRight,
-  CalendarDays, CalendarRange, FolderOpen, Clapperboard, ImagePlus, Clock, Scissors,
+  CalendarDays, Clapperboard, ImagePlus, Clock, Scissors,
   Inbox, Library, Wand2, Factory, Film, Camera, PenLine, Lightbulb, BarChart3, BookOpenText, MessageSquareText, Grid3x3, CheckSquare, Archive,
   PersonStanding, Box, ScrollText, Palette,
+  Gavel,
 } from 'lucide-react'
 import {
   useContenidos, useCreateContenido, useUpdateContenido, useDeleteContenido,
-  useGenerarContenidoDesdeVideo, useUploadContenidoImagen, useGenerarCalendarioEditorial,
+  useUploadContenidoImagen,
   parseGuionReel, parseIdea,
   CATEGORIAS_CONTENIDO, ESTADOS_CONTENIDO,
   type Contenido, type CategoriaContenido, type EstadoContenido,
 } from '@/hooks/use-contenidos'
-import { GuionReelDialog, GuionReelViewer } from '@/components/contenidos/guion-reel'
+import { GuionReelViewer } from '@/components/contenidos/guion-reel'
 import { IdeasQueue } from '@/components/contenidos/ideas-queue'
 import { HacerReelsDialog, ImagenFirmada, MediaContenido, TiraCarrusel } from '@/components/contenidos/reels'
 import { HacerPiezaDialog } from '@/components/contenidos/piezas'
 import { PedirPropuestas, PropuestasEnMarcha, PropuestasPanel } from '@/components/contenidos/propuestas'
 import { BancoEstudioPanel } from '@/components/contenidos/banco-estudio'
 import { OtrasRedesDeContenido } from '@/components/contenidos/otras-redes'
-import { agruparVersiones, Circuito, EnMarcha, HoyYManana, ParaProgramar, ProximosDias, pasosDe, type PasoCircuito } from '@/components/contenidos/para-revisar'
+import { agruparVersiones, EnMarcha, HoyYManana, ParaProgramar, ProximosDias, pasosDe } from '@/components/contenidos/para-revisar'
 import { GuionesParaAprobar, useGuionesVideo } from '@/components/contenidos/guiones-video'
+import { LoteSemana } from '@/components/contenidos/lote-semana'
 import { StoryboardsParaAprobar, useStoryboards } from '@/components/contenidos/storyboards'
 import { DondeSale, RedesPieza } from '@/components/contenidos/redes-pieza'
 import { useRedesDePiezas } from '@/hooks/use-redes'
@@ -40,7 +42,6 @@ import { PalabrasClavePanel } from '@/components/contenidos/palabras-clave'
 import { EntradaModoSabado } from '@/components/contenidos/revision-sabado'
 import { GrillaPerfil } from '@/components/contenidos/grilla-perfil'
 import { usePropuestasContenido } from '@/hooks/use-propuestas'
-import { useGoogleDriveStatus, startGoogleDriveOAuth } from '@/hooks/use-google-drive'
 import {
   useLinkedInStatus, connectLinkedIn, useLinkedInPublish,
   useInstagramStatus, connectInstagram, useInstagramPublish,
@@ -59,15 +60,6 @@ const CATEGORIA_LABEL: Record<string, string> = Object.fromEntries(
   CATEGORIAS_CONTENIDO.map(c => [c.value, c.label])
 )
 
-// Plataformas que la IA puede generar desde un video/guion. Los `key` deben
-// coincidir con PLATAFORMAS de la edge function contenido-desde-video.
-const PLATAFORMAS_GENERABLES: { key: string; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { key: 'linkedin', label: 'LinkedIn', icon: Linkedin },
-  { key: 'x', label: 'X / Twitter', icon: Twitter },
-  { key: 'instagram', label: 'Instagram', icon: Instagram },
-  { key: 'facebook', label: 'Facebook', icon: Facebook },
-  { key: 'youtube', label: 'YouTube / TikTok', icon: Video },
-]
 
 // Texto de preview para una tarjeta. Los guiones de Reel guardan JSON en cuerpo,
 // así que mostramos el primer hook o el tema en vez del JSON crudo.
@@ -147,87 +139,6 @@ const HORARIOS_TIPS: Partial<Record<CategoriaContenido, string>> = {
   blog: 'Sin horario crítico. Martes o miércoles para mejor indexación.',
 }
 
-// ── Google Picker (Drive) para elegir un video ──────────────────────────────
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-declare const google: any
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-declare const gapi: any
-let gapiPickerPromise: Promise<void> | null = null
-function loadGooglePicker(): Promise<void> {
-  if (gapiPickerPromise) return gapiPickerPromise
-  gapiPickerPromise = (async () => {
-    await new Promise<void>((resolve, reject) => {
-      if (document.querySelector('script[src="https://apis.google.com/js/api.js"]')) { resolve(); return }
-      const s = document.createElement('script')
-      s.src = 'https://apis.google.com/js/api.js'; s.async = true; s.defer = true
-      s.onload = () => resolve(); s.onerror = () => reject(new Error('No se pudo cargar Google API'))
-      document.head.appendChild(s)
-    })
-    await new Promise<void>((resolve) => gapi.load('picker', () => resolve()))
-  })()
-  return gapiPickerPromise
-}
-
-function DriveVideoButton({ onPicked, disabled }: { onPicked: (fileId: string) => void; disabled?: boolean }) {
-  const { data: status } = useGoogleDriveStatus()
-  const [loading, setLoading] = useState(false)
-  const apiKey = import.meta.env.VITE_GOOGLE_API_KEY as string | undefined
-  if (!apiKey) return null
-
-  // Reconectar si no está conectado o si la conexión tiene el scope viejo (drive.file).
-  const needsReconnect = !status?.connected || !status?.scope?.includes('drive.readonly')
-  if (needsReconnect) {
-    return (
-      <button
-        type="button"
-        onClick={() => startGoogleDriveOAuth().catch((e) => toast.error(e instanceof Error ? e.message : 'No se pudo iniciar la conexión con Drive'))}
-        className="btn border border-amber-500/30 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
-        title="Conectá (o reconectá) tu Google Drive para elegir videos o guiones"
-      >
-        <FolderOpen className="h-4 w-4" /> <span className="hidden sm:inline">{status?.connected ? 'Reconectar Drive' : 'Conectar Drive'}</span>
-      </button>
-    )
-  }
-
-  const handleClick = async () => {
-    try {
-      setLoading(true)
-      await loadGooglePicker()
-      const supabase = createClient()
-      const { data: tokenData, error } = await supabase.functions.invoke('drive-get-token', { body: {} })
-      if (error || !(tokenData as { access_token?: string })?.access_token) {
-        throw new Error((tokenData as { error?: string })?.error || 'No se pudo obtener token de Drive')
-      }
-      const driveToken = (tokenData as { access_token: string }).access_token
-      const picker = new google.picker.PickerBuilder()
-        .addView(new google.picker.DocsView(google.picker.ViewId.DOCS_VIDEOS))
-        .addView(new google.picker.DocsView())
-        .setOAuthToken(driveToken)
-        .setDeveloperKey(apiKey)
-        .setCallback((data: { action: string; docs?: { id: string; name: string }[] }) => {
-          if (data.action === 'picked' && data.docs?.[0]) onPicked(data.docs[0].id)
-        })
-        .build()
-      picker.setVisible(true)
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Error abriendo Drive')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  return (
-    <button
-      type="button"
-      onClick={handleClick}
-      disabled={disabled || loading}
-      className="btn btn-ghost"
-      title="Elegir un video o un guion de tu Drive"
-    >
-      {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <FolderOpen className="h-4 w-4" />} <span className="hidden sm:inline">Desde Drive</span>
-    </button>
-  )
-}
 
 // Resultados trae recharts: se baja solo al abrir la pestaña.
 const ResultadosPanel = lazy(() => import('@/components/contenidos/resultados'))
@@ -272,23 +183,16 @@ export default function ContenidosPage() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<Contenido | null>(null)
   const [initialPublicarEl, setInitialPublicarEl] = useState('')
-  const [guionDialogOpen, setGuionDialogOpen] = useState(false)
   const [reelsOpen, setReelsOpen] = useState(false)
   const [piezaOpen, setPiezaOpen] = useState(false)
   const [viewingGuion, setViewingGuion] = useState<Contenido | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const [verPublicadas, setVerPublicadas] = useState(false)
   const [vistaCalendario, setVistaCalendario] = useState<VistaCalendario>('proximos')
-  const [piezaFormato, setPiezaFormato] = useState<'historia' | 'video'>('historia')
+  const [piezaFormato, setPiezaFormato] = useState<'historia' | 'video' | 'carrusel'>('historia')
   const [piezaEstilo, setPiezaEstilo] = useState<string | null>(null)
   const [piezaTexto, setPiezaTexto] = useState('')
-  const videoInputRef = useRef<HTMLInputElement>(null)
-  const [genStage, setGenStage] = useState<string | null>(null)
   const [filtrosOpen, setFiltrosOpen] = useState(false)
-  const [plataformas, setPlataformas] = useState<Set<string>>(
-    () => new Set(PLATAFORMAS_GENERABLES.map((p) => p.key)),
-  )
-  const [calendarioOpen, setCalendarioOpen] = useState(false)
   // Elegir varias (agenda y «Todo»): reprogramar, quitar la fecha, pasar a borrador o archivar de una vez.
   const [seleccion, setSeleccion] = useState<Set<string> | null>(null)
   const toggleSel = (id: string) => setSeleccion((prev) => {
@@ -297,42 +201,11 @@ export default function ContenidosPage() {
     else n.add(id)
     return n
   })
-  const generar = useGenerarContenidoDesdeVideo()
-
-  const togglePlataforma = (key: string) => {
-    setPlataformas((prev) => {
-      const next = new Set(prev)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
-  }
 
   // Guiones de Reel se abren en el visor estructurado; el resto, en el editor.
   const abrirContenido = (c: Contenido) => {
     if (parseGuionReel(c)) setViewingGuion(c)
     else { setEditing(c); setDialogOpen(true) }
-  }
-
-  const runGenerar = (input: { file?: File; driveFileId?: string }) => {
-    if (plataformas.size === 0) {
-      toast.error('Seleccioná al menos una plataforma para generar')
-      return
-    }
-    generar.mutate(
-      { ...input, plataformas: [...plataformas], onStage: setGenStage },
-      {
-        onSuccess: (r) => { setGenStage(null); toast.success(`${r.created} ${r.created === 1 ? 'tarjeta generada' : 'tarjetas generadas'} desde el video`) },
-        onError: (e) => { setGenStage(null); toast.error(e instanceof Error ? e.message : 'No se pudo generar') },
-      },
-    )
-  }
-  const handleVideo = (file: File) => {
-    if (file.size > 500 * 1024 * 1024) {
-      toast.error('El video supera 500 MB. Recortalo o comprimilo antes (los videos editados para redes suelen ser más livianos).')
-      return
-    }
-    runGenerar({ file })
   }
 
   // Aviso al volver del OAuth de LinkedIn o Instagram
@@ -402,11 +275,6 @@ export default function ContenidosPage() {
     + guionesVideo.filter((g) => g.estado === 'esperando').length + storyboards.filter((s) => s.estado === 'esperando').length + guiasEsperando
   const conProblemas = pasos.conError.length + propuestas.filter((p) => p.estado === 'error').length
   const propuestasEnMarcha = propuestas.some((p) => p.estado !== 'propuesta')
-  const irAPaso = (paso: PasoCircuito) => {
-    if (paso === 'armando') return irA('marcha')
-    if (paso === 'programado') { setVistaCalendario('proximos'); return irA('calendario') }
-    document.getElementById(paso === 'ideas' ? 'paso-ideas' : 'paso-listas')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }
   const abrirBiblioteca = (v: VistaBiblioteca) => { setVistaBiblioteca(v); irA('biblioteca') }
 
   const countsByEstado = useMemo(() => {
@@ -523,11 +391,9 @@ export default function ContenidosPage() {
       {pestana === 'pendientes' && (
         <div className="space-y-6">
           {!isLoading && <HoyYManana contenidos={contenidos} onAbrir={abrirContenido} onVerProblemas={() => irA('marcha')} />}
-          <EntradaModoSabado contenidos={contenidos} onAbrir={abrirContenido} />
+          {!isLoading && <LoteSemana contenidos={contenidos} />}
           <GuionesParaAprobar />
           <StoryboardsParaAprobar />
-          <PropuestasPanel />
-          {isLoading ? cargando : <ParaProgramar contenidos={contenidos} onAbrir={abrirContenido} />}
           {guiasEsperando > 0 && (
             <section className="flex flex-wrap items-center gap-3 rounded-2xl border border-zinc-200 p-4 dark:border-white/10">
               <BookOpenText className="h-5 w-5 text-[var(--brand-accent)]" />
@@ -539,14 +405,11 @@ export default function ContenidosPage() {
             </section>
           )}
           <details className="app-card p-4">
-            <summary className="cursor-pointer text-sm font-bold text-zinc-900 dark:text-white">Cómo funciona</summary>
-            <div className="mt-3 space-y-2">
-              <p className="text-[12px] text-zinc-600 dark:text-zinc-400">
-                Acá solo aparece lo que espera tu OK. Lo que se está armando está en «En marcha» y lo que ya tiene día, en
-                «Calendario». Las ideas que aprobás se fabrican y quedan programadas solas; lo que creás a mano vuelve acá
-                para ponerle día.
-              </p>
-              <Circuito contenidos={contenidos} onPaso={irAPaso} />
+            <summary className="cursor-pointer text-sm font-bold text-zinc-900 dark:text-white">Ver y cambiar una por una</summary>
+            <div className="mt-4 space-y-6">
+              <EntradaModoSabado contenidos={contenidos} onAbrir={abrirContenido} />
+              <PropuestasPanel />
+              {isLoading ? cargando : <ParaProgramar contenidos={contenidos} onAbrir={abrirContenido} />}
             </div>
           </details>
         </div>
@@ -614,47 +477,11 @@ export default function ContenidosPage() {
             onVideo={() => { setPiezaFormato('video'); setPiezaEstilo(null); setPiezaOpen(true) }}
             onUniverso={(estilo) => { setPiezaFormato('video'); setPiezaEstilo(estilo); setPiezaOpen(true) }}
             onServicio={(t) => { setPiezaFormato('video'); setPiezaEstilo(null); setPiezaTexto(t); setPiezaOpen(true) }}
+            onFallo={() => { setPiezaFormato('carrusel'); setPiezaEstilo(null); setPiezaTexto(PLANTILLA_FALLO); setPiezaOpen(true) }}
             onPieza={() => { setPiezaFormato('historia'); setPiezaOpen(true) }}
             onReels={() => setReelsOpen(true)}
-            onGuion={() => setGuionDialogOpen(true)}
-            onPlanMes={() => setCalendarioOpen(true)}
             onAMano={() => { setEditing(null); setDialogOpen(true) }}
-            onIdeas={() => abrirBiblioteca('ideas')}
-            desdeVideo={
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] font-semibold text-zinc-500">Para:</span>
-                  {PLATAFORMAS_GENERABLES.map((p) => {
-                    const active = plataformas.has(p.key)
-                    const Icon = p.icon
-                    return (
-                      <button key={p.key} type="button" onClick={() => togglePlataforma(p.key)} disabled={generar.isPending}
-                        aria-pressed={active} className="chip disabled:opacity-50" title={active ? `No generar para ${p.label}` : `Generar para ${p.label}`}>
-                        <Icon className="h-3.5 w-3.5" /> {p.label}
-                      </button>
-                    )
-                  })}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <input ref={videoInputRef} type="file" accept="video/*" className="hidden"
-                    onChange={(e) => { const f = e.target.files?.[0]; if (f) handleVideo(f); e.target.value = '' }} />
-                  <button onClick={() => videoInputRef.current?.click()} disabled={generar.isPending} className="btn btn-secondary btn-sm">
-                    {generar.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Video className="h-4 w-4" />} Subir video
-                  </button>
-                  <DriveVideoButton onPicked={(fileId) => runGenerar({ driveFileId: fileId })} disabled={generar.isPending} />
-                </div>
-              </div>
-            }
           />
-          {genStage && (
-            <div className="rounded-2xl border border-cyan-500/30 bg-cyan-500/10 px-4 py-3">
-              <div className="flex items-center gap-2 text-xs text-cyan-800 dark:text-cyan-200">
-                <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-                <span className="font-semibold">{genStage}</span>
-              </div>
-              <p className="mt-1 text-[11px] text-cyan-700/80 dark:text-cyan-300/70">Escribiendo con tu voz para cada red. Puede tardar 1-2 min — no cierres la pestaña.</p>
-            </div>
-          )}
         </div>
       )}
 
@@ -662,7 +489,7 @@ export default function ContenidosPage() {
         <div className="space-y-4">
           <div className="-mx-1 overflow-x-auto px-1">
             <div className="segmented inline-flex min-w-max" role="group" aria-label="Sección de la biblioteca">
-              {VISTAS_BIBLIOTECA.map(([id, label, Icono]) => (
+              {VISTAS_BIBLIOTECA.filter(([id]) => id !== 'ideas' || ideas.length > 0).map(([id, label, Icono]) => (
                 <button key={id} onClick={() => { setVistaBiblioteca(id); setSeleccion(null) }} aria-pressed={vistaBiblioteca === id} className="px-2.5 text-xs font-semibold">
                   <Icono className="h-4 w-4" /> {label}
                 </button>
@@ -713,16 +540,9 @@ export default function ContenidosPage() {
       )}
 
       {dialogOpen && <ContenidoDialog editing={editing} defaultPublicarEl={initialPublicarEl} onClose={() => { setDialogOpen(false); setEditing(null); setInitialPublicarEl('') }} />}
-      {guionDialogOpen && <GuionReelDialog onClose={() => setGuionDialogOpen(false)} />}
       {reelsOpen && <HacerReelsDialog onClose={() => setReelsOpen(false)} />}
       {piezaOpen && <HacerPiezaDialog formatoInicial={piezaFormato} estiloInicial={piezaEstilo} textoInicial={piezaTexto} onClose={() => { setPiezaOpen(false); setPiezaTexto('') }} />}
       {viewingGuion && <GuionReelViewer contenido={viewingGuion} onClose={() => setViewingGuion(null)} />}
-      {calendarioOpen && (
-        <CalendarioGenerarDialog
-          onClose={() => setCalendarioOpen(false)}
-          onSuccess={() => { setCalendarioOpen(false); setVistaCalendario('mes'); irA('calendario') }}
-        />
-      )}
 
       <ConfirmDialog
         open={!!confirmDelete}
@@ -894,19 +714,27 @@ function TarjetaCrear({ icono: Icono, titulo, detalle, children }: {
   )
 }
 
-function CrearPanel({ pedirPropuestas, onVideo, onUniverso, onServicio, onPieza, onReels, onGuion, onPlanMes, onAMano, onIdeas, desdeVideo }: {
-  pedirPropuestas: React.ReactNode; onVideo: () => void; onUniverso: (estilo: string) => void; onServicio: (texto: string) => void; onPieza: () => void; onReels: () => void; onGuion: () => void
-  onPlanMes: () => void; onAMano: () => void; onIdeas: () => void; desdeVideo: React.ReactNode
+// Crear desde un fallo o una noticia (10/12/2026, Marco: «enviar una noticia de un fallo puede servir para generar
+// contenido»): el pedido arranca con una guía corta; la IA escribe solo con lo que se pegue.
+const PLANTILLA_FALLO = 'Fallo o noticia (pegá el texto, lo principal o el link con lo que dice):\n\n\nQué resolvió o qué pasó, en simple:\n\nA quién le sirve saberlo:\n'
+
+function CrearPanel({ pedirPropuestas, onVideo, onUniverso, onServicio, onFallo, onPieza, onReels, onAMano }: {
+  pedirPropuestas: React.ReactNode; onVideo: () => void; onUniverso: (estilo: string) => void; onServicio: (texto: string) => void
+  onFallo: () => void; onPieza: () => void; onReels: () => void; onAMano: () => void
 }) {
   return (
     <div className="space-y-4">
-      <div className="grid gap-3 lg:grid-cols-3">
+      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
         <TarjetaCrear icono={Sparkles} titulo="Propuestas para la semana"
-          detalle="La IA propone el feed o las historias de la semana con material real. Llegan a Pendientes y por Telegram; nada se fabrica sin tu OK.">
+          detalle="La IA propone el feed o las historias de la semana con material real. Llegan a Pendientes con un solo OK.">
           {pedirPropuestas}
         </TarjetaCrear>
+        <TarjetaCrear icono={Gavel} titulo="Desde un fallo o una noticia"
+          detalle="Pegás el fallo, la noticia o lo principal: sale un carrusel para guardar (o el formato que elijas) explicado en simple.">
+          <button onClick={onFallo} className="btn btn-primary btn-sm"><Gavel className="h-4 w-4" /> Pegar fallo o noticia</button>
+        </TarjetaCrear>
         <TarjetaCrear icono={Film} titulo="Video con guion"
-          detalle="Contás el tema; la IA escribe el guion y te lo manda para aprobar. Recién con tu OK se graba la voz y se arma el video.">
+          detalle="Contás el tema; la IA escribe el guion y te lo manda para aprobar. Con tu OK se graba la voz y se arma.">
           <button onClick={onVideo} className="btn btn-primary btn-sm"><Film className="h-4 w-4" /> Escribir guion</button>
         </TarjetaCrear>
         <TarjetaCrear icono={Wand2} titulo="Pieza desde un texto"
@@ -922,10 +750,10 @@ function CrearPanel({ pedirPropuestas, onVideo, onUniverso, onServicio, onPieza,
           {SERVICIOS_CREAR.map((sv) => (
             <button key={sv.area} type="button"
               onClick={() => onServicio(`Servicio del estudio: ${sv.area} (${sv.temas}).\nQué le pasa a la persona: `)}
-              className="rounded-xl border border-zinc-200 px-3 py-2 text-left hover:border-cyan-500/50 hover:bg-cyan-500/[0.05] dark:border-white/10">
+              className="rounded-xl border border-zinc-200 px-3 py-2 text-left hover:border-cyan-500/50 hover:bg-cyan-500/[0.05] focus-visible:outline-2 focus-visible:outline-cyan-500 dark:border-white/10">
               <span className="flex items-baseline gap-2 text-[13px] font-semibold text-zinc-900 dark:text-white">{sv.area}
-                <span className="text-[10.5px] font-normal tabular-nums text-zinc-500">{sv.peso}</span></span>
-              <span className="block max-w-[220px] text-[11px] leading-snug text-zinc-500">{sv.temas}</span>
+                <span className="text-[11px] font-normal tabular-nums text-zinc-500">{sv.peso}</span></span>
+              <span className="block max-w-[220px] text-[11.5px] leading-snug text-zinc-500">{sv.temas}</span>
             </button>
           ))}
         </div>
@@ -937,7 +765,7 @@ function CrearPanel({ pedirPropuestas, onVideo, onUniverso, onServicio, onPieza,
         <div className="mt-3 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
           {UNIVERSOS_CREAR.map((u) => (
             <button key={u.estilo} type="button" onClick={() => onUniverso(u.estilo)}
-              className="group flex flex-col rounded-xl border border-zinc-200 p-3 text-left transition hover:border-cyan-500 hover:bg-cyan-500/5 dark:border-white/10">
+              className="group flex flex-col rounded-xl border border-zinc-200 p-3 text-left transition hover:border-cyan-500 hover:bg-cyan-500/5 focus-visible:outline-2 focus-visible:outline-cyan-500 dark:border-white/10">
               <span className={cn('mb-2 grid h-16 place-items-center rounded-lg', u.fondo)}><u.icono className="h-7 w-7" /></span>
               <span className="text-[13px] font-bold text-zinc-900 dark:text-white">{u.nombre}</span>
               <span className="text-[11.5px] font-semibold text-cyan-700 dark:text-cyan-300">{u.para}</span>
@@ -949,31 +777,14 @@ function CrearPanel({ pedirPropuestas, onVideo, onUniverso, onServicio, onPieza,
 
       <details className="app-card p-4">
         <summary className="cursor-pointer text-sm font-bold text-zinc-900 dark:text-white">Más opciones</summary>
-        <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+        <div className="mt-3 grid gap-3 md:grid-cols-2">
           <TarjetaCrear icono={Scissors} titulo="Desde algo que grabé"
-            detalle="Subís una charla, una clase o un vivo: se cortan los mejores momentos como reels con subtítulos y el cierre con el logo.">
-            <div className="space-y-3">
-              <button onClick={onReels} className="btn btn-secondary btn-sm"><Scissors className="h-4 w-4" /> Cortar en reels</button>
-              <details className="rounded-xl border border-zinc-200 px-3 py-2 dark:border-white/10">
-                <summary className="cursor-pointer text-[12px] font-semibold text-zinc-700 dark:text-zinc-300">Publicaciones escritas para cada red</summary>
-                <div className="mt-2">{desdeVideo}</div>
-              </details>
-            </div>
-          </TarjetaCrear>
-          <TarjetaCrear icono={Clapperboard} titulo="Guion para grabar"
-            detalle="La IA arma el guion de un reel (gancho, escenas y cierre) para que lo grabes vos con el celular.">
-            <button onClick={onGuion} className="btn btn-secondary btn-sm"><Clapperboard className="h-4 w-4" /> Armar guion</button>
-          </TarjetaCrear>
-          <TarjetaCrear icono={CalendarRange} titulo="Plan del mes"
-            detalle="El calendario editorial de un mes completo, con borradores por red y fecha.">
-            <button onClick={onPlanMes} className="btn btn-secondary btn-sm"><CalendarRange className="h-4 w-4" /> Generar mes</button>
+            detalle="Subís una charla, una clase o un vivo: se cortan los mejores momentos como reels con subtítulos y el cierre con el logo. Los guiones para grabar llegan los sábados por Telegram.">
+            <button onClick={onReels} className="btn btn-secondary btn-sm"><Scissors className="h-4 w-4" /> Cortar en reels</button>
           </TarjetaCrear>
           <TarjetaCrear icono={PenLine} titulo="A mano"
-            detalle="Un contenido en blanco: post, newsletter, mail a clientes o WhatsApp. Las ideas sueltas se anotan en Biblioteca.">
-            <div className="flex flex-wrap gap-2">
-              <button onClick={onAMano} className="btn btn-secondary btn-sm"><Plus className="h-4 w-4" /> Nuevo contenido</button>
-              <button onClick={onIdeas} className="btn btn-ghost btn-sm border-transparent"><Lightbulb className="h-4 w-4" /> Ideas</button>
-            </div>
+            detalle="Un contenido en blanco: post, newsletter, mail a clientes o WhatsApp.">
+            <button onClick={onAMano} className="btn btn-secondary btn-sm"><Plus className="h-4 w-4" /> Nuevo contenido</button>
           </TarjetaCrear>
         </div>
       </details>
@@ -981,166 +792,6 @@ function CrearPanel({ pedirPropuestas, onVideo, onUniverso, onServicio, onPieza,
   )
 }
 
-// ── Generador de calendario editorial ────────────────────────────────────────
-
-const PLATAFORMAS_CALENDARIO = [
-  { key: 'linkedin',    label: 'LinkedIn',        icon: Linkedin,  desc: '4 posts/sem — análisis y criterio' },
-  { key: 'instagram',  label: 'Instagram',        icon: Instagram, desc: '3 posts/sem — educativo y cercano' },
-  { key: 'twitter',    label: 'X / Twitter',      icon: Twitter,   desc: '3 posts/sem — opinión breve' },
-  { key: 'video_guion',label: 'TikTok / Reels',   icon: Video,     desc: '1 guion/sem — gancho + desarrollo' },
-]
-
-function CalendarioGenerarDialog({ onClose, onSuccess }: { onClose: () => void; onSuccess: () => void }) {
-  const now = new Date()
-  const defaultMonth = now.getMonth() === 11
-    ? { year: now.getFullYear() + 1, month: 1 }
-    : { year: now.getFullYear(), month: now.getMonth() + 2 }
-
-  const [year, setYear] = useState(defaultMonth.year)
-  const [month, setMonth] = useState(defaultMonth.month)
-  const [plats, setPlats] = useState<Set<string>>(
-    () => new Set(['linkedin', 'instagram', 'twitter', 'video_guion'])
-  )
-  const generar = useGenerarCalendarioEditorial()
-
-  const togglePlat = (key: string) =>
-    setPlats(prev => { const n = new Set(prev); n.has(key) ? n.delete(key) : n.add(key); return n })
-
-  const mesLabel = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'][month - 1]
-
-  const estimado = (() => {
-    const freq: Record<string, number> = { linkedin: 16, instagram: 12, twitter: 12, video_guion: 4 }
-    return [...plats].reduce((s, p) => s + (freq[p] ?? 8), 0)
-  })()
-
-  const handleGenerar = () => {
-    if (plats.size === 0) { toast.error('Seleccioná al menos una plataforma'); return }
-    generar.mutate(
-      { year, month, plataformas: [...plats] },
-      {
-        onSuccess: (r) => {
-          toast.success(`${r.created} borradores creados para ${mesLabel} ${year}`)
-          onSuccess()
-        },
-        onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudo generar el calendario'),
-      }
-    )
-  }
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-3 backdrop-blur-sm sm:items-center sm:p-4" onClick={onClose}>
-      <div className="w-full max-w-md rounded-3xl border border-zinc-200 bg-white shadow-2xl dark:border-white/10 dark:bg-[var(--popover)]" onClick={e => e.stopPropagation()}>
-        <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-4 dark:border-white/[0.08]">
-          <div className="flex items-center gap-2">
-            <CalendarRange className="h-5 w-5 text-[var(--brand-accent)]" />
-            <h2 className="text-lg font-extrabold tracking-tight text-zinc-900 dark:text-white">Generar calendario editorial</h2>
-          </div>
-          <button onClick={onClose} aria-label="Cerrar" className="btn btn-ghost btn-icon border-transparent">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="px-5 py-4 space-y-5">
-          {/* Selector de mes */}
-          <div>
-            <p className="block text-[11px] font-bold uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-400 mb-2">Mes a planificar</p>
-            <div className="flex items-center gap-2">
-              <select
-                value={month}
-                onChange={e => setMonth(Number(e.target.value))}
-                className="field h-10 flex-1 py-0"
-              >
-                {['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'].map((m, i) => (
-                  <option key={m} value={i + 1}>{m}</option>
-                ))}
-              </select>
-              <select
-                value={year}
-                onChange={e => setYear(Number(e.target.value))}
-                className="field h-10 w-24 py-0"
-              >
-                {[now.getFullYear(), now.getFullYear() + 1].map(y => (
-                  <option key={y} value={y}>{y}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {/* Selector de plataformas */}
-          <div>
-            <p className="block text-[11px] font-bold uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-400 mb-2">Plataformas a cubrir</p>
-            <div className="space-y-2">
-              {PLATAFORMAS_CALENDARIO.map(p => {
-                const Icon = p.icon
-                const active = plats.has(p.key)
-                return (
-                  <button
-                    key={p.key}
-                    type="button"
-                    onClick={() => togglePlat(p.key)}
-                    className={cn(
-                      'flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors',
-                      active
-                        ? 'border-cyan-500/40 bg-cyan-500/10'
-                        : 'border-zinc-200 hover:bg-zinc-50 dark:border-white/[0.08] dark:bg-white/[0.02] dark:hover:bg-white/[0.04]'
-                    )}
-                  >
-                    <div className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg',
-                      active ? 'bg-cyan-500/15' : 'bg-zinc-100 dark:bg-white/[0.06]'
-                    )}>
-                      <Icon className={cn('h-4 w-4', active ? 'text-cyan-700 dark:text-cyan-300' : 'text-zinc-500')} />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className={cn('text-[13px] font-bold', active ? 'text-zinc-900 dark:text-white' : 'text-zinc-600 dark:text-zinc-400')}>{p.label}</p>
-                      <p className="text-[11px] text-zinc-500">{p.desc}</p>
-                    </div>
-                    <div className={cn('flex h-4 w-4 shrink-0 items-center justify-center rounded border',
-                      active ? 'border-cyan-500/60 bg-cyan-500/20' : 'border-zinc-300 dark:border-white/15'
-                    )}>
-                      {active && <div className="h-2 w-2 rounded-sm bg-[var(--brand-accent)]" />}
-                    </div>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-
-          {/* Estimado */}
-          {plats.size > 0 && (
-            <div className="dashboard-panel-muted px-3 py-2.5">
-              <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
-                Se crearán aproximadamente <span className="font-bold text-zinc-900 dark:text-white">~{estimado} borradores</span> distribuidos en los días hábiles de {mesLabel} {year}.
-                Cada uno incluye el tema y el gancho sugerido — después los completás con texto completo o guion.
-              </p>
-            </div>
-          )}
-        </div>
-
-        <div className="flex justify-end gap-2 border-t border-zinc-200 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/[0.08] sm:pb-4">
-          <button
-            type="button"
-            onClick={onClose}
-            className="btn btn-ghost border-transparent"
-          >
-            Cancelar
-          </button>
-          <button
-            type="button"
-            onClick={handleGenerar}
-            disabled={generar.isPending || plats.size === 0}
-            className="btn btn-primary"
-          >
-            {generar.isPending ? (
-              <><Loader2 className="h-4 w-4 animate-spin" /> Generando con IA…</>
-            ) : (
-              <><CalendarRange className="h-4 w-4" /> Generar {mesLabel}</>
-            )}
-          </button>
-        </div>
-      </div>
-    </div>
-  )
-}
 
 // ── Vista calendario: grilla mensual por fecha de publicación ───────────────
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre']

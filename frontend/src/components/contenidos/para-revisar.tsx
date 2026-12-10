@@ -32,7 +32,7 @@ export function hoyAR(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date())
 }
 
-function sumarDia(fecha: string, n = 1): string {
+export function sumarDia(fecha: string, n = 1): string {
   const d = new Date(`${fecha}T12:00:00Z`)
   d.setUTCDate(d.getUTCDate() + n)
   return d.toISOString().slice(0, 10)
@@ -273,6 +273,29 @@ function Seccion({ id, titulo, detalle, accion, children }: { id?: string; titul
 }
 
 // ── Programar todas ─────────────────────────────────────────────────────────
+
+/** Pone cada pieza lista en el primer hueco que le toca (una del feed y dos historias por día). */
+export async function planDeHuecos(listas: Contenido[]) {
+  const ocupados = await ocupadosDesde(hoyAR())
+  const orden = [...listas].sort((a, b) => (a.publicar_el ?? '9999').localeCompare(b.publicar_el ?? '9999'))
+  return orden.map((c) => {
+    const set = ocupados[tipoDe(c)]
+    const { dia, hora } = diaPara(c, set)
+    set.add(esHistoria(c) ? `${dia} ${hora}` : dia)
+    return { c, dia, hora }
+  })
+}
+
+export async function programarPlan(plan: { c: Contenido; dia: string; hora: string }[]): Promise<number> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const db = createClient() as any
+  let ok = 0
+  for (const p of plan) {
+    const { error } = await db.from('contenidos').update({ estado: 'aprobado', publicar_el: p.dia, publicar_hora: p.hora, instagram_error: null }).eq('id', p.c.id)
+    if (!error) ok++
+  }
+  return ok
+}
 
 function ProgramarTodas({ listas }: { listas: Contenido[] }) {
   const qc = useQueryClient()

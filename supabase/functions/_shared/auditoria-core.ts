@@ -157,3 +157,13 @@ export function motivoBloqueo(a: Auditoria): string {
   const o = a.observaciones.find((x) => x.gravedad === 'critico') ?? a.observaciones.find((x) => x.gravedad === 'grave')
   return o ? `La auditoría la frenó: ${o.problema}${o.fragmento ? ` («${o.fragmento}»)` : ''}`.slice(0, 480) : 'La auditoría la frenó.'
 }
+
+/**
+ * Storyboard por excepción (10/12/2026, Marco: «que se valide menos y se publique más»): un capítulo que viene de una
+ * idea aprobada se produce sin pedir el storyboard, salvo que el auditor haya marcado algo moderado, grave o crítico.
+ * Lo pedido a mano (sin propuesta) sigue pidiéndolo siempre.
+ */
+export function pideStoryboard(a: Pick<Auditoria, 'observaciones'> | null | undefined, desdePropuesta: boolean): boolean {
+  if (!desdePropuesta) return true
+  return (a?.observaciones ?? []).some((o) => o.gravedad !== 'leve')
+}

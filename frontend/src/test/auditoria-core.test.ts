@@ -1,6 +1,7 @@
 // Auditoría independiente de las piezas (_shared/auditoria-core.ts). Sin APIs de Deno.
 import { describe, expect, it } from 'vitest'
 import {
+  pideStoryboard,
   leerAuditoria, mensajeAuditoria, motivoBloqueo, pedidoCorreccion, resumenAuditoria, veredictoDe,
   type Observacion,
 } from '../../../supabase/functions/_shared/auditoria-core.ts'
@@ -54,5 +55,18 @@ describe('textos para el redactor y para Marco', () => {
     expect(m).toContain('[placa]')
     expect(m).not.toContain('[vacío]')
     expect(m).toContain('(no se encontraron normas)')
+  })
+})
+
+describe('pideStoryboard', () => {
+  const obs = (gravedad: 'leve' | 'moderado' | 'grave') => ({ observaciones: [{ gravedad, fragmento: '', problema: 'x', correccion: '' }] })
+  it('lo pedido a mano siempre lo pide', () => { expect(pideStoryboard(null, false)).toBe(true) })
+  it('una idea aprobada limpia o con leves no lo pide', () => {
+    expect(pideStoryboard({ observaciones: [] }, true)).toBe(false)
+    expect(pideStoryboard(obs('leve'), true)).toBe(false)
+  })
+  it('con algo moderado o grave lo pide', () => {
+    expect(pideStoryboard(obs('moderado'), true)).toBe(true)
+    expect(pideStoryboard(obs('grave'), true)).toBe(true)
   })
 })
