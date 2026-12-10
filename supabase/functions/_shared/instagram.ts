@@ -43,6 +43,7 @@ export const IG_SCOPES = [
   'instagram_content_publish',
   'instagram_manage_messages',
   'instagram_manage_comments',
+  'instagram_manage_insights',
 ]
 /** Campos del webhook a los que se suscribe la cuenta al conectarla. */
 export const IG_WEBHOOK_FIELDS = ['messages', 'comments']
