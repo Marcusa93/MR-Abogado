@@ -254,6 +254,23 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   Mismas palabras y pesos que el mapa de Calendario (`lote-semana.tsx`; el test compara las dos). «Cómo nos conoció»
   es obligatorio al cargar una consulta (alta y agendar reunión, `components/consultas/origen-consulta.tsx`) y la ficha
   de las que no lo tienen lo pregunta en un toque (`PreguntaOrigen`).
+- **Mundos, medición y video de Marco (10/12/2026, Marco: «variedad sin perder la estética del feed», «que el sistema
+  me diga: Marco, mandame un video tuyo», «terminar con la intuición»):** `_shared/mundos-core.ts` (puro, testeado en
+  `mundos-core.test.ts`) decide el mundo de cada día sobre `SEMANA_FEED`: un solo acento de color por semana
+  («¿Es legal si…?» stickman el lunes o «Archivo» el sábado, alternados; el que rinde 30 % más va dos de cada tres
+  semanas, el que rinde menos de la mitad se pausa), Martín martes y viernes, carrusel miércoles, Marco jueves (y el
+  día de reel sin acento si su cara rinde 30 % más). `planLote(…, mundos)` le pone `mundo` al acento y no propone los
+  días de Marco; columna `contenido_propuestas.mundo` (`eslegal` | `archivo`), formatos `eslegal`/`archivo` para la
+  IA; la cola los fabrica con `video` universo `stickman` (seis pasos: sin otro OK) o `archivo` (guion con OK).
+  Medición: `_shared/medicion-core.ts` (puntaje guardar/compartir 3, comentar 2, me gusta 1; a los 2 días; índice
+  contra la mediana de la cuenta por mundo y por tema, semanas con consultas por redes y seguidores; testeado) y
+  `_shared/medicion.ts` (`datosMedicion`; lo subido desde el celular cuenta como Marco). `reels-fabrica` actions
+  `medicion` (Contenidos › Resultados › «Qué funciona», `que-funciona.tsx`), `informe_semana` (cron
+  `contenido-informe`, sábados 9:30 AR, aviso INFORME) y `pedir_video` (cron `contenido-pedir-video`, martes a
+  viernes 19:00 AR: si el día de Marco viene en 1 o 2 días sin video, le manda el guion sin grabar con «Marco,
+  mandame un video tuyo diciendo más o menos esto»; respondiendo, sigue por `contenido_telegram`). Con
+  `sin_enviar: true` muestran lo que mandarían. Las propuestas automáticas reciben `bloqueMundos` y
+  `bloqueAprendizaje`.
 - **Circuito y costo por pieza (05/12/2026, pedido de Marco: no entendía dónde aprobar y dónde programar):** «Para
   revisar» abre con `Circuito` (`para-revisar.tsx`, `pasosDe`): 1 Aprobar ideas (propuestas; «Aprobar y fabricar» no
   publica), 2 Se fabrica, 3 Para programar (lo terminado sin día: lo hecho a mano), 4 Programado (lista con «No

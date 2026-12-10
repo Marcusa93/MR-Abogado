@@ -107,14 +107,14 @@ export function lecciones(porMundo: Grupo<Mundo>[], porTema: Grupo<Servicio>[]):
   const con = <K extends string>(gs: Grupo<K>[]) => gs.filter((g) => g.n >= MUESTRA_MINIMA)
   const nombreTema = (s: string) => s === 'estudio' ? 'el estudio' : s
   const m = con(porMundo)
-  if (m.length >= 2) {
-    const [a, z] = [m[0], m[m.length - 1]]
+  if (m.length) {
+    const [a, z] = [m[0], m.length >= 2 ? m[m.length - 1] : { ...m[0], indice: 1 }]
     if (a.indice >= 1.2) out.push(`«${MUNDOS[a.clave].nombre}» rinde ${veces(a.indice)} lo normal (${a.n} piezas): hay que darle más lugar.`)
     if (z.indice <= 0.7) out.push(`«${MUNDOS[z.clave].nombre}» rinde ${veces(z.indice)} lo normal (${z.n} piezas): cambiar el enfoque o darle menos lugar.`)
   }
   const t = con(porTema)
-  if (t.length >= 2) {
-    const [a, z] = [t[0], t[t.length - 1]]
+  if (t.length) {
+    const [a, z] = [t[0], t.length >= 2 ? t[t.length - 1] : { ...t[0], indice: 1 }]
     if (a.indice >= 1.2) out.push(`Los temas de ${nombreTema(a.clave)} rinden ${veces(a.indice)} lo normal${a.mejor ? ` (la mejor: «${a.mejor}»)` : ''}.`)
     if (z.indice <= 0.7) out.push(`Los temas de ${nombreTema(z.clave)} rinden ${veces(z.indice)} lo normal: probar otro ángulo (una historia de una persona, un error frecuente).`)
   }

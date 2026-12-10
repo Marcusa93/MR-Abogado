@@ -41,3 +41,11 @@ describe('medición', () => {
     expect(variacion(8, 10)).toBe('−20 %')
   })
 })
+
+describe('con un solo grupo medido', () => {
+  it('igual dice si rinde más', () => {
+    const ps = [pub({ mundo: 'marco', me_gusta: 40 }), pub({ mundo: 'marco', me_gusta: 30 }), pub({ mundo: 'reel', me_gusta: 5 }), pub({ mundo: 'carrusel', me_gusta: 4 }), pub({ mundo: 'publicacion', me_gusta: 6 })]
+    const ls = lecciones(rendimientoPor(ps, (p) => p.mundo), [])
+    expect(ls[0]).toContain('Marco a cámara')
+  })
+})
