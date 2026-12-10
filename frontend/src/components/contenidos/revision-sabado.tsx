@@ -1,3 +1,4 @@
+import { agruparVersiones } from '@/components/contenidos/para-revisar'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
@@ -38,8 +39,9 @@ const pendientesDe = (contenidos: Contenido[], propuestas: PropuestaContenido[],
       .sort((a, b) => Number(a.formato === 'historia') - Number(b.formato === 'historia') || porFecha(a, b)
         || (a.publicar_hora ?? '').localeCompare(b.publicar_hora ?? ''))
       .map((p) => ({ tipo: 'propuesta' as const, id: p.id })),
-    ...vivos.filter((c) => c.categoria === 'instagram' && c.reel_estado === 'listo' && (c.estado === 'borrador' || c.estado === 'en_revision'))
-      .sort(porFecha).map((c) => ({ tipo: 'pieza' as const, id: c.id })),
+    // Una por pieza: de las versiones repetidas, solo la más nueva (las demás se archivan desde su tarjeta).
+    ...agruparVersiones(vivos.filter((c) => c.categoria === 'instagram' && c.reel_estado === 'listo' && (c.estado === 'borrador' || c.estado === 'en_revision')))
+      .map((g) => g.pieza).sort(porFecha).map((c) => ({ tipo: 'pieza' as const, id: c.id })),
     ...vivos.filter((c) => c.categoria === 'linkedin' && c.estado === 'en_revision')
       .sort(porFecha).map((c) => ({ tipo: 'linkedin' as const, id: c.id })),
     ...guias.filter((g) => g.estado === 'en_aprobacion').map((g) => ({ tipo: 'guia' as const, id: g.id })),

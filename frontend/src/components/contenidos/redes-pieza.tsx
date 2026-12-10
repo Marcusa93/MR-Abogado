@@ -1,5 +1,5 @@
 import type { Contenido } from '@/hooks/use-contenidos'
-import type { PublicacionEnRed } from '@/hooks/use-redes'
+import { useContenidoRedes, type PublicacionEnRed } from '@/hooks/use-redes'
 import { cn } from '@/lib/utils'
 
 // Cuadritos por red de una pieza (informe de flujos de Contenidos, 10/12/2026: «qué salió dónde» sin abrir el editor).
@@ -77,5 +77,27 @@ export function LeyendaRedes() {
     <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-500">
       {items.map(([e, t]) => <span key={e} className="inline-flex items-center gap-1"><span className={cn('h-3 w-3 rounded border', COLOR[e])} />{t}</span>)}
     </span>
+  )
+}
+
+/** En el editor de una pieza: dónde sale, de un vistazo, con el link de lo publicado en cada red. */
+export function DondeSale({ c }: { c: Parameters<typeof cuadritosDe>[0] & { id: string } }) {
+  const { data: filas = [] } = useContenidoRedes(c.id)
+  const cuadritos = cuadritosDe(c, filas)
+  return (
+    <div className="rounded-lg border border-zinc-200 px-2.5 py-2 dark:border-white/10">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[12px] font-semibold text-zinc-700 dark:text-zinc-200">Dónde sale</span>
+        <RedesPieza c={c} filas={filas} />
+      </div>
+      <ul className="mt-1.5 space-y-0.5 text-[11.5px] text-zinc-600 dark:text-zinc-400">
+        {cuadritos.map((q) => (
+          <li key={q.red} className="flex flex-wrap items-center gap-1.5">
+            <span>{q.detalle}</span>
+            {q.url && q.estado === 'publicado' && <a href={q.url} target="_blank" rel="noreferrer" className="font-semibold text-cyan-700 hover:underline dark:text-cyan-300">Ver</a>}
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }

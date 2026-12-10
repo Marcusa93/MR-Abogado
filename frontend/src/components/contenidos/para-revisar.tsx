@@ -414,6 +414,15 @@ function FilaProgramada({ c, costo, onAbrir, filas }: { c: Contenido; costo?: Co
 
 // ── Las pestañas ────────────────────────────────────────────────────────────
 
+/** El motivo de una falla en palabras: el error de Instagram o el último párrafo de las notas que cuenta qué falló
+ * (la fábrica lo agrega al final de notas_internas). */
+export function motivoFalla(c: Pick<Contenido, 'instagram_error' | 'notas_internas'>): string {
+  if (c.instagram_error) return c.instagram_error
+  const parrafos = (c.notas_internas ?? '').split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean)
+  const falla = [...parrafos].reverse().find((x) => /no pudo|no se pudo|fall[óo]|error|se cort[óo]|auditor/i.test(x))
+  return falla ? falla.replace(/^La fábrica no pudo armar (el|la|los|las) [^:]+:\s*/i, '').slice(0, 220) : 'La fábrica no pudo armarla.'
+}
+
 /** Clave de un título para reconocer versiones de la misma pieza («Te despidieron sin causa: ¿qué te corresponde?» y
  * «Te despidieron sin causa: qué te corresponde» son la misma). */
 export function claveTitulo(t: string): string {
@@ -514,7 +523,7 @@ export function EnMarcha({ contenidos, onAbrir, propuestas }: { contenidos: Cont
                   <span className="min-w-0">
                     <span className="block text-[13px] font-semibold text-zinc-900 dark:text-white">{c.titulo} <CodigoPieza id={c.id} /></span>
                     <span className="line-clamp-2 text-[11.5px] text-rose-700 dark:text-rose-300">
-                      {c.instagram_error ?? 'La fábrica no pudo armarla.'}
+                      {motivoFalla(c)}
                     </span>
                   </span>
                 </button>

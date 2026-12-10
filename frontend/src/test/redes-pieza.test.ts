@@ -64,3 +64,13 @@ describe('piezasDeHoy', () => {
     expect(r.conError.map((x) => x.id)).toEqual(['fallo'])
   })
 })
+
+describe('motivoFalla', () => {
+  it('toma el último párrafo que cuenta la falla', async () => {
+    const { motivoFalla } = await import('@/components/contenidos/para-revisar')
+    expect(motivoFalla({ instagram_error: null, notas_internas: 'Guion…\n\nMundo 3D: 8 tomas.\n\nLa fábrica no pudo armar el reel: Blender no sacó la toma 1 del lugar 1' }))
+      .toBe('Blender no sacó la toma 1 del lugar 1')
+    expect(motivoFalla({ instagram_error: 'Sin portada', notas_internas: 'x' })).toBe('Sin portada')
+    expect(motivoFalla({ instagram_error: null, notas_internas: 'Guion sin problemas.' })).toBe('La fábrica no pudo armarla.')
+  })
+})

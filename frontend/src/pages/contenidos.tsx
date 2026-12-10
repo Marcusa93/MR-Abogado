@@ -27,10 +27,10 @@ import { HacerPiezaDialog } from '@/components/contenidos/piezas'
 import { PedirPropuestas, PropuestasEnMarcha, PropuestasPanel } from '@/components/contenidos/propuestas'
 import { BancoEstudioPanel } from '@/components/contenidos/banco-estudio'
 import { OtrasRedesDeContenido } from '@/components/contenidos/otras-redes'
-import { Circuito, EnMarcha, HoyYManana, ParaProgramar, ProximosDias, pasosDe, type PasoCircuito } from '@/components/contenidos/para-revisar'
+import { agruparVersiones, Circuito, EnMarcha, HoyYManana, ParaProgramar, ProximosDias, pasosDe, type PasoCircuito } from '@/components/contenidos/para-revisar'
 import { GuionesParaAprobar, useGuionesVideo } from '@/components/contenidos/guiones-video'
 import { StoryboardsParaAprobar, useStoryboards } from '@/components/contenidos/storyboards'
-import { RedesPieza } from '@/components/contenidos/redes-pieza'
+import { DondeSale, RedesPieza } from '@/components/contenidos/redes-pieza'
 import { useRedesDePiezas } from '@/hooks/use-redes'
 import { GastoDelMes } from '@/components/contenidos/estado-sistema'
 import { GuiasPanel } from '@/components/contenidos/guias'
@@ -397,7 +397,7 @@ export default function ContenidosPage() {
   const { data: entrevistas = [] } = useEntrevistasGuia()
   const pasos = useMemo(() => pasosDe(contenidos), [contenidos])
   const guiasEsperando = guias.filter((g) => g.estado === 'en_aprobacion').length + entrevistas.filter((e) => e.estado === 'preguntando').length
-  const pendientesRevisar = propuestas.filter((p) => p.estado === 'propuesta').length + pasos.listas.length + pasos.linkedin.length
+  const pendientesRevisar = propuestas.filter((p) => p.estado === 'propuesta').length + agruparVersiones(pasos.listas).length + pasos.linkedin.length
     + guionesVideo.filter((g) => g.estado === 'esperando').length + storyboards.filter((s) => s.estado === 'esperando').length + guiasEsperando
   const conProblemas = pasos.conError.length + propuestas.filter((p) => p.estado === 'error').length
   const propuestasEnMarcha = propuestas.some((p) => p.estado !== 'propuesta')
@@ -1851,6 +1851,7 @@ function ContenidoDialog({ editing, defaultPublicarEl, onClose }: { editing: Con
               {esInstagram && igStatus?.connected && igStatus.accountName && (
                 <p className="text-[11.5px] text-zinc-600 dark:text-zinc-400">@{igStatus.accountName} conectado</p>
               )}
+              {esInstagram && <DondeSale c={editing} />}
               {esInstagram && <OtrasRedesDeContenido contenidoId={editing.id} publicadoEnInstagram={!!editing.instagram_media_id}
                 esVideo={!!editing.video_url && editing.instagram_formato !== 'historia'} />}
 
