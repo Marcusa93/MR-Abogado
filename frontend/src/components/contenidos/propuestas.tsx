@@ -60,6 +60,7 @@ export function TarjetaPropuesta({ p, sabado = false, onDecidida, registrar }: {
   const enCola = p.estado === 'en_cola'
   const busy = hacer.isPending || actualizar.isPending || encolar.isPending || enFabrica || enCola
   const esSerie = p.serie === 'martin'
+  const mundo = p.mundo === 'eslegal' ? '«¿Es legal si…?»' : p.mundo === 'archivo' ? '«Archivo»' : null
   const esVideo = p.formato === 'historia' || p.formato === 'reel'
 
   const confirmar = () => {
@@ -106,7 +107,7 @@ export function TarjetaPropuesta({ p, sabado = false, onDecidida, registrar }: {
       )}
       <div className="flex flex-wrap items-center gap-2">
         <span className="inline-flex items-center gap-1 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[11px] font-bold text-cyan-800 dark:text-cyan-200">
-          <Icono className="h-3.5 w-3.5" /> {esSerie ? 'Capítulo 3D · Los casos de Martín' : f.nombre}
+          <Icono className="h-3.5 w-3.5" /> {esSerie ? 'Capítulo 3D · Los casos de Martín' : mundo ? `Video ${mundo}` : f.nombre}
         </span>
         <CodigoPieza id={p.id} />
         {enFabrica && (
@@ -156,6 +157,10 @@ export function TarjetaPropuesta({ p, sabado = false, onDecidida, registrar }: {
         <p className="text-[11.5px] leading-relaxed text-zinc-600 dark:text-zinc-400">
           Video del Escenario 3D con la voz de Marco: los lugares, las tomas y los gráficos los arma el director 3D.
         </p>
+      ) : mundo ? (
+        <p className="text-[11.5px] leading-relaxed text-zinc-600 dark:text-zinc-400">
+          Video {mundo} con la voz de Marco: {p.mundo === 'eslegal' ? 'muñequitos de palito, armados con los seis pasos.' : 'collage de época; el guion llega para tu OK antes de producirlo.'} La portada sale con el diseño del estudio.
+        </p>
       ) : <FondosPropuesta
         fondos={p.fondos} elegido={fondoId} disabled={busy} aceptaVideo={esVideo || p.formato === 'publicacion' || p.formato === 'carrusel'}
         onElegir={(x) => { setFondoId(x.id); guardar({ id: p.id, fondo: x }) }}
@@ -168,7 +173,7 @@ export function TarjetaPropuesta({ p, sabado = false, onDecidida, registrar }: {
         }}
       />}
 
-      {esVideo && !esSerie && (
+      {esVideo && !esSerie && !mundo && (
         <label className="flex cursor-pointer items-center gap-2 text-[12px] text-zinc-700 dark:text-zinc-300">
           <input type="checkbox" checked={conVoz} disabled={busy} onChange={(e) => { setConVoz(e.target.checked); guardar({ id: p.id, con_voz: e.target.checked }) }} className="h-4 w-4 accent-cyan-600" />
           <Mic className="h-3.5 w-3.5" /> Con tu voz

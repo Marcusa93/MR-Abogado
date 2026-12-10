@@ -124,6 +124,8 @@ import {
 } from '../_shared/auditoria-contenidos.ts'
 import { manifiestoEscenas, manifiestoPieza } from '../_shared/manifiesto.ts'
 import { bloqueReparto, contarPorServicio, cuposDelLote } from '../_shared/servicios-core.ts'
+import { bloqueMundos, mundosDeDias, acentoDeLaSemana, lunesDe, type Acento } from '../_shared/mundos-core.ts'
+import { aprendizajeParaPropuestas, datosMedicion, informeSemana, pedirVideoMarco } from '../_shared/medicion.ts'
 import { ANONIMIZAR_SYSTEM, leerAnonimo, nombresDelCaso, restos, tapar } from '../_shared/caso-anonimo.ts'
 import { motivoBloqueo, pideStoryboard, resumenAuditoria, type TextosAuditables } from '../_shared/auditoria-core.ts'
 import {
@@ -2542,6 +2544,8 @@ interface PropuestaFila {
   estado: string
   /** Capítulo de «Los casos de Martín»: se fabrica como video 3D del Escenario. */
   serie: string | null
+  /** Mundo de color del día: «¿Es legal si…?» (video stickman) o «Archivo» (video collage). */
+  mundo?: Acento | null
   /** Lo que la revisión de citas encontró antes del OK (revisarCitas): null si está bien. */
   aviso_juridico?: string | null
 }
@@ -2763,8 +2767,17 @@ async function proponer(
   }
   const dias = pedido ? [...new Set(pedido.piezas.map((x) => x.fecha))].sort() : diasDelLote(hoy, origen === 'auto')
   const ocupados = pedido ? { feed: new Set<string>(), historias: new Set<string>() } : await diasOcupadosLote(admin, dias)
-  const plan = pedido ? planDePedido(pedido) : planLote(dias, ocupados.feed, ocupados.historias, tipo)
-  const extra = pedido && indicaciones ? `\n${bloquePedido(indicaciones, pedido.temas)}` : ''
+  // Lo que dicen los números y el mundo de cada día (mundos-core.ts): el acento de color de la semana va con su mundo
+  // y el día de la cara de Marco no se propone (lo graba él). No en los pedidos a medida.
+  const aprendizaje = pedido ? null : await aprendizajeParaPropuestas(admin).catch((e) => {
+    console.error(`[${FUNCTION_NAME}] medición:`, e)
+    return null
+  })
+  const mundos = pedido || tipo !== 'feed' ? {} : mundosDeDias(dias, aprendizaje?.rend ?? {})
+  const plan = pedido ? planDePedido(pedido) : planLote(dias, ocupados.feed, ocupados.historias, tipo, mundos)
+  const motivoMundos = dias.length ? acentoDeLaSemana(lunesDe(dias[0]), aprendizaje?.rend ?? {}).motivo : ''
+  const extra = pedido && indicaciones ? `\n${bloquePedido(indicaciones, pedido.temas)}`
+    : [bloqueMundos(plan.feed, motivoMundos), aprendizaje?.bloque ?? ''].filter(Boolean).map((b) => `\n\n${b}`).join('')
   return await proponerConPlan(req, admin, autorId, apiKey, hoy, ahora, origen, dias, plan, extra, pedido ? [] : null,
     pedido ? resumenPedido(pedido) : undefined)
 }
@@ -2809,7 +2822,7 @@ async function proponerConPlan(
   const mezcla = mezclaDePlan(plan)
   if (!mezcla.length) return json(req, { ok: true, lote: null, propuestas: 0, motivo: 'Esos días ya tienen piezas o propuestas' })
   const fuentes = await juntarFuentes(admin, hoy)
-  const system = propuestasSystem(mezcla, capitulosDePlan(plan))
+  const system = propuestasSystem(mezcla, capitulosDePlan(plan), plan.feed.flatMap((x) => x.mundo ? [x.mundo] : []))
   // Reparto por área (no en los pedidos a medida, donde manda lo que pide Marco).
   const reparto = evitarDado === null ? await repartoDelLote(admin, hoy, mezcla) : ''
   const mensaje = propuestasMensaje(fuentes, dias) + (reparto ? `\n\n${reparto}` : '') + extra
@@ -2850,7 +2863,7 @@ async function proponerConPlan(
   const filas: Record<string, unknown>[] = []
   for (const p of v.propuestas) {
     // Los capítulos de la serie se renderizan en 3D: no llevan fondo.
-    const fondos = p.serie ? [] : await candidatosFondo(admin, {
+    const fondos = p.serie || p.mundo ? [] : await candidatosFondo(admin, {
       tipo: esVideo(p.formato) ? 'video' : 'foto', busqueda: p.busqueda, busquedaEn: p.busqueda_en, cantidad: 4, conFotos: true,
       minDuracion: esVideo(p.formato) ? 6 : 3, usados, preferirEtiqueta: FONDOS_FEED,
     })
@@ -2861,11 +2874,11 @@ async function proponerConPlan(
       material: p.arranque ? `${p.material}\n\nArranque: ${p.arranque}` : p.material,
       por_que: p.por_que || null,
       fuente: p.fuente, con_voz: p.con_voz, publicar_el: p.publicar_el, publicar_hora: p.publicar_hora,
-      busqueda: p.serie ? null : `${p.busqueda} / ${p.busqueda_en}`, fondos, serie: p.serie,
+      busqueda: p.serie || p.mundo ? null : `${p.busqueda} / ${p.busqueda_en}`, fondos, serie: p.serie, mundo: p.mundo ?? null,
     })
   }
   const { data: guardadas, error } = await admin.from('contenido_propuestas').insert(filas)
-    .select('id, formato, titulo, material, por_que, fuente, con_voz, publicar_el, publicar_hora, fondos, fondo, estado, serie')
+    .select('id, formato, titulo, material, por_que, fuente, con_voz, publicar_el, publicar_hora, fondos, fondo, estado, serie, mundo')
   if (error) return json(req, { error: `No se pudieron guardar las propuestas: ${error.message}` }, 500)
   const lista = (guardadas ?? []) as PropuestaFila[]
   // Las citas se revisan en otra llamada (con sus propios 150 s) y recién ahí sale el aviso, con lo que haya que mirar.
@@ -2883,7 +2896,7 @@ async function proponerConPlan(
 async function revisarPropuestas(req: Request, admin: Admin, body: { lote?: string; entendido?: string | null }) {
   const lote = String(body.lote ?? '')
   const { data } = await admin.from('contenido_propuestas')
-    .select('id, formato, titulo, material, por_que, fuente, con_voz, publicar_el, publicar_hora, fondos, fondo, estado, serie')
+    .select('id, formato, titulo, material, por_que, fuente, con_voz, publicar_el, publicar_hora, fondos, fondo, estado, serie, mundo')
     .eq('lote', lote).eq('estado', 'propuesta').order('publicar_el').order('publicar_hora')
   const lista = (data ?? []) as PropuestaFila[]
   const apiKey = Deno.env.get('OPENROUTER_API_KEY')
@@ -2920,7 +2933,7 @@ async function hacerPropuesta(
   // Solo la toma quien llega primero (botón de Telegram y de la app a la vez).
   const { data, error } = await admin.from('contenido_propuestas').update(cambios)
     .eq('id', id).in('estado', ['propuesta', 'en_cola', 'error'])
-    .select('id, formato, titulo, material, por_que, fuente, con_voz, publicar_el, publicar_hora, fondos, fondo, estado, serie').maybeSingle()
+    .select('id, formato, titulo, material, por_que, fuente, con_voz, publicar_el, publicar_hora, fondos, fondo, estado, serie, mundo').maybeSingle()
   if (error) return json(req, { error: error.message }, 500)
   const p = data as PropuestaFila | null
   if (!p) return json(req, { error: 'La propuesta ya se confirmó o se descartó.' }, 409)
@@ -2934,6 +2947,12 @@ async function hacerPropuesta(
     publicar_el: p.publicar_el, publicar_hora: p.publicar_hora,
     // Con los seis pasos, aprobar la propuesta ya es aprobar el capítulo: no se pide el OK del guion.
     _ok_propuesta: !!pasosDeCapitulo(p.material),
+  }) : p.mundo ? await video(req, admin, autorId, {
+    // Mundo de color del día (mundos-core.ts). «¿Es legal si…?» con sus seis pasos no pide otro OK; «Archivo» sí
+    // (orígenes y fechas: el guion se revisa antes de producir).
+    texto: p.material, universo: p.mundo === 'eslegal' ? 'stickman' : 'archivo',
+    publicar_el: p.publicar_el, publicar_hora: p.publicar_hora,
+    _ok_propuesta: p.mundo === 'eslegal' && !!pasosDeCapitulo(p.material),
   }) : await pieza(req, admin, autorId, {
     propuesta_id: p.id,
     texto: p.material, formato: p.formato, con_voz: p.con_voz,
@@ -2976,9 +2995,9 @@ async function cola(req: Request, admin: Admin) {
     .eq('reel_estado', 'procesando').gte('updated_at', hace2h)
   const lugar = MAX_ARMANDOSE - (count ?? 0)
   if (lugar <= 0) return json(req, { ok: true, armandose: count, mandadas: 0 })
-  const { data } = await admin.from('contenido_propuestas').select('id, decidido_por, serie').eq('estado', 'en_cola')
+  const { data } = await admin.from('contenido_propuestas').select('id, decidido_por, serie, mundo').eq('estado', 'en_cola')
     .order('publicar_el', { ascending: true }).order('publicar_hora', { ascending: true }).limit(Math.min(lugar, COLA_POR_CORRIDA))
-  const filas = (data ?? []) as { id: string; decidido_por: string | null; serie: string | null }[]
+  const filas = (data ?? []) as { id: string; decidido_por: string | null; serie: string | null; mundo: string | null }[]
   if (!filas.length) return json(req, { ok: true, mandadas: 0 })
   let director: string | null = null
   const out: { id: string; ok: boolean; error?: string }[] = []
@@ -2989,7 +3008,7 @@ async function cola(req: Request, admin: Admin) {
       director = (dir as { id?: string } | null)?.id ?? null
     }
     // Un capítulo 3D usa casi todo el tiempo de la llamada: va solo, en la corrida siguiente si ya se mandó otra.
-    if (f.serie && out.length) break
+    if ((f.serie || f.mundo) && out.length) break
     const autor = f.decidido_por ?? director
     if (!autor) { out.push({ id: f.id, ok: false, error: 'sin autor' }); continue }
     const r = await conCostoDe(null, () => hacerPropuesta(req, admin, autor, { propuesta_id: f.id }))
@@ -3324,6 +3343,16 @@ async function atender(req: Request): Promise<Response> {
     if (body?.action === 'caso_anonimo') {
       if (!userId) return json(req, { error: 'Solo desde la app' }, 403)
       return await casoAnonimo(req, admin, userId, body as PedidoCaso)
+    }
+    // Medición (_shared/medicion.ts): el tablero de Contenidos › Resultados, el informe de los sábados y el pedido
+    // proactivo del video de Marco. { sin_enviar: true } muestra lo que mandaría sin mandarlo.
+    if (body?.action === 'medicion') {
+      const { pubs: _pubs, ...tablero } = await datosMedicion(admin)
+      return json(req, tablero)
+    }
+    if (body?.action === 'informe_semana' || body?.action === 'pedir_video') {
+      const sinEnviar = !esSistema || (body as { sin_enviar?: boolean }).sin_enviar === true
+      return json(req, body.action === 'informe_semana' ? await informeSemana(admin, { sinEnviar }) : await pedirVideoMarco(admin, { sinEnviar }))
     }
     // Prueba de animación de un dibujo (imagen → video con IA). Solo el sistema: cuesta unos centavos por clip.
     if (body?.action === 'animar_prueba' && esSistema) {

@@ -14,6 +14,7 @@ import { ImagenFirmada } from '@/components/contenidos/reels'
 import { EstadoSistema } from '@/components/contenidos/estado-sistema'
 import { AnunciosPanel } from '@/components/contenidos/anuncios'
 import { SellaTuPrueba } from '@/components/contenidos/sella-tu-prueba'
+import { QueFunciona } from '@/components/contenidos/que-funciona'
 import { toast } from '@/stores/toast-store'
 import { cn } from '@/lib/utils'
 import { formatDate } from '@/lib/utils/date-helpers'
@@ -223,6 +224,7 @@ export function ResultadosPanel() {
 
   return (
     <div className="space-y-5">
+      <QueFunciona />
       <EstadoSistema />
       <Conexiones />
       <AnunciosPanel />

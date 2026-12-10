@@ -24,6 +24,7 @@ export const TIPOS_AVISO = {
   storyboard: 'STORYBOARD',
   anuncio: 'ANUNCIO',
   aviso: 'AVISO',
+  informe: 'INFORME',
   error: 'ERROR',
 } as const
 export type TipoAviso = keyof typeof TIPOS_AVISO

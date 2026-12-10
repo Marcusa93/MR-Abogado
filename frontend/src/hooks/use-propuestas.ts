@@ -33,6 +33,8 @@ export interface PropuestaContenido {
   con_voz: boolean
   /** Serie del feed: 'martin' es un capítulo 3D de «Los casos de Martín» (video del Escenario, con voz). */
   serie: string | null
+  /** Mundo de color del día (10/12/2026): «¿Es legal si…?» o «Archivo». */
+  mundo?: 'eslegal' | 'archivo' | null
   publicar_el: string | null
   publicar_hora: string | null
   fondos: FondoPropuesta[]
@@ -64,7 +66,7 @@ export function usePropuestasContenido() {
     queryFn: async () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { data, error } = await (supabase.from as any)('contenido_propuestas')
-        .select('id, lote, origen, formato, titulo, material, por_que, fuente, con_voz, serie, publicar_el, publicar_hora, fondos, fondo, estado, contenido_id, error, aviso_juridico, created_at')
+        .select('id, lote, origen, formato, titulo, material, por_que, fuente, con_voz, serie, mundo, publicar_el, publicar_hora, fondos, fondo, estado, contenido_id, error, aviso_juridico, created_at')
         .in('estado', ['propuesta', 'en_cola', 'en_fabrica', 'error'])
         .order('publicar_el', { ascending: true, nullsFirst: false })
         .order('publicar_hora', { ascending: true, nullsFirst: false })

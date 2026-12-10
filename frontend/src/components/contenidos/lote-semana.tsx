@@ -50,8 +50,10 @@ const DIA_CORTO = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb']
 const diaDe = (f: string) => new Date(`${f}T12:00:00Z`).getUTCDay()
 
 /** Cómo se llama cada formato en la tira, con su ícono. */
-function formatoDe(p: { formato: string; serie?: string | null }): { nombre: string; Icono: typeof Box } {
+function formatoDe(p: { formato: string; serie?: string | null; mundo?: string | null }): { nombre: string; Icono: typeof Box } {
   if (p.serie === 'martin') return { nombre: 'Martín 3D', Icono: Box }
+  if (p.mundo === 'eslegal') return { nombre: '¿Es legal?', Icono: Clapperboard }
+  if (p.mundo === 'archivo') return { nombre: 'Archivo', Icono: Clapperboard }
   if (p.formato === 'carrusel') return { nombre: 'Carrusel', Icono: Images }
   if (p.formato === 'historia') return { nombre: 'Historia', Icono: Smartphone }
   if (p.formato === 'publicacion') return { nombre: 'Publicación', Icono: PenSquare }

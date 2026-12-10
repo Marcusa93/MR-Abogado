@@ -9,6 +9,7 @@
 
 import { esFormato, esVideo, NOMBRE_FORMATO, type FormatoPieza } from './historias-core.ts'
 import { textoAviso } from './aviso-core.ts'
+import { MUNDOS, type Acento, type Mundo } from './mundos-core.ts'
 
 /** Serie del feed: «Los casos de Martín», capítulos en video 3D del Escenario (desde 05/12/2026). */
 export type Serie = 'martin'
@@ -238,6 +239,8 @@ export interface PropuestaIA {
   con_voz: boolean
   /** Capítulo de la serie (formato reel, se fabrica como video 3D del Escenario). */
   serie: Serie | null
+  /** Mundo de color del día («¿Es legal si…?» o «Archivo»): formato reel, se fabrica como video de ese universo. */
+  mundo?: Acento | null
   publicar_el: string
   publicar_hora: string
   busqueda: string
@@ -321,7 +324,7 @@ export function diasDelLote(hoy: string, semanaQueViene: boolean): string[] {
 /** Qué va en el lote: una pieza del feed por día (con el formato que le toca en ORDEN_FEED) o dos historias por día. */
 export interface PlanLote {
   /** `hora`: cuando Marco la pidió (propuestas a pedido); si no, la que proponga la IA o la del formato. */
-  feed: { fecha: string; formato: FormatoPieza; hora?: string; serie?: Serie }[]
+  feed: { fecha: string; formato: FormatoPieza; hora?: string; serie?: Serie; mundo?: Acento }[]
   historias: { fecha: string; hora: string }[]
 }
 
@@ -331,11 +334,15 @@ export interface PlanLote {
  */
 export function planLote(
   dias: string[], ocupadosFeed: Set<string> = new Set(), ocupadosHistorias: Set<string> = new Set(), tipo: TipoLote = 'feed',
+  /** El mundo de cada día (mundos-core.ts, mundosDeDias): los de color van con su mundo y el de Marco no se propone. */
+  mundos: Record<string, Mundo> = {},
 ): PlanLote {
   return {
     feed: tipo !== 'feed' ? [] : dias.flatMap((fecha) => {
       const slot = SEMANA_FEED[diaSemana(fecha)]
-      return slot && slot !== 'grabado' && !ocupadosFeed.has(fecha) ? [{ fecha, ...slot }] : []
+      if (!slot || slot === 'grabado' || ocupadosFeed.has(fecha) || mundos[fecha] === 'marco') return []
+      const m = mundos[fecha]
+      return [{ fecha, ...slot, ...(!slot.serie && (m === 'eslegal' || m === 'archivo') ? { mundo: m } : {}) }]
     }),
     historias: tipo !== 'historias' ? [] : dias.flatMap((fecha) => TURNOS_HISTORIA.map((hora) => ({ fecha, hora })))
       .filter((x) => !ocupadosHistorias.has(`${x.fecha} ${x.hora}`)),
@@ -358,10 +365,11 @@ export function diaCorto(fecha: string | null | undefined, hora?: string | null)
   return `${NOMBRES_DIA[diaSemana(fecha.slice(0, 10))]} ${d}/${m}${hora ? ` ${hora.slice(0, 5)}` : ''}`
 }
 
-export function propuestasSystem(mezcla: FormatoPieza[] = MEZCLA_LOTE, capitulos = 0): string {
+export function propuestasSystem(mezcla: FormatoPieza[] = MEZCLA_LOTE, capitulos = 0, acentos: Acento[] = []): string {
   const reelsSueltos = [...mezcla]
-  for (let i = 0; i < capitulos; i++) reelsSueltos.splice(reelsSueltos.indexOf('reel'), 1)
+  for (let i = 0; i < capitulos + acentos.length; i++) reelsSueltos.splice(reelsSueltos.indexOf('reel'), 1)
   const lista = [capitulos ? `${capitulos} ${capitulos === 1 ? 'capítulo' : 'capítulos'} de «${SERIE_MARTIN}» (formato "serie3d")` : '',
+    ...acentos.map((a) => `1 «${MUNDOS[a].nombre}» (formato "${a}")`),
     describirMezcla(reelsSueltos)].filter(Boolean).join(', ')
   return `Sos el responsable de contenidos de Instagram del Estudio Jurídico Marco Rossi (Tucumán, Argentina: derecho laboral, previsional, civil, familia y penal). Proponés ${mezcla.length} piezas para los días que indica el mensaje: ${mezcla.every((f) => f === 'historia') ? 'solo historias, dos por día (una a la mañana y otra a la tarde), distintas entre sí' : 'una del feed por día'}, para que la cuenta crezca. Ninguna se hace hasta que Marco la confirma, así que cada propuesta tiene que dejar claro qué se va a publicar.
 
@@ -371,6 +379,8 @@ Formatos:
 - publicacion: una placa con un solo dato o aviso.
 - historia: aviso corto, recordatorio o servicio del estudio; dura 24 horas.
 - serie3d: capítulo de la serie «${SERIE_MARTIN}», video 3D de 45 a 90 segundos con voz. Martín es siempre el mismo: un tucumano de unos 40 años con trabajo, familia y padres grandes, y en cada capítulo le pasa algo distinto. El "material" es el capítulo en SEIS PASOS NUMERADOS, uno por línea («1- …» a «6- …»), en 400 a 850 caracteres, con esta estructura:\n${reglaPasosCapitulo()}\nMarco aprueba el capítulo leyendo esos pasos y el video se hace con ellos sin otra aprobación: que cada paso diga exactamente lo que va a pasar y decir, con los datos de la fuente copiados tal cual en el paso 5. Es la pieza más vista de la semana: elegí temas que le pasan a mucha gente y se entienden con una historia. "busqueda" no se usa.
+- eslegal: video «¿Es legal si…?» con muñequitos de palito, de 30 a 60 segundos con voz. Una situación de todos los días que la gente se pregunta (en el súper, el trabajo, el alquiler, la calle, internet). El "material" va en SEIS PASOS NUMERADOS, uno por línea: 1- la pregunta «¿Es legal si…?»; 2- el caso concreto; 3- las dudas que tiene la persona; 4- «Depende…» y de qué depende, con los datos de la fuente tal cual; 5- «consultá a un abogado» y por qué; 6- el estudio puede ayudar. "busqueda" no se usa.
+- archivo: video «Archivo», collage de época de 45 a 75 segundos con voz: el origen de una institución o un derecho, de dónde viene una palabra jurídica (salario, testamento, abogado) o la fecha de un derecho o un código. Solo hechos conocidos; lo discutido va como «se suele decir». Cierra con una pregunta a quien mira que lo lleve a su propio caso. "material": de 300 a 700 caracteres con lo que cuenta, en orden. "busqueda" no se usa.
 
 Este lote lleva: ${lista}.
 
@@ -391,7 +401,7 @@ Reglas:
 - Si el lote lleva dos capítulos de la serie, que sean de áreas distintas entre sí y con el resto del lote.
 
 Devolvé SOLO un JSON: {"propuestas": [{
-  "formato": "carrusel" | "reel" | "publicacion" | "historia" | "serie3d",
+  "formato": "carrusel" | "reel" | "publicacion" | "historia" | "serie3d" | "eslegal" | "archivo",
   "titulo": "el tema en hasta 8 palabras",
   "tema": "el tema en 1 a 3 palabras, para no repetirlo en el lote",
   "material": "40 a 700 caracteres (en serie3d, los seis pasos numerados): lo que tiene que decir la pieza, con los datos de la fuente. En un carrusel, un punto por línea",
@@ -463,9 +473,11 @@ export function validarPropuestas(
   try { j = JSON.parse(crudo.replace(/^```(?:json)?\s*|\s*```$/g, '')) } catch { return { ok: false, motivo: 'La IA no devolvió JSON' } }
   const lista = Array.isArray((j as { propuestas?: unknown })?.propuestas) ? (j as { propuestas: unknown[] }).propuestas : []
   const maxCapitulos = capitulosDePlan(plan)
-  const maxFeed = mezcla.filter((f) => f !== 'historia').length - maxCapitulos
+  const maxAcentos = plan.feed.filter((x) => x.mundo).length
+  const maxFeed = mezcla.filter((f) => f !== 'historia').length - maxCapitulos - maxAcentos
   const maxHistorias = mezcla.length - maxFeed - maxCapitulos
   const capitulos: Omit<PropuestaIA, 'publicar_el'>[] = []
+  const acentos: Omit<PropuestaIA, 'publicar_el'>[] = []
   const titulos = new Set<string>()
   const temas: string[] = []
   const feed: Omit<PropuestaIA, 'publicar_el'>[] = []
@@ -476,10 +488,11 @@ export function validarPropuestas(
     const o = crudoP as Record<string, unknown>
     const crudoFormato = String(o.formato ?? '').toLowerCase().replace('publicación', 'publicacion').replace(/[^a-z0-9]/g, '')
     const serie: Serie | null = crudoFormato === 'serie3d' || crudoFormato === 'serie' ? 'martin' : null
-    const formato = serie ? 'reel' : crudoFormato
+    const mundo: Acento | null = crudoFormato === 'eslegal' || crudoFormato === 'archivo' ? crudoFormato : null
+    const formato = serie || mundo ? 'reel' : crudoFormato
     if (!esFormato(formato)) continue
-    const destino = serie ? capitulos : formato === 'historia' ? historias : feed
-    if (destino.length >= (serie ? maxCapitulos : formato === 'historia' ? maxHistorias : maxFeed)) continue
+    const destino = serie ? capitulos : mundo ? acentos : formato === 'historia' ? historias : feed
+    if (destino.length >= (serie ? maxCapitulos : mundo ? maxAcentos : formato === 'historia' ? maxHistorias : maxFeed)) continue
     const titulo = sinEmojis(String(o.titulo ?? '')).slice(0, 80)
     const material = sinEmojis(String(o.material ?? '').replace(/\r/g, '')).slice(0, 900)
     if (!titulo || material.length < 40) continue
@@ -505,8 +518,9 @@ export function validarPropuestas(
       material,
       por_que: sinEmojis(String(o.por_que ?? '')).slice(0, 300),
       fuente: sinEmojis(String(o.fuente ?? '')).slice(0, 160) || 'Servicio del estudio',
-      con_voz: serie ? true : esVideo(formato) && o.con_voz === true,
+      con_voz: serie || mundo ? true : esVideo(formato) && o.con_voz === true,
       serie,
+      mundo,
       publicar_hora: hora,
       busqueda: sinEmojis(String(o.busqueda ?? '')).slice(0, 60) || 'oficina documentos',
       busqueda_en: sinEmojis(String(o.busqueda_en ?? '')).slice(0, 60) || 'office documents',
@@ -514,14 +528,15 @@ export function validarPropuestas(
       arranque,
     })
   }
-  if (!feed.length && !historias.length && !capitulos.length) return { ok: false, motivo: 'La IA no devolvió propuestas que sirvan' }
+  if (!feed.length && !historias.length && !capitulos.length && !acentos.length) return { ok: false, motivo: 'La IA no devolvió propuestas que sirvan' }
 
   // Feed: cada día lleva el formato que le toca en el plan si la IA trajo uno; si no, el que quede.
   const out: PropuestaIA[] = []
   const libres = [...feed]
   // Los días de la serie llevan un capítulo (si la IA no trajo, un reel suelto); los demás, lo que no es de la serie.
   for (const slot of plan.feed) {
-    const p = slot.serie && capitulos.length ? capitulos.shift()! : (() => {
+    const k = slot.mundo ? acentos.findIndex((x) => x.mundo === slot.mundo) : -1
+    const p = slot.serie && capitulos.length ? capitulos.shift()! : k >= 0 ? acentos.splice(k, 1)[0] : (() => {
       if (!libres.length) return null
       const k = libres.findIndex((x) => x.formato === slot.formato)
       return libres.splice(k >= 0 ? k : 0, 1)[0]
@@ -540,11 +555,11 @@ export function validarPropuestas(
 
 /** Texto de una propuesta para Telegram (cabe en el pie de una foto: hasta 1024 caracteres). */
 export function textoTelegramPropuesta(
-  p: Pick<PropuestaIA, 'formato' | 'titulo' | 'material' | 'por_que' | 'fuente' | 'con_voz' | 'publicar_el' | 'publicar_hora'> & { serie?: string | null; id?: string | null; aviso_juridico?: string | null },
+  p: Pick<PropuestaIA, 'formato' | 'titulo' | 'material' | 'por_que' | 'fuente' | 'con_voz' | 'publicar_el' | 'publicar_hora'> & { serie?: string | null; mundo?: string | null; id?: string | null; aviso_juridico?: string | null },
   i: number, total: number,
 ): string {
   // Formato único de los avisos (aviso-core.ts): PROPUESTA · Reel · #A1B2 / título / estado / detalle.
-  const formato = p.serie ? `Capítulo 3D de «${SERIE_MARTIN}»` : `${NOMBRE_FORMATO[p.formato].nombre[0].toUpperCase()}${NOMBRE_FORMATO[p.formato].nombre.slice(1)}${p.con_voz ? ' con voz' : ''}`
+  const formato = p.serie ? `Capítulo 3D de «${SERIE_MARTIN}»` : p.mundo === 'eslegal' || p.mundo === 'archivo' ? `Video «${MUNDOS[p.mundo].nombre}»` : `${NOMBRE_FORMATO[p.formato].nombre[0].toUpperCase()}${NOMBRE_FORMATO[p.formato].nombre.slice(1)}${p.con_voz ? ' con voz' : ''}`
   const cuerpo = textoAviso({
     tipo: 'propuesta', formato, id: p.id, titulo: p.titulo,
     estado: `Espera tu OK · ${i}/${total} · para el ${diaCorto(p.publicar_el, p.publicar_hora)}`,
