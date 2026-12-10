@@ -694,13 +694,28 @@ async function preguntarPorTelegram(admin: Admin, e: Entrevista): Promise<void> 
 }
 
 /** Escribe la guía con la normativa y el criterio de Marco y la manda a dibujar. Si falla, Marco se entera. */
+/** Lo que Marco no quiso en las guías de los últimos 60 días (motivo al descartar), para no repetirlo. */
+async function descartesRecientes(admin: Admin): Promise<string> {
+  const desde = new Date(Date.now() - 60 * 86_400_000).toISOString()
+  const { data } = await admin.from('web_guias').select('titulo, correcciones')
+    .eq('estado', 'descartada').gte('updated_at', desde).limit(20)
+  const lineas = ((data ?? []) as { titulo: string; correcciones: unknown }[]).flatMap((g) =>
+    (Array.isArray(g.correcciones) ? g.correcciones : [])
+      .filter((c): c is { descarte: string } => !!c && typeof (c as { descarte?: unknown }).descarte === 'string')
+      .map((c) => `- «${g.titulo}»: ${c.descarte}`))
+  return lineas.length
+    ? `GUÍAS QUE EL DR. ROSSI DESCARTÓ HACE POCO Y POR QUÉ (no repitas eso):\n${lineas.slice(0, 10).join('\n')}\n\n`
+    : ''
+}
+
 async function escribirGuia(admin: Admin, apiKey: string, e: Entrevista): Promise<void> {
   const activas = await clavesActivas(admin)
   const claveFija = e.palabra_clave && !activas.has(e.palabra_clave) ? e.palabra_clave : ''
   const criterio = bloqueCriterio(e.preguntas, e.respuestas)
   const fuentes = await fuentesPara(admin, `${e.tema}\n${(e.respuestas ?? '').slice(0, 1500)}`, apiKey)
+  const descartes = await descartesRecientes(admin)
   const g = await redactarGuia(
-    `TEMA: ${e.tema}\nPÚBLICO: ${e.publico ?? 'elegilo según el tema (clientes o colegas)'}\n` +
+    `${descartes}TEMA: ${e.tema}\nPÚBLICO: ${e.publico ?? 'elegilo según el tema (clientes o colegas)'}\n` +
     `${e.enfoque ? `ENFOQUE: ${e.enfoque}\n` : ''}${claveFija ? `PALABRA CLAVE (fija): ${claveFija}\n` : ''}${e.area ? `ÁREA SUGERIDA: ${e.area}\n` : ''}` +
     `${criterio ? `\n${criterio}\n` : ''}` +
     `\nFUENTES (normativa de la base del estudio; las normas solo podés citarlas de acá):\n${fuentes}`,
