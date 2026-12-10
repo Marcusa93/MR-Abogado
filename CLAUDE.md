@@ -228,6 +228,15 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   la más nueva adelante, «Archivarlas» para las anteriores). Los storyboards se aprueban también en la app
   (`components/contenidos/storyboards.tsx`, `StoryboardsParaAprobar`). `reel_estado` acepta `storyboard` desde la
   migración `20261210060000` (antes el update fallaba sin aviso y la pieza figuraba «fabricándose»).
+  **Un solo OK por semana (10/12/2026, Marco: «validar menos, publicar más», «BIEN visual»):** Pendientes abre con
+  `LoteSemana` (`components/contenidos/lote-semana.tsx`): tira de días con la pieza del feed coloreada por servicio
+  (`servicioDe`, testeado en `lote-semana.test.ts`), sus historias y su LinkedIn; «Aprobar la semana» deja las ideas
+  `en_cola`, aprueba LinkedIn y pone lo terminado en su hueco (`planDeHuecos`/`programarPlan` de `para-revisar.tsx`).
+  Las ideas con `aviso_juridico` quedan afuera. Lo de a una quedó plegado («Ver y cambiar una por una»). **Storyboard
+  por excepción:** un capítulo de una idea aprobada sin observaciones moderadas o graves del auditor se produce sin
+  storyboard (`pideStoryboard` en `auditoria-core.ts`; `STORYBOARD_SIEMPRE=si` lo vuelve a pedir siempre). Crear suma
+  «Desde un fallo o una noticia» (carrusel con plantilla) y «Un video por servicio»; se sacaron el plan del mes, el
+  guion manual para grabar y los textos por red desde un video de Drive (sin uso).
 - **Circuito y costo por pieza (05/12/2026, pedido de Marco: no entendía dónde aprobar y dónde programar):** «Para
   revisar» abre con `Circuito` (`para-revisar.tsx`, `pasosDe`): 1 Aprobar ideas (propuestas; «Aprobar y fabricar» no
   publica), 2 Se fabrica, 3 Para programar (lo terminado sin día: lo hecho a mano), 4 Programado (lista con «No
