@@ -419,7 +419,7 @@ function FilaProgramada({ c, costo, onAbrir, filas }: { c: Contenido; costo?: Co
 export function motivoFalla(c: Pick<Contenido, 'instagram_error' | 'notas_internas'>): string {
   if (c.instagram_error) return c.instagram_error
   const parrafos = (c.notas_internas ?? '').split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean)
-  const falla = [...parrafos].reverse().find((x) => /no pudo|no se pudo|fall[óo]|error|se cort[óo]|auditor/i.test(x))
+  const falla = [...parrafos].reverse().find((x) => /no pudo|no se pudo|fall[óo]|error|se cort[óo]/i.test(x))
   return falla ? falla.replace(/^La fábrica no pudo armar (el|la|los|las) [^:]+:\s*/i, '').slice(0, 220) : 'La fábrica no pudo armarla.'
 }
 

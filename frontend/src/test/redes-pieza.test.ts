@@ -74,3 +74,10 @@ describe('motivoFalla', () => {
     expect(motivoFalla({ instagram_error: null, notas_internas: 'Guion sin problemas.' })).toBe('La fábrica no pudo armarla.')
   })
 })
+
+describe('motivoFalla sin falla escrita', () => {
+  it('no confunde la auditoría aprobada con una falla', async () => {
+    const { motivoFalla } = await import('@/components/contenidos/para-revisar')
+    expect(motivoFalla({ instagram_error: null, notas_internas: 'Auditoría: aprobada. Idea central: x\n\nMundo 3D: 5 tomas.' })).toBe('La fábrica no pudo armarla.')
+  })
+})
