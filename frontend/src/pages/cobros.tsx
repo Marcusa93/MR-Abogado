@@ -1,7 +1,7 @@
 // Cobros y gestiones extrajudiciales: tablero de recupero, deudores, agenda automática, actividad e informe para el
 // cliente (con su enlace privado de solo lectura).
 
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   Activity, ArrowRight, CalendarCheck2, Copy, ExternalLink, FileSpreadsheet, LayoutDashboard, Link2, MessageCircle, Pencil, Play, Plus,
@@ -48,12 +48,25 @@ export default function CobrosPage() {
   const [dialogo, setDialogo] = useState<null | 'cartera' | 'editar-cartera' | 'deudor' | 'importar'>(null)
   const [cola, setCola] = useState<string[] | undefined>()
 
-  const poner = useCallback((cambios: Record<string, string | null>) => {
+  const poner = useCallback((cambios: Record<string, string | null>, apilar = false) => {
     const p = new URLSearchParams(params)
     for (const [k, v] of Object.entries(cambios)) { if (v) p.set(k, v); else p.delete(k) }
-    setParams(p, { replace: true })
+    setParams(p, { replace: !apilar })
   }, [params, setParams])
-  const abrirDeudor = useCallback((id: string | null) => { if (!id) setCola(undefined); poner({ deudor: id }) }, [poner])
+  // Abrir la ficha suma un paso al historial: el gesto o el botón «atrás» del celular la cierra
+  const fichaApilada = useRef(false)
+  useEffect(() => { if (!deudorAbierto) { fichaApilada.current = false; setCola(undefined) } }, [deudorAbierto])
+  const abrirDeudor = useCallback((id: string | null) => {
+    if (!id) {
+      setCola(undefined)
+      if (fichaApilada.current) { fichaApilada.current = false; window.history.back(); return }
+      poner({ deudor: null })
+      return
+    }
+    const apilar = !deudorAbierto
+    if (apilar) fichaApilada.current = true
+    poner({ deudor: id }, apilar)
+  }, [poner, deudorAbierto])
   const irA = useCallback((id: string) => poner({ deudor: id }), [poner])
   const elegirDesdeTablero = useCallback((d: DestinoTablero) => poner({ tab: d.tab, estado: d.tab === 'deudores' ? d.estado ?? null : null }), [poner])
 
@@ -65,7 +78,7 @@ export default function CobrosPage() {
       .sort((a, b) => (a.proxima_gestion! < hoy ? 0 : 1) - (b.proxima_gestion! < hoy ? 0 : 1) || b.saldo - a.saldo)
       .map((d) => d.id)
   }, [deudores])
-  const empezar = useCallback(() => { if (deHoy[0]) { setCola(deHoy); poner({ deudor: deHoy[0] }) } }, [deHoy, poner])
+  const empezar = useCallback(() => { if (deHoy[0]) { setCola(deHoy); if (!deudorAbierto) fichaApilada.current = true; poner({ deudor: deHoy[0] }, !deudorAbierto) } }, [deHoy, poner, deudorAbierto])
   const clienteNombre = cartera ? nombreCliente(cartera.cliente) : 'el cliente'
   const titulo = cartera ? `${clienteNombre} · ${cartera.nombre}` : 'Todas las carteras'
   const clienteDe = (id: string | null) => {

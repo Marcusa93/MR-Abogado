@@ -1,5 +1,5 @@
-import { Link, useLocation } from 'react-router-dom'
-import { Search } from 'lucide-react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { ArrowLeft, Search } from 'lucide-react'
 import { useUIStore } from '@/stores/ui-store'
 import { UserMenu } from './user-menu'
 import { NotificationDropdown } from './notification-dropdown'
@@ -25,6 +25,31 @@ const pageTitles: Record<string, string> = {
   '/alertas': 'Alertas',
   '/informes': 'Informes',
   '/configuracion': 'Configuración',
+  '/escritos': 'Escritos',
+  '/cobros': 'Cobros',
+  '/caja': 'Caja',
+  '/contenidos': 'Contenidos',
+  '/normativa': 'Normativa',
+  '/jurisprudencia': 'Jurisprudencia',
+  '/hoy': 'Hoy',
+  '/notificaciones-sae': 'Notificaciones SAE',
+  '/calculadora-plazos': 'Plazos',
+  '/calculadora-danos': 'Daños',
+  '/criterio': 'Criterio',
+  '/aprendizajes': 'Aprendizajes',
+  '/actividad': 'Actividad',
+  '/contactos-profesionales': 'Contactos',
+  '/buscar-audiencias': 'Audiencias',
+  '/importar-sae': 'Importar del SAE',
+  '/importar': 'Importar',
+}
+
+/** Pantallas de detalle: en el celular muestran «atrás» en vez del logo.
+ *  Instalada en el iPhone, la app no tiene botón ni gesto de volver. */
+function pantallaPadre(pathname: string): string | null {
+  const partes = pathname.split('/').filter(Boolean)
+  if (partes.length >= 2) return '/' + partes[0]
+  return null
 }
 
 function getPageTitle(pathname: string): string {
@@ -38,6 +63,13 @@ function getPageTitle(pathname: string): string {
 export function Header() {
   const { pathname } = useLocation()
   const title = getPageTitle(pathname)
+  const navigate = useNavigate()
+  const padre = pantallaPadre(pathname)
+  const volver = () => {
+    const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0
+    if (idx > 0) navigate(-1)
+    else navigate(padre ?? '/inicio')
+  }
   const openCommandPalette = useUIStore((s) => s.openCommandPalette)
 
   return (
@@ -53,10 +85,16 @@ export function Header() {
             está en "Más" de la barra inferior); en escritorio, el buscador
             (el título ya lo muestra cada página, repetirlo acá era ruido). */}
         <div className="flex min-w-0 items-center gap-2 lg:flex-1">
-          <Link to="/inicio" aria-label="Inicio" className="flex h-10 w-9 shrink-0 items-center justify-center lg:hidden">
-            <img src="/logo/mr-monograma-blanco.svg" alt="" className="hidden h-6 w-auto dark:block" />
-            <img src="/logo/mr-monograma-azul.svg" alt="" className="h-6 w-auto dark:hidden" />
-          </Link>
+          {padre ? (
+            <button type="button" onClick={volver} aria-label="Volver" className="-ml-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-white/5 lg:hidden">
+              <ArrowLeft className="h-5 w-5" />
+            </button>
+          ) : (
+            <Link to="/inicio" aria-label="Inicio" className="flex h-10 w-9 shrink-0 items-center justify-center lg:hidden">
+              <img src="/logo/mr-monograma-blanco.svg" alt="" className="hidden h-6 w-auto dark:block" />
+              <img src="/logo/mr-monograma-azul.svg" alt="" className="h-6 w-auto dark:hidden" />
+            </Link>
+          )}
           <h1 className="truncate text-[15px] font-bold tracking-tight text-zinc-900 dark:text-white lg:hidden">{title}</h1>
           <button
             type="button"

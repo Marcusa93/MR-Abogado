@@ -44,6 +44,7 @@ export function FichaDeudor({ id, cliente, alCerrar, cola, alIr }: {
   const [dialogo, setDialogo] = useState<Dialogo>(null)
   const [canal, setCanal] = useState<Canal>('llamada')
   const cuerpo = useRef<HTMLDivElement>(null)
+  const toque = useRef<{ x: number; y: number } | null>(null)
 
   const posicion = id && cola ? cola.indexOf(id) : -1
   const anterior = posicion > 0 ? cola![posicion - 1] : null
@@ -112,7 +113,18 @@ export function FichaDeudor({ id, cliente, alCerrar, cola, alIr }: {
   return createPortal(
     <div className="fixed inset-0 z-40 flex justify-end">
       <div className="absolute inset-0 bg-[#01101e]/40 backdrop-blur-[1px]" onClick={alCerrar} />
-      <aside key={id} className="cobros-panel relative flex h-full w-full max-w-xl flex-col overflow-hidden bg-white shadow-2xl dark:bg-[#141d27]">
+      <aside
+        key={id}
+        className="cobros-panel relative flex h-full w-full max-w-xl flex-col overflow-hidden bg-white shadow-2xl dark:bg-[#141d27]"
+        onTouchStart={(e) => { toque.current = { x: e.touches[0].clientX, y: e.touches[0].clientY } }}
+        onTouchEnd={(e) => {
+          // Deslizar hacia la derecha cierra la ficha, como el gesto de volver del iPhone
+          const t = toque.current; toque.current = null
+          if (!t || dialogo) return
+          const dx = e.changedTouches[0].clientX - t.x, dy = e.changedTouches[0].clientY - t.y
+          if (dx > 90 && Math.abs(dy) < 60) alCerrar()
+        }}
+      >
         {!d ? <div className="p-8 text-sm text-zinc-500">Cargando…</div> : (
           <>
             <div className="dashboard-hero shrink-0 rounded-none border-0 p-5 text-white">
@@ -132,7 +144,7 @@ export function FichaDeudor({ id, cliente, alCerrar, cola, alIr }: {
                       </div>
                     )}
                     <button type="button" onClick={() => setDialogo('editar')} className="rounded-lg p-2 text-white/60 hover:bg-[rgb(255_255_255/0.1)] hover:text-white" aria-label="Editar"><Pencil className="h-4 w-4" /></button>
-                    <button type="button" onClick={alCerrar} className="rounded-lg p-2 text-white/60 hover:bg-[rgb(255_255_255/0.1)] hover:text-white" aria-label="Cerrar"><X className="h-4 w-4" /></button>
+                    <button type="button" onClick={alCerrar} className="-mr-1 rounded-lg bg-[rgb(255_255_255/0.1)] p-2.5 text-white/80 hover:bg-[rgb(255_255_255/0.18)] hover:text-white sm:mr-0 sm:bg-transparent sm:p-2 sm:text-white/60" aria-label="Cerrar"><X className="h-5 w-5 sm:h-4 sm:w-4" /></button>
                   </div>
                 </div>
                 <div className="mt-4 flex items-end justify-between gap-4">
