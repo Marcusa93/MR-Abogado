@@ -267,7 +267,7 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   `_shared/medicion.ts` (`datosMedicion`; lo subido desde el celular cuenta como Marco). `reels-fabrica` actions
   `medicion` (Contenidos › Resultados › «Qué funciona», `que-funciona.tsx`), `informe_semana` (cron
   `contenido-informe`, sábados 9:30 AR, aviso INFORME) y `pedir_video` (cron `contenido-pedir-video`, martes a
-  viernes 19:00 AR: si el día de Marco viene en 1 o 2 días sin video, le manda el guion sin grabar con «Marco,
+  sábado 19:00 AR (el sábado cubre el lunes): si el día de Marco viene en 1 o 2 días sin video, le manda el guion sin grabar con «Marco,
   mandame un video tuyo diciendo más o menos esto»; respondiendo, sigue por `contenido_telegram`). Con
   `sin_enviar: true` muestran lo que mandarían. Las propuestas automáticas reciben `bloqueMundos` y
   `bloqueAprendizaje`.
