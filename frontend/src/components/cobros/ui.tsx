@@ -57,10 +57,11 @@ export function Campo({ rotulo, ayuda, children, className }: { rotulo: string; 
 
 export const claseCampo = 'field dashboard-input'
 
-export function EstadoChip({ estado, className }: { estado: EstadoDeudor; className?: string }) {
+export function EstadoChip({ estado, className, sobreOscuro = false }: { estado: EstadoDeudor; className?: string; sobreOscuro?: boolean }) {
   const e = ESTADOS[estado]
   return (
-    <span className={cn('inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-bold', e.chip, className)}>
+    <span className={cn('inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-bold',
+      sobreOscuro ? 'border-[rgb(255_255_255/0.15)] bg-[rgb(255_255_255/0.1)] text-white' : e.chip, className)}>
       <span className="h-1.5 w-1.5 rounded-full" style={{ background: e.color }} />
       {e.label}
     </span>

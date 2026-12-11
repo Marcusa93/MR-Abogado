@@ -4,14 +4,14 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
-  Activity, CalendarCheck2, Copy, ExternalLink, FileSpreadsheet, LayoutDashboard, Link2, MessageCircle, Pencil, Plus,
-  Printer, Search, Send, ShieldCheck, Trash2, UserPlus, Users,
+  Activity, ArrowRight, CalendarCheck2, Copy, ExternalLink, FileSpreadsheet, LayoutDashboard, Link2, MessageCircle, Pencil, Play, Plus,
+  Printer, Search, Send, ShieldCheck, Trash2, UserPlus, Users, Zap,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { toast } from '@/stores/toast-store'
 import { PageHeader } from '@/components/shared/page-header'
 import {
-  ESTADOS, ORDEN_ESTADOS, calcularKpis, fechaCorta, fechaHora, gestionesPorCanal, hoyISO, pesos, resumenParaCliente, sugerirCierre, urgencia,
+  ESTADOS, ORDEN_ESTADOS, calcularKpis, fechaCorta, fechaHora, fechaLocal, gestionesPorCanal, hoyISO, pesos, resumenParaCliente, sugerirCierre, urgencia,
   type DeudorSaldo, type EstadoDeudor,
 } from '@/lib/cobros/calculos'
 import {
@@ -19,7 +19,7 @@ import {
   type Cartera,
 } from '@/hooks/use-cobros'
 import { numeroWhatsApp } from '@/lib/utils/telefono'
-import { TableroCobros, Tarjeta } from '@/components/cobros/tablero'
+import { TableroCobros, Tarjeta, type DestinoTablero } from '@/components/cobros/tablero'
 import { LineaTiempo } from '@/components/cobros/linea-tiempo'
 import { FichaDeudor } from '@/components/cobros/ficha-deudor'
 import { DialogoCartera, DialogoDeudor, DialogoImportar } from '@/components/cobros/dialogos'
@@ -46,17 +46,32 @@ export default function CobrosPage() {
   const { data: pagos = [] } = usePagos({ carteraId })
   const { data: gestiones = [] } = useGestiones({ carteraId, limite: 500 })
   const [dialogo, setDialogo] = useState<null | 'cartera' | 'editar-cartera' | 'deudor' | 'importar'>(null)
+  const [cola, setCola] = useState<string[] | undefined>()
 
   const poner = useCallback((cambios: Record<string, string | null>) => {
     const p = new URLSearchParams(params)
     for (const [k, v] of Object.entries(cambios)) { if (v) p.set(k, v); else p.delete(k) }
     setParams(p, { replace: true })
   }, [params, setParams])
-  const abrirDeudor = useCallback((id: string | null) => poner({ deudor: id }), [poner])
+  const abrirDeudor = useCallback((id: string | null) => { if (!id) setCola(undefined); poner({ deudor: id }) }, [poner])
+  const irA = useCallback((id: string) => poner({ deudor: id }), [poner])
+  const elegirDesdeTablero = useCallback((d: DestinoTablero) => poner({ tab: d.tab, estado: d.tab === 'deudores' ? d.estado ?? null : null }), [poner])
 
   const k = useMemo(() => calcularKpis(deudores), [deudores])
+  // Lo de hoy, en el orden en que conviene gestionarlo: atrasadas primero y, dentro, mayor saldo
+  const deHoy = useMemo(() => {
+    const hoy = hoyISO()
+    return deudores.filter((d) => ESTADOS[d.estado].activo && d.proxima_gestion && d.proxima_gestion <= hoy)
+      .sort((a, b) => (a.proxima_gestion! < hoy ? 0 : 1) - (b.proxima_gestion! < hoy ? 0 : 1) || b.saldo - a.saldo)
+      .map((d) => d.id)
+  }, [deudores])
+  const empezar = useCallback(() => { if (deHoy[0]) { setCola(deHoy); poner({ deudor: deHoy[0] }) } }, [deHoy, poner])
   const clienteNombre = cartera ? nombreCliente(cartera.cliente) : 'el cliente'
   const titulo = cartera ? `${clienteNombre} · ${cartera.nombre}` : 'Todas las carteras'
+  const clienteDe = (id: string | null) => {
+    const c = carteras.find((x) => x.id === deudores.find((d) => d.id === id)?.cartera_id)
+    return c ? nombreCliente(c.cliente) : clienteNombre
+  }
 
   return (
     <div className="space-y-5">
@@ -68,29 +83,29 @@ export default function CobrosPage() {
           <>
             {cartera && (
               <>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setDialogo('importar')}><FileSpreadsheet className="h-4 w-4" /> Importar Excel</button>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setDialogo('deudor')}><UserPlus className="h-4 w-4" /> Deudor</button>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setDialogo('importar')} title="Importar deudores desde Excel"><FileSpreadsheet className="h-4 w-4" /><span className="hidden sm:inline"> Importar Excel</span></button>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setDialogo('deudor')} title="Cargar un deudor"><UserPlus className="h-4 w-4" /><span className="hidden sm:inline"> Deudor</span></button>
               </>
             )}
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => setDialogo('cartera')}><Plus className="h-4 w-4" /> Nueva cartera</button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => setDialogo('cartera')}><Plus className="h-4 w-4" /> Cartera</button>
           </>
         }
       />
 
       {/* Carteras */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="-mx-1 flex items-center gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {carteras.length > 1 && (
           <button type="button" className="chip" aria-pressed={!carteraId} data-active={!carteraId} onClick={() => poner({ cartera: null })}>Todas</button>
         )}
         {carteras.map((c) => (
-          <button key={c.id} type="button" className="chip" aria-pressed={c.id === carteraId} data-active={c.id === carteraId} onClick={() => poner({ cartera: c.id })}>
+          <button key={c.id} type="button" className="chip max-w-[80vw] shrink-0 sm:max-w-none" aria-pressed={c.id === carteraId} data-active={c.id === carteraId} onClick={() => poner({ cartera: c.id })}>
             <span className="font-bold">{nombreCliente(c.cliente)}</span>
-            <span className="opacity-60">· {c.nombre}</span>
+            <span className="truncate opacity-60">· {c.nombre}</span>
             {c.es_demo && <span className="rounded bg-amber-500/15 px-1 text-[9px] font-bold uppercase text-amber-700 dark:text-amber-300">demo</span>}
           </button>
         ))}
         {cartera && (
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDialogo('editar-cartera')}><Pencil className="h-3.5 w-3.5" /> Editar</button>
+          <button type="button" className="btn btn-ghost btn-sm shrink-0" onClick={() => setDialogo('editar-cartera')} title="Editar la cartera"><Pencil className="h-3.5 w-3.5" /><span className="hidden sm:inline"> Editar</span></button>
         )}
       </div>
 
@@ -103,7 +118,7 @@ export default function CobrosPage() {
         </section>
       ) : (
         <>
-          <nav className="segmented w-full overflow-x-auto sm:w-auto">
+          <nav className="segmented max-w-full overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {PESTANAS.map((p) => (
               <button key={p.id} type="button" aria-pressed={pestana === p.id} data-active={pestana === p.id} onClick={() => poner({ tab: p.id === 'tablero' ? null : p.id })}>
                 <p.icono className="h-3.5 w-3.5" /> {p.label}
@@ -112,9 +127,22 @@ export default function CobrosPage() {
             ))}
           </nav>
 
-          {pestana === 'tablero' && (
+          {cartera && deudores.length === 0 && (
+            <section className="app-card flex flex-col items-center gap-3 px-6 py-12 text-center">
+              <span className="dashboard-stat-orb flex h-12 w-12 items-center justify-center rounded-2xl"><FileSpreadsheet className="h-6 w-6" /></span>
+              <h2 className="text-base font-bold">La cartera está vacía</h2>
+              <p className="max-w-md text-sm text-zinc-500">Copiá las filas de la planilla del cliente (nombre, DNI, teléfono, monto, fecha) y pegalas: todos quedan en la agenda de hoy para el primer contacto.</p>
+              <div className="flex gap-2">
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => setDialogo('importar')}><FileSpreadsheet className="h-4 w-4" /> Importar desde Excel</button>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setDialogo('deudor')}><UserPlus className="h-4 w-4" /> Cargar uno</button>
+              </div>
+            </section>
+          )}
+
+          {pestana === 'tablero' && deudores.length > 0 && (
             <div className="space-y-4">
-              <TableroCobros deudores={deudores} pagos={pagos} gestiones={gestiones} titulo={titulo} />
+              {deHoy.length > 0 && <BannerHoy cantidad={deHoy.length} atrasadas={k.vencidas} saldo={deudores.filter((d) => deHoy.includes(d.id)).reduce((s, d) => s + d.saldo, 0)} alEmpezar={empezar} alVer={() => poner({ tab: 'agenda' })} />}
+              <TableroCobros deudores={deudores} pagos={pagos} gestiones={gestiones} titulo={titulo} alElegir={elegirDesdeTablero} />
               <div className="grid gap-4 lg:grid-cols-2">
                 <Tarjeta titulo="Mayores saldos en gestión" detalle="Dónde rinde más insistir" icono={Users}>
                   <ListaCorta deudores={deudores.filter((d) => ESTADOS[d.estado].activo).slice(0, 6)} alElegir={abrirDeudor} />
@@ -125,8 +153,8 @@ export default function CobrosPage() {
               </div>
             </div>
           )}
-          {pestana === 'agenda' && <Agenda deudores={deudores} alElegir={abrirDeudor} />}
-          {pestana === 'deudores' && <Deudores deudores={deudores} alElegir={abrirDeudor} mostrarCartera={!carteraId} />}
+          {pestana === 'agenda' && <Agenda deudores={deudores} alElegir={abrirDeudor} alEmpezar={empezar} cantidadHoy={deHoy.length} />}
+          {pestana === 'deudores' && <Deudores deudores={deudores} alElegir={abrirDeudor} mostrarCartera={!carteraId} estado={(params.get('estado') as EstadoDeudor | 'activos' | null) ?? 'todos'} alCambiarEstado={(e) => poner({ estado: e === 'todos' ? null : e })} />}
           {pestana === 'actividad' && (
             <Tarjeta titulo="Todas las gestiones" detalle={`${gestiones.length} registros`} icono={Activity}>
               <LineaTiempo gestiones={gestiones} mostrarDeudor alElegirDeudor={abrirDeudor} />
@@ -138,12 +166,30 @@ export default function CobrosPage() {
         </>
       )}
 
-      <FichaDeudor id={deudorAbierto} cliente={deudores.find((d) => d.id === deudorAbierto) ? nombreCliente(carteras.find((c) => c.id === deudores.find((d) => d.id === deudorAbierto)?.cartera_id)?.cliente) : clienteNombre} alCerrar={() => abrirDeudor(null)} />
+      <FichaDeudor id={deudorAbierto} cliente={clienteDe(deudorAbierto)} alCerrar={() => abrirDeudor(null)} cola={cola} alIr={irA} />
       <DialogoCartera abierta={dialogo === 'cartera'} alCerrar={() => setDialogo(null)} alCrear={(id) => poner({ cartera: id })} />
       <DialogoCartera abierta={dialogo === 'editar-cartera'} alCerrar={() => setDialogo(null)} cartera={cartera} />
       {carteraId && <DialogoDeudor abierta={dialogo === 'deudor'} alCerrar={() => setDialogo(null)} carteraId={carteraId} />}
       {carteraId && <DialogoImportar abierta={dialogo === 'importar'} alCerrar={() => setDialogo(null)} carteraId={carteraId} />}
     </div>
+  )
+}
+
+function BannerHoy({ cantidad, atrasadas, saldo, alEmpezar, alVer }: { cantidad: number; atrasadas: number; saldo: number; alEmpezar: () => void; alVer: () => void }) {
+  return (
+    <section className="app-card flex flex-col gap-3 border-[#577c8e]/25 bg-gradient-to-r from-[#577c8e]/10 via-transparent to-transparent p-4 sm:flex-row sm:items-center sm:gap-4">
+      <span className="hidden h-11 w-11 shrink-0 sm:flex items-center justify-center rounded-2xl bg-[#01101e] text-[#66accc] dark:bg-[#66accc]/15"><Zap className="h-5 w-5" /></span>
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-bold text-zinc-900 dark:text-zinc-50">
+          Hoy hay {cantidad} {cantidad === 1 ? 'deudor' : 'deudores'} para gestionar{atrasadas ? `, ${atrasadas} ${atrasadas === 1 ? 'atrasado' : 'atrasados'}` : ''}
+        </p>
+        <p className="text-xs text-zinc-500">{pesos(saldo)} en juego. De a uno: al registrar cada gestión pasa solo al siguiente.</p>
+      </div>
+      <div className="flex gap-2">
+        <button type="button" className="btn btn-ghost btn-sm flex-1 sm:flex-none" onClick={alVer}>Ver agenda</button>
+        <button type="button" className="btn btn-primary btn-sm flex-1 sm:flex-none" onClick={alEmpezar}><Play className="h-3.5 w-3.5" /> Empezar</button>
+      </div>
+    </section>
   )
 }
 
@@ -173,7 +219,7 @@ function ListaCorta({ deudores, alElegir }: { deudores: DeudorSaldo[]; alElegir:
 }
 
 // ─── Agenda ─────────────────────────────────────────────────────────────────
-function Agenda({ deudores, alElegir }: { deudores: DeudorSaldo[]; alElegir: (id: string) => void }) {
+function Agenda({ deudores, alElegir, alEmpezar, cantidadHoy }: { deudores: DeudorSaldo[]; alElegir: (id: string) => void; alEmpezar: () => void; cantidadHoy: number }) {
   const hoy = hoyISO()
   const activos = deudores.filter((d) => ESTADOS[d.estado].activo && d.proxima_gestion)
   const grupos = [
@@ -184,9 +230,12 @@ function Agenda({ deudores, alElegir }: { deudores: DeudorSaldo[]; alElegir: (id
   const revisar = deudores.filter(sugerirCierre)
   return (
     <div className="space-y-4">
-      <div className="app-card flex flex-wrap items-center gap-3 p-4 text-xs text-zinc-600 dark:text-zinc-300">
-        <CalendarCheck2 className="h-4 w-4 text-[#577c8e]" />
-        <span>La agenda se arma sola: cada resultado agenda la próxima gestión (no contesta, en 2 días; contactado, en 5; promesa, el día después de la fecha prometida; plan de pago, en 30).</span>
+      <div className="app-card flex flex-wrap items-center gap-3 p-4">
+        <CalendarCheck2 className="h-5 w-5 shrink-0 text-[#577c8e]" />
+        <p className="min-w-0 flex-1 text-xs text-zinc-600 dark:text-zinc-300">
+          La agenda se arma sola: cada resultado agenda la próxima gestión (no contesta, en 2 días; contactado, en 5; promesa, el día después de la fecha prometida; plan de pago, en 30).
+        </p>
+        {cantidadHoy > 0 && <button type="button" className="btn btn-primary btn-sm" onClick={alEmpezar}><Play className="h-3.5 w-3.5" /> Gestionar de a uno ({cantidadHoy})</button>}
       </div>
       <div className="grid gap-4 lg:grid-cols-3">
         {grupos.map((g) => (
@@ -196,7 +245,7 @@ function Agenda({ deudores, alElegir }: { deudores: DeudorSaldo[]; alElegir: (id
               <ul className="divide-y divide-zinc-100 dark:divide-white/[0.06]">
                 {g.lista.sort((a, b) => b.saldo - a.saldo).map((d) => (
                   <li key={d.id}>
-                    <button type="button" onClick={() => alElegir(d.id)} className="flex w-full items-center justify-between gap-3 py-2.5 text-left hover:opacity-80">
+                    <button type="button" onClick={() => alElegir(d.id)} className="-mx-2 flex w-[calc(100%+1rem)] items-center justify-between gap-3 rounded-lg px-2 py-2.5 text-left transition hover:bg-[#577c8e]/6">
                       <div className="min-w-0">
                         <p className="truncate text-sm font-semibold">{d.nombre}</p>
                         <p className="flex items-center gap-2 text-[11px] text-zinc-500">
@@ -205,10 +254,7 @@ function Agenda({ deudores, alElegir }: { deudores: DeudorSaldo[]; alElegir: (id
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
                         <span className="text-sm font-bold tabular-nums">{pesos(d.saldo)}</span>
-                        {d.telefono && (
-                          <a href={`https://wa.me/${numeroWhatsApp(d.telefono)}`} target="_blank" rel="noreferrer" onClick={(e) => { e.stopPropagation(); alElegir(d.id) }}
-                            className="rounded-lg p-1.5 text-emerald-600 hover:bg-emerald-500/10" aria-label="WhatsApp"><MessageCircle className="h-4 w-4" /></a>
-                        )}
+                        <ArrowRight className="h-3.5 w-3.5 text-zinc-300" />
                       </div>
                     </button>
                   </li>
@@ -231,15 +277,21 @@ const addDias = (iso: string, n: number) => { const d = new Date(`${iso}T12:00:0
 
 // ─── Deudores ───────────────────────────────────────────────────────────────
 type Orden = 'saldo' | 'mora' | 'proxima' | 'nombre'
-function Deudores({ deudores, alElegir, mostrarCartera }: { deudores: DeudorSaldo[]; alElegir: (id: string) => void; mostrarCartera: boolean }) {
+function Deudores({ deudores, alElegir, mostrarCartera, estado, alCambiarEstado }: {
+  deudores: DeudorSaldo[]
+  alElegir: (id: string) => void
+  mostrarCartera: boolean
+  estado: EstadoDeudor | 'activos' | 'todos'
+  alCambiarEstado: (e: EstadoDeudor | 'activos' | 'todos') => void
+}) {
   const [busqueda, setBusqueda] = useState('')
-  const [estado, setEstado] = useState<EstadoDeudor | 'todos'>('todos')
+  const setEstado = alCambiarEstado
   const [orden, setOrden] = useState<Orden>('saldo')
   const conteo = useMemo(() => Object.fromEntries(ORDEN_ESTADOS.map((e) => [e, deudores.filter((d) => d.estado === e).length])), [deudores])
   const lista = useMemo(() => {
     const q = busqueda.trim().toLowerCase()
     return deudores
-      .filter((d) => estado === 'todos' || d.estado === estado)
+      .filter((d) => estado === 'todos' || (estado === 'activos' ? ESTADOS[d.estado].activo : d.estado === estado))
       .filter((d) => !q || [d.nombre, d.documento, d.referencia, d.concepto, d.telefono].some((x) => x?.toLowerCase().includes(q)))
       .sort((a, b) => orden === 'saldo' ? b.saldo - a.saldo : orden === 'mora' ? b.dias_mora - a.dias_mora
         : orden === 'nombre' ? a.nombre.localeCompare(b.nombre) : (a.proxima_gestion ?? '9999').localeCompare(b.proxima_gestion ?? '9999'))
@@ -262,6 +314,7 @@ function Deudores({ deudores, alElegir, mostrarCartera }: { deudores: DeudorSald
       </div>
       <div className="flex flex-wrap gap-1.5 border-b border-zinc-100 px-3 py-2 dark:border-white/[0.07]">
         <button type="button" className="chip" aria-pressed={estado === 'todos'} data-active={estado === 'todos'} onClick={() => setEstado('todos')}>Todos {deudores.length}</button>
+        <button type="button" className="chip" aria-pressed={estado === 'activos'} data-active={estado === 'activos'} onClick={() => setEstado('activos')}>En curso {deudores.filter((d) => ESTADOS[d.estado].activo).length}</button>
         {ORDEN_ESTADOS.filter((e) => conteo[e]).map((e) => (
           <button key={e} type="button" className="chip" aria-pressed={estado === e} data-active={estado === e} onClick={() => setEstado(e)}>
             <span className="h-2 w-2 rounded-full" style={{ background: ESTADOS[e].color }} /> {ESTADOS[e].label} {conteo[e]}
@@ -386,7 +439,7 @@ function InformeCliente({ cartera, deudores, gestiones30 }: { cartera: Cartera; 
                   )}
                 </div>
                 <p className="mt-1 text-zinc-500">
-                  Creado {fechaCorta(a.created_at.slice(0, 10))} · {a.accesos} {a.accesos === 1 ? 'visita' : 'visitas'}{a.ultimo_acceso_at ? ` · última ${fechaHora(a.ultimo_acceso_at)}` : ''}
+                  Creado {fechaCorta(fechaLocal(a.created_at))} · {a.accesos} {a.accesos === 1 ? 'visita' : 'visitas'}{a.ultimo_acceso_at ? ` · última ${fechaHora(a.ultimo_acceso_at)}` : ''}
                 </p>
               </li>
             ))}

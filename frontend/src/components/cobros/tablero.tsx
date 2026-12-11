@@ -3,14 +3,17 @@
 
 import { useMemo } from 'react'
 import {
-  Area, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
+  Area, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts'
 import { AlertTriangle, CalendarClock, CheckCircle2, Gavel, HandCoins, Handshake, TrendingUp, Users } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import {
-  antiguedadMora, calcularKpis, gestionesPorCanal, porEstado, pesos, pesosCorto, recuperoMensual,
-  type DeudorSaldo, type GestionCobro, type PagoCobro,
+  actividadSemanal, antiguedadMora, calcularKpis, gestionesPorCanal, porEstado, pesos, pesosCorto, recuperoMensual,
+  type DeudorSaldo, type EstadoDeudor, type GestionCobro, type PagoCobro,
 } from '@/lib/cobros/calculos'
+
+/** Adónde lleva tocar un indicador: la agenda o la lista filtrada por estado. */
+export type DestinoTablero = { tab: 'agenda' } | { tab: 'deudores'; estado?: EstadoDeudor | 'activos' }
 
 const TOOLTIP = {
   contentStyle: { background: '#01101e', border: '1px solid rgb(102 172 204 / 30%)', borderRadius: 12, fontSize: 12, color: '#fff' },
@@ -18,7 +21,7 @@ const TOOLTIP = {
   itemStyle: { color: '#fff' },
 }
 
-export function TableroCobros({ deudores, pagos, gestiones, titulo, subtitulo, compacto = false, vistaCliente = false }: {
+export function TableroCobros({ deudores, pagos, gestiones, titulo, subtitulo, compacto = false, vistaCliente = false, alElegir }: {
   deudores: DeudorSaldo[]
   pagos: PagoCobro[]
   gestiones: GestionCobro[]
@@ -27,6 +30,7 @@ export function TableroCobros({ deudores, pagos, gestiones, titulo, subtitulo, c
   compacto?: boolean
   /** En el portal del cliente no se muestra la agenda interna (lo atrasado), sino lo hecho en el mes. */
   vistaCliente?: boolean
+  alElegir?: (destino: DestinoTablero) => void
 }) {
   const k = useMemo(() => calcularKpis(deudores), [deudores])
   const mensual = useMemo(() => recuperoMensual(pagos, 6), [pagos])
@@ -34,6 +38,8 @@ export function TableroCobros({ deudores, pagos, gestiones, titulo, subtitulo, c
   const estados = useMemo(() => porEstado(deudores), [deudores])
   const canales = useMemo(() => gestionesPorCanal(gestiones, 30), [gestiones])
   const gestiones30 = canales.reduce((s, c) => s + c.cantidad, 0)
+  const semanal = useMemo(() => actividadSemanal(gestiones, 8), [gestiones])
+  const ir = (d: DestinoTablero) => alElegir ? () => alElegir(d) : undefined
   const pct = Math.round(k.pctRecupero * 100)
 
   return (
@@ -42,7 +48,7 @@ export function TableroCobros({ deudores, pagos, gestiones, titulo, subtitulo, c
       <section className="dashboard-hero p-5 text-white sm:p-7">
         <div className="relative grid items-center gap-6 lg:grid-cols-[1fr_auto]">
           <div>
-            <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#66accc]">{subtitulo ?? 'Cobranza extrajudicial'}</p>
+            <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#66accc]">{subtitulo ?? `Al ${new Date().toLocaleDateString('es-AR', { day: 'numeric', month: 'long', year: 'numeric' })}`}</p>
             <h2 className="mt-1 text-xl font-extrabold tracking-tight sm:text-2xl">{titulo}</h2>
             <div className="mt-5 grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
               <Dato etiqueta="Recuperado" valor={pesos(k.recuperado)} destacado />
@@ -57,14 +63,14 @@ export function TableroCobros({ deudores, pagos, gestiones, titulo, subtitulo, c
 
       {/* Indicadores */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-        <Indicador icono={Users} etiqueta="Deudores en gestión" valor={k.activos} detalle={`de ${k.deudores} asignados`} />
+        <Indicador icono={Users} etiqueta="Deudores en gestión" valor={k.activos} detalle={`de ${k.deudores} asignados`} onClick={ir({ tab: 'deudores', estado: 'activos' })} />
         {vistaCliente
           ? <Indicador icono={CalendarClock} etiqueta="Gestiones en 30 días" valor={gestiones30} detalle="WhatsApp, llamadas y cartas" />
-          : <Indicador icono={CalendarClock} etiqueta="Gestiones para hoy" valor={k.paraHoy} detalle={k.vencidas ? `${k.vencidas} atrasadas` : 'al día'} tono={k.vencidas ? 'mal' : 'ok'} />}
-        <Indicador icono={Handshake} etiqueta="Promesas vigentes" valor={k.promesas.cantidad} detalle={pesos(k.promesas.monto)} tono="aviso" />
-        <Indicador icono={CheckCircle2} etiqueta="Cancelados" valor={k.pagados} detalle="deudas saldadas" tono="ok" />
-        <Indicador icono={Gavel} etiqueta="Derivados a juicio" valor={k.judicial.cantidad} detalle={pesos(k.judicial.saldo)} />
-        <Indicador icono={AlertTriangle} etiqueta="Incobrables" valor={k.incobrables.cantidad} detalle={pesos(k.incobrables.saldo)} tono={k.incobrables.cantidad ? 'mal' : undefined} />
+          : <Indicador icono={CalendarClock} etiqueta="Gestiones para hoy" valor={k.paraHoy} detalle={k.vencidas ? `${k.vencidas} atrasadas` : 'al día'} tono={k.vencidas ? 'mal' : 'ok'} onClick={ir({ tab: 'agenda' })} />}
+        <Indicador icono={Handshake} etiqueta="Promesas vigentes" valor={k.promesas.cantidad} detalle={pesos(k.promesas.monto)} tono="aviso" onClick={ir({ tab: 'deudores', estado: 'promesa' })} />
+        <Indicador icono={CheckCircle2} etiqueta="Cancelados" valor={k.pagados} detalle="deudas saldadas" tono="ok" onClick={ir({ tab: 'deudores', estado: 'pagado' })} />
+        <Indicador icono={Gavel} etiqueta="Derivados a juicio" valor={k.judicial.cantidad} detalle={pesos(k.judicial.saldo)} onClick={ir({ tab: 'deudores', estado: 'judicial' })} />
+        <Indicador icono={AlertTriangle} etiqueta="Incobrables" valor={k.incobrables.cantidad} detalle={pesos(k.incobrables.saldo)} tono={k.incobrables.cantidad ? 'mal' : undefined} onClick={ir({ tab: 'deudores', estado: 'incobrable' })} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
@@ -117,7 +123,7 @@ export function TableroCobros({ deudores, pagos, gestiones, titulo, subtitulo, c
             <BarChart data={mora} layout="vertical" margin={{ top: 0, right: 12, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="rgb(120 130 140 / 18%)" horizontal={false} />
               <XAxis type="number" fontSize={11} stroke="#8595a6" tickFormatter={pesosCorto} tickLine={false} axisLine={false} />
-              <YAxis type="category" dataKey="tramo" fontSize={11} stroke="#8595a6" width={92} tickLine={false} axisLine={false} />
+              <YAxis type="category" dataKey="tramo" fontSize={11} stroke="#8595a6" width={96} tickLine={false} axisLine={false} />
               <Tooltip {...TOOLTIP} formatter={(v: number, _n: string, p: { payload?: { cantidad: number } }) => [`${pesos(v)} · ${p.payload?.cantidad ?? 0} deudores`, 'Saldo']} />
               <Bar dataKey="saldo" radius={[0, 6, 6, 0]} maxBarSize={22}>
                 {mora.map((_, i) => <Cell key={i} fill={['#10b981', '#66accc', '#f59e0b', '#f97316', '#f43f5e'][i]} />)}
@@ -126,18 +132,21 @@ export function TableroCobros({ deudores, pagos, gestiones, titulo, subtitulo, c
           </ResponsiveContainer>
         </Tarjeta>
 
-        <Tarjeta titulo="Gestiones de los últimos 30 días" detalle={`${gestiones30} contactos registrados`} icono={Handshake}>
-          {canales.length ? (
+        <Tarjeta titulo="Gestiones por semana" detalle={`${gestiones30} contactos en los últimos 30 días`} icono={Handshake}>
+          {semanal.some((f) => f.WhatsApp + f.Llamada + f.Otros > 0) ? (
             <ResponsiveContainer width="100%" height={220}>
-              <BarChart data={canales} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
+              <BarChart data={semanal} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgb(120 130 140 / 18%)" vertical={false} />
-                <XAxis dataKey="canal" fontSize={11} stroke="#8595a6" tickLine={false} axisLine={false} />
+                <XAxis dataKey="semana" fontSize={11} stroke="#8595a6" tickLine={false} axisLine={false} />
                 <YAxis fontSize={11} stroke="#8595a6" allowDecimals={false} tickLine={false} axisLine={false} />
-                <Tooltip {...TOOLTIP} formatter={(v: number) => [v, 'Gestiones']} />
-                <Bar dataKey="cantidad" fill="#577c8e" radius={[6, 6, 0, 0]} maxBarSize={40} />
+                <Tooltip {...TOOLTIP} cursor={{ fill: 'rgb(120 130 140 / 10%)' }} labelFormatter={(l) => `Semana del ${l}`} />
+                <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 11 }} />
+                <Bar dataKey="WhatsApp" stackId="g" fill="#10b981" maxBarSize={30} />
+                <Bar dataKey="Llamada" stackId="g" fill="#66accc" maxBarSize={30} />
+                <Bar dataKey="Otros" stackId="g" fill="#8b5cf6" radius={[6, 6, 0, 0]} maxBarSize={30} />
               </BarChart>
             </ResponsiveContainer>
-          ) : <Vacio texto="Todavía no hay gestiones en los últimos 30 días." />}
+          ) : <Vacio texto="Todavía no hay gestiones registradas." />}
         </Tarjeta>
       </div>
     </div>
@@ -179,22 +188,25 @@ function Medidor({ pct }: { pct: number }) {
   )
 }
 
-function Indicador({ icono: Icono, etiqueta, valor, detalle, tono }: {
+function Indicador({ icono: Icono, etiqueta, valor, detalle, tono, onClick }: {
   icono: React.ComponentType<{ className?: string }>
   etiqueta: string
   valor: number
   detalle: string
   tono?: 'ok' | 'mal' | 'aviso'
+  onClick?: () => void
 }) {
+  const Caja = onClick ? 'button' : 'div'
   return (
-    <div className="app-card p-4">
+    <Caja type={onClick ? 'button' : undefined} onClick={onClick}
+      className={cn('app-card block w-full p-4 text-left', onClick && 'transition hover:-translate-y-0.5 hover:border-[#577c8e]/40 hover:shadow-md')}>
       <div className="flex items-center justify-between">
         <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">{etiqueta}</p>
         <Icono className={cn('h-4 w-4', tono === 'mal' ? 'text-rose-500' : tono === 'ok' ? 'text-emerald-500' : tono === 'aviso' ? 'text-amber-500' : 'text-[#577c8e]')} />
       </div>
       <p className="mt-1 text-2xl font-extrabold tabular-nums text-zinc-900 dark:text-zinc-50">{valor.toLocaleString('es-AR')}</p>
       <p className={cn('text-[11px] font-medium', tono === 'mal' ? 'text-rose-600 dark:text-rose-400' : 'text-zinc-500')}>{detalle}</p>
-    </div>
+    </Caja>
   )
 }
 

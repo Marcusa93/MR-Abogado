@@ -18,6 +18,18 @@ returns boolean language sql stable security definer set search_path = public as
   )
 $$;
 
+-- Fecha de hoy en Argentina: public.cobros_hoy() es UTC y desde las 21 h correría la agenda un día.
+create or replace function public.cobros_hoy()
+returns date language sql stable set search_path = public as $$
+  select (now() at time zone 'America/Argentina/Buenos_Aires')::date
+$$;
+
+-- Montos en formato argentino ($ 1.234.567,50) para los textos de la historia.
+create or replace function public.cobros_pesos(m numeric)
+returns text language sql immutable as $$
+  select '$ ' || translate(to_char(m, 'FM999G999G999G990D00'), ',.', '.,')
+$$;
+
 -- ─── Tablas ─────────────────────────────────────────────────────────────────
 create table if not exists public.cobros_carteras (
   id uuid primary key default gen_random_uuid(),
@@ -51,7 +63,7 @@ create table if not exists public.cobros_deudores (
   tasa_interes_mensual numeric(6,3) check (tasa_interes_mensual >= 0),  -- null: la de la cartera
   estado text not null default 'nuevo'
     check (estado in ('nuevo', 'en_gestion', 'promesa', 'plan_pago', 'pagado', 'incobrable', 'judicial')),
-  proxima_gestion date default current_date,
+  proxima_gestion date default public.cobros_hoy(),
   promesa_fecha date,
   promesa_monto numeric(14,2),
   expediente_id uuid references public.expedientes(id) on delete set null,
@@ -68,7 +80,7 @@ create index if not exists cobros_deudores_proxima_idx on public.cobros_deudores
 create table if not exists public.cobros_pagos (
   id uuid primary key default gen_random_uuid(),
   deudor_id uuid not null references public.cobros_deudores(id) on delete cascade,
-  fecha date not null default current_date,
+  fecha date not null default public.cobros_hoy(),
   monto numeric(14,2) not null check (monto > 0),
   medio text,
   nota text,
@@ -129,8 +141,8 @@ with p as (
          coalesce(d.tasa_interes_mensual, c.tasa_interes_mensual) as tasa_aplicada,
          coalesce(p.pagado, 0)::numeric(14,2) as pagado, p.ultimo_pago, coalesce(p.pagos, 0)::int as pagos,
          coalesce(g.gestiones, 0)::int as gestiones, g.ultima_gestion,
-         greatest(0, (case when d.estado = 'pagado' and p.ultimo_pago is not null then p.ultimo_pago else current_date end) - d.fecha_mora) as dias_interes,
-         greatest(0, current_date - d.fecha_mora) as dias_mora
+         greatest(0, (case when d.estado = 'pagado' and p.ultimo_pago is not null then p.ultimo_pago else public.cobros_hoy() end) - d.fecha_mora) as dias_interes,
+         greatest(0, public.cobros_hoy() - d.fecha_mora) as dias_mora
     from public.cobros_deudores d
     join public.cobros_carteras c on c.id = d.cartera_id
     left join p on p.deudor_id = d.id
@@ -183,18 +195,18 @@ begin
 
   nuevo_estado := case when d.estado = 'nuevo' then 'en_gestion' else d.estado end;
   proxima := case new.resultado
-    when 'no_contesta'  then current_date + 2
-    when 'contactado'   then current_date + 5
-    when 'promesa_pago' then coalesce(new.proxima_fecha, current_date + 3) + 1
-    when 'acuerdo'      then current_date + 30
-    when 'rechazo'      then current_date + 7
-    when 'dato_erroneo' then current_date + 3
-    else current_date + 7
+    when 'no_contesta'  then public.cobros_hoy() + 2
+    when 'contactado'   then public.cobros_hoy() + 5
+    when 'promesa_pago' then coalesce(new.proxima_fecha, public.cobros_hoy() + 3) + 1
+    when 'acuerdo'      then public.cobros_hoy() + 30
+    when 'rechazo'      then public.cobros_hoy() + 7
+    when 'dato_erroneo' then public.cobros_hoy() + 3
+    else public.cobros_hoy() + 7
   end;
   if new.resultado = 'promesa_pago' then
     nuevo_estado := 'promesa';
     update cobros_deudores
-       set promesa_fecha = coalesce(new.proxima_fecha, current_date + 3), promesa_monto = new.monto_prometido
+       set promesa_fecha = coalesce(new.proxima_fecha, public.cobros_hoy() + 3), promesa_monto = new.monto_prometido
      where id = d.id;
   elsif new.resultado = 'acuerdo' then
     nuevo_estado := 'plan_pago';
@@ -217,7 +229,7 @@ declare
 begin
   insert into cobros_gestiones (deudor_id, canal, resultado, detalle, fecha, created_by)
   values (new.deudor_id, 'sistema', 'pago',
-          'Pago a cuenta de $ ' || to_char(new.monto, 'FM999G999G999D00') || coalesce(' (' || new.medio || ')', ''),
+          'Pago a cuenta de ' || public.cobros_pesos(new.monto) || coalesce(' (' || new.medio || ')', ''),
           new.fecha::timestamptz + interval '12 hours', new.created_by);
   select saldo into s from cobros_deudores_saldos where id = new.deudor_id;
   if s is not null and s <= 0 then

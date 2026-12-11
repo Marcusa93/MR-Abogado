@@ -6,7 +6,7 @@ import { useParams, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Printer, Search, ShieldCheck } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
-import { ESTADOS, ORDEN_ESTADOS, fechaCorta, pesos, type DeudorSaldo, type EstadoDeudor, type GestionCobro, type PagoCobro } from '@/lib/cobros/calculos'
+import { ESTADOS, ORDEN_ESTADOS, fechaCorta, fechaLocal, pesos, type DeudorSaldo, type EstadoDeudor, type GestionCobro, type PagoCobro } from '@/lib/cobros/calculos'
 import { TableroCobros, Tarjeta } from '@/components/cobros/tablero'
 import { LineaTiempo } from '@/components/cobros/linea-tiempo'
 import { BarraMora, EstadoChip } from '@/components/cobros/ui'
@@ -62,7 +62,7 @@ export default function PortalCobrosPage() {
   const gestionesDeudor = deudorId ? data.gestiones.filter((g) => g.deudor_id === deudorId) : []
 
   return (
-    <div className="min-h-screen bg-[#f4f6f8] text-zinc-900 dark:bg-[#0e151d] dark:text-zinc-100 print:bg-white">
+    <div className="cobros-imprimir min-h-screen bg-[#f4f6f8] text-zinc-900 dark:bg-[#0e151d] dark:text-zinc-100 print:bg-white">
       <header className="border-b border-zinc-200 bg-white/80 backdrop-blur dark:border-white/10 dark:bg-[#141d27]/80 print:border-0">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
@@ -109,7 +109,7 @@ export default function PortalCobrosPage() {
                     <td className="hidden px-3 py-2.5 sm:table-cell"><BarraMora dias={d.dias_mora} /></td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-emerald-600">{d.pagado ? pesos(d.pagado) : '—'}</td>
                     <td className="px-3 py-2.5 text-right font-bold tabular-nums">{pesos(d.saldo)}</td>
-                    <td className="hidden px-4 py-2.5 text-xs text-zinc-500 md:table-cell">{d.ultima_gestion ? fechaCorta(d.ultima_gestion.slice(0, 10)) : '—'} · {d.gestiones}</td>
+                    <td className="hidden px-4 py-2.5 text-xs text-zinc-500 md:table-cell">{d.ultima_gestion ? fechaCorta(fechaLocal(d.ultima_gestion)) : '—'} · {d.gestiones}</td>
                   </tr>
                 ))}
               </tbody>

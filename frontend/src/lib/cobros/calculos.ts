@@ -217,7 +217,7 @@ export const TRAMOS_MORA = [
   { id: '31-90', label: '31 a 90', hasta: 90 },
   { id: '91-180', label: '91 a 180', hasta: 180 },
   { id: '181-365', label: '181 a 365', hasta: 365 },
-  { id: '365+', label: 'Más de un año', hasta: Infinity },
+  { id: '365+', label: 'Más de 1 año', hasta: Infinity },
 ] as const
 
 /** Saldo y cantidad de deudores activos por antigüedad de la mora. */
@@ -267,7 +267,7 @@ export function urgencia(fecha: string | null, hoy = hoyISO()): 'vencida' | 'hoy
 
 /** Primer mensaje de WhatsApp a un deudor, en nombre del cliente. Sin signos de apertura. */
 export function mensajeDeudor(d: Pick<DeudorSaldo, 'nombre' | 'saldo' | 'concepto' | 'referencia'>, cliente: string): string {
-  const nombre = d.nombre.split(/\s+/)[0] ?? d.nombre
+  const nombre = d.nombre
   const motivo = [d.concepto, d.referencia].filter(Boolean).join(' · ')
   return `Hola ${nombre}, le escribimos del Estudio Jurídico Marco Rossi en representación de ${cliente}. `
     + `Registramos un saldo pendiente de ${pesos(d.saldo)}${motivo ? ` por ${motivo}` : ''}. `
@@ -368,3 +368,68 @@ export function leerFecha(v: string): string | null {
   }
   return null
 }
+
+/** Fecha local (YYYY-MM-DD) de un instante: un created_at de las 23 h no debe mostrarse como el día siguiente. */
+export function fechaLocal(ts: string | null | undefined): string | null {
+  return ts ? hoyISO(new Date(ts)) : null
+}
+
+const GRUPO_CANAL: Partial<Record<Canal, 'WhatsApp' | 'Llamada' | 'Otros'>> = { whatsapp: 'WhatsApp', llamada: 'Llamada' }
+
+/** Gestiones por semana (lunes a domingo) de las últimas `semanas`, separadas en WhatsApp, llamadas y otros canales. */
+export function actividadSemanal(gestiones: GestionCobro[], semanas = 8, hoy = hoyISO()) {
+  const base = new Date(`${hoy}T12:00:00`)
+  base.setDate(base.getDate() - ((base.getDay() + 6) % 7))
+  const filas = Array.from({ length: semanas }, (_, i) => {
+    const d = new Date(base)
+    d.setDate(d.getDate() - 7 * (semanas - 1 - i))
+    const desde = hoyISO(d)
+    return { desde, semana: d.toLocaleDateString('es-AR', { day: 'numeric', month: 'short' }), WhatsApp: 0, Llamada: 0, Otros: 0 }
+  })
+  for (const g of gestiones) {
+    if (g.canal === 'sistema' || g.canal === 'nota') continue
+    const f = fechaLocal(g.fecha)!
+    for (let i = filas.length - 1; i >= 0; i--) {
+      if (f >= filas[i]!.desde) {
+        if (f < sumarDias(filas[i]!.desde, 7)) filas[i]![GRUPO_CANAL[g.canal] ?? 'Otros']++
+        break
+      }
+    }
+  }
+  return filas
+}
+
+export interface Plantilla { id: string; label: string; detalle: string; texto: (d: Pick<DeudorSaldo, 'nombre' | 'saldo' | 'concepto' | 'referencia' | 'promesa_monto' | 'promesa_fecha'>, cliente: string) => string }
+
+const primerNombre = (nombre: string) => {
+  const partes = nombre.split(',')
+  return (partes[1]?.trim().split(/\s+/)[0] ?? nombre.split(/\s+/)[0] ?? nombre)
+}
+
+/** Mensajes de WhatsApp listos, en nombre del cliente. Sin signos de apertura. */
+export const PLANTILLAS: Plantilla[] = [
+  {
+    id: 'primer', label: 'Primer contacto', detalle: 'Informa la deuda y ofrece plan',
+    texto: (d, cliente) => mensajeDeudor({ ...d, nombre: primerNombre(d.nombre) }, cliente),
+  },
+  {
+    id: 'recordatorio', label: 'Recordatorio', detalle: 'Para quien no respondió',
+    texto: (d, cliente) => `Hola ${primerNombre(d.nombre)}, le volvemos a escribir del Estudio Jurídico Marco Rossi por el saldo pendiente con ${cliente} (${pesos(d.saldo)}). `
+      + 'Nos gustaría encontrar una solución que le resulte posible. Puede responder este mensaje o llamarnos cuando le quede cómodo.',
+  },
+  {
+    id: 'promesa', label: 'Promesa de pago', detalle: 'Recuerda lo que se comprometió',
+    texto: (d, cliente) => `Hola ${primerNombre(d.nombre)}, le recordamos que acordamos un pago de ${pesos(d.promesa_monto ?? d.saldo)}`
+      + `${d.promesa_fecha ? ` para el ${fechaCorta(d.promesa_fecha)}` : ''} a cuenta de la deuda con ${cliente}. Cuando lo realice, envíenos el comprobante por este medio. Muchas gracias.`,
+  },
+  {
+    id: 'plan', label: 'Propuesta de plan', detalle: 'Cuotas concretas',
+    texto: (d, cliente) => `Hola ${primerNombre(d.nombre)}, para regularizar el saldo con ${cliente} (${pesos(d.saldo)}) le proponemos `
+      + `6 cuotas mensuales de ${pesos(Math.ceil(d.saldo / 6 / 100) * 100)}, sin intereses adicionales. Si le sirve, le enviamos el convenio para firmar.`,
+  },
+  {
+    id: 'intimacion', label: 'Último aviso', detalle: 'Antes de la carta documento',
+    texto: (d, cliente) => `${primerNombre(d.nombre)}, no hemos tenido respuesta sobre la deuda con ${cliente} (${pesos(d.saldo)}). `
+      + 'Si en los próximos 5 días no logramos un acuerdo, el reclamo seguirá por vía formal. Preferimos resolverlo con usted antes; quedamos atentos.',
+  },
+]

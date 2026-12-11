@@ -1,7 +1,7 @@
 // Ventanas del módulo de cobros: cartera, deudor, importación desde Excel, gestión, pago y pase a judicial.
 
 import { useEffect, useMemo, useState } from 'react'
-import { Briefcase, FileSpreadsheet, Gavel, HandCoins, MessageSquarePlus, UserPlus } from 'lucide-react'
+import { Ban, Briefcase, FileSpreadsheet, Gavel, HandCoins, MessageSquarePlus, UserPlus } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { toast } from '@/stores/toast-store'
 import { ClienteCombobox } from '@/components/clientes/cliente-combobox'
@@ -209,13 +209,14 @@ export function DialogoImportar({ abierta, alCerrar, carteraId }: { abierta: boo
 const CANALES_DEUDOR: Canal[] = ['whatsapp', 'llamada', 'email', 'carta_documento', 'reunion', 'visita', 'nota']
 const CANALES_GENERALES: Canal[] = ['llamada', 'whatsapp', 'email', 'reunion', 'tramite', 'visita', 'carta_documento', 'nota']
 
-export function DialogoGestion({ abierta, alCerrar, deudor, clienteId, canalInicial, titulo }: {
+export function DialogoGestion({ abierta, alCerrar, deudor, clienteId, canalInicial, titulo, alGuardar }: {
   abierta: boolean
   alCerrar: () => void
   deudor?: DeudorSaldo | null
   clienteId?: string
   canalInicial?: Canal
   titulo?: string
+  alGuardar?: () => void
 }) {
   const registrar = useRegistrarGestion()
   const conDeudor = Boolean(deudor)
@@ -251,6 +252,7 @@ export function DialogoGestion({ abierta, alCerrar, deudor, clienteId, canalInic
       })
       toast.success('Gestión registrada', proxima ? `Próxima: ${new Date(`${proxima}T12:00:00`).toLocaleDateString('es-AR')}` : undefined)
       alCerrar()
+      alGuardar?.()
     } catch (err) { error(err) }
   }
 
@@ -294,6 +296,13 @@ export function DialogoGestion({ abierta, alCerrar, deudor, clienteId, canalInic
         <div className="grid grid-cols-2 items-end gap-3">
           <Campo rotulo={resultado === 'promesa_pago' ? 'Fecha prometida' : 'Próxima gestión'} ayuda={conDeudor ? 'Se propone sola según el resultado' : undefined}>
             <input className={claseCampo} type="date" value={proxima} onChange={(e) => setProxima(e.target.value)} />
+            <span className="mt-1.5 flex flex-wrap gap-1">
+              {[['Mañana', 1], ['3 días', 3], ['1 semana', 7], ['15 días', 15]].map(([t, d]) => (
+                <button key={t} type="button" onClick={() => setProxima(sumarDias(hoyISO(), d as number))}
+                  className={cn('rounded-full border px-2 py-0.5 text-[10px] font-semibold', proxima === sumarDias(hoyISO(), d as number)
+                    ? 'border-[#577c8e] bg-[#577c8e]/10 text-[#31627b] dark:text-[#a9d2e5]' : 'border-zinc-200 text-zinc-500 hover:border-zinc-300 dark:border-white/10')}>{t}</button>
+              ))}
+            </span>
           </Campo>
           <label className="flex items-center gap-2 pb-2 text-xs text-zinc-600 dark:text-zinc-300">
             <input type="checkbox" checked={visible} onChange={(e) => setVisible(e.target.checked)} />
@@ -310,7 +319,7 @@ export function DialogoGestion({ abierta, alCerrar, deudor, clienteId, canalInic
 }
 
 // ─── Pago ───────────────────────────────────────────────────────────────────
-export function DialogoPago({ abierta, alCerrar, deudor }: { abierta: boolean; alCerrar: () => void; deudor: DeudorSaldo | null }) {
+export function DialogoPago({ abierta, alCerrar, deudor, alGuardar }: { abierta: boolean; alCerrar: () => void; deudor: DeudorSaldo | null; alGuardar?: () => void }) {
   const registrar = useRegistrarPago()
   const [monto, setMonto] = useState('')
   const [fecha, setFecha] = useState(hoyISO())
@@ -327,6 +336,7 @@ export function DialogoPago({ abierta, alCerrar, deudor }: { abierta: boolean; a
       await registrar.mutateAsync({ deudor_id: deudor.id, monto: valor, fecha, medio: medio || null, nota: nota.trim() || null })
       toast.success('Pago registrado', valor >= deudor.saldo ? 'La deuda queda cancelada' : `Saldo: ${pesos(Math.max(0, deudor.saldo - valor))}`)
       alCerrar()
+      alGuardar?.()
     } catch (err) { error(err) }
   }
 
@@ -390,6 +400,51 @@ export function DialogoJudicial({ abierta, alCerrar, deudor }: { abierta: boolea
           <button type="button" className="btn btn-primary btn-sm" onClick={pasar} disabled={cambiar.isPending}>
             {cambiar.isPending ? 'Guardando…' : 'Pasar a judicial'}
           </button>
+        </div>
+      </div>
+    </Ventana>
+  )
+}
+
+// ─── Incobrable ─────────────────────────────────────────────────────────────
+const MOTIVOS_INCOBRABLE = [
+  'Sin bienes ni ingresos registrables',
+  'Domicilio y teléfono desconocidos',
+  'El monto no justifica el juicio',
+  'Insolvente o en concurso',
+]
+
+export function DialogoIncobrable({ abierta, alCerrar, deudor, alGuardar }: { abierta: boolean; alCerrar: () => void; deudor: DeudorSaldo | null; alGuardar?: () => void }) {
+  const cambiar = useCambiarEstado()
+  const [motivo, setMotivo] = useState('')
+  useEffect(() => { if (abierta) setMotivo('') }, [abierta])
+  if (!deudor) return null
+
+  async function marcar() {
+    if (!deudor) return
+    try {
+      await cambiar.mutateAsync({ id: deudor.id, estado: 'incobrable', motivo_incobrable: motivo.trim() || null })
+      toast.success('Marcado como incobrable', 'Sale de la agenda; se puede reabrir desde su ficha')
+      alCerrar()
+      alGuardar?.()
+    } catch (err) { error(err) }
+  }
+
+  return (
+    <Ventana abierta={abierta} alCerrar={alCerrar} titulo="Dar por incobrable" subtitulo={`${deudor.nombre} · saldo ${pesos(deudor.saldo)}`} icono={<Ban className="h-4 w-4" />}>
+      <div className="space-y-4">
+        <p className="text-sm text-zinc-600 dark:text-zinc-300">El deudor sale de la agenda y queda en el informe del cliente como incobrable, con el motivo.</p>
+        <div className="flex flex-wrap gap-1.5">
+          {MOTIVOS_INCOBRABLE.map((m) => (
+            <button key={m} type="button" className="chip" aria-pressed={motivo === m} data-active={motivo === m} onClick={() => setMotivo(m)}>{m}</button>
+          ))}
+        </div>
+        <Campo rotulo="Motivo">
+          <textarea className={claseCampo} rows={2} value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Elegí uno de arriba o escribilo" />
+        </Campo>
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={alCerrar}>Cancelar</button>
+          <button type="button" className="btn btn-primary btn-sm" onClick={marcar} disabled={cambiar.isPending}>{cambiar.isPending ? 'Guardando…' : 'Dar por incobrable'}</button>
         </div>
       </div>
     </Ventana>
