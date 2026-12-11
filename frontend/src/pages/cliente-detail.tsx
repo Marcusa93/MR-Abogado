@@ -4,6 +4,7 @@ import { useRegistrarAcceso } from '@/hooks/use-audit-log'
 import { useTieneAccesoCaja } from '@/hooks/use-caja'
 import { CuentaCorriente } from '@/components/caja/cuenta-corriente'
 import { SituacionCliente } from '@/components/clientes/situacion-cliente'
+import { GestionesCliente } from '@/components/cobros/gestiones-cliente'
 import { ESTADO_CIVIL_LABELS, type EstadoCivil } from '@/types/enums'
 import { Breadcrumb } from '@/components/shared/breadcrumb'
 import { DetailSkeleton } from '@/components/shared/loading-skeleton'
@@ -36,6 +37,7 @@ import {
   FolderOpen,
   StickyNote,
   Wallet,
+  Activity,
 } from 'lucide-react'
 import { useRegistrarReciente } from '@/lib/recientes'
 
@@ -110,6 +112,7 @@ const TABS = [
   { id: 'datos',       label: 'Datos',       icon: User },
   { id: 'contacto',    label: 'Contacto',    icon: Phone },
   { id: 'notas',       label: 'Notas',       icon: StickyNote },
+  { id: 'gestiones',   label: 'Gestiones',   icon: Activity },
   { id: 'cuenta',      label: 'Cuenta corriente', icon: Wallet },
 ] as const
 type TabId = (typeof TABS)[number]['id']
@@ -285,6 +288,7 @@ export default function ClienteDetailPage() {
         {activeTab === 'datos' && <DatosTab cliente={cliente} />}
         {activeTab === 'contacto' && <ContactoTab cliente={cliente} />}
         {activeTab === 'notas' && <NotasTab cliente={cliente} />}
+        {activeTab === 'gestiones' && <GestionesCliente clienteId={cliente.id} />}
         {activeTab === 'cuenta' && tieneAccesoCaja && <CuentaCorriente clienteId={cliente.id} />}
       </div>
 

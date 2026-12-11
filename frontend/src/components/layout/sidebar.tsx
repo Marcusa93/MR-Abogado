@@ -32,6 +32,7 @@ import {
   PenLine,
   Newspaper,
   Compass,
+  HandCoins,
 } from 'lucide-react'
 import { useTieneAccesoCaja } from '@/hooks/use-caja'
 import { useAccesoEditorial } from '@/hooks/use-editorial'
@@ -87,6 +88,7 @@ export const navItems: readonly NavItem[] = [
 
   { href: '/direccion', label: 'Dirección', icon: Compass, group: 'estudio', hideForSecretaria: true, hideForCriterio: true, adminOnly: true },
   { href: '/caja', label: 'Caja', icon: Wallet, group: 'estudio', cajaOnly: true },
+  { href: '/cobros', label: 'Cobros', icon: HandCoins, group: 'estudio', hideForCriterio: true },
 
   { href: '/tareas', label: 'Tareas', icon: CheckSquare, group: 'herramientas' },
   { href: '/mi-trabajo', label: 'Asuntos', icon: Briefcase, group: 'herramientas', hideForSecretaria: true, hideForCriterio: true },

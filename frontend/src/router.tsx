@@ -72,6 +72,8 @@ const MiTrabajoPage = lazyWithRetry(() => import('@/pages/mi-trabajo'))
 const EditorialPage = lazyWithRetry(() => import('@/pages/editorial'))
 const EditorialArticuloPage = lazyWithRetry(() => import('@/pages/editorial-articulo'))
 const SubirDocumentacionPage = lazyWithRetry(() => import('@/pages/subir-documentacion'))
+const CobrosPage = lazyWithRetry(() => import('@/pages/cobros'))
+const PortalCobrosPage = lazyWithRetry(() => import('@/pages/portal-cobros'))
 const AuthCallbackPage = lazyWithRetry(() => import('@/pages/auth-callback'))
 const McpAutorizarPage = lazyWithRetry(() => import('@/pages/mcp-autorizar'))
 const ForcePasswordChangePage = lazyWithRetry(() => import('@/pages/force-password-change'))
@@ -134,6 +136,15 @@ export const router = createBrowserRouter([
     ),
   },
   {
+    // Pública: el cliente ve su cartera de cobranza (solo lectura) con el enlace del estudio
+    path: '/portal/cobros/:token',
+    element: (
+      <SuspenseWrapper>
+        <PortalCobrosPage />
+      </SuspenseWrapper>
+    ),
+  },
+  {
     path: '/cambiar-contrasena',
     element: (
       <SuspenseWrapper>
@@ -180,6 +191,7 @@ export const router = createBrowserRouter([
       { path: 'aprendizajes', element: <SuspenseWrapper><AprendizajesPage /></SuspenseWrapper> },
       { path: 'buscar-audiencias', element: <SuspenseWrapper><BuscarAudienciasPage /></SuspenseWrapper> },
       { path: 'caja', element: <SuspenseWrapper><CajaPage /></SuspenseWrapper> },
+      { path: 'cobros', element: <SuspenseWrapper><CobrosPage /></SuspenseWrapper> },
       { path: 'editorial', element: <SuspenseWrapper><EditorialPage /></SuspenseWrapper> },
       { path: 'editorial/:id', element: <SuspenseWrapper><EditorialArticuloPage /></SuspenseWrapper> },
       { path: 'inicio', element: <SuspenseWrapper><HoyPage /></SuspenseWrapper> },
