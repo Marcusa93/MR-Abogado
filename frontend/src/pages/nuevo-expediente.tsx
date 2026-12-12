@@ -57,7 +57,9 @@ const TIPO_ASUNTO_TO_FUERO: Record<string, string> = {
 export default function NuevoExpedientePage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const desdeConsultaId = searchParams.get('desde_consulta')
+  // «Convertir en expediente» y «Sigue: abrimos el caso» mandan consulta_id; Mi trabajo, desde_consulta.
+  // Hasta el 11/12/2026 solo se leía desde_consulta y las consultas convertidas no quedaban vinculadas.
+  const desdeConsultaId = searchParams.get('consulta_id') || searchParams.get('desde_consulta')
   const createExpediente = useCreateExpediente()
   const { data: tiposProceso = [] } = useTiposProceso()
 

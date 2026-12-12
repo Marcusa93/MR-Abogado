@@ -1,0 +1,11 @@
+[Unit]
+Description=Vigía de MR Abogado System — revisión y avisos por Telegram
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/node22/bin/node /opt/mr-abogado-vigia/vigia-sistema.mjs
+StateDirectory=mr-abogado-vigia
+TimeoutStartSec=180
+Nice=10

@@ -1,0 +1,9 @@
+[Unit]
+Description=Respaldo diario de MR Abogado System (06:20 UTC, 03:20 en Argentina)
+
+[Timer]
+OnCalendar=*-*-* 06:20:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

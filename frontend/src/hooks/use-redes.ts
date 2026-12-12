@@ -81,20 +81,29 @@ export function useResultados(dias: number) {
 }
 
 /** Consultas del período por «cómo nos conoció» (consultas.origen; null = sin dato). Lo que deja ver la RLS. */
-export function useConsultasPorOrigen(dias: number) {
+export interface EmbudoOrigen {
+  origen: string | null
+  consultas: number
+  con_turno: number
+  clientes: number
+  pagaron: number
+  cobrado_ars: number
+}
+
+/**
+ * Embudo de las consultas por cómo nos conocieron (RPC `embudo_consultas`): consultas, con turno, clientes y cuántas
+ * pagaron. Sin acceso a caja, «pagaron» y el monto dan 0 (RLS de ingresos).
+ */
+export function useEmbudoConsultas(dias: number) {
   const supabase = createClient()
   return useQuery({
-    queryKey: ['consultas', 'por-origen', dias],
+    queryKey: ['consultas', 'embudo', dias],
     staleTime: 5 * 60_000,
-    queryFn: async (): Promise<{ origen: string | null; n: number }[]> => {
-      const desde = new Date(Date.now() - dias * 86400_000).toISOString()
+    queryFn: async (): Promise<EmbudoOrigen[]> => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { data, error } = await (supabase.from as any)('consultas')
-        .select('origen').gte('created_at', desde).limit(2000)
+      const { data, error } = await (supabase.rpc as any)('embudo_consultas', { p_dias: dias })
       if (error) throw error
-      const cuenta = new Map<string | null, number>()
-      for (const r of (data ?? []) as { origen: string | null }[]) cuenta.set(r.origen, (cuenta.get(r.origen) ?? 0) + 1)
-      return [...cuenta.entries()].map(([origen, n]) => ({ origen, n })).sort((a, b) => b.n - a.n)
+      return ((data ?? []) as EmbudoOrigen[]).map((r) => ({ ...r, cobrado_ars: Number(r.cobrado_ars) || 0 }))
     },
   })
 }

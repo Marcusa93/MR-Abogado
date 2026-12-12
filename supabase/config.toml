@@ -32,11 +32,8 @@ verify_jwt = false
 [functions.ingesta-web]
 verify_jwt = false
 
-# Vigía del sitio (x-ingesta-secret) y crons de mails a consultantes (x-cron-secret).
+# Crons de mails a consultantes (x-cron-secret).
 # pedido-resena también la llama el botón "Pedir reseña": valida el JWT adentro.
-[functions.estadisticas-web]
-verify_jwt = false
-
 [functions.seguimiento-web]
 verify_jwt = false
 
@@ -142,9 +139,6 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.procuracion-procesar]
-verify_jwt = false
-
-[functions.resumen-semanal]
 verify_jwt = false
 
 [functions.sae-analyze-transcript]

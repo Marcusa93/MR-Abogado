@@ -5,7 +5,7 @@ import {
 import {
   ArrowUpRight, Eye, Facebook, Heart, Info, Instagram, Linkedin, Loader2, MessageCircle, Music2, Trophy, Users, Youtube,
 } from 'lucide-react'
-import { useConsultasPorOrigen, useRedesEstado, useResultados, useSeguidores, type RedSocial, type Resultado } from '@/hooks/use-redes'
+import { useEmbudoConsultas, useRedesEstado, useResultados, useSeguidores, type RedSocial, type Resultado } from '@/hooks/use-redes'
 import { ORIGEN_LABEL, type ConsultaOrigen } from '@/hooks/use-consultas'
 import { connectInstagram, connectLinkedIn } from '@/hooks/use-social'
 import { useAuth } from '@/hooks/use-auth'
@@ -154,31 +154,63 @@ function agrupar(xs: Resultado[], clave: (x: Resultado) => string | null): [stri
 }
 
 /**
- * Consultas del período según cómo nos conocieron (consultas.origen). Es lo que dice si el contenido trae clientes:
- * la web lo completa sola (utm y referrer) y en las que se cargan a mano lo elige el equipo.
+ * De la consulta al cobro, según cómo nos conocieron (consultas.origen): consultas, con turno, clientes y cuántas
+ * pagaron. Es lo que dice si el contenido trae trabajo y no solo seguidores. La web completa el origen sola (utm y
+ * referrer) y en las que se cargan a mano lo elige el equipo.
  */
-function ConsultasPorOrigen({ dias }: { dias: number }) {
-  const { data = [], isLoading } = useConsultasPorOrigen(dias)
-  const total = data.reduce((a, x) => a + x.n, 0)
-  const sinDato = data.find((x) => x.origen == null)?.n ?? 0
-  const conDato = data.filter((x) => x.origen != null)
-  const max = Math.max(1, ...conDato.map((x) => x.n))
+function EmbudoPorOrigen({ dias }: { dias: number }) {
+  const { data = [], isLoading } = useEmbudoConsultas(dias)
+  const total = data.reduce((a, x) => a + x.consultas, 0)
+  const sinDato = data.find((x) => x.origen == null)?.consultas ?? 0
+  const filas = [...data.filter((x) => x.origen != null), ...data.filter((x) => x.origen == null)]
+  const suma = (k: 'con_turno' | 'clientes' | 'pagaron' | 'cobrado_ars') => data.reduce((a, x) => a + x[k], 0)
+  const pesos = (n: number) => (n ? `$ ${fmt(Math.round(n))}` : '—')
+  const pct = (n: number, de: number) => (de ? ` (${Math.round((n / de) * 100)} %)` : '')
   return (
     <div className="app-card p-4">
-      <h3 className="text-sm font-bold text-zinc-900 dark:text-white">Consultas según cómo nos conocieron</h3>
+      <h3 className="text-sm font-bold text-zinc-900 dark:text-white">De la consulta al cobro, según cómo nos conocieron</h3>
       <p className="mb-3 text-[11.5px] text-zinc-500">
-        {isLoading ? 'Cargando…' : `${fmt(total)} consultas en ${dias} días · ${fmt(sinDato)} sin dato. Las de la web se completan solas; en las demás, cargalo en «Cómo nos conoció».`}
+        {isLoading
+          ? 'Cargando…'
+          : `${fmt(total)} consultas en ${dias} días · ${fmt(sinDato)} sin dato. Cliente: la consulta pasó a expediente o ya era cliente (mismo teléfono o mail). Pagó: tiene un ingreso en Caja desde la consulta.`}
       </p>
-      {conDato.length > 0 && (
-        <ul className="space-y-1.5">
-          {conDato.map((x) => (
-            <li key={x.origen} className="flex items-center gap-2 text-[12.5px]">
-              <span className="w-44 shrink-0 truncate text-zinc-700 dark:text-zinc-300">{ORIGEN_LABEL[x.origen as ConsultaOrigen] ?? x.origen}</span>
-              <span className="h-2 rounded-full bg-[var(--brand-accent)]" style={{ width: `${Math.max(4, (x.n / max) * 100)}%`, maxWidth: '60%' }} />
-              <span className="tabular-nums font-semibold text-zinc-900 dark:text-white">{x.n}</span>
-            </li>
-          ))}
-        </ul>
+      {filas.length > 0 && (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[520px] text-[12.5px]">
+            <thead>
+              <tr className="text-left text-[10.5px] uppercase tracking-wide text-zinc-500">
+                <th className="py-1 pr-2 font-semibold">Origen</th>
+                <th className="px-2 py-1 text-right font-semibold">Consultas</th>
+                <th className="px-2 py-1 text-right font-semibold">Con turno</th>
+                <th className="px-2 py-1 text-right font-semibold">Clientes</th>
+                <th className="px-2 py-1 text-right font-semibold">Pagaron</th>
+                <th className="py-1 pl-2 text-right font-semibold">Cobrado</th>
+              </tr>
+            </thead>
+            <tbody className="tabular-nums">
+              {filas.map((x) => (
+                <tr key={x.origen ?? 'sin'} className="border-t border-zinc-100 dark:border-white/5">
+                  <td className={cn('py-1.5 pr-2', x.origen ? 'text-zinc-700 dark:text-zinc-300' : 'italic text-zinc-500')}>
+                    {x.origen ? ORIGEN_LABEL[x.origen as ConsultaOrigen] ?? x.origen : 'Sin dato'}
+                  </td>
+                  <td className="px-2 py-1.5 text-right font-semibold text-zinc-900 dark:text-white">{x.consultas}</td>
+                  <td className="px-2 py-1.5 text-right">{x.con_turno}</td>
+                  <td className="px-2 py-1.5 text-right">{x.clientes}{pct(x.clientes, x.consultas)}</td>
+                  <td className="px-2 py-1.5 text-right">{x.pagaron}</td>
+                  <td className="py-1.5 pl-2 text-right">{pesos(x.cobrado_ars)}</td>
+                </tr>
+              ))}
+              <tr className="border-t border-zinc-200 font-semibold text-zinc-900 dark:border-white/10 dark:text-white">
+                <td className="py-1.5 pr-2">Total</td>
+                <td className="px-2 py-1.5 text-right">{total}</td>
+                <td className="px-2 py-1.5 text-right">{suma('con_turno')}</td>
+                <td className="px-2 py-1.5 text-right">{suma('clientes')}{pct(suma('clientes'), total)}</td>
+                <td className="px-2 py-1.5 text-right">{suma('pagaron')}</td>
+                <td className="py-1.5 pl-2 text-right">{pesos(suma('cobrado_ars'))}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   )
@@ -248,7 +280,7 @@ export function ResultadosPanel() {
         <p className="text-[11px] text-zinc-500">Se actualiza a las 7:00 y a las 20:00. Incluye lo que se sube desde el celular.</p>
       </div>
 
-      <ConsultasPorOrigen dias={dias} />
+      <EmbudoPorOrigen dias={dias} />
       <SellaTuPrueba dias={dias} />
 
       {isLoading ? (

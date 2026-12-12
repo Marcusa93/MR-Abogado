@@ -1,0 +1,9 @@
+[Unit]
+Description=Vigía de MR Abogado System, cada hora a los :07
+
+[Timer]
+OnCalendar=*-*-* *:07:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
