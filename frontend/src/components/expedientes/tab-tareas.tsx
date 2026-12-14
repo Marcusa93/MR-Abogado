@@ -202,7 +202,7 @@ export function TabTareas({ tareas, expedienteId, expedienteInfo }: TabTareasPro
                       onClick={(e) => handleCancelar(e, tarea.id)}
                       disabled={updateTarea.isPending}
                       title="Cancelar tarea"
-                      className="rounded p-1.5 text-zinc-600 dark:text-zinc-300 opacity-0 group-hover:opacity-100 hover:text-rose-400 hover:bg-rose-500/10 transition-all"
+                      className="rounded p-1.5 text-zinc-600 dark:text-zinc-300 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 hover:text-rose-400 hover:bg-rose-500/10 transition-all"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -218,7 +218,7 @@ export function TabTareas({ tareas, expedienteId, expedienteInfo }: TabTareasPro
                       }}
                       disabled={deleteTarea.isPending}
                       title="Eliminar permanentemente"
-                      className="rounded p-1.5 text-zinc-600 dark:text-zinc-300 opacity-0 group-hover:opacity-100 hover:text-rose-400 hover:bg-rose-500/10 transition-all"
+                      className="rounded p-1.5 text-zinc-600 dark:text-zinc-300 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 hover:text-rose-400 hover:bg-rose-500/10 transition-all"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>

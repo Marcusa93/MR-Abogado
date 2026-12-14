@@ -550,7 +550,7 @@ function AgendaItemCard({
         <button
           type="button"
           onClick={(e) => { e.preventDefault(); e.stopPropagation(); onEdit(item) }}
-          className="absolute right-2 top-2 opacity-0 group-hover:opacity-100 rounded p-1 text-zinc-400 hover:text-zinc-200 hover:bg-white/10 transition-opacity"
+          className="absolute right-2 top-2 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 rounded p-1 text-zinc-400 hover:text-zinc-200 hover:bg-white/10 transition-opacity"
           title="Editar"
         >
           <Pencil className="h-3 w-3" />

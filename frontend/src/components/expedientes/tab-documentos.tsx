@@ -12,6 +12,7 @@ import { DrivePickerButton } from './drive-picker-button'
 import { cn } from '@/lib/utils'
 import { useAuth } from '@/hooks/use-auth'
 import { toast } from '@/stores/toast-store'
+import { VisorAdjuntoCelular, esEquipoTactil } from '@/components/shared/visor-adjunto-celular'
 import { formatDate } from '@/lib/utils/date-helpers'
 import {
   Paperclip,
@@ -823,14 +824,15 @@ export function TabDocumentos({ expedienteId }: { expedienteId: string }) {
 
       {/* Document preview modal */}
       {previewUrl && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70">
+        // En celular ocupa toda la pantalla; desde sm, ventana centrada como antes.
+        <div className="fixed inset-0 z-[55] flex items-stretch justify-center bg-black/70 sm:items-center">
           <div className={cn(
-            "relative h-[88vh] mx-4 rounded-xl border border-white/10 bg-white dark:bg-[var(--card)] shadow-2xl overflow-hidden flex flex-col transition-[max-width] duration-200",
-            chatOpen ? "w-full max-w-6xl" : "w-full max-w-4xl"
+            "relative flex h-[100dvh] w-full flex-col overflow-hidden bg-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-2xl transition-[max-width] duration-200 dark:bg-[var(--card)] sm:mx-4 sm:h-[88vh] sm:rounded-xl sm:border sm:border-white/10 sm:pt-0 sm:pb-0",
+            chatOpen ? "sm:max-w-6xl" : "sm:max-w-4xl"
           )}>
-            <div className="flex items-center justify-between border-b border-white/5 px-5 py-3">
-              <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100 truncate">{previewName}</p>
-              <div className="flex items-center gap-2">
+            <div className="flex items-center justify-between gap-2 border-b border-white/5 px-3 py-2.5 sm:px-5 sm:py-3">
+              <p className="min-w-0 text-sm font-medium text-zinc-900 dark:text-zinc-100 truncate">{previewName}</p>
+              <div className="flex shrink-0 items-center gap-1 sm:gap-2">
                 {previewAdjuntoId && (
                   <button
                     onClick={() => setChatOpen(v => !v)}
@@ -850,27 +852,35 @@ export function TabDocumentos({ expedienteId }: { expedienteId: string }) {
                   href={previewUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="rounded-lg p-1.5 text-zinc-600 dark:text-zinc-300 hover:text-blue-400"
+                  className="rounded-lg p-2 text-zinc-600 dark:text-zinc-300 hover:text-blue-400 sm:p-1.5"
                   title="Abrir en nueva pestaña"
                 >
                   <Download className="h-4 w-4" />
                 </a>
                 <button
                   onClick={handleClosePreview}
-                  className="rounded-lg p-1.5 text-zinc-600 dark:text-zinc-300 hover:text-zinc-800 dark:hover:text-zinc-200"
+                  className="flex h-10 w-10 items-center justify-center rounded-lg text-zinc-600 dark:text-zinc-300 hover:text-zinc-800 dark:hover:text-zinc-200 sm:h-auto sm:w-auto sm:p-1.5"
+                  title="Cerrar"
                 >
-                  <X className="h-4 w-4" />
+                  <X className="h-5 w-5 sm:h-4 sm:w-4" />
                 </button>
               </div>
             </div>
             <div className="flex-1 flex min-h-0">
-              <iframe
-                src={previewUrl}
-                className={cn("h-full bg-white transition-[width] duration-200", chatOpen ? "w-[60%]" : "w-full")}
-                title="Vista previa"
-              />
+              {/* En celular el chat reemplaza al documento (no entran los dos); desde sm van lado a lado. */}
+              {esEquipoTactil() ? (
+                <div className={cn('h-full bg-[#0b1220]', chatOpen ? 'hidden sm:block sm:w-[60%]' : 'w-full')}>
+                  <VisorAdjuntoCelular key={previewUrl} url={previewUrl} nombre={previewName} />
+                </div>
+              ) : (
+                <iframe
+                  src={previewUrl}
+                  className={cn("h-full bg-white transition-[width] duration-200", chatOpen ? "hidden sm:block sm:w-[60%]" : "w-full")}
+                  title="Vista previa"
+                />
+              )}
               {chatOpen && previewAdjuntoId && (
-                <div className="w-[40%] min-w-[320px]">
+                <div className="w-full sm:w-[40%] sm:min-w-[320px]">
                   <AdjuntoChatPanel
                     adjuntoId={previewAdjuntoId}
                     fileName={previewName}

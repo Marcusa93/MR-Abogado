@@ -689,7 +689,7 @@ function TareaCard({
             onClick={onMoveToProgress}
             onKeyDown={e => e.key === 'Enter' && onMoveToProgress(e as any)}
             title="Pasar a En progreso"
-            className="text-zinc-400 opacity-0 transition-opacity hover:text-cyan-600 group-hover:opacity-100 dark:hover:text-cyan-400"
+            className="text-zinc-400 [@media(hover:hover)]:opacity-0 transition-opacity hover:text-cyan-600 group-hover:opacity-100 dark:hover:text-cyan-400"
           >
             <PlayCircle className="h-3.5 w-3.5" />
           </div>

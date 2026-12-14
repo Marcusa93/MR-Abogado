@@ -187,7 +187,7 @@ function FilaIngreso({ i, editable }: { i: CajaPorExpedienteIngreso; editable: b
         </span>
         <span className="text-zinc-400 line-clamp-1 flex-1">{i.descripcion || '—'}</span>
         <span className="font-medium text-zinc-100 tabular-nums">{fmt(Number(i.monto), i.moneda)}</span>
-        {editable && <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+        {editable && <div className="flex items-center gap-0.5 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
           <button onClick={() => setEditing(true)} className="rounded p-1 text-zinc-500 hover:text-cyan-400" title="Editar"><Pencil className="h-3 w-3" /></button>
           <button onClick={() => { if (confirm('¿Borrar este ingreso?')) del.mutate(i.id) }} className="rounded p-1 text-zinc-500 hover:text-rose-400" title="Borrar"><Trash2 className="h-3 w-3" /></button>
         </div>}
@@ -235,7 +235,7 @@ function FilaGasto({ g, editable }: { g: CajaPorExpedienteGasto; editable: boole
         )}
         <span className="text-zinc-400 line-clamp-1 flex-1">{g.descripcion || '—'}</span>
         <span className="font-medium text-zinc-100 tabular-nums">{fmt(Number(g.monto), g.moneda)}</span>
-        {editable && <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+        {editable && <div className="flex items-center gap-0.5 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
           <button onClick={() => setEditing(true)} className="rounded p-1 text-zinc-500 hover:text-cyan-400" title="Editar"><Pencil className="h-3 w-3" /></button>
           <button onClick={() => { if (confirm('¿Borrar este gasto?')) del.mutate(g.id) }} className="rounded p-1 text-zinc-500 hover:text-rose-400" title="Borrar"><Trash2 className="h-3 w-3" /></button>
         </div>}

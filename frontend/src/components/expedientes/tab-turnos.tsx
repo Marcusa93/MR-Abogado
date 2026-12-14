@@ -329,7 +329,7 @@ function TurnoRow({
         <TranscriptionPanel audienciaId={turno.id} />
       </div>
       {/* Action buttons — visible on hover */}
-      <div className="flex shrink-0 items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+      <div className="flex shrink-0 items-center gap-1 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 transition-opacity">
         {confirmDelete ? (
           <>
             <button
@@ -653,7 +653,7 @@ function ActuacionAudienciaRow({
           )}
           <TranscriptionPanel movement={movement} />
         </div>
-        <div className="shrink-0 flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
+        <div className="shrink-0 flex items-center gap-1.5 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 transition-opacity">
           {isScheduled ? (
             <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/10 border border-amber-500/20 px-2 py-1 text-[10px] font-medium text-amber-300">
               <CalendarPlus className="h-3 w-3" />

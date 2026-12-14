@@ -249,7 +249,7 @@ function TextoEditable({ ficha, campo, vacio, grande, sinTitulo, recortar }: {
 
   return (
     <div className="group relative">
-      <Pencil className="pointer-events-none absolute right-0 top-0.5 h-3 w-3 text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100" />
+      <Pencil className="pointer-events-none absolute right-0 top-0.5 h-3 w-3 text-zinc-400 opacity-40 [@media(hover:hover)]:opacity-0 transition-opacity group-hover:opacity-100" />
       {!sinTitulo && <p className="mb-0.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">{ETIQUETA_CAMPO[campo]}</p>}
       <button type="button" title="Tocá para editar" onClick={() => { setValor(ficha[campo]); setEditando(true) }}
         className={cn('w-full whitespace-pre-line rounded-md text-left -mx-1 px-1 hover:bg-zinc-500/5',
@@ -304,7 +304,7 @@ function PruebaFicha({ ficha }: { ficha: Ficha }) {
                 {p.detalle && <p className="text-xs text-zinc-500 dark:text-zinc-400">{p.detalle}</p>}
               </div>
               <button type="button" onClick={() => quitar(p.id)} aria-label="Quitar"
-                className="rounded p-1 text-zinc-400 opacity-0 hover:text-red-600 group-hover:opacity-100 max-sm:opacity-60">
+                className="rounded p-1 text-zinc-400 [@media(hover:hover)]:opacity-0 hover:text-red-600 group-hover:opacity-100 max-sm:opacity-60">
                 <X className="h-3.5 w-3.5" />
               </button>
             </li>
@@ -331,7 +331,7 @@ function ResolucionesFicha({ ficha }: { ficha: Ficha }) {
             <span className={cn('min-w-0 flex-1 text-zinc-800 dark:text-zinc-200', !abierto && 'line-clamp-2')}>{r.texto}</span>
             {abierto && (
               <button type="button" onClick={() => guardar.mutate({ resoluciones: ficha.resoluciones.filter((x) => x.id !== r.id) })} aria-label="Quitar"
-                className="rounded p-1 text-zinc-400 opacity-0 hover:text-red-600 group-hover:opacity-100 max-sm:opacity-60">
+                className="rounded p-1 text-zinc-400 [@media(hover:hover)]:opacity-0 hover:text-red-600 group-hover:opacity-100 max-sm:opacity-60">
                 <X className="h-3.5 w-3.5" />
               </button>
             )}

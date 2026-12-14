@@ -75,7 +75,7 @@ function ClienteCard({
         <h3 className="min-w-0 flex-1 truncate text-[14px] font-bold tracking-tight text-zinc-900 dark:text-white">{nombreMostrar}</h3>
         <button
           onClick={(e) => { e.stopPropagation(); onExportPDF(cliente) }}
-          className="hidden shrink-0 rounded p-0.5 text-zinc-400 opacity-0 transition-opacity hover:text-zinc-700 group-hover:opacity-100 sm:block dark:hover:text-zinc-200"
+          className="hidden shrink-0 rounded p-0.5 text-zinc-400 [@media(hover:hover)]:opacity-0 transition-opacity hover:text-zinc-700 group-hover:opacity-100 sm:block dark:hover:text-zinc-200"
           title="Exportar informe del cliente"
         >
           <Download className="h-3.5 w-3.5" />

@@ -7,13 +7,14 @@ import { useAdjuntosConsulta, useUploadAdjuntoConsulta } from '@/hooks/use-adjun
 import { createClient } from '@/lib/supabase/client'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from '@/stores/toast-store'
+import { VisorAdjuntoCelular, esEquipoTactil } from '@/components/shared/visor-adjunto-celular'
 
 interface Props {
   consultaId: string
 }
 
 // ---------------------------------------------------------------------------
-// Preview modal (imágenes)
+// Preview modal (imágenes; en celular y tablet también PDF, que en otra pestaña no abre)
 // ---------------------------------------------------------------------------
 
 function PreviewModal({
@@ -29,29 +30,35 @@ function PreviewModal({
 }) {
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+      className="fixed inset-0 z-[55] flex items-stretch justify-center bg-black/70 sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
-        className="relative max-w-4xl w-full max-h-[90vh] rounded-xl overflow-hidden bg-[#10161d] shadow-2xl flex flex-col"
+        className={
+          'relative flex w-full flex-col overflow-hidden bg-[#10161d] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-2xl sm:max-h-[90vh] sm:max-w-4xl sm:rounded-xl sm:pt-0 sm:pb-0 ' +
+          (isImage ? 'max-h-[100dvh] self-center' : 'h-[100dvh] sm:h-[90vh]')
+        }
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-4 py-2 border-b border-white/10 shrink-0">
-          <span className="text-sm font-medium text-zinc-200 truncate max-w-xs">{nombre}</span>
+        <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-white/10 shrink-0 sm:px-4">
+          <span className="min-w-0 text-sm font-medium text-zinc-200 truncate">{nombre}</span>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-white/5"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-white/5 sm:h-auto sm:w-auto sm:p-1.5"
+            title="Cerrar"
           >
-            <X className="h-4 w-4" />
+            <X className="h-5 w-5 sm:h-4 sm:w-4" />
           </button>
         </div>
-        <div className="flex-1 overflow-auto flex items-center justify-center p-4 min-h-0">
+        <div className={'flex-1 overflow-auto flex items-center justify-center min-h-0 ' + (isImage ? 'p-4' : 'p-0')}>
           {isImage ? (
             <img
               src={url}
               alt={nombre}
               className="max-w-full max-h-full object-contain rounded"
             />
+          ) : esEquipoTactil() ? (
+            <VisorAdjuntoCelular url={url} nombre={nombre} />
           ) : (
             <iframe
               src={url}
@@ -150,11 +157,12 @@ export function ConsultaAdjuntos({ consultaId }: Props) {
       if (error || !blob) throw error ?? new Error('No se pudo descargar')
       const url = URL.createObjectURL(new Blob([blob], { type: adj.tipo_mime ?? 'application/octet-stream' }))
       const isImage = (adj.tipo_mime as string | null)?.startsWith('image/') ?? false
-      if (!isImage) {
+      if (!isImage && !esEquipoTactil()) {
         const tab = window.open(url, '_blank')
         if (!tab) toast.error('El navegador bloqueó la nueva pestaña. Permitir popups.')
       } else {
-        setPreview({ url, nombre: adj.nombre_archivo, isImage: true })
+        // En celular, abrir otra pestaña después de descargar lo bloquea Safari: se muestra acá.
+        setPreview({ url, nombre: adj.nombre_archivo, isImage })
       }
     } catch {
       toast.error('No se pudo cargar la vista previa')

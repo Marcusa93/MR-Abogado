@@ -61,7 +61,7 @@ export function InfoItem({
             <button
               type="button"
               onClick={handleCopy}
-              className="shrink-0 rounded p-0.5 text-zinc-400 opacity-0 group-hover:opacity-100 hover:text-amber-500 transition-all"
+              className="shrink-0 rounded p-0.5 text-zinc-400 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 hover:text-amber-500 transition-all"
               title={`Copiar ${label}`}
             >
               {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}

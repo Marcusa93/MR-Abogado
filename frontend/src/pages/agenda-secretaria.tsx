@@ -559,7 +559,7 @@ function SemanaAudienciasView({
                       </button>
                         <button
                           onClick={(e) => { e.stopPropagation(); onEditAudiencia(turno) }}
-                          className="absolute top-1 right-1 rounded p-0.5 text-zinc-400 opacity-0 transition-all hover:text-cyan-600 group-hover:opacity-100 dark:text-zinc-600 dark:hover:text-cyan-400"
+                          className="absolute top-1 right-1 rounded p-0.5 text-zinc-400 [@media(hover:hover)]:opacity-0 transition-all hover:text-cyan-600 group-hover:opacity-100 dark:text-zinc-600 dark:hover:text-cyan-400"
                           title="Editar audiencia"
                         >
                           <Pencil className="h-2.5 w-2.5" />

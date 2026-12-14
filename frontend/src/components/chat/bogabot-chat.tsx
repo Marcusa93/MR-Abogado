@@ -671,7 +671,9 @@ export function BogaBotChat() {
           ),
         }}
         className={cn(
-          'fixed z-50 flex items-center gap-2 shadow-lg',
+          // z-[44]: encima de la barra inferior y las páginas (z-40), debajo de las ventanas (z-[45] y z-50).
+          // Con z-50 tapaba las ventanas que se abren dentro de la página, porque se dibuja después.
+          'fixed z-[44] flex items-center gap-2 shadow-lg',
           isDragging ? 'cursor-grabbing shadow-2xl' : 'cursor-grab transition-all duration-200 hover:scale-105',
           isOpen
             ? 'h-11 w-11 sm:h-12 sm:w-12 justify-center rounded-full border border-white/10 bg-zinc-800 hover:bg-zinc-700'

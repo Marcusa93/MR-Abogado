@@ -315,7 +315,7 @@ export function UsersSection() {
 
                 {/* Actions */}
                 {user.rol !== 'ADMIN' && (
-                  <div className="shrink-0 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                  <div className="shrink-0 flex items-center gap-1 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 transition-opacity">
                     <button
                       onClick={() => startEdit(user)}
                       className="rounded p-1.5 text-zinc-700 dark:text-zinc-300 hover:text-zinc-800 dark:hover:text-zinc-200 hover:bg-white/10 transition-colors"

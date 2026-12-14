@@ -155,7 +155,7 @@ function TareaRow({
               className={cn(
                 'flex items-center gap-1 transition-colors',
                 tarea.asignado_a
-                  ? 'text-zinc-400 dark:text-zinc-500 opacity-0 group-hover:opacity-100'
+                  ? 'text-zinc-400 dark:text-zinc-500 [@media(hover:hover)]:opacity-0 group-hover:opacity-100'
                   : 'text-amber-600 dark:text-amber-400 font-medium hover:text-amber-700 dark:hover:text-amber-300'
               )}
               title={tarea.asignado_a ? 'Reasignar' : 'Asignar responsable'}

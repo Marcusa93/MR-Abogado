@@ -247,7 +247,7 @@ export function TabNormativa({ expedienteId }: Props) {
                 </div>
                 <button
                   onClick={() => setConfirmDesfijar(row)}
-                  className="shrink-0 opacity-0 group-hover:opacity-100 rounded p-1.5 text-zinc-500 dark:text-zinc-400 hover:text-rose-400 hover:bg-white/10 transition-all"
+                  className="shrink-0 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 rounded p-1.5 text-zinc-500 dark:text-zinc-400 hover:text-rose-400 hover:bg-white/10 transition-all"
                   title="Desfijar"
                 >
                   <PinOff className="h-3 w-3" />
