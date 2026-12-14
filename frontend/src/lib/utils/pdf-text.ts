@@ -25,6 +25,12 @@ async function ensureWorker() {
   workerInitialized = true
 }
 
+/** pdf.js listo para usar (worker configurado). Lo usa también el visor de PDF del celular. */
+export async function cargarPdfjs() {
+  await ensureWorker()
+  return import('pdfjs-dist')
+}
+
 export async function extractPdfText(blobOrUrl: Blob | string, options: ExtractOptions = {}): Promise<PdfTextResult> {
   const maxChars = options.maxChars ?? DEFAULT_MAX_CHARS
   await ensureWorker()

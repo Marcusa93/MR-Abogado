@@ -246,11 +246,13 @@ function ActuacionRow({
       <button
         onClick={() => canExpand && setExpanded((v) => !v)}
         className={cn(
-          'w-full flex items-start gap-3 px-4 py-3 text-left transition-colors',
+          // En celular: íconos, tipo y acciones en una primera línea; el texto usa todo el ancho debajo.
+          // Desde sm: columnas lado a lado como antes.
+          'w-full flex flex-wrap sm:flex-nowrap items-center sm:items-start gap-x-2 gap-y-2 sm:gap-3 px-3 py-3 sm:px-4 text-left transition-colors',
           canExpand ? 'hover:bg-white/5 cursor-pointer' : 'cursor-default'
         )}
       >
-        <div className="shrink-0 mt-0.5 flex flex-col gap-0.5 -ml-1 pr-2 border-r border-white/[0.04]">
+        <div className="shrink-0 sm:mt-0.5 flex flex-row sm:flex-col gap-0.5 -ml-1 pr-1 sm:pr-2 border-r border-white/[0.04]">
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); onToggleKey(movement) }}
@@ -322,7 +324,7 @@ function ActuacionRow({
           </button>
         </div>
 
-        <div className="shrink-0 mt-0.5 flex flex-col gap-1">
+        <div className="min-w-0 sm:shrink-0 sm:mt-0.5 flex flex-row flex-wrap sm:flex-col gap-1">
           <span className={cn('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium', TIPO_COLORS[movement.tipo_movimiento])}>
             <MovementIcon tipo={movement.tipo_movimiento} />
             {TIPO_LABELS[movement.tipo_movimiento]}
@@ -339,9 +341,9 @@ function ActuacionRow({
           )}
         </div>
 
-        <div className="min-w-0 flex-1">
+        <div className="order-last w-full min-w-0 sm:order-none sm:w-auto sm:flex-1">
           <div className="flex items-center gap-2 flex-wrap">
-            <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100 leading-tight">
+            <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100 leading-snug sm:leading-tight [overflow-wrap:anywhere]">
               {movement.titulo}
             </p>
             {isNew && (
@@ -461,11 +463,11 @@ function ActuacionRow({
           )}
         </div>
 
-        <div className="shrink-0 flex items-center gap-0.5 mt-1">
+        <div className="ml-auto sm:ml-0 shrink-0 flex items-center gap-0.5 sm:mt-1">
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); onCreateTarea(movement) }}
-            className="p-1 rounded text-amber-500/70 hover:text-amber-400 hover:bg-amber-500/10 transition-colors"
+            className="p-1.5 sm:p-1 rounded text-amber-500/70 hover:text-amber-400 hover:bg-amber-500/10 transition-colors"
             title="Crear tarea vinculada a esta actuación"
           >
             <ListTodo className="h-3.5 w-3.5" />
@@ -493,7 +495,7 @@ function ActuacionRow({
       </button>
 
       {expanded && (
-        <div className="border-t border-white/5 px-4 py-3 space-y-3">
+        <div className="border-t border-white/5 px-3 py-3 sm:px-4 space-y-3">
           {cuerpoNoCargado && !hasCuerpo && (
             <div className="flex items-center justify-between gap-3 rounded-md border border-white/8 bg-white/[0.02] px-3 py-2.5">
               <span className="text-xs text-zinc-500">Texto no descargado aún</span>
