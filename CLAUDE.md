@@ -148,10 +148,11 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   Marco publica u oculta en Contenidos › Resultados; la web lee las publicadas con `opiniones_publicadas` (nombre de pila e
   inicial, solo con `autoriza_publicar`). A todos se les ofrece también opinar en Google: no filtrar por estrellas.
   Pedido «intenso» (17/12/2026): botón «Pedir opinión por WhatsApp» en la ficha de la consulta y en «Resolver de a una»
-  (`lib/pedir-opinion.ts`, lleva a `/opinar?desde=consulta`); mail de reseña de `pedido-resena` 48 h después de la reunión
+  (`lib/pedir-opinion.ts`, lleva directo a la reseña de Google); mail de reseña de `pedido-resena` 48 h después de la reunión
   (necesita `GOOGLE_RESENAS_URL` y `PEDIDO_RESENA_ACTIVO=true`; casi ninguna consulta guarda mail, por eso WhatsApp).
   Enlace de reseña en Google (web, cursos y `GOOGLE_RESENAS_URL`): `https://search.google.com/local/writereview?placeid=ChIJ2dvAAEBdIpQRqHjr6ixiOTY`;
-  el `#lrd=…` de la búsqueda no abre el cuadro en el celular. Reseñas en Google no se pueden publicar desde la web.
+  el `#lrd=…` de la búsqueda no abre el cuadro en el celular. Reseñas en Google no se pueden publicar, precargar ni mostrar dentro de la web: desde el 17/12/2026 /opinar es
+  Google primero (botón grande) y nuestro formulario queda en «Prefiero no usar Google».
 - **Migraciones con fecha sin hora (11/12/2026):** las 12 de agosto de 2026 se renombraron a `AAAAMMDD0000NN_*` y se
   registraron en producción con esa versión; todas las nuevas, con `supabase migration new`.
 - **Antes de pushear algo de `frontend/`**, `cd frontend && npm run build` tiene que pasar. **Después**, verificá que la Action quedó en verde: `gh run list --workflow deploy-frontend-cloudflare.yml -L 1`. Si falla, producción sigue con la versión anterior sin avisar a nadie.

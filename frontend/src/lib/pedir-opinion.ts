@@ -1,15 +1,15 @@
 import { enlaceWhatsApp } from '@/lib/utils/telefono'
 
-// Pedido de opinión por WhatsApp a quien consultó (17/12/2026, Marco: «que sea intenso en que nos dejen su opinión»).
-// Lleva a marcorossi.com.ar/opinar, que al terminar ofrece publicarla también en Google. Se pide a todos por igual,
-// sin filtrar por cómo les fue: las reglas de Google prohíben pedirla solo a los conformes.
-
-export const LINK_OPINAR_CONSULTA = 'https://www.marcorossi.com.ar/opinar?desde=consulta'
+/**
+ * Enlace oficial de Google que abre «Escribir una reseña» de la ficha del estudio (17/12/2026: el pedido va directo a
+ * Google, en un solo paso; Google no deja publicar ni precargar reseñas desde otro sitio). Mismo enlace que la web.
+ */
+export const LINK_RESENA_GOOGLE = 'https://search.google.com/local/writereview?placeid=ChIJ2dvAAEBdIpQRqHjr6ixiOTY'
 
 export function mensajeOpinion(nombre?: string | null): string {
   const pila = (nombre ?? '').trim().split(/\s+/)[0]
-  return `Hola${pila ? ` ${pila}` : ''}, gracias por consultarnos. Te pedimos un favor que nos ayuda mucho: contanos cómo te fue con el estudio, `
-    + `lleva un minuto. ${LINK_OPINAR_CONSULTA}\nEstudio Jurídico Marco Rossi`
+  return `Hola${pila ? ` ${pila}` : ''}, gracias por consultarnos. Te pedimos un favor que nos ayuda mucho: contanos en Google cómo te fue con el estudio, `
+    + `lleva un minuto. ${LINK_RESENA_GOOGLE}\nEstudio Jurídico Marco Rossi`
 }
 
 export function whatsappPedirOpinion(telefono: string, nombre?: string | null): string {
