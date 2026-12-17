@@ -15,6 +15,7 @@ import { EstadoSistema } from '@/components/contenidos/estado-sistema'
 import { AnunciosPanel } from '@/components/contenidos/anuncios'
 import { SellaTuPrueba } from '@/components/contenidos/sella-tu-prueba'
 import { QueFunciona } from '@/components/contenidos/que-funciona'
+import { OpinionesEstudio } from '@/components/contenidos/opiniones-estudio'
 import { toast } from '@/stores/toast-store'
 import { cn } from '@/lib/utils'
 import { formatDate } from '@/lib/utils/date-helpers'
@@ -282,6 +283,7 @@ export function ResultadosPanel() {
 
       <EmbudoPorOrigen dias={dias} />
       <SellaTuPrueba dias={dias} />
+      <OpinionesEstudio />
 
       {isLoading ? (
         <p className="flex items-center gap-2 text-xs text-zinc-500"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Cargando números…</p>

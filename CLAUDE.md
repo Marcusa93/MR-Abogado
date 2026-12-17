@@ -143,6 +143,10 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   cobrado por `consultas.origen`), en Contenidos › Resultados. Cliente = `convertida_expediente_id` o mismo teléfono o
   mail que un cliente. Hasta ese día el alta desde una consulta no guardaba el vínculo (`nuevo-expediente.tsx` leía
   `desde_consulta` y los botones mandaban `consulta_id`): las convertidas de antes no figuran.
+- **Opiniones sobre el estudio (17/12/2026):** marcorossi.com.ar/opinar (QR de la oficina `?desde=presencial`, después de
+  las herramientas gratis `?desde=herramienta`) → `ingesta-web` tipo `opinion` → tabla `opiniones_estudio` (solo dirección).
+  Marco publica u oculta en Contenidos › Resultados; la web lee las publicadas con `opiniones_publicadas` (nombre de pila e
+  inicial, solo con `autoriza_publicar`). A todos se les ofrece también opinar en Google: no filtrar por estrellas.
 - **Migraciones con fecha sin hora (11/12/2026):** las 12 de agosto de 2026 se renombraron a `AAAAMMDD0000NN_*` y se
   registraron en producción con esa versión; todas las nuevas, con `supabase migration new`.
 - **Antes de pushear algo de `frontend/`**, `cd frontend && npm run build` tiene que pasar. **Después**, verificá que la Action quedó en verde: `gh run list --workflow deploy-frontend-cloudflare.yml -L 1`. Si falla, producción sigue con la versión anterior sin avisar a nadie.

@@ -45,12 +45,18 @@
 // Las consultas nuevas o con novedades avisan a DIRECTOR y SECRETARIA activos
 // (con el header `x-ingesta-prueba: 1`, solo al dueño y con título [Prueba]).
 //
+// Opiniones sobre el estudio (marcorossi.com.ar/opinar, ver _shared/opiniones-estudio.ts):
+// POST { tipo: 'opinion', estrellas, nombre, texto?, contacto?, autoriza_publicar?, origen? }
+//   → { ok, id }: queda «nueva» en opiniones_estudio y le avisa a Marco. Se publica a mano.
+// POST { tipo: 'opiniones_publicadas' } → { ok, opiniones: [{ nombre, estrellas, texto, fecha, origen }], total, promedio }
+//
 // Deploy con --no-verify-jwt.
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { secretoIgual } from '../_shared/secreto.ts'
 import { manejarInforme, TIPOS_INFORME } from '../_shared/informes-integridad.ts'
+import { ETIQUETA_ORIGEN, leerOpinion, nombrePublico } from '../_shared/opiniones-estudio.ts'
 import { type Atribucion, describirOrigen, leerAtribucion, origenDeAtribucion } from '../_shared/web-atribucion.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -706,6 +712,53 @@ async function avisarEquipo(admin: Admin, consultaId: string, titulo: string, me
   }))
 }
 
+// ── Opiniones ──────────────────────────────────────────────────────────────
+
+async function opinionNueva(admin: Admin, body: Record<string, unknown>, prueba: boolean) {
+  const d = leerOpinion(body)
+  if (typeof d === 'string') return { estado: 400, cuerpo: { ok: false, error: d } }
+  const { data, error } = await admin.from('opiniones_estudio').insert(d).select('id').single()
+  if (error) throw new Error(error.message)
+  const estrellas = '★'.repeat(d.estrellas) + '☆'.repeat(5 - d.estrellas)
+  const titulo = `${prueba ? '[Prueba] ' : ''}Opinión nueva: ${estrellas}`
+  const mensaje = `${d.nombre}, desde ${ETIQUETA_ORIGEN[d.origen]}${d.autoriza_publicar ? ' (autoriza publicarla)' : ' (no autoriza publicarla)'}`
+    + (d.texto ? `: «${d.texto.slice(0, 300)}»` : '.')
+  const tarea = fetch(`${SUPABASE_URL}/functions/v1/dispatch-alert-notification`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${SERVICE_ROLE_KEY}` },
+    body: JSON.stringify({ tipo: 'SEGUIMIENTO_PENDIENTE', usuario_id: OWNER_ID, titulo, mensaje, url: '/contenidos?tab=resultados' }),
+  }).then((r) => { if (!r.ok) console.error(`[ingesta-web] aviso opinión: HTTP ${r.status}`) })
+    .catch((e) => console.error('[ingesta-web] aviso opinión:', e))
+  // deno-lint-ignore no-explicit-any
+  const runtime = (globalThis as any).EdgeRuntime
+  if (runtime?.waitUntil) runtime.waitUntil(tarea)
+  else await tarea
+  return { estado: 200, cuerpo: { ok: true, id: data.id } }
+}
+
+async function opinionesPublicadas(admin: Admin) {
+  const { data, error } = await admin.from('opiniones_estudio')
+    .select('nombre, estrellas, texto, created_at, origen')
+    .eq('estado', 'publicada').eq('autoriza_publicar', true)
+    .order('created_at', { ascending: false }).limit(60)
+  if (error) throw new Error(error.message)
+  const filas = data ?? []
+  const total = filas.length
+  const promedio = total ? Math.round((filas.reduce((s, f) => s + f.estrellas, 0) / total) * 10) / 10 : null
+  return {
+    ok: true,
+    total,
+    promedio,
+    opiniones: filas.map((f) => ({
+      nombre: nombrePublico(f.nombre),
+      estrellas: f.estrellas,
+      texto: f.texto,
+      fecha: String(f.created_at).slice(0, 10),
+      origen: f.origen,
+    })),
+  }
+}
+
 // ── Handler ────────────────────────────────────────────────────────────────
 
 Deno.serve(async (req) => {
@@ -726,6 +779,17 @@ Deno.serve(async (req) => {
       return json(req, r.cuerpo, r.estado)
     } catch (e) {
       console.error('[ingesta-web] informe:', e instanceof Error ? e.message : e)
+      return json(req, { ok: false, error: 'Error interno' }, 500)
+    }
+  }
+
+  if (body.tipo === 'opinion' || body.tipo === 'opiniones_publicadas') {
+    try {
+      if (body.tipo === 'opiniones_publicadas') return json(req, await opinionesPublicadas(admin))
+      const r = await opinionNueva(admin, body, req.headers.get('x-ingesta-prueba') === '1')
+      return json(req, r.cuerpo, r.estado)
+    } catch (e) {
+      console.error(`[ingesta-web] ${body.tipo}:`, e instanceof Error ? e.message : e)
       return json(req, { ok: false, error: 'Error interno' }, 500)
     }
   }
