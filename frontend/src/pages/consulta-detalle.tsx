@@ -41,10 +41,12 @@ import {
   CheckCircle2, AlertTriangle, Save,
   Loader2, Download, FileText, NotebookPen, Wand2, ListChecks,
   Pencil, Trash2, Plus, X, ListTodo, Check, ExternalLink, Eye, EyeOff, Printer, Globe, Star,
+  MessageCircle,
 } from 'lucide-react'
 import { timeAgo } from '@/lib/utils/date-helpers'
 import { BotonesContacto } from '@/components/shared/botones-contacto'
 import { useRegistrarReciente } from '@/lib/recientes'
+import { whatsappPedirOpinion } from '@/lib/pedir-opinion'
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -2045,7 +2047,20 @@ export default function ConsultaDetallePage() {
               <Star className="h-3 w-3" />
               Reseña pedida {timeAgo(consulta.resena_pedida_at)}
             </span>
-          ) : isDirector && consulta.email ? (
+          ) : null}
+          {consulta.telefono && consulta.estado !== 'pendiente' && (
+            <a
+              href={whatsappPedirOpinion(consulta.telefono, consulta.nombre)}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Abre WhatsApp con el mensaje para pedirle su opinión sobre el estudio"
+              className="btn btn-ghost btn-sm"
+            >
+              <MessageCircle className="h-3.5 w-3.5" />
+              Pedir opinión por WhatsApp
+            </a>
+          )}
+          {consulta.resena_pedida_at ? null : isDirector && consulta.email ? (
             <button
               type="button"
               onClick={handlePedirResena}

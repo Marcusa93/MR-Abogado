@@ -5,7 +5,7 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  ArrowRight, CalendarClock, CheckCircle2, FileClock, FolderPlus, Loader2, MessageCircle, Phone, Receipt, RotateCcw, X, XCircle,
+  ArrowRight, CalendarClock, CheckCircle2, FileClock, FolderPlus, Loader2, MessageCircle, Phone, Receipt, RotateCcw, Star, X, XCircle,
 } from 'lucide-react'
 import {
   ESTADO_LABEL, MOTIVO_DESCARTE_LABEL, TIPO_ASUNTO_LABEL, useResultadoConsulta,
@@ -16,6 +16,7 @@ import { toast } from '@/stores/toast-store'
 import { formatDate, timeAgo } from '@/lib/utils/date-helpers'
 import { cn } from '@/lib/utils'
 import { enlaceLlamar, enlaceWhatsApp } from '@/lib/utils/telefono'
+import { whatsappPedirOpinion } from '@/lib/pedir-opinion'
 import { esEncolado } from '@/lib/cola-envios'
 
 export interface ConsultaResultado {
@@ -258,6 +259,8 @@ export function ResolverEnSerie({ consultas, onClose }: { consultas: ConsultaRes
                   <div className="flex flex-wrap gap-2 pt-1">
                     <a href={enlaceLlamar(tel)} className="btn btn-ghost btn-sm"><Phone className="h-3.5 w-3.5" /> Llamar</a>
                     {wa && <a href={wa} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm"><MessageCircle className="h-3.5 w-3.5" /> WhatsApp</a>}
+                    <a href={whatsappPedirOpinion(tel, c.nombre)} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm"
+                      title="Abre WhatsApp con el mensaje para pedirle su opinión sobre el estudio"><Star className="h-3.5 w-3.5" /> Pedir opinión</a>
                     <a href={`/consultas/${c.id}`} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">Abrir la consulta</a>
                   </div>
                 )}
