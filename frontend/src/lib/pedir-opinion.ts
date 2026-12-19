@@ -15,7 +15,8 @@ export const LINK_OPINION = 'https://marcorossi.com.ar/opinar?desde=consulta&ir=
 export function mensajeOpinion(nombre?: string | null): string {
   const pila = (nombre ?? '').trim().split(/\s+/)[0]
   return `Hola${pila ? ` ${pila}` : ''}, gracias por consultarnos. Te pedimos un favor que nos ayuda mucho: contanos en Google cómo te fue con el estudio, `
-    + `lleva un minuto. ${LINK_OPINION}\nEstudio Jurídico Marco Rossi`
+    + `lleva un minuto. Si no sabés qué poner, alcanza con contar cómo te atendimos o qué fue lo que más te sirvió. `
+    + `${LINK_OPINION}\nEstudio Jurídico Marco Rossi`
 }
 
 export function whatsappPedirOpinion(telefono: string, nombre?: string | null): string {
