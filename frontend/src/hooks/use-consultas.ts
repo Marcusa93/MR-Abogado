@@ -278,7 +278,7 @@ export function useConsultas(filters: ConsultasFilters = {}) {
         .select(`
           id, nombre, apellido, telefono, email, canal, tipo_asunto,
           estado, diagnostico_at, created_at, assigned_to, estado_changed_at, estado_notas,
-          motivo_descarte, seguimiento_el, fecha_turno, notas_libres, origen,
+          motivo_descarte, seguimiento_el, fecha_turno, notas_libres, origen, resena_pedida_at,
           assigned_profile:profiles!consultas_assigned_to_fkey(nombre, apellido)
         `)
         .order('created_at', { ascending: false })
@@ -361,6 +361,28 @@ export function useUpdateConsulta() {
     },
     onSuccess: (_d, vars) => {
       qc.invalidateQueries({ queryKey: ['consulta', vars.id] })
+      qc.invalidateQueries({ queryKey: ['consultas'] })
+    },
+  })
+}
+
+/** Marca la consulta con «opinión pedida» (consultas.resena_pedida_at) al tocar «Pedir opinión» por WhatsApp. Es la
+ *  misma marca del mail de pedido-resena: con ella ya no sale el mail y la ficha muestra cuándo se pidió. Solo la primera vez. */
+export function useMarcarOpinionPedida() {
+  const supabase = createClient()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (id: string) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { error } = await (supabase as any)
+        .from('consultas')
+        .update({ resena_pedida_at: new Date().toISOString() })
+        .eq('id', id)
+        .is('resena_pedida_at', null)
+      if (error) throw error
+    },
+    onSuccess: (_d, id) => {
+      qc.invalidateQueries({ queryKey: ['consulta', id] })
       qc.invalidateQueries({ queryKey: ['consultas'] })
     },
   })

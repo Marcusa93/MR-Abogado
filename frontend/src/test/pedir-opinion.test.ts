@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { mensajeOpinion, whatsappPedirOpinion, LINK_RESENA_GOOGLE } from '@/lib/pedir-opinion'
+import { mensajeOpinion, whatsappPedirOpinion, LINK_OPINION } from '@/lib/pedir-opinion'
 
 describe('pedir opinión por WhatsApp', () => {
-  it('saluda con el nombre de pila y lleva el link de reseña de Google', () => {
+  it('saluda con el nombre de pila y lleva el link que cuenta el clic y abre la reseña de Google', () => {
     const m = mensajeOpinion('María Laura')
     expect(m.startsWith('Hola María,')).toBe(true)
-    expect(m).toContain(LINK_RESENA_GOOGLE)
+    expect(m).toContain(LINK_OPINION)
+    expect(LINK_OPINION).toContain('ir=google')
   })
   it('sin nombre no deja un espacio suelto', () => {
     expect(mensajeOpinion(null).startsWith('Hola,')).toBe(true)

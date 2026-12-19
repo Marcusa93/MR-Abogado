@@ -8,7 +8,7 @@ import { createClient } from '@/lib/supabase/client'
 import {
   useConsulta, useUpdateConsulta, useDeleteConsulta,
   usePresupuestos,
-  useConsultaActividad, useAddConsultaActividad, useOrdenarHechos, usePedirResena,
+  useConsultaActividad, useAddConsultaActividad, useOrdenarHechos, usePedirResena, useMarcarOpinionPedida,
   TIPO_ASUNTO_LABEL, CANAL_LABEL, ESTADO_LABEL, ORIGEN_LABEL,
   type ConsultaEstado, type ConsultaTipoAsunto, type ConsultaCanal, type ConsultaOrigen, type TipoHonorario, type OrigenWeb,
   type DiagnosticoIA, type DiagnosticoModulo, type IntimacionDoc,
@@ -43,7 +43,7 @@ import {
   Pencil, Trash2, Plus, X, ListTodo, Check, ExternalLink, Eye, EyeOff, Printer, Globe, Star,
   MessageCircle,
 } from 'lucide-react'
-import { timeAgo } from '@/lib/utils/date-helpers'
+import { formatDate, timeAgo } from '@/lib/utils/date-helpers'
 import { BotonesContacto } from '@/components/shared/botones-contacto'
 import { useRegistrarReciente } from '@/lib/recientes'
 import { whatsappPedirOpinion } from '@/lib/pedir-opinion'
@@ -1034,6 +1034,7 @@ export default function ConsultaDetallePage() {
   const isSecretaria = profile?.rol === 'SECRETARIA'
   const isDirector = profile?.rol === 'DIRECTOR'
   const pedirResena = usePedirResena()
+  const marcarOpinion = useMarcarOpinionPedida()
 
   if (!notasInitialized && consulta) {
     setNotas(consulta.notas_libres ?? '')
@@ -2053,11 +2054,14 @@ export default function ConsultaDetallePage() {
               href={whatsappPedirOpinion(consulta.telefono, consulta.nombre)}
               target="_blank"
               rel="noopener noreferrer"
-              title="Abre WhatsApp con el mensaje para pedirle su opinión sobre el estudio"
+              onClick={() => { if (!consulta.resena_pedida_at) marcarOpinion.mutate(consulta.id) }}
+              title={consulta.resena_pedida_at
+                ? `Ya se le pidió la opinión el ${formatDate(consulta.resena_pedida_at)}. Tocá para volver a mandarle el mensaje.`
+                : 'Abre WhatsApp con el mensaje para pedirle su opinión sobre el estudio'}
               className="btn btn-ghost btn-sm"
             >
               <MessageCircle className="h-3.5 w-3.5" />
-              Pedir opinión por WhatsApp
+              {consulta.resena_pedida_at ? `Opinión pedida el ${formatDate(consulta.resena_pedida_at)}` : 'Pedir opinión por WhatsApp'}
             </a>
           )}
           {consulta.resena_pedida_at ? null : isDirector && consulta.email ? (

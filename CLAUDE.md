@@ -148,7 +148,9 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   Marco publica u oculta en Contenidos › Resultados; la web lee las publicadas con `opiniones_publicadas` (nombre de pila e
   inicial, solo con `autoriza_publicar`). A todos se les ofrece también opinar en Google: no filtrar por estrellas.
   Pedido «intenso» (17/12/2026): botón «Pedir opinión por WhatsApp» en la ficha de la consulta y en «Resolver de a una»
-  (`lib/pedir-opinion.ts`, lleva directo a la reseña de Google); mail de reseña de `pedido-resena` 48 h después de la reunión
+  (`lib/pedir-opinion.ts`: el link pasa por marcorossi.com.ar/opinar?desde=consulta&ir=google, que cuenta el clic y abre la reseña
+  de Google en el acto; al tocarlo la consulta queda con `resena_pedida_at`, la misma marca del mail, y muestra «Opinión pedida el…»).
+  Cada paso de /opinar se cuenta sin cookies (api/evento.ts de la web) y sale en el resumen semanal del vigía (19/12/2026); mail de reseña de `pedido-resena` 48 h después de la reunión
   (necesita `GOOGLE_RESENAS_URL` y `PEDIDO_RESENA_ACTIVO=true`; casi ninguna consulta guarda mail, por eso WhatsApp).
   Enlace de reseña en Google (web, cursos y `GOOGLE_RESENAS_URL`): `https://search.google.com/local/writereview?placeid=ChIJ2dvAAEBdIpQRqHjr6ixiOTY`;
   el `#lrd=…` de la búsqueda no abre el cuadro en el celular. Reseñas en Google no se pueden publicar, precargar ni mostrar dentro de la web: desde el 17/12/2026 /opinar es

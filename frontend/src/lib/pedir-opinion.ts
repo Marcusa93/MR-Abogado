@@ -6,10 +6,16 @@ import { enlaceWhatsApp } from '@/lib/utils/telefono'
  */
 export const LINK_RESENA_GOOGLE = 'https://search.google.com/local/writereview?placeid=ChIJ2dvAAEBdIpQRqHjr6ixiOTY'
 
+/**
+ * Lo que va en el WhatsApp (19/12/2026): pasa por la web para contar el clic sin cookies (resumen semanal del vigía) y
+ * abre «Escribir una reseña» de Google en el acto (marcorossi.com.ar/opinar con ?ir=google). Sigue siendo un solo paso.
+ */
+export const LINK_OPINION = 'https://marcorossi.com.ar/opinar?desde=consulta&ir=google'
+
 export function mensajeOpinion(nombre?: string | null): string {
   const pila = (nombre ?? '').trim().split(/\s+/)[0]
   return `Hola${pila ? ` ${pila}` : ''}, gracias por consultarnos. Te pedimos un favor que nos ayuda mucho: contanos en Google cómo te fue con el estudio, `
-    + `lleva un minuto. ${LINK_RESENA_GOOGLE}\nEstudio Jurídico Marco Rossi`
+    + `lleva un minuto. ${LINK_OPINION}\nEstudio Jurídico Marco Rossi`
 }
 
 export function whatsappPedirOpinion(telefono: string, nombre?: string | null): string {

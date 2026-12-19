@@ -8,7 +8,7 @@ import {
   ArrowRight, CalendarClock, CheckCircle2, FileClock, FolderPlus, Loader2, MessageCircle, Phone, Receipt, RotateCcw, Star, X, XCircle,
 } from 'lucide-react'
 import {
-  ESTADO_LABEL, MOTIVO_DESCARTE_LABEL, TIPO_ASUNTO_LABEL, useResultadoConsulta,
+  ESTADO_LABEL, MOTIVO_DESCARTE_LABEL, TIPO_ASUNTO_LABEL, useResultadoConsulta, useMarcarOpinionPedida,
   type ConsultaEstado, type ConsultaTipoAsunto, type MotivoDescarte,
 } from '@/hooks/use-consultas'
 import { DictarBoton } from '@/components/shared/dictar-boton'
@@ -32,6 +32,7 @@ export interface ConsultaResultado {
   motivo_descarte?: MotivoDescarte | null
   seguimiento_el?: string | null
   fecha_turno?: string | null
+  resena_pedida_at?: string | null
   created_at: string
 }
 
@@ -212,6 +213,8 @@ export function ResolverEnSerie({ consultas, onClose }: { consultas: ConsultaRes
   const lista = useMemo(() => consultas, []) // eslint-disable-line react-hooks/exhaustive-deps -- fija la fila al abrir
   const [i, setI] = useState(0)
   const [hechas, setHechas] = useState(0)
+  const marcarOpinion = useMarcarOpinionPedida()
+  const [pedidas, setPedidas] = useState<Record<string, string>>({})
   const c = lista[i]
   const siguiente = () => setI((n) => n + 1)
   const tel = c?.telefono?.trim() || null
@@ -260,7 +263,9 @@ export function ResolverEnSerie({ consultas, onClose }: { consultas: ConsultaRes
                     <a href={enlaceLlamar(tel)} className="btn btn-ghost btn-sm"><Phone className="h-3.5 w-3.5" /> Llamar</a>
                     {wa && <a href={wa} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm"><MessageCircle className="h-3.5 w-3.5" /> WhatsApp</a>}
                     <a href={whatsappPedirOpinion(tel, c.nombre)} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm"
-                      title="Abre WhatsApp con el mensaje para pedirle su opinión sobre el estudio"><Star className="h-3.5 w-3.5" /> Pedir opinión</a>
+                      onClick={() => { if (!c.resena_pedida_at && !pedidas[c.id]) { setPedidas((p) => ({ ...p, [c.id]: new Date().toISOString() })); marcarOpinion.mutate(c.id) } }}
+                      title="Abre WhatsApp con el mensaje para pedirle su opinión sobre el estudio"><Star className="h-3.5 w-3.5" />
+                      {c.resena_pedida_at || pedidas[c.id] ? `Opinión pedida el ${formatDate(c.resena_pedida_at || pedidas[c.id])}` : 'Pedir opinión'}</a>
                     <a href={`/consultas/${c.id}`} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">Abrir la consulta</a>
                   </div>
                 )}
