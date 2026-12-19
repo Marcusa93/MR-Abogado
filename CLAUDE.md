@@ -163,6 +163,12 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   etiqueta `agente`); lo demás queda en `agente_propuestas` (pantalla /agentes) y se aprueba con `agente_resolver()`.
   Los WhatsApp no salen solos: al aprobar se abre WhatsApp con el texto. Cada corrida queda en `agente_corridas`.
   Prueba sin escribir: `{ "action": "tareas", "dry_run": true }` con la clave de servicio.
+  **Controles contra errores (20/12/2026):** todo texto de la IA pasa por `controlarTexto` (`_shared/agentes-core.ts`):
+  fechas, montos, teléfonos o mails que no están en los datos, saludo con otro nombre, nombres del personal, promesas de
+  resultado o la parte del juicio cambiada (`expedientes.parte_estudio`) → se rehace una vez; si sigue mal, no se propone
+  (el informe se muestra con advertencias). Cerrar una tarea exige la fecha de un movimiento real del SAE; un plazo
+  judicial no se reprograma; la guardia no carga sola plazos en fin de semana, feriado, a más de 120 días o repetidos.
+  Los datos del estudio salen solo de `ESTUDIO` (copia de `webabogado src/data/estudio.ts`): si cambian ahí, cambialos acá.
 - **Migraciones con fecha sin hora (11/12/2026):** las 12 de agosto de 2026 se renombraron a `AAAAMMDD0000NN_*` y se
   registraron en producción con esa versión; todas las nuevas, con `supabase migration new`.
 - **Antes de pushear algo de `frontend/`**, `cd frontend && npm run build` tiene que pasar. **Después**, verificá que la Action quedó en verde: `gh run list --workflow deploy-frontend-cloudflare.yml -L 1`. Si falla, producción sigue con la versión anterior sin avisar a nadie.

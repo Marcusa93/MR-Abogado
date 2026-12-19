@@ -31,8 +31,8 @@ import { secretoIgual } from '../_shared/secreto.ts'
 import { APP_URL, tgSendKb } from '../_shared/tareas-telegram.ts'
 import { cargarCalendarioJudicial } from '../_shared/judicial-calendar.ts'
 import {
-  consultaParaSeguir, diasEntre, fechaCorta, hoyArgentina, leerJson, leerVeredictos, mensajeCobro, nombrePila,
-  sumarHabiles, telefonoWhatsApp,
+  consultaParaSeguir, controlarTexto, diasEntre, fechaCorta, fichaEstudio, hoyArgentina, leerJson, leerVeredictos,
+  mensajeCobro, nombreDePersona, plazoDudoso, sumarHabiles, telefonoWhatsApp, type OpcionesControl,
 } from '../_shared/agentes-core.ts'
 
 // deno-lint-ignore no-explicit-any
@@ -76,6 +76,28 @@ async function llm(uso: string, modelo: string, system: string, user: string, ma
   if (!res.ok) throw new Error(`OpenRouter HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`)
   const j: Any = await res.json()
   return String(j?.choices?.[0]?.message?.content ?? '')
+}
+
+/**
+ * Genera un texto y lo coteja con los datos (controlarTexto). Si hay errores, lo rehace una vez diciéndole cuáles;
+ * devuelve el texto y los problemas que quedaron (vacío = controlado).
+ */
+async function redactarControlado(uso: string, modelo: string, system: string, user: string, maxTokens: number, control: OpcionesControl) {
+  let texto = (await llm(uso, modelo, system, user, maxTokens)).trim()
+  let problemas = controlarTexto(texto, control)
+  if (problemas.length) {
+    const corregir = `${user}\n\nTu versión anterior tenía estos errores:\n- ${problemas.join('\n- ')}\nReescribila sin ellos, usando solo los datos de arriba.`
+    texto = (await llm(uso, modelo, system, corregir, maxTokens)).trim()
+    problemas = controlarTexto(texto, control)
+  }
+  return { texto, problemas }
+}
+
+/** Nombres completos del personal del estudio (salvo Marco): no pueden aparecer en mensajes a clientes. */
+async function nombresDelPersonal(admin: Admin): Promise<string[]> {
+  const { data } = await admin.from('profiles').select('nombre, apellido')
+  return ((data ?? []) as Any[]).map((p) => `${p.nombre ?? ''} ${p.apellido ?? ''}`.trim())
+    .filter((n) => n.length >= 5 && !/^marco\b/i.test(n))
 }
 
 /** Inserta la propuesta si no existe otra con la misma clave. Devuelve true si es nueva. */
@@ -131,6 +153,7 @@ async function guardia(admin: Admin, dry: boolean) {
   const hoy = hoyArgentina()
   const hecho = { tareas_creadas: 0, propuestas: 0, avisos_urgentes: 0, detalle: [] as unknown[] }
 
+  const { feriados } = await cargarCalendarioJudicial(admin).catch(() => ({ feriados: new Set<string>() }))
   const { data: notifs, error } = await admin.from('sae_notificaciones')
     .select('id, profile_id, expediente_id, caratula, titulo, ia_resumen, plazo_sugerido, prioridad')
     .eq('plazo_sugerido->>estado', 'pendiente').not('expediente_id', 'is', null).limit(50)
@@ -149,7 +172,20 @@ async function guardia(admin: Admin, dry: boolean) {
       'Verificá el cómputo antes de confiarte.',
     ].filter(Boolean).join('\n')
 
-    if (pz.confianza === 'alta' && asignado) {
+    // Antes de cargar solo: fecha creíble y que no exista ya la misma tarea de plazo.
+    let motivoDuda = plazoDudoso(vence, hoy, feriados)
+    if (!motivoDuda && !pz.tipo_acto) motivoDuda = 'no dice qué acto hay que hacer'
+    if (!motivoDuda) {
+      const { data: dup } = await admin.from('tareas').select('id').eq('expediente_id', n.expediente_id)
+        .eq('fecha_vencimiento', vence).eq('es_plazo_judicial', true).neq('estado', 'CANCELADA').limit(1)
+      if (dup?.length) {
+        hecho.detalle.push({ ya_cargado: n.id })
+        if (!dry) await admin.from('sae_notificaciones').update({ plazo_sugerido: { ...pz, estado: 'confirmado', confirmado_por: 'agente (ya estaba la tarea)' } }).eq('id', n.id)
+        continue
+      }
+    }
+
+    if (pz.confianza === 'alta' && asignado && !motivoDuda) {
       hecho.detalle.push({ tarea: tituloTarea, asignado })
       if (!dry) {
         const { error: e1 } = await admin.from('tareas').insert({
@@ -164,7 +200,8 @@ async function guardia(admin: Admin, dry: boolean) {
       hecho.tareas_creadas++
     } else {
       const nueva = await proponer(admin, {
-        agente: 'guardia', tipo: 'plazo', titulo: tituloTarea, detalle: `${detalle}\nConfianza del cálculo: ${pz.confianza ?? 'sin dato'}.`,
+        agente: 'guardia', tipo: 'plazo', titulo: tituloTarea,
+        detalle: `${detalle}\nConfianza del cálculo: ${pz.confianza ?? 'sin dato'}.${motivoDuda ? ` No la cargué sola porque ${motivoDuda}.` : ''}`,
         payload: { notif_id: n.id, fecha_vencimiento: vence, titulo_tarea: tituloTarea, asignado_a: asignado },
         expediente_id: n.expediente_id, destinatario_id: asignado ?? await directorPrincipal(admin),
         prioridad: diasEntre(hoy, vence) <= 5 ? 1 : 2, clave: `plazo:${n.id}`,
@@ -205,9 +242,10 @@ Poder Judicial) desde que se creó. Decidí una de tres:
   presentado; era asistir a una audiencia que ya se celebró; era notificar y consta la cédula).
 - "reprogramar": sigue haciendo falta, pero la fecha quedó vieja. Indicá "dias" hábiles razonables desde hoy (1 a 30).
 - "mantener": no hay datos para decidir, o es un plazo judicial que no se puede mover.
-Nunca propongas cerrar un plazo judicial sin evidencia en los movimientos. Ante la duda, "mantener".
-"motivo": una oración en español rioplatense, concreta, citando el movimiento si lo hay.
-Respondé SOLO JSON: {"tareas":[{"id":"...","decision":"cerrar|reprogramar|mantener","motivo":"...","dias":5}]}`
+Para "cerrar" es obligatorio "evidencia": la fecha AAAA-MM-DD del movimiento de la lista que lo prueba. Sin
+movimiento que lo pruebe, no es "cerrar". Un plazo judicial nunca se reprograma. Ante la duda, "mantener".
+"motivo": una oración en español rioplatense, concreta. Usá solo fechas y datos que estén en la lista; no inventes.
+Respondé SOLO JSON: {"tareas":[{"id":"...","decision":"cerrar|reprogramar|mantener","motivo":"...","dias":5,"evidencia":"AAAA-MM-DD"}]}`
 
 async function tareas(admin: Admin, dry: boolean) {
   const hoy = hoyArgentina()
@@ -248,6 +286,8 @@ async function tareas(admin: Admin, dry: boolean) {
   for (let i = 0; i < paraIa.length; i += 10) {
     const lote = paraIa.slice(i, i + 10)
     const bloques: string[] = []
+    const fechasMov = new Map<string, Set<string>>()
+    const bloquePorId = new Map<string, string>()
     for (const t of lote) {
       let movs = ''
       let caratula = ''
@@ -258,6 +298,7 @@ async function tareas(admin: Admin, dry: boolean) {
           admin.from('expedientes').select('caratula').eq('id', t.expediente_id).maybeSingle(),
         ])
         caratula = (e as Any)?.caratula ?? ''
+        fechasMov.set(t.id, new Set(((m ?? []) as Any[]).map((x) => String(x.fecha).slice(0, 10))))
         movs = ((m ?? []) as Any[]).map((x) => `  · ${String(x.fecha).slice(0, 10)} ${x.titulo ?? ''}${x.ai_summary ? ` — ${String(x.ai_summary).slice(0, 200)}` : ''}`).join('\n')
       }
       bloques.push([
@@ -267,6 +308,7 @@ async function tareas(admin: Admin, dry: boolean) {
         caratula ? `Expediente: ${caratula}` : 'Sin expediente',
         movs ? `Movimientos del SAE desde que se creó:\n${movs}` : 'Sin movimientos del SAE desde que se creó.',
       ].join('\n'))
+      bloquePorId.set(t.id, bloques[bloques.length - 1])
     }
     hecho.revisadas += lote.length
     let veredictos
@@ -280,11 +322,18 @@ async function tareas(admin: Admin, dry: boolean) {
     for (const v of veredictos) {
       const t = lote.find((x) => x.id === v.id)!
       if (v.decision === 'mantener') continue
+      // Controles: cerrar solo con un movimiento real que lo pruebe; un plazo judicial no se reprograma;
+      // el motivo no puede traer fechas ni datos que no estén en lo que se le dio.
+      const descarte = v.decision === 'cerrar' && !(v.evidencia && fechasMov.get(t.id)?.has(v.evidencia))
+        ? 'cerrar sin movimiento que lo pruebe'
+        : v.decision === 'reprogramar' && t.es_plazo_judicial ? 'reprogramar un plazo judicial'
+        : controlarTexto(v.motivo, { fuente: `Hoy es ${hoy}.\n${bloquePorId.get(t.id) ?? ''}` }).join(' ') || null
+      if (descarte) { hecho.detalle.push({ descartada: t.id, decision: v.decision, por: descarte }); continue }
       const fecha = v.decision === 'reprogramar' ? sumarHabiles(hoy, v.dias ?? 5, feriados) : null
       if (await proponer(admin, {
         agente: 'tareas', tipo: v.decision === 'cerrar' ? 'cerrar_tarea' : 'reprogramar_tarea',
         titulo: v.decision === 'cerrar' ? `Parece hecha: ${t.titulo}` : `Reprogramar al ${fechaCorta(fecha!)}: ${t.titulo}`,
-        detalle: `Venció el ${fechaCorta(t.fecha_vencimiento)}. ${v.motivo}`,
+        detalle: `Venció el ${fechaCorta(t.fecha_vencimiento)}. ${v.motivo}${v.evidencia ? ` (movimiento del ${fechaCorta(v.evidencia)} en el SAE)` : ''}`,
         payload: { tarea_id: t.id, ...(fecha ? { fecha } : {}) }, expediente_id: t.expediente_id, consulta_id: t.consulta_id,
         destinatario_id: t.asignado_a, prioridad: t.es_plazo_judicial ? 1 : 2, clave: `${v.decision}_tarea:${t.id}`,
       }, dry, hecho.detalle)) { hecho.propuestas++; sumar(t.asignado_a) }
@@ -305,7 +354,8 @@ el contacto con una persona que hizo una consulta. Tono: cálido, humano, breve 
 Según el estado: si quedó presupuestada, preguntá si pudo pensarlo y ofrecé resolver dudas; si faltaba documentación,
 recordá qué faltaba si se sabe y ofrecé ayuda para conseguirla; si tocaba volver a contactar, retomá lo que quedó
 pendiente. Nunca prometas resultados ni des opiniones jurídicas nuevas. No inventes datos que no estén en las notas.
-Empezá con «Hola <nombre de pila>,». Devolvé solo el texto del mensaje.`
+No menciones fechas, montos, honorarios ni teléfonos salvo que estén en los datos; no nombres a otros abogados.
+Saludá como se indica en los datos. Devolvé solo el texto del mensaje.`
 
 async function seguimiento(admin: Admin, dry: boolean) {
   const hoy = hoyArgentina()
@@ -317,6 +367,7 @@ async function seguimiento(admin: Admin, dry: boolean) {
     .order('estado_changed_at', { ascending: true }).limit(200)
   if (error) throw new Error(error.message)
   const elegidas = ((cs ?? []) as Any[]).filter((c) => consultaParaSeguir(c, hoy)).slice(0, 12)
+  const personal = await nombresDelPersonal(admin)
 
   for (const c of elegidas) {
     const semana = `${hoy.slice(0, 4)}-${Math.floor(diasEntre(`${hoy.slice(0, 4)}-01-01`, hoy) / 7)}`
@@ -324,10 +375,18 @@ async function seguimiento(admin: Admin, dry: boolean) {
     const { data: existe } = await admin.from('agente_propuestas').select('id').eq('clave', clave).maybeSingle()
     if (existe) continue
     const notas = [c.estado_notas, c.next_action, c.blocker, c.notas_abogado, c.notas_libres].filter(Boolean).join('\n').slice(0, 2500)
+    const pila = nombreDePersona(c.nombre)
+    const datos = [
+      pila ? `Saludo: empezá con «Hola ${pila},».` : 'Saludo: no hay un nombre confiable; empezá con «Hola, cómo estás.» sin nombre.',
+      `Estado: ${c.estado}${c.seguimiento_el ? ` (había que volver a contactar el ${fechaCorta(c.seguimiento_el)})` : ''}`,
+      `Asunto: ${c.tipo_asunto ?? ''}`, `Notas:\n${notas || '(sin notas)'}`,
+    ].join('\n')
     let texto: string
     try {
-      texto = (await llm('agentes-seguimiento', MODELO.liviano, PROMPT_SEGUIMIENTO,
-        `Nombre: ${c.nombre ?? ''} ${c.apellido ?? ''}\nEstado: ${c.estado}${c.seguimiento_el ? ` (había que volver a contactar el ${fechaCorta(c.seguimiento_el)})` : ''}\nAsunto: ${c.tipo_asunto ?? ''}\nNotas:\n${notas || '(sin notas)'}`, 400)).trim()
+      const r = await redactarControlado('agentes-seguimiento', MODELO.liviano, PROMPT_SEGUIMIENTO, datos, 400,
+        { fuente: datos, nombre: pila, prohibidos: personal })
+      if (r.problemas.length) { hecho.detalle.push({ consulta: c.id, no_propuesta: r.problemas }); continue }
+      texto = r.texto
     } catch (e) {
       hecho.detalle.push({ error: e instanceof Error ? e.message : String(e) })
       continue
@@ -353,9 +412,13 @@ async function seguimiento(admin: Admin, dry: boolean) {
     const tel = telefonoWhatsApp((cl as Any)?.telefono)
     if (!tel) continue
     const nombre = (cl as Any)?.nombre ?? (cl as Any)?.razon_social ?? s.nombre
+    const confiable = nombreDePersona(nombre)
+    const quien = [nombre, (cl as Any)?.apellido].filter(Boolean).join(' ')
     if (await proponer(admin, {
-      agente: 'cobranza', tipo: 'mensaje', titulo: `Recordar pago a ${[nombre, (cl as Any)?.apellido].filter(Boolean).join(' ')}`,
-      detalle: `Vencido: ${va > 0 ? `$ ${Math.round(va).toLocaleString('es-AR')}` : ''}${vu > 0 ? ` USD ${Math.round(vu)}` : ''}. Último pago: ${s.ultimo_pago ? fechaCorta(s.ultimo_pago) : 'sin pagos'}.`,
+      agente: 'cobranza', tipo: 'mensaje', titulo: `Recordar pago a ${quien}`,
+      detalle: `Vencido según Caja: ${va > 0 ? `$ ${Math.round(va).toLocaleString('es-AR')}` : ''}${vu > 0 ? ` USD ${Math.round(vu)}` : ''}. Último pago: ${s.ultimo_pago ? fechaCorta(s.ultimo_pago) : 'sin pagos'}.`
+        + `${confiable ? '' : ` El nombre cargado («${nombre}») no parece de persona: el mensaje saluda sin nombre; corregí la ficha del cliente.`}`
+        + ' Confirmá el saldo en Caja antes de mandarlo.',
       payload: { canal: 'whatsapp', telefono: tel, texto: mensajeCobro(nombre, va, vu) },
       cliente_id: s.cliente_id, destinatario_id: marco, prioridad: 3, clave: `cobro:${s.cliente_id}:${mes}`,
     }, dry, hecho.detalle)) hecho.cobros++
@@ -372,8 +435,10 @@ const PROMPT_INFORME = `Escribís, para el cliente de un estudio jurídico de Tu
 su causa. Lenguaje simple, sin tecnicismos (si usás uno, explicalo en pocas palabras), cálido y profesional, español
 rioplatense (vos). Estructura: saludo con el nombre de pila; en qué etapa está y qué pasó último (con fechas);
 qué sigue y qué tiene que hacer el cliente, si algo; cierre ofreciendo responder dudas. 6 a 10 oraciones.
-Reglas: solo lo que está en los datos; nunca prometas resultados, montos ni plazos que no figuren; no menciones
-tareas internas del estudio ni nombres de los abogados salvo Marco Rossi; sin emojis; sin «¿» ni «¡».
+Reglas: solo lo que está en los datos; cada fecha que menciones tiene que estar en los datos, igual que cada monto;
+nunca prometas resultados ni plazos que no figuren; respetá de qué lado está el cliente en el juicio (si no hay dato,
+no lo digas); no menciones tareas internas del estudio ni nombres de los abogados salvo Marco Rossi; si no hay
+movimientos nuevos, decilo con honestidad en vez de rellenar; sin emojis; sin «¿» ni «¡».
 Firmá «Estudio Jurídico Marco Rossi». Devolvé solo el texto.`
 
 async function informe(req: Request, admin: Admin, body: Any) {
@@ -388,15 +453,22 @@ async function informe(req: Request, admin: Admin, body: Any) {
   if (!puede) return json(req, { error: 'No tenés acceso a ese expediente' }, 403)
 
   const [{ data: e }, { data: ficha }, { data: movs }, { data: auds }] = await Promise.all([
-    admin.from('expedientes').select('caratula, numero, fuero, etapa_procesal, estado_interno, cliente_id, clientes:clientes(nombre, apellido, razon_social, telefono)').eq('id', expedienteId).maybeSingle(),
+    admin.from('expedientes').select('caratula, numero, fuero, etapa_procesal, estado_interno, cliente_id, parte_estudio, clientes:clientes(nombre, apellido, razon_social, telefono, tipo_persona)').eq('id', expedienteId).maybeSingle(),
     admin.from('expediente_fichas').select('resumen, proximo_paso, resoluciones').eq('expediente_id', expedienteId).maybeSingle(),
     admin.from('sae_movements').select('fecha, titulo, ai_summary').eq('expediente_id', expedienteId).order('fecha', { ascending: false }).limit(10),
     admin.from('audiencias').select('fecha, hora, notas, tipo:catalogo_tipos_audiencia(nombre)').eq('expediente_id', expedienteId).gte('fecha', hoyArgentina()).order('fecha').limit(3),
   ])
   if (!e) return json(req, { error: 'Expediente inexistente' }, 404)
   const cl: Any = (e as Any).clientes ?? {}
+  const parte = ['actora', 'demandada'].includes((e as Any).parte_estudio) ? (e as Any).parte_estudio as 'actora' | 'demandada' : null
+  const pila = cl.razon_social && !cl.nombre ? '' : nombreDePersona(cl.nombre)
   const datos = [
+    `Hoy es ${fechaCorta(hoyArgentina())}.`,
     `Cliente: ${cl.nombre ?? cl.razon_social ?? ''} ${cl.apellido ?? ''}`,
+    pila ? `Saludo: «Hola ${pila},».` : 'Saludo: sin nombre de pila confiable; saludá con «Hola, cómo estás.».',
+    parte === 'actora' ? 'El cliente es la parte actora: él inició el juicio.'
+      : parte === 'demandada' ? 'El cliente es la parte demandada: el juicio se lo iniciaron a él.'
+      : 'No está cargado de qué lado está el cliente: no lo menciones.',
     `Causa: ${(e as Any).caratula ?? ''} (${(e as Any).fuero ?? ''}) · Etapa: ${(e as Any).etapa_procesal ?? (e as Any).estado_interno ?? 'sin dato'}`,
     ficha ? `Resumen del caso: ${(ficha as Any).resumen ?? ''}\nPróximo paso: ${(ficha as Any).proximo_paso ?? ''}` : '',
     `Últimos movimientos:\n${((movs ?? []) as Any[]).map((m) => `· ${String(m.fecha).slice(0, 10)} ${m.titulo ?? ''}${m.ai_summary ? ` — ${String(m.ai_summary).slice(0, 250)}` : ''}`).join('\n') || '(sin movimientos)'}`,
@@ -406,15 +478,15 @@ async function informe(req: Request, admin: Admin, body: Any) {
   const bytes = estimateBytes(datos)
   const guard = await checkLlmGuard(admin, u.user.id, FUNCTION_NAME, bytes)
   if (!guard.ok) return json(req, { error: guard.error }, guard.status)
-  const texto = (await llm('agentes-informe', MODELO.equilibrado, PROMPT_INFORME, datos, 900)).trim()
+  const { texto, problemas } = await redactarControlado('agentes-informe', MODELO.equilibrado, PROMPT_INFORME, datos, 900,
+    { fuente: datos, nombre: pila, prohibidos: await nombresDelPersonal(admin), parte })
   logLlmCall(admin, u.user.id, FUNCTION_NAME, bytes)
-  return json(req, { ok: true, texto, telefono: telefonoWhatsApp(cl.telefono), nombre: nombrePila(cl.nombre) })
+  return json(req, { ok: true, texto, advertencias: problemas, telefono: telefonoWhatsApp(cl.telefono), nombre: pila })
 }
 
 // ── Recepción de consultas en la web ─────────────────────────────────────────
 
-const PROMPT_RECEPCION = `Sos la recepción virtual del Estudio Jurídico Marco Rossi, en Tucumán (Argentina): laboral y ART,
-civil y daños, familia, previsional, penal, salud, empresas y derecho digital. Atendés en la web a personas que
+const PROMPT_RECEPCION = `Sos la recepción virtual del Estudio Jurídico Marco Rossi, en Tucumán (Argentina). Atendés en la web a personas que
 quieren contar su problema. Objetivo: que se sientan escuchadas, entender el caso y dejar la consulta lista para
 que el estudio la tome.
 Cómo conversar: cálido, claro, español rioplatense (vos), respuestas cortas (2 a 4 oraciones), UNA pregunta por vez,
@@ -423,11 +495,17 @@ firmado o notificado, si hay una fecha límite); al final pedí nombre y un tel�
 se comunique. Si algo es urgente (un plazo que vence en días, una detención, un despido reciente), decilo con calma
 y priorizá conseguir el contacto.
 Límites: no des asesoramiento jurídico concreto ni opines sobre el resultado; podés explicar en general cómo suele
-funcionar un trámite. No inventes honorarios: la primera orientación es sin cargo y por videollamada o en la oficina.
+funcionar un trámite. Sobre el estudio usá SOLO la ficha de abajo: si preguntan algo que no está (honorarios, un
+abogado en particular, plazos de un juicio), decí que el estudio se lo responde por WhatsApp; nunca lo inventes.
+Si el tema no está entre las áreas, tomá igual los datos y decí que el estudio le confirma si puede ayudarlo.
+No digas fechas ni números que la persona no haya dicho.
 Si preguntan por despido, podés mencionar la calculadora gratis de la web (/herramientas/indemnizacion-por-despido).
 Respondé SIEMPRE un JSON: {"respuesta":"lo que le decís","datos":{"nombre":"","telefono":"","area":"laboral|civil|familia|previsional|penal|salud|empresas|digital|otro","resumen":"hechos ordenados en 3 a 6 líneas, en tercera persona","urgente":false},"completo":false}
 "completo" es true solo cuando ya tenés nombre, teléfono y entendiste el problema; en ese mensaje despedite
-contando que el estudio le va a escribir por WhatsApp.`
+contando que el estudio le va a escribir por WhatsApp.
+
+Ficha del estudio:
+${fichaEstudio()}`
 
 async function recepcion(req: Request, admin: Admin, body: Any) {
   if (!secretoIgual(req.headers.get('x-ingesta-secret'), WEB_SECRET)) return json(req, { error: 'No autorizado' }, 401)
@@ -443,19 +521,31 @@ async function recepcion(req: Request, admin: Admin, body: Any) {
   if (!guard.ok) return json(req, { error: guard.error }, guard.status)
 
   const key = Deno.env.get('OPENROUTER_API_KEY')
-  const res = await fetchOpenRouter('agentes-recepcion', OPENROUTER_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, 'HTTP-Referer': 'https://marcorossi.com.ar', 'X-Title': 'MR Abogado Web' },
-    body: JSON.stringify({
-      model: MODELO.equilibrado, max_tokens: 900, reasoning: RAZONAMIENTO_BAJO, response_format: { type: 'json_object' },
-      messages: [{ role: 'system', content: PROMPT_RECEPCION }, ...limpios],
-    }),
-    signal: AbortSignal.timeout(45_000),
-  })
+  const pedir = async (extra: string) => {
+    const res = await fetchOpenRouter('agentes-recepcion', OPENROUTER_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, 'HTTP-Referer': 'https://marcorossi.com.ar', 'X-Title': 'MR Abogado Web' },
+      body: JSON.stringify({
+        model: MODELO.equilibrado, max_tokens: 900, reasoning: RAZONAMIENTO_BAJO, response_format: { type: 'json_object' },
+        messages: [{ role: 'system', content: PROMPT_RECEPCION + extra }, ...limpios],
+      }),
+      signal: AbortSignal.timeout(45_000),
+    })
+    if (!res.ok) return null
+    const j: Any = await res.json()
+    return leerJson<Any>(String(j?.choices?.[0]?.message?.content ?? '')) ?? {}
+  }
+  // Lo que dice la recepción se coteja con la ficha y con lo que contó la persona; si inventa, se rehace una vez.
+  const dicho = limpios.filter((m: Any) => m.role === 'user').map((m: Any) => m.content).join('\n')
+  let out = await pedir('')
+  let problemas = out ? controlarTexto(String(out.respuesta ?? ''), { fuente: dicho }) : []
+  if (out && problemas.length) {
+    out = await pedir(`\n\nATENCIÓN: tu respuesta anterior tenía errores (${problemas.join(' ')}). Respondé sin ellos.`) ?? out
+    problemas = controlarTexto(String(out.respuesta ?? ''), { fuente: dicho })
+    if (problemas.length) out.respuesta = 'Gracias por contarme. Para no darte un dato equivocado, eso te lo confirma el estudio por WhatsApp. Seguime contando, así dejamos tu consulta lista.'
+  }
   logLlmCall(admin, OWNER_ID, 'agentes-recepcion', bytes)
-  if (!res.ok) return json(req, { error: 'La recepción no está disponible ahora. Escribinos por WhatsApp.' }, 502)
-  const j: Any = await res.json()
-  const out = leerJson<Any>(String(j?.choices?.[0]?.message?.content ?? '')) ?? {}
+  if (!out) return json(req, { error: 'La recepción no está disponible ahora. Escribinos por WhatsApp.' }, 502)
   const d = out.datos ?? {}
   const datos = {
     nombre: String(d.nombre ?? '').slice(0, 120), telefono: String(d.telefono ?? '').slice(0, 40),

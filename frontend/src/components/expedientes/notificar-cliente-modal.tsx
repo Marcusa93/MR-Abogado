@@ -94,6 +94,7 @@ export function NotificarClienteModal({
   const [mensaje, setMensaje] = useState('')
   const [telefonoSeleccionado, setTelefonoSeleccionado] = useState(clienteTelefono)
   const [copied, setCopied] = useState(false)
+  const [advertencias, setAdvertencias] = useState<string[]>([])
 
   // Regenerar mensaje cuando cambia tipo
   useEffect(() => {
@@ -101,8 +102,9 @@ export function NotificarClienteModal({
     if (tipo === 'informe') {
       if (!expedienteId) return
       setMensaje('')
+      setAdvertencias([])
       informe.mutate(expedienteId, {
-        onSuccess: (r) => setMensaje(r.texto),
+        onSuccess: (r) => { setMensaje(r.texto); setAdvertencias(r.advertencias ?? []) },
         onError: (e) => { toast.error(e instanceof Error ? e.message : 'No se pudo armar el informe'); setTipo('seguimiento') },
       })
       return
@@ -195,8 +197,14 @@ export function NotificarClienteModal({
             {tipo === 'informe' && informe.isPending && (
               <p className="mb-2 flex items-center gap-2 text-xs text-zinc-500"><Loader2 className="h-3.5 w-3.5 animate-spin" /> El agente está leyendo el expediente y redactando…</p>
             )}
-            {tipo === 'informe' && !informe.isPending && mensaje && (
-              <p className="mb-2 flex items-center gap-1.5 text-xs text-zinc-500"><Sparkles className="h-3.5 w-3.5" /> Redactado por IA con la ficha y los movimientos: revisalo antes de mandarlo.</p>
+            {tipo === 'informe' && !informe.isPending && mensaje && advertencias.length === 0 && (
+              <p className="mb-2 flex items-center gap-1.5 text-xs text-zinc-500"><Sparkles className="h-3.5 w-3.5" /> Redactado por IA y cotejado con el expediente (fechas, montos, nombres y parte). Igual, leelo antes de mandarlo.</p>
+            )}
+            {tipo === 'informe' && !informe.isPending && advertencias.length > 0 && (
+              <div className="mb-2 rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
+                <p className="font-semibold">Revisá esto antes de mandarlo: el control encontró datos que no figuran en el expediente.</p>
+                <ul className="mt-1 list-disc pl-4">{advertencias.map((a) => <li key={a}>{a}</li>)}</ul>
+              </div>
             )}
             <textarea
               value={mensaje}

@@ -79,7 +79,7 @@ export function useInformeCliente() {
       const { data, error } = await createClient().functions.invoke('agentes', { body: { action: 'informe', expediente_id: expedienteId } })
       if (error) throw error
       if (!data?.ok) throw new Error(data?.error ?? 'No se pudo armar el informe')
-      return data as { texto: string; telefono: string | null; nombre: string }
+      return data as { texto: string; advertencias?: string[]; telefono: string | null; nombre: string }
     },
   })
 }
