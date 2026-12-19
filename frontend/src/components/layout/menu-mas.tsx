@@ -23,6 +23,7 @@ const GRUPO_DE: Record<string, Grupo> = {
   '/criterio': 'trabajo',
   '/clientes': 'trabajo',
   '/tareas': 'trabajo',
+  '/agentes': 'trabajo',
   '/escritos': 'trabajo',
   '/mi-trabajo': 'trabajo',
   '/caja': 'estudio',
@@ -107,6 +108,7 @@ export function MenuMas({ open, onClose }: { open: boolean; onClose: () => void 
     if (item.href === '/notificaciones') return badges.saeNotifUnread
     if (item.href === '/caja') return caja
     if (item.href === '/agenda') return badges.turnosHoy
+    if (item.href === '/agentes') return badges.agentesPendientes
     return 0
   }
 

@@ -12,7 +12,7 @@
 // POST { tipo: 'reserva', evento: 'creada' | 'reprogramada' | 'cancelada',
 //        uid, uid_anterior?, nombre, email?, telefono?, inicio?, titulo?,
 //        respuestas?: [{ label, value }], area?, origen?, motivo? }
-// POST { tipo: 'contacto', nombre, email, telefono?, mensaje }
+// POST { tipo: 'contacto', nombre, email, telefono?, mensaje }  (sin email vale si trae teléfono: recepción de la web)
 //   → { ok, accion: 'creada' | 'actualizada' | 'duplicada' | 'sin_consulta', consulta_id? }
 //
 // Los dos aceptan, opcional, `atribucion`: { fuente?, referrer?, entrada?,
@@ -166,10 +166,12 @@ function leerContacto(b: any): Contacto | string {
   const nombre = texto(b.nombre, 120)
   const email = emailValido(b.email)
   const mensaje = texto(b.mensaje, 4000)
+  const telefono = texto(b.telefono, 40)
   if (!nombre) return 'falta nombre'
-  if (!email) return 'email inválido'
+  // El formulario manda mail; la recepción conversacional de la web (agentes › recepcion) puede traer solo teléfono.
+  if (!email && telefono.replace(/\D/g, '').length < 8) return 'email inválido'
   if (!mensaje) return 'falta mensaje'
-  return { nombre, email, telefono: texto(b.telefono, 40), mensaje, atribucion: leerAtribucion(b.atribucion) }
+  return { nombre, email, telefono, mensaje, atribucion: leerAtribucion(b.atribucion) }
 }
 
 // ── Helpers de formato ─────────────────────────────────────────────────────
@@ -454,7 +456,7 @@ async function contacto(admin: Admin, d: Contacto): Promise<Resultado> {
   const { nombre, apellido } = dividirNombre(d.nombre)
   const id = await insertar(admin, {
     nombre, apellido,
-    email: d.email,
+    email: d.email || null,
     telefono: d.telefono || null,
     canal: 'web',
     tipo_asunto: 'otro',

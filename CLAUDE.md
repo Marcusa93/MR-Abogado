@@ -155,6 +155,14 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   Enlace de reseña en Google (web, cursos y `GOOGLE_RESENAS_URL`): `https://search.google.com/local/writereview?placeid=ChIJ2dvAAEBdIpQRqHjr6ixiOTY`;
   el `#lrd=…` de la búsqueda no abre el cuadro en el celular. Reseñas en Google no se pueden publicar, precargar ni mostrar dentro de la web: desde el 17/12/2026 /opinar es
   Google primero (botón grande) y nuestro formulario queda en «Prefiero no usar Google».
+- **Agentes del estudio (19/12/2026):** function `agentes` (una sola, por el tope de functions) con actions `guardia`,
+  `tareas`, `seguimiento` (cron, migración `20261219192708_agentes_bandeja`), `informe` (JWT, «Cómo va la causa (IA)» en
+  Notificar al cliente del expediente) y `recepcion` (web marcorossi.com.ar/contanos-tu-caso → api/recepcion.ts; al
+  completar, la consulta entra por `ingesta-web` tipo contacto, que desde ese día acepta teléfono sin mail).
+  Regla: lo interno y reversible lo hacen solos (plazo SAE de confianza alta → tarea del abogado del expediente con
+  etiqueta `agente`); lo demás queda en `agente_propuestas` (pantalla /agentes) y se aprueba con `agente_resolver()`.
+  Los WhatsApp no salen solos: al aprobar se abre WhatsApp con el texto. Cada corrida queda en `agente_corridas`.
+  Prueba sin escribir: `{ "action": "tareas", "dry_run": true }` con la clave de servicio.
 - **Migraciones con fecha sin hora (11/12/2026):** las 12 de agosto de 2026 se renombraron a `AAAAMMDD0000NN_*` y se
   registraron en producción con esa versión; todas las nuevas, con `supabase migration new`.
 - **Antes de pushear algo de `frontend/`**, `cd frontend && npm run build` tiene que pasar. **Después**, verificá que la Action quedó en verde: `gh run list --workflow deploy-frontend-cloudflare.yml -L 1`. Si falla, producción sigue con la versión anterior sin avisar a nadie.

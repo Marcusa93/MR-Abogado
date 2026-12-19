@@ -1,17 +1,19 @@
 import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
-import { X, Send, Copy, Check, MessageCircle } from 'lucide-react'
+import { X, Copy, Check, MessageCircle, Loader2, Sparkles } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { toast } from '@/stores/toast-store'
 import { numeroWhatsApp } from '@/lib/utils/telefono'
+import { useInformeCliente } from '@/hooks/use-agentes'
 
 // ---------------------------------------------------------------------------
 // Tipos de mensaje
 // ---------------------------------------------------------------------------
 
-type TipoMensaje = 'seguimiento' | 'estado' | 'audiencia' | 'documentacion' | 'personalizado'
+type TipoMensaje = 'informe' | 'seguimiento' | 'estado' | 'audiencia' | 'documentacion' | 'personalizado'
 
 const TIPOS: { id: TipoMensaje; label: string; descripcion: string }[] = [
+  { id: 'informe',        label: 'Cómo va la causa (IA)',    descripcion: 'Lo redacta el agente con los últimos movimientos' },
   { id: 'seguimiento',    label: 'Seguimiento del caso',     descripcion: 'Estado general y novedades' },
   { id: 'estado',         label: 'Cambio de estado',         descripcion: 'Informar nueva etapa procesal' },
   { id: 'audiencia',      label: 'Próxima audiencia',        descripcion: 'Recordatorio de fecha y lugar' },
@@ -36,6 +38,8 @@ function buildMensaje(
   const estado = estadoInterno.replace(/_/g, ' ').toLowerCase()
 
   switch (tipo) {
+    case 'informe':
+      return ''
     case 'seguimiento':
       return `${saludo} para darle seguimiento a su trámite${tramite}. El estado actual del expediente es: ${estado}. Ante cualquier novedad le estaremos informando. Quedamos a disposición.`
 
@@ -66,6 +70,8 @@ interface NotificarClienteModalProps {
   clienteNombre: string
   clienteTelefono: string
   clienteTelefonoAlt?: string | null
+  /** Con el expediente, se ofrece el informe redactado por el agente (function `agentes`, action informe). */
+  expedienteId?: string
 }
 
 // ---------------------------------------------------------------------------
@@ -81,8 +87,10 @@ export function NotificarClienteModal({
   clienteNombre,
   clienteTelefono,
   clienteTelefonoAlt,
+  expedienteId,
 }: NotificarClienteModalProps) {
-  const [tipo, setTipo] = useState<TipoMensaje>('seguimiento')
+  const [tipo, setTipo] = useState<TipoMensaje>(expedienteId ? 'informe' : 'seguimiento')
+  const informe = useInformeCliente()
   const [mensaje, setMensaje] = useState('')
   const [telefonoSeleccionado, setTelefonoSeleccionado] = useState(clienteTelefono)
   const [copied, setCopied] = useState(false)
@@ -90,18 +98,28 @@ export function NotificarClienteModal({
   // Regenerar mensaje cuando cambia tipo
   useEffect(() => {
     if (!open) return
+    if (tipo === 'informe') {
+      if (!expedienteId) return
+      setMensaje('')
+      informe.mutate(expedienteId, {
+        onSuccess: (r) => setMensaje(r.texto),
+        onError: (e) => { toast.error(e instanceof Error ? e.message : 'No se pudo armar el informe'); setTipo('seguimiento') },
+      })
+      return
+    }
     const msg = buildMensaje(tipo, clienteNombre, caratula, estadoInterno, tipoTramite)
     setMensaje(msg)
-  }, [tipo, open, clienteNombre, caratula, estadoInterno, tipoTramite])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tipo, open, clienteNombre, caratula, estadoInterno, tipoTramite, expedienteId])
 
   // Reset al abrir
   useEffect(() => {
     if (open) {
-      setTipo('seguimiento')
+      setTipo(expedienteId ? 'informe' : 'seguimiento')
       setTelefonoSeleccionado(clienteTelefono)
       setCopied(false)
     }
-  }, [open, clienteTelefono])
+  }, [open, clienteTelefono, expedienteId])
 
   function handleWhatsApp() {
     const numero = numeroWhatsApp(telefonoSeleccionado)
@@ -150,7 +168,7 @@ export function NotificarClienteModal({
               Tipo de comunicación
             </label>
             <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-              {TIPOS.map(t => (
+              {TIPOS.filter(t => t.id !== 'informe' || expedienteId).map(t => (
                 <button
                   key={t.id}
                   type="button"
@@ -174,10 +192,16 @@ export function NotificarClienteModal({
             <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-2">
               Mensaje (editable)
             </label>
+            {tipo === 'informe' && informe.isPending && (
+              <p className="mb-2 flex items-center gap-2 text-xs text-zinc-500"><Loader2 className="h-3.5 w-3.5 animate-spin" /> El agente está leyendo el expediente y redactando…</p>
+            )}
+            {tipo === 'informe' && !informe.isPending && mensaje && (
+              <p className="mb-2 flex items-center gap-1.5 text-xs text-zinc-500"><Sparkles className="h-3.5 w-3.5" /> Redactado por IA con la ficha y los movimientos: revisalo antes de mandarlo.</p>
+            )}
             <textarea
               value={mensaje}
               onChange={e => setMensaje(e.target.value)}
-              rows={5}
+              rows={tipo === 'informe' ? 10 : 5}
               className="field w-full placeholder-zinc-400 resize-none"
             />
           </div>

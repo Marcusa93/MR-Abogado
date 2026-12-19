@@ -33,6 +33,7 @@ import {
   Newspaper,
   Compass,
   HandCoins,
+  Bot,
 } from 'lucide-react'
 import { useTieneAccesoCaja } from '@/hooks/use-caja'
 import { useAccesoEditorial } from '@/hooks/use-editorial'
@@ -42,7 +43,7 @@ interface SidebarProps {
   onToggle: () => void
 }
 
-type BadgeKey = 'agenda' | 'sae'
+type BadgeKey = 'agenda' | 'sae' | 'agentes'
 
 type GroupKey = 'principal' | 'estudio' | 'herramientas'
 
@@ -84,6 +85,7 @@ export const navItems: readonly NavItem[] = [
   { href: '/clientes', label: 'Clientes', icon: Users, group: 'principal' },
   { href: '/consultas', label: 'Consultas', icon: ClipboardList, group: 'principal' },
   { href: '/agenda', label: 'Agenda', icon: CalendarDays, group: 'principal', badgeKey: 'agenda' },
+  { href: '/agentes', label: 'Agentes', icon: Bot, group: 'principal', badgeKey: 'agentes', hideForCriterio: true },
   { href: '/escritos', label: 'Escritos', icon: PenLine, group: 'principal', hideForSecretaria: true },
 
   { href: '/direccion', label: 'Dirección', icon: Compass, group: 'estudio', hideForSecretaria: true, hideForCriterio: true, adminOnly: true },
@@ -159,11 +161,13 @@ export function Sidebar({ isCollapsed, onToggle }: SidebarProps) {
   const badgeCounts: Record<BadgeKey, number> = {
     agenda: badges.turnosHoy,
     sae: badges.saeNotifUnread,
+    agentes: badges.agentesPendientes,
   }
 
   const badgeColors: Record<BadgeKey, string> = {
     agenda: 'bg-white/90 text-[#1c2633]',
     sae: 'bg-cyan-400 text-cyan-950',
+    agentes: 'bg-amber-300 text-amber-950',
   }
 
   return (

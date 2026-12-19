@@ -7,6 +7,8 @@ export interface SidebarBadges {
   alertasPendientes: number
   turnosHoy: number
   saeNotifUnread: number
+  /** Propuestas de los agentes esperando aprobación (las propias; dirección ve todas). */
+  agentesPendientes: number
 }
 
 export function useSidebarBadges(): SidebarBadges {
@@ -82,5 +84,20 @@ export function useSidebarBadges(): SidebarBadges {
     refetchInterval: 60_000,
   })
 
-  return { tareasVencidas, alertasPendientes, turnosHoy, saeNotifUnread }
+  const { data: agentesPendientes = 0 } = useQuery({
+    queryKey: ['sidebar-badges', 'agentes', userId],
+    queryFn: async () => {
+      const { count, error } = await supabase
+        .from('agente_propuestas' as never)
+        .select('id', { count: 'exact', head: true })
+        .eq('estado', 'pendiente')
+      if (error) return 0
+      return count ?? 0
+    },
+    enabled: !!userId,
+    staleTime: 60_000,
+    refetchInterval: 300_000,
+  })
+
+  return { tareasVencidas, alertasPendientes, turnosHoy, saeNotifUnread, agentesPendientes }
 }

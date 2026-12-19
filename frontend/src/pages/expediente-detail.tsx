@@ -726,6 +726,7 @@ function ExpedienteClasico({ onExpedienteLm }: { onExpedienteLm: () => void }) {
         clienteNombre={`${(expediente.clientes as any)?.nombre ?? ''} ${(expediente.clientes as any)?.apellido ?? ''}`.trim()}
         clienteTelefono={(expediente.clientes as any)?.telefono ?? ''}
         clienteTelefonoAlt={(expediente.clientes as any)?.telefono_alternativo}
+        expedienteId={id}
       />
 
       {/* Confirm Delete Dialog */}

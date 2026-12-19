@@ -21,6 +21,7 @@ const pageTitles: Record<string, string> = {
   '/consultas': 'Consultas',
   '/kanban': 'Tablero de Estados',
   '/tareas': 'Tareas',
+  '/agentes': 'Agentes',
   '/agenda': 'Agenda',
   '/alertas': 'Alertas',
   '/informes': 'Informes',

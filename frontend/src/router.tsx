@@ -39,6 +39,7 @@ const ResolverClientesPage = lazyWithRetry(() => import('@/pages/resolver-client
 const NuevoClientePage = lazyWithRetry(() => import('@/pages/nuevo-cliente'))
 const KanbanPage = lazyWithRetry(() => import('@/pages/kanban'))
 const TareasPage = lazyWithRetry(() => import('@/pages/tareas'))
+const AgentesPage = lazyWithRetry(() => import('@/pages/agentes'))
 const AgendaPage = lazyWithRetry(() => import('@/pages/agenda'))
 const AgendaSecretariaPage = lazyWithRetry(() => import('@/pages/agenda-secretaria'))
 const AlertasPage = lazyWithRetry(() => import('@/pages/alertas'))
@@ -173,6 +174,7 @@ export const router = createBrowserRouter([
       { path: 'clientes/:id', element: <SuspenseWrapper><ClienteDetailPage /></SuspenseWrapper> },
       { path: 'kanban', element: <SuspenseWrapper><KanbanPage /></SuspenseWrapper> },
       { path: 'tareas', element: <SuspenseWrapper><TareasPage /></SuspenseWrapper> },
+      { path: 'agentes', element: <SuspenseWrapper><AgentesPage /></SuspenseWrapper> },
       { path: 'agenda', element: <SuspenseWrapper><AgendaPage /></SuspenseWrapper> },
       { path: 'calculadora-plazos', element: <SuspenseWrapper><CalculadoraPlazosPage /></SuspenseWrapper> },
       { path: 'calculadora-danos', element: <SuspenseWrapper><CalculadoraDanosPage /></SuspenseWrapper> },
