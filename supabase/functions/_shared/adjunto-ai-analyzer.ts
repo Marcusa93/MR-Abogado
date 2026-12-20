@@ -8,7 +8,7 @@ import { fetchOpenRouter } from './openrouter.ts'
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
 // Haiku 5.5 (decisión de Marco, 29/11/2026): análisis de adjuntos, 20 veces más barato que Sonnet.
-const DEFAULT_MODEL = MODELO.liviano
+const DEFAULT_MODEL = MODELO.equilibrado
 
 export interface AdjuntoExtracted {
   tipo_documento: 'demanda' | 'contestacion' | 'sentencia' | 'resolucion' | 'apelacion' | 'escrito' | 'cedula' | 'otro'

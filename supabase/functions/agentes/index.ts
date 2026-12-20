@@ -142,7 +142,8 @@ async function responsable(admin: Admin, expedienteId: string | null, alternativ
 async function avisarTelegram(admin: Admin, profileId: string | null, texto: string, dry: boolean) {
   if (dry || !TG_TOKEN || !profileId) return
   const p = await perfil(admin, profileId)
-  const chat = Number(p?.telegram_chat_id ?? 0)
+  // Marco no tiene telegram_chat_id en su perfil: sus avisos van al chat de TELEGRAM_MARCO_CHAT_ID.
+  const chat = Number(p?.telegram_chat_id ?? 0) || (profileId === await directorPrincipal(admin) ? MARCO_CHAT : 0)
   if (!chat) return
   await tgSendKb(TG_TOKEN, chat, texto, [[{ text: 'Abrir la bandeja', url: `${APP_URL}/agentes` }]]).catch(() => false)
 }
@@ -313,7 +314,7 @@ async function tareas(admin: Admin, dry: boolean) {
     hecho.revisadas += lote.length
     let veredictos
     try {
-      const out = await llm('agentes-tareas', MODELO.liviano, PROMPT_TAREAS, `Hoy es ${hoy}.\n\n${bloques.join('\n\n')}`, 2000, true)
+      const out = await llm('agentes-tareas', MODELO.equilibrado, PROMPT_TAREAS, `Hoy es ${hoy}.\n\n${bloques.join('\n\n')}`, 2000, true)
       veredictos = leerVeredictos(out, lote.map((t) => t.id))
     } catch (e) {
       hecho.detalle.push({ error: e instanceof Error ? e.message : String(e) })

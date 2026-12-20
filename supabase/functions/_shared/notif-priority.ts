@@ -1,10 +1,10 @@
 // ─── Clasificación de urgencia para notif SAE ────────────────────────────────
-// Llama a Claude Haiku con un prompt mínimo para determinar:
+// Llama a Sonnet (desde el 20/12/2026; antes Haiku) con un prompt mínimo para determinar:
 //   - prioridad: urgente | normal | info
 //   - plazo_estimado_dias: int o null
 //   - resumen: una sola línea para el feed
 //
-// Diseñado para ser barato (~$0.0001 por notif) y rápido (~1-2s con Haiku).
+// De acá sale el tipo de acto que define el plazo: se paga Sonnet (~$0.002 por notif) para no errarle.
 // Si falla, devuelve null y el caller deja la notif sin clasificar.
 
 import { MODELO, RAZONAMIENTO_BAJO } from './modelos-ia.ts'
@@ -124,7 +124,7 @@ export async function classifyNotifPriority(
         'X-Title': 'MR Abogado System',
       },
       body: JSON.stringify({
-        model: MODELO.liviano,
+        model: MODELO.equilibrado,
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },
           { role: 'user', content: userPrompt },

@@ -9,7 +9,7 @@ import { fetchOpenRouter } from './openrouter.ts'
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
 // Haiku 5.5: diez veces más barato que Haiku 4.5 (29/11/2026). Los modelos 5.x no aceptan
 // temperature distinta del default y piensan por defecto: razonamiento al mínimo.
-const DEFAULT_MODEL = MODELO.liviano
+const DEFAULT_MODEL = MODELO.equilibrado
 const esModelo5 = (m: string) => /claude-(haiku|sonnet|opus)-5/.test(m)
 
 export interface AiExtracted {
