@@ -4,8 +4,8 @@ import { toast } from '@/stores/toast-store'
 
 // En el editor de un contenido de Instagram: cómo salió en las otras redes. Lo publicado en Instagram sale solo en la
 // corrida siguiente de instagram-programados (redes activas en REDES_PUBLICAR_ACTIVO); los botones lo hacen en el
-// momento. Facebook: la página, automático. TikTok: a mano, el video le llega a Marco por Telegram con el texto y el
-// botón «Ya está en TikTok». YouTube: Shorts por Upload-Post (plan gratis: 10 por mes). TikTok y YouTube, solo videos.
+// momento. Facebook: la página, automático. TikTok y YouTube Shorts: automáticos por Upload-Post, solo videos. Si
+// TikTok no está conectado, el video le llega a Marco por Telegram con el texto y el botón «Ya está en TikTok».
 
 type Red = PublicacionEnRed['red']
 
@@ -15,11 +15,12 @@ const RED: Record<Red, { nombre: string; icono: React.ComponentType<{ className?
   youtube: { nombre: 'YouTube', icono: Youtube, color: '#ff0000', accion: 'Subir ahora' },
 }
 
-function Fila({ red, fila, publicadoEnInstagram, contenidoId }: {
-  red: Red; fila: PublicacionEnRed | undefined; publicadoEnInstagram: boolean; contenidoId: string
+function Fila({ red, fila, publicadoEnInstagram, contenidoId, tiktokConectado }: {
+  tiktokConectado: boolean; red: Red; fila: PublicacionEnRed | undefined; publicadoEnInstagram: boolean; contenidoId: string
 }) {
   const publicar = usePublicarEnRed()
-  const { nombre, icono: Icono, color, accion } = RED[red]
+  const { nombre, icono: Icono, color } = RED[red]
+  const accion = red === 'tiktok' && tiktokConectado ? 'Subir ahora' : RED[red].accion
   const pedir = () => publicar.mutate({ contenidoId, red }, {
     onSuccess: (r) => toast.success(
       r.estado === 'publicado' ? `Publicado en ${nombre}.`
@@ -49,7 +50,7 @@ function Fila({ red, fila, publicadoEnInstagram, contenidoId }: {
   } else if (fila?.estado === 'procesando') {
     cuerpo = <span className="flex items-center gap-1 text-zinc-600 dark:text-zinc-400"><Loader2 className="h-3 w-3 animate-spin" /> {nombre} está procesando el video</span>
   } else if (fila?.estado === 'pendiente') {
-    cuerpo = <><span className="text-zinc-700 dark:text-zinc-300">Te llegó por Telegram para subirlo a TikTok.</span>{boton('Reenviar', Send)}</>
+    cuerpo = <><span className="text-zinc-700 dark:text-zinc-300">Te llegó por Telegram para subirlo a TikTok.</span>{boton(tiktokConectado ? 'Todavía no está: subirlo ahora' : 'Reenviar', Send)}</>
   } else if (fila?.estado === 'error' || fila?.estado === 'omitido') {
     cuerpo = (
       <>
@@ -90,14 +91,14 @@ export function OtrasRedesDeContenido({ contenidoId, publicadoEnInstagram, esVid
     return (
       <p className="text-[11.5px] text-zinc-600 dark:text-zinc-400">
         Cuando salga en Instagram, va también a {disponibles.map((r) => RED[r].nombre).join(', ').replace(/, ([^,]*)$/, ' y $1')}
-        {disponibles.includes('tiktok') ? ' (TikTok te llega por Telegram para subirlo)' : ''}.
+        {disponibles.includes('tiktok') && !redes.tiktok ? ' (TikTok te llega por Telegram para subirlo)' : ''}.
       </p>
     )
   }
   return (
     <div className="space-y-1.5">
       {disponibles.map((red) => (
-        <Fila key={red} red={red} fila={filas.find((f) => f.red === red)} publicadoEnInstagram={publicadoEnInstagram} contenidoId={contenidoId} />
+        <Fila key={red} red={red} tiktokConectado={!!redes.tiktok} fila={filas.find((f) => f.red === red)} publicadoEnInstagram={publicadoEnInstagram} contenidoId={contenidoId} />
       ))}
     </div>
   )

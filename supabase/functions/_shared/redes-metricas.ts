@@ -12,7 +12,7 @@ import type { Admin } from './instagram-contenidos.ts'
 import { ahoraEnArgentina, igGraph } from './instagram.ts'
 import { fb, leerInsights, seguidoresFacebook } from './redes-facebook.ts'
 import { conexionRed } from './redes-contenidos.ts'
-import { numerosYoutube, suscriptoresYoutube, uploadPostConfig } from './redes-uploadpost.ts'
+import { cuentaTiktok, numerosYoutube, suscriptoresYoutube, uploadPostConfig } from './redes-uploadpost.ts'
 
 const DIAS = 60
 const MAX_PUBLICACIONES = 120
@@ -30,7 +30,7 @@ export interface Numeros {
 }
 
 interface Publicacion {
-  red: 'instagram' | 'facebook' | 'youtube'
+  red: 'instagram' | 'facebook' | 'youtube' | 'tiktok'
   externo_id: string
   contenido_id: string | null
   tipo: string
@@ -161,6 +161,7 @@ export interface ResumenMetricas {
   instagram: number
   facebook: number
   youtube: number
+  tiktok: number
   seguidores: Record<string, number | null>
   /** Redes donde faltan permisos para vistas y alcance (hay que reconectar con la configuración nueva). */
   sin_insights: string[]
@@ -170,7 +171,7 @@ export interface ResumenMetricas {
 export async function recolectarMetricas(admin: Admin): Promise<ResumenMetricas> {
   const fecha = ahoraEnArgentina(new Date()).fecha
   const desde = Date.now() - DIAS * 86400_000
-  const resumen: ResumenMetricas = { fecha, instagram: 0, facebook: 0, youtube: 0, seguidores: {}, sin_insights: [], errores: [] }
+  const resumen: ResumenMetricas = { fecha, instagram: 0, facebook: 0, youtube: 0, tiktok: 0, seguidores: {}, sin_insights: [], errores: [] }
   const pubs: Publicacion[] = []
 
   // ── Instagram ──
@@ -271,12 +272,13 @@ export async function recolectarMetricas(admin: Admin): Promise<ResumenMetricas>
     }
   }
 
-  // ── YouTube (por Upload-Post): solo lo que subió MR System ──
+  // ── YouTube y TikTok (por Upload-Post): solo lo que subió MR System ──
   const up = uploadPostConfig()
-  if (up) {
+  for (const red of up ? (['youtube', 'tiktok'] as const) : []) {
+    if (!up) break
     const { data, error } = await admin.from('contenido_redes')
       .select('contenido_id, externo_id, url, publicado_at, contenidos(titulo)')
-      .eq('red', 'youtube').eq('estado', 'publicado').not('externo_id', 'is', null)
+      .eq('red', red).eq('estado', 'publicado').not('externo_id', 'is', null)
       .gte('publicado_at', new Date(desde).toISOString()).limit(100)
     if (error) throw error
     const filas = (data ?? []) as unknown as {
@@ -284,23 +286,24 @@ export async function recolectarMetricas(admin: Admin): Promise<ResumenMetricas>
     }[]
     await enLotes(filas, async (f) => {
       const p: Publicacion = {
-        red: 'youtube', externo_id: f.externo_id, contenido_id: f.contenido_id, tipo: 'video', url: f.url,
+        red, externo_id: f.externo_id, contenido_id: f.contenido_id, tipo: 'video', url: f.url,
         texto: f.contenidos?.titulo ?? null, miniatura: null, publicado_at: f.publicado_at, numeros: { datos: {} },
       }
       try {
-        const n = await numerosYoutube(up, f.externo_id)
-        p.numeros = { vistas: n.vistas, me_gusta: n.me_gusta, comentarios: n.comentarios, datos: { upload_post: n.datos } }
+        const n = await numerosYoutube(up, f.externo_id, red)
+        p.numeros = { vistas: n.vistas, me_gusta: n.me_gusta, comentarios: n.comentarios, compartidos: n.compartidos, datos: { upload_post: n.datos } }
       } catch (e) {
         p.numeros.datos = { error: e instanceof Error ? e.message.slice(0, 200) : String(e) }
       }
       pubs.push(p)
     })
     try {
-      const s = await suscriptoresYoutube(up)
-      resumen.seguidores.youtube = s
-      if (s != null) await admin.from('redes_seguidores').upsert({ red: 'youtube', fecha, cuenta: up.user, seguidores: s }, { onConflict: 'red,fecha' })
+      if (red === 'tiktok' && !(await cuentaTiktok(up))) continue
+      const s = await suscriptoresYoutube(up, red)
+      resumen.seguidores[red] = s
+      if (s != null) await admin.from('redes_seguidores').upsert({ red, fecha, cuenta: up.user, seguidores: s }, { onConflict: 'red,fecha' })
     } catch (e) {
-      resumen.errores.push(`suscriptores de YouTube: ${e instanceof Error ? e.message : e}`)
+      resumen.errores.push(`seguidores de ${red}: ${e instanceof Error ? e.message : e}`)
     }
   }
 
@@ -331,5 +334,6 @@ export async function recolectarMetricas(admin: Admin): Promise<ResumenMetricas>
   resumen.instagram = pubs.filter((p) => p.red === 'instagram').length
   resumen.facebook = pubs.filter((p) => p.red === 'facebook').length
   resumen.youtube = pubs.filter((p) => p.red === 'youtube').length
+  resumen.tiktok = pubs.filter((p) => p.red === 'tiktok').length
   return resumen
 }

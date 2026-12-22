@@ -3,7 +3,7 @@
 // Lectura de las respuestas de Upload-Post (supabase/functions/_shared/redes-uploadpost.ts): el formato exacto de
 // estado y métricas de YouTube no está documentado en detalle, así que se busca tolerante.
 import { describe, expect, it } from 'vitest'
-import { buscar, leerEstado, parteYoutube } from '../../../supabase/functions/_shared/redes-uploadpost'
+import { buscar, formTiktok, leerEstado, parteYoutube } from '../../../supabase/functions/_shared/redes-uploadpost'
 
 describe('parteYoutube', () => {
   it('encuentra YouTube en results como lista, como objeto o en la raíz', () => {
@@ -34,4 +34,29 @@ describe('leerEstado', () => {
     const r = leerEstado({ status: 'failed', results: [{ platform: 'youtube', status: 'failed', success: false, message: 'quota' }] })
     expect(r).toEqual({ estado: 'error', error: 'YouTube no lo aceptó: quota' })
   })
+})
+
+describe('TikTok por Upload-Post (22/12/2026)', () => {
+  const cfg = { key: 'k', user: 'default' }
+  it('publica directo, con el texto entero, y avisa si lo hizo la IA', () => {
+    const f = formTiktok(cfg, { videoUrl: 'https://x/v.mp4', texto: 'a'.repeat(2300), hechoConIa: true })
+    expect(f.getAll('platform[]')).toEqual(['tiktok'])
+    expect(f.get('post_mode')).toBe('DIRECT_POST')
+    expect(f.get('is_aigc')).toBe('true')
+    expect(f.get('disable_inbox_fallback')).toBe('true')
+    expect(String(f.get('title'))).toHaveLength(2200)
+    expect(formTiktok(cfg, { videoUrl: 'v', texto: 't', hechoConIa: false }).get('is_aigc')).toBe('false')
+  })
+  it('lee el estado de TikTok, no el de otra red, y no inventa un link de YouTube', () => {
+    const r = { status: 'completed', results: [
+      { platform: 'youtube', success: false, message: 'x' }, { platform: 'tiktok', success: true, post_id: '7401234567890123456' }] }
+    expect(leerEstado(r, 'tiktok')).toEqual({ estado: 'publicado', url: null, videoId: '7401234567890123456' })
+    expect(leerEstado({ status: 'failed', results: [{ platform: 'tiktok', success: false, message: 'tope' }] }, 'tiktok'))
+      .toEqual({ estado: 'error', error: 'TikTok no lo aceptó: tope' })
+  })
+})
+
+it('el motivo de un error se busca en cualquiera de sus campos', () => {
+  expect(leerEstado({ status: 'failed', results: [{ platform: 'youtube', success: false, error: 'quotaExceeded' }] }))
+    .toEqual({ estado: 'error', error: 'YouTube no lo aceptó: quotaExceeded' })
 })

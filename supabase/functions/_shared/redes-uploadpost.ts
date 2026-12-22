@@ -1,6 +1,6 @@
-// YouTube Shorts por Upload-Post (upload-post.com): un servicio con la app de YouTube ya auditada, así los videos salen
-// públicos (una app propia sin auditar los deja bloqueados como privados). Plan gratis: 10 subidas por mes; el tope lo
-// controla redes-contenidos.ts con UPLOAD_POST_MAX_MES.
+// YouTube Shorts y TikTok por Upload-Post (upload-post.com): un servicio con las apps ya auditadas, así los videos salen
+// públicos (una app propia sin auditar los deja bloqueados como privados). Plan Basic desde el 22/12/2026: sin tope
+// mensual; por cuenta y por día, 30 en YouTube y 15 en TikTok. TikTok no está en el plan gratis.
 //
 // Secretos: UPLOAD_POST_API_KEY (la carga Marco) y UPLOAD_POST_USER (el nombre del perfil en Upload-Post, no es secreto).
 // Docs: https://docs.upload-post.com/api/upload-video, /api/upload-status y /api/get-analytics.
@@ -69,6 +69,39 @@ export async function subirAYoutube(cfg: UploadPost, p: PedidoYoutube): Promise<
   return r.request_id
 }
 
+export interface PedidoTiktok {
+  videoUrl: string
+  /** El texto entero del video, con los hashtags. */
+  texto: string
+  /** Lo armó la fábrica (dibujos, 3D o voz generada): TikTok pide avisarlo. */
+  hechoConIa: boolean
+}
+
+export function formTiktok(cfg: UploadPost, p: PedidoTiktok): FormData {
+  const f = new FormData()
+  f.append('user', cfg.user)
+  f.append('platform[]', 'tiktok')
+  f.append('video', p.videoUrl)
+  f.append('title', Array.from(p.texto).slice(0, 2200).join(''))
+  f.append('post_mode', 'DIRECT_POST')
+  // Sin esto, si TikTok llega a su tope de cuentas activas el video queda en borradores y figura como publicado.
+  f.append('disable_inbox_fallback', 'true')
+  f.append('is_aigc', String(p.hechoConIa))
+  f.append('async_upload', 'true')
+  return f
+}
+
+/** Pide la subida a TikTok (asíncrona). Devuelve el request_id para seguirla. */
+export async function subirATiktok(cfg: UploadPost, p: PedidoTiktok): Promise<string> {
+  const r = await llamar<{ request_id?: string }>(cfg, '/upload', { method: 'POST', body: formTiktok(cfg, p) })
+  if (!r.request_id) throw new UploadPostError('Upload-Post no devolvió el número de pedido.')
+  return r.request_id
+}
+
+/** Redes que salen por Upload-Post. */
+export type RedUp = 'youtube' | 'tiktok'
+const NOMBRE_UP: Record<RedUp, string> = { youtube: 'YouTube', tiktok: 'TikTok' }
+
 export type EstadoYoutube =
   | { estado: 'procesando' }
   | { estado: 'publicado'; url: string | null; videoId: string | null }
@@ -89,45 +122,47 @@ export function buscar(obj: unknown, claves: string[], tipo: 'string' | 'number'
   return null
 }
 
-/** La parte de YouTube de una respuesta (results: [{platform:'youtube'…}] o { youtube: … }); si no, toda. */
-export function parteYoutube(r: unknown): unknown {
-  const o = r as { results?: unknown; youtube?: unknown } | null
-  if (o?.youtube) return o.youtube
+/** La parte de una red en una respuesta (results: [{platform:'youtube'…}] o { youtube: … }); si no, toda. */
+export function parteYoutube(r: unknown, red: RedUp = 'youtube'): unknown {
+  const o = r as { results?: unknown; youtube?: unknown; tiktok?: unknown } | null
+  if (o?.[red]) return o[red]
   const lista = Array.isArray(o?.results) ? o.results : o?.results && typeof o.results === 'object' ? Object.values(o.results) : []
-  return (lista as { platform?: string }[]).find((x) => x?.platform === 'youtube') ?? r
+  return (lista as { platform?: string }[]).find((x) => x?.platform === red) ?? r
 }
 
-export function leerEstado(r: { status?: string; message?: string; results?: unknown }): EstadoYoutube {
-  const yt = parteYoutube(r) as { status?: string; success?: boolean; message?: string } | null
+export function leerEstado(r: { status?: string; message?: string; results?: unknown }, red: RedUp = 'youtube'): EstadoYoutube {
+  const yt = parteYoutube(r, red) as { status?: string; success?: boolean; message?: string } | null
   const st = yt?.status ?? r.status
   if (st === 'failed' || yt?.success === false) {
-    return { estado: 'error', error: `YouTube no lo aceptó: ${String(yt?.message ?? r.message ?? 'sin detalle').slice(0, 300)}` }
+    return { estado: 'error', error: `${NOMBRE_UP[red]} no lo aceptó: ${String(buscar(yt, ['message', 'error_message', 'error', 'error_code', 'reason'], 'string') ?? r.message ?? 'sin detalle').slice(0, 300)}` }
   }
   if (st === 'completed' || r.status === 'completed') {
     const url = buscar(yt, ['post_url', 'url', 'video_url'], 'string') as string | null
     const videoId = (buscar(yt, ['platform_post_id', 'video_id', 'post_id'], 'string') as string | null)
       ?? url?.match(/(?:shorts\/|v=|youtu\.be\/)([\w-]{6,})/)?.[1] ?? null
+    if (red === 'tiktok') return { estado: 'publicado', url, videoId }
     return { estado: 'publicado', url: url ?? (videoId ? `https://www.youtube.com/shorts/${videoId}` : null), videoId }
   }
   return { estado: 'procesando' }
 }
 
-export async function estadoSubida(cfg: UploadPost, requestId: string): Promise<EstadoYoutube> {
+export async function estadoSubida(cfg: UploadPost, requestId: string, red: RedUp = 'youtube'): Promise<EstadoYoutube> {
   const r = await llamar<{ status?: string; message?: string; results?: unknown }>(
     cfg, `/uploadposts/status?request_id=${encodeURIComponent(requestId)}`,
   )
-  return leerEstado(r)
+  return leerEstado(r, red)
 }
 
-export interface NumerosYoutube { vistas: number | null; me_gusta: number | null; comentarios: number | null; datos: unknown }
+export interface NumerosYoutube { vistas: number | null; me_gusta: number | null; comentarios: number | null; compartidos: number | null; datos: unknown }
 
-export async function numerosYoutube(cfg: UploadPost, requestId: string): Promise<NumerosYoutube> {
-  const r = await llamar<unknown>(cfg, `/uploadposts/post-analytics/${encodeURIComponent(requestId)}?platform=youtube`)
-  const yt = parteYoutube(r)
+export async function numerosYoutube(cfg: UploadPost, requestId: string, red: RedUp = 'youtube'): Promise<NumerosYoutube> {
+  const r = await llamar<unknown>(cfg, `/uploadposts/post-analytics/${encodeURIComponent(requestId)}?platform=${red}`)
+  const yt = parteYoutube(r, red)
   return {
     vistas: buscar(yt, ['views', 'view_count', 'viewCount'], 'number') as number | null,
     me_gusta: buscar(yt, ['likes', 'like_count', 'likeCount'], 'number') as number | null,
     comentarios: buscar(yt, ['comments', 'comment_count', 'commentCount'], 'number') as number | null,
+    compartidos: buscar(yt, ['shares', 'share_count', 'shareCount'], 'number') as number | null,
     datos: yt,
   }
 }
@@ -140,6 +175,14 @@ export async function canalYoutube(cfg: UploadPost): Promise<{ canal: string | n
   const yt = r.profile?.social_accounts?.youtube as { display_name?: string; username?: string; handle?: string } | string | null | undefined
   const canal = yt && typeof yt === 'object' ? (yt.display_name ?? yt.handle ?? yt.username ?? 'YouTube') : null
   return { canal, plan: typeof r.plan === 'string' ? r.plan : null }
+}
+
+/** La cuenta de TikTok conectada en el perfil de Upload-Post, o null si falta conectarla. */
+export async function cuentaTiktok(cfg: UploadPost): Promise<string | null> {
+  const r = await llamar<{ profile?: { social_accounts?: Record<string, unknown> } }>(
+    cfg, `/uploadposts/users/${encodeURIComponent(cfg.user)}`,
+  )
+  return nombreRed(r.profile?.social_accounts?.tiktok)
 }
 
 /** Nombre visible de una red conectada en social_accounts (null o "" = agregada pero sin conectar). */
@@ -163,7 +206,7 @@ export async function perfilesUploadPost(cfg: UploadPost): Promise<{ plan: strin
   return { plan: typeof r.plan === 'string' ? r.plan : null, perfiles }
 }
 
-export async function suscriptoresYoutube(cfg: UploadPost): Promise<number | null> {
-  const r = await llamar<unknown>(cfg, `/analytics/${encodeURIComponent(cfg.user)}?platforms=youtube`)
-  return buscar(parteYoutube(r), ['followers', 'subscribers', 'subscriberCount'], 'number') as number | null
+export async function suscriptoresYoutube(cfg: UploadPost, red: RedUp = 'youtube'): Promise<number | null> {
+  const r = await llamar<unknown>(cfg, `/analytics/${encodeURIComponent(cfg.user)}?platforms=${red}`)
+  return buscar(parteYoutube(r, red), ['followers', 'subscribers', 'subscriberCount'], 'number') as number | null
 }

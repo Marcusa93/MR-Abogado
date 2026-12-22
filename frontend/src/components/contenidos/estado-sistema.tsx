@@ -17,7 +17,8 @@ interface Estado {
   piezas_mes: number
   conexiones: { red: string; cuenta: string | null; vence: string | null }[]
   youtube_mes: number
-  youtube_tope: number
+  /** null: sin tope mensual (plan Basic de Upload-Post desde el 22/12/2026). */
+  youtube_tope: number | null
   cola: { en_cola: number; en_fabrica: number; trabadas: number; armando: number; armando_viejas: number }
   fallas: { tipo: 'pieza' | 'red' | 'propuesta'; id: string; titulo: string; red?: string; error: string; cuando: string }[]
   metricas_ultima: string | null
@@ -65,7 +66,7 @@ export function EstadoSistema() {
 
   const linkedin = e.conexiones.find((c) => c.red === 'linkedin')
   const venceLi = linkedin?.vence ? diasHasta(linkedin.vence) : null
-  const cupoYt = e.youtube_tope - e.youtube_mes
+  const cupoYt = e.youtube_tope == null ? Infinity : e.youtube_tope - e.youtube_mes
   const trabado = e.cola.trabadas + e.cola.armando_viejas
   const metricasViejas = e.metricas_ultima ? Date.now() - new Date(e.metricas_ultima).getTime() > 36 * 3_600_000 : true
   const avisos = e.fallas.length + (venceLi != null && venceLi <= 10 ? 1 : 0) + (cupoYt <= 2 ? 1 : 0) + (trabado ? 1 : 0) + (metricasViejas ? 1 : 0)
@@ -106,9 +107,9 @@ export function EstadoSistema() {
         </Caja>
 
         <Caja icono={Youtube} titulo="Shorts del mes" tono={cupoYt <= 2 ? 'aviso' : 'ok'}>
-          <p className="text-[18px] font-extrabold tabular-nums text-zinc-900 dark:text-white">{e.youtube_mes} de {e.youtube_tope}</p>
+          <p className="text-[18px] font-extrabold tabular-nums text-zinc-900 dark:text-white">{e.youtube_mes}{e.youtube_tope != null && ` de ${e.youtube_tope}`}</p>
           <p className="text-[11.5px] text-zinc-500">
-            {cupoYt <= 0 ? 'Se terminó el cupo gratis de Upload-Post: los videos siguen en Instagram y TikTok.' : `Quedan ${cupoYt} en el plan gratis de Upload-Post.`}
+            {cupoYt === Infinity ? 'Sin tope mensual' : cupoYt <= 0 ? 'Se terminó el cupo del mes: los videos siguen en Instagram y TikTok.' : `Quedan ${cupoYt} este mes.`}
           </p>
         </Caja>
 

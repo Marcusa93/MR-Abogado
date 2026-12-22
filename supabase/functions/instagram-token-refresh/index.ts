@@ -26,7 +26,7 @@ import { IgError, leerCuenta, verificarAppMeta } from '../_shared/instagram.ts'
 import { type Admin, avisar } from '../_shared/instagram-contenidos.ts'
 import { AVISO_RECONECTAR_MENSAJE, AVISO_RECONECTAR_TITULO, completar } from '../_shared/instagram-textos.ts'
 import { recolectarMetricas } from '../_shared/redes-metricas.ts'
-import { canalYoutube, perfilesUploadPost, uploadPostConfig } from '../_shared/redes-uploadpost.ts'
+import { canalYoutube, cuentaTiktok, perfilesUploadPost, uploadPostConfig } from '../_shared/redes-uploadpost.ts'
 import { elegirPagina, fb, paginasAsignadas } from '../_shared/redes-facebook.ts'
 import { controlAnuncios, proponerAnuncios, verificarAnuncios } from '../_shared/anuncios.ts'
 
@@ -175,18 +175,20 @@ Deno.serve(async (req) => {
       const { canal } = await canalYoutube(up)
       // Todos los perfiles con sus redes: si YouTube quedó en otro perfil, se ve acá (solo nombres, nada secreto).
       const { plan, perfiles } = await perfilesUploadPost(up).catch(() => ({ plan: null, perfiles: [] }))
-      if (canal) {
+      const tiktok = await cuentaTiktok(up)
+      const conectadas = [['youtube', canal], ['tiktok', tiktok]].filter((x): x is [string, string] => !!x[1])
+      if (conectadas.length) {
         const admin: Admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false } })
         const { data: dir } = await admin.from('profiles').select('id').eq('rol', 'DIRECTOR').eq('activo', true)
           .order('created_at', { ascending: true }).limit(1).maybeSingle()
-        const { error } = await admin.from('social_connections').upsert({
-          user_id: (dir as { id: string } | null)?.id, provider: 'youtube', account_id: up.user, account_name: canal,
+        const { error } = await admin.from('social_connections').upsert(conectadas.map(([red, cuenta]) => ({
+          user_id: (dir as { id: string } | null)?.id, provider: red, account_id: up.user, account_name: cuenta,
           access_token: 'upload-post', refresh_token: null, expires_at: null, scope: 'upload-post',
           updated_at: new Date().toISOString(),
-        }, { onConflict: 'user_id,provider' })
-        if (error) return json(req, { ok: false, error: `No se pudo marcar YouTube como conectado: ${error.message}`, ...pistas })
+        })), { onConflict: 'user_id,provider' })
+        if (error) return json(req, { ok: false, error: `No se pudieron marcar las redes como conectadas: ${error.message}`, ...pistas })
       }
-      return json(req, { ok: true, perfil: up.user, canal_youtube: canal, plan, perfiles, ...pistas })
+      return json(req, { ok: true, perfil: up.user, canal_youtube: canal, cuenta_tiktok: tiktok, plan, perfiles, ...pistas })
     } catch (e) {
       return json(req, { ok: false, error: e instanceof Error ? e.message : String(e), ...pistas })
     }

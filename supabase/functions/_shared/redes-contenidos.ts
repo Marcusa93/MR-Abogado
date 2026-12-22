@@ -1,10 +1,10 @@
 // Publicar en las otras redes lo que ya salió en Instagram.
 //
 //   facebook  la página del estudio, automático (redes-facebook.ts; conexión en social_connections)
-//   tiktok    a mano: TikTok no aprueba apps que publiquen solo en las cuentas propias, así que el video le llega a
-//             Marco por el bot de contenidos con el texto listo para pegar y un botón «Ya está en TikTok» (callback
-//             tt_ok en telegram-contenido-webhook). La fila queda 'pendiente' hasta que lo toca.
-//   youtube   Shorts por Upload-Post (redes-uploadpost.ts), con tope mensual del plan gratis (UPLOAD_POST_MAX_MES, 10).
+//   tiktok    automático por Upload-Post si la cuenta está conectada en el perfil (22/12/2026). Si no lo está, a mano:
+//             el video le llega a Marco por el bot de contenidos con el texto listo para pegar y un botón «Ya está en
+//             TikTok» (callback tt_ok en telegram-contenido-webhook); la fila queda 'pendiente' hasta que lo toca.
+//   youtube   Shorts por Upload-Post (redes-uploadpost.ts). UPLOAD_POST_MAX_MES pone un tope mensual (0 = sin tope).
 // TikTok y YouTube reciben solo los videos (reels y video largo), no historias ni placas.
 //
 // instagram-programados lo corre después de publicar en Instagram: toma lo publicado en Instagram en las últimas 48
@@ -20,7 +20,7 @@ import {
 import { armarCaption, IgError } from './instagram.ts'
 import { avisar as avisarMarco, botonVer, codigo, textoAviso } from './avisos.ts'
 import { esVideoSinTerminar, publicarEnFacebook, terminarVideo } from './redes-facebook.ts'
-import { estadoSubida, subirAYoutube, type UploadPost, uploadPostConfig, UploadPostError } from './redes-uploadpost.ts'
+import { cuentaTiktok, estadoSubida, subirATiktok, subirAYoutube, type UploadPost, uploadPostConfig, UploadPostError } from './redes-uploadpost.ts'
 import { textoParaYoutube, videoSinCierre } from './youtube-textos.ts'
 
 export type Red = 'facebook' | 'tiktok' | 'youtube'
@@ -69,7 +69,7 @@ interface Bot { token: string; chat: number }
 
 type Contexto =
   | { red: 'facebook'; conn: ConexionRed }
-  | { red: 'tiktok'; bot: Bot }
+  | { red: 'tiktok'; bot: Bot | null; up: UploadPost | null }
   | { red: 'youtube'; up: UploadPost }
 
 /** Lo que hace falta para publicar en la red, o null si no está disponible. */
@@ -81,7 +81,9 @@ async function contexto(admin: Admin, red: Red): Promise<Contexto | null> {
   if (red === 'tiktok') {
     const chat = Number(Deno.env.get('TELEGRAM_MARCO_CHAT_ID') ?? '')
     const token = Deno.env.get('TELEGRAM_BOT_TOKEN')
-    return chat && token ? { red, bot: { token, chat } } : null
+    const bot = chat && token ? { token, chat } : null
+    const up = uploadPostConfig()
+    return bot || up ? { red, bot, up } : null
   }
   const up = uploadPostConfig()
   return up ? { red, up } : null
@@ -141,20 +143,30 @@ async function publicarEn(admin: Admin, supabaseUrl: string, ctx: Contexto, c: C
   }
   const video = await firmar(c.video_url!.trim())
   if (ctx.red === 'tiktok') {
+    // Si no se puede saber si la cuenta está conectada, falla y avisa: mandarlo a mano podría duplicarlo.
+    if (ctx.up && await cuentaTiktok(ctx.up)) {
+      const requestId = await subirATiktok(ctx.up, {
+        videoUrl: video, texto: armarCaption(c.cuerpo, c.hashtags) || c.titulo,
+        // reel_trabajo_id = grabación real de Marco o del estudio; el resto lo arma la fábrica.
+        hechoConIa: !c.reel_trabajo_id,
+      })
+      return { estado: 'procesando', procesoId: requestId }
+    }
+    if (!ctx.bot) throw new UploadPostError('TikTok no está conectado en Upload-Post.')
     await mandarParaTikTok(ctx.bot, c, video)
     return { estado: 'a_mano' }
   }
-  // YouTube: tope del plan gratis de Upload-Post.
-  const tope = Number(Deno.env.get('UPLOAD_POST_MAX_MES') ?? '10') || 10
+  // YouTube: tope mensual opcional (con el plan gratis eran 10; el Basic no tiene).
+  const tope = Number(Deno.env.get('UPLOAD_POST_MAX_MES') ?? '0') || Infinity
   const inicioMes = new Date(new Date().toISOString().slice(0, 7) + '-01T03:00:00Z').toISOString()
   const { count } = await admin.from('contenido_redes').select('id', { count: 'exact', head: true })
     .eq('red', 'youtube').in('estado', ['publicado', 'procesando']).gte('created_at', inicioMes)
   if ((count ?? 0) >= tope) {
-    return { estado: 'omitido', motivo: `Ya se subieron ${tope} videos este mes, el máximo del plan gratis de Upload-Post.` }
+    return { estado: 'omitido', motivo: `Ya se subieron ${tope} videos este mes, el tope de UPLOAD_POST_MAX_MES.` }
   }
   // Los capítulos de «Los casos de Martín» van primero (05/12/2026): un video que no es capítulo solo usa el cupo que
   // sobra después de reservar los capítulos programados que faltan este mes.
-  const reserva = await capitulosPorSubir(admin, c.id)
+  const reserva = tope === Infinity ? null : await capitulosPorSubir(admin, c.id)
   if (reserva !== null && (count ?? 0) + reserva >= tope) {
     return { estado: 'omitido', motivo: `El cupo de Shorts del mes queda para los ${reserva} capítulos de Los casos de Martín que faltan.` }
   }
@@ -201,8 +213,8 @@ async function terminarEn(ctx: Contexto, procesoId: string, f: FilaProceso): Pro
       throw e
     }
   }
-  if (ctx.red === 'youtube') {
-    const st = await estadoSubida(ctx.up, procesoId)
+  if (ctx.up) {
+    const st = await estadoSubida(ctx.up, procesoId, ctx.red)
     if (st.estado === 'procesando') return null
     if (st.estado === 'error') throw new UploadPostError(st.error)
     // externo_id = el pedido de Upload-Post: con él se piden después las métricas.
@@ -371,7 +383,7 @@ export async function publicarUnoEnRed(admin: Admin, supabaseUrl: string, conten
   const ctx = await contexto(admin, red)
   if (!ctx) {
     const que = red === 'youtube' ? 'Falta conectar Upload-Post (UPLOAD_POST_API_KEY y UPLOAD_POST_USER).'
-      : red === 'tiktok' ? 'Falta el bot de contenidos de Telegram.' : 'Facebook no está conectado. Conectalo desde Contenidos › Resultados.'
+      : red === 'tiktok' ? 'Falta conectar TikTok en Upload-Post (o el bot de Telegram para mandarlo a mano).' : 'Facebook no está conectado. Conectalo desde Contenidos › Resultados.'
     return { contenido_id: contenidoId, red, estado: 'error', error: que }
   }
   const { data, error } = await admin.from('contenidos').select(COLUMNAS_CONTENIDO).eq('id', contenidoId).maybeSingle()

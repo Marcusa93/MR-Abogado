@@ -208,11 +208,14 @@ en `CLAUDE.md`.
   7:00 y 20:00 AR) → `redes_publicaciones` (toda la cuenta, también lo subido desde el celular), `redes_metricas` (una foto
   por día), `redes_seguidores`; vista `redes_resultados`; pestaña «Resultados» de Contenidos. Vistas, alcance y guardados
   piden `instagram_manage_insights`/`read_insights`. TikTok no aprueba apps que solo publican en cuentas propias, y
-  YouTube deja privados los videos de proyectos sin auditar (docs/redes): Marco eligió lo gratis. **TikTok a mano**: el
-  video le llega por el bot de contenidos con el texto y el botón «Ya está en TikTok» (callback `tt_ok`). **YouTube**:
+  YouTube deja privados los videos de proyectos sin auditar (docs/redes): Marco eligió lo gratis. **TikTok (22/12/2026, plan
+  Basic de Upload-Post)**: sale solo si la cuenta está conectada en el perfil `default` de Upload-Post (`cuentaTiktok` lo mira
+  en cada envío), con `is_aigc` en lo que arma la fábrica (`reel_trabajo_id` nulo) y sin él en lo que graba Marco. Sin cuenta
+  conectada, el video le llega por el bot de contenidos con el texto y el botón «Ya está en TikTok» (callback `tt_ok`).
+  Métricas y seguidores de TikTok entran con las de YouTube. **YouTube**:
   Shorts por Upload-Post (`_shared/redes-uploadpost.ts`, secretos `UPLOAD_POST_API_KEY` y `UPLOAD_POST_USER`, tope
-  `UPLOAD_POST_MAX_MES` = 10 del plan gratis; `instagram-token-refresh` con `{ "verificar_upload_post": true }` comprueba
-  la clave, lista los perfiles y marca YouTube conectado; el canal está en el perfil `default`). TikTok y YouTube reciben
+  mensual opcional `UPLOAD_POST_MAX_MES`, 0 = sin tope desde el Basic; `instagram-token-refresh` con `{ "verificar_upload_post": true }` comprueba
+  la clave, lista los perfiles y marca YouTube y TikTok conectados; el canal está en el perfil `default`). TikTok y YouTube reciben
   solo videos. `REDES_PUBLICAR_ACTIVO` es `true` o la lista de redes que salen solas (01/12/2026: `tiktok,youtube`). Al
   sumar una red, la fase 3 toma lo publicado en Instagram en las últimas 48 h: lo que no deba salir va a
   `contenidos.redes_omitidas` antes de prenderla.

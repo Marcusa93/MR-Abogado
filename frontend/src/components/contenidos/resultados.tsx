@@ -93,7 +93,7 @@ function Conexiones() {
       {fila('linkedin', !liOk
         ? <button type="button" onClick={conectarLinkedIn} className="btn btn-secondary btn-sm shrink-0">{redes.linkedin ? 'Reconectar' : 'Conectar'}</button>
         : undefined)}
-      {fila('tiktok', undefined, 'A mano: el video llega por Telegram')}
+      {fila('tiktok', undefined, redes.tiktok ? undefined : 'A mano: el video llega por Telegram')}
       {fila('youtube', undefined, redes.youtube ? undefined : 'Falta conectar Upload-Post')}
     </ul>
   )
