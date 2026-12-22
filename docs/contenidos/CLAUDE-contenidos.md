@@ -235,6 +235,20 @@ en `CLAUDE.md`.
   `rankingResultados`). «Cómo nos conoció»: `consultas.origen` (no `canal`, que en la agenda es el tipo de reunión);
   `ingesta-web` lo completa desde `origen_web.fuente`; cuadro en Contenidos › Resultados. El WhatsApp de la respuesta
   automática de Instagram ya trae «Hola, los vi en Instagram.».
+- **Guiones en selfie (22/12/2026, Marco: «algo para grabar fácil, sin trípode, sin tantas tomas, reflexivo»):** de los 8
+  guiones por tomas enviados desde el 01/12 no se grabó ninguno. `guiones_semana` manda ahora 5 tarjetas (`_shared/selfie-core.ts`,
+  testeado en `selfie-core.test.ts`): una sola toma, la primera frase para decir tal cual, dos o tres ideas y el cierre. Una
+  por eje (`EJES_SELFIE`: tribunales, injusticias, IA y derecho, IA en gobiernos locales, oficio). La IA no inventa
+  anécdotas: las pide entre corchetes. El guion guarda `modo: 'selfie'`; `hojaDeRodaje` devuelve una toma y al llegar el
+  video se arma el reel solo. Los guiones viejos siguen por tomas. Muestra sin mandar ni guardar: `{ "sin_enviar": true }`.
+- **Colaboración con la cuenta personal (22/12/2026):** @marquitorossi (personal, 22,9 mil seguidores) y @marcorossi.estudio
+  (1.031) van en colaboración en los reels que graba Marco (`reel_trabajo_id`); Martín, carruseles e historias, solo del
+  estudio. Secreto `IG_COAUTORES=marquitorossi` (sin él no cambia nada). El sistema publica desde el estudio e invita;
+  Marco acepta en Instagram (le llega el link por Telegram). Si Instagram rechaza la invitación, el reel sale igual sin
+  coautor. Conectar la personal como segunda fila `instagram` de `social_connections` rompería la publicación y las
+  métricas, que toman la más nueva: antes hay que separar las cuentas. Los reels guardan además `datos.retencion`
+  (`ig_reels_avg_watch_time`, `reels_skip_rate`); Meta no documenta la unidad: mirarla con datos reales antes de mostrarla.
+  `problemasGancho` (selfie-core) frena primeras frases con pregunta, saludo, fórmula o largas; cada tarjeta trae hasta 3.
 - **Guías para descargar (02/12/2026):** «comentá DIGITAL y te la mando». Se piden en Contenidos › Guías o con
   `/guia …` en el bot de contenidos (público clientes o colegas, palabra clave opcional). **Entrevista antes de escribir
   (03/12/2026):** la IA le hace a Marco de 3 a 5 preguntas (tabla `guia_entrevistas`, `PREGUNTAS_SYSTEM`), por el bot
@@ -554,3 +568,11 @@ en `CLAUDE.md`.
   del Escenario, placa crema y cierre del logo pasó al celeste `#66ACCC` (el cierre hay que re-renderizarlo en la VPS).
   Afinado de cara en los reels de Marco: `vps/fabrica-reels/cara.mjs` + `afinar.py` (YuNet de OpenCV, 12 %,
   `AFINAR_CARA`), necesita `opencv-python-headless` en `/opt/recorte/venv` y `modelos/yunet.onnx`.
+- **Días vacíos en la tanda del sábado (22/12/2026):** la IA proponía las piezas justas y el filtro de temas repetidos
+  sacaba alguna sin pedir otra: el 19/12 no se guardó ninguna del feed y nadie se enteró. `proponerConPlan` pide una segunda
+  vuelta solo por lo que falta (`faltanteDelPlan`, `bloqueReemplazos`) y, si igual queda un hueco, avisa por Telegram. El número
+  de capítulo de Martín sale del orden de los días (`numeroDeCapitulo`): antes una temporada entera decía «CAP. 8».
+- **Respaldo para los días de Marco (22/12/2026):** su cara rinde 3,35 veces la mediana, así que `mundosDeLaSemana` le
+  reserva dos días por semana, que quedaban vacíos si no mandaba el video. Ahora esos días se proponen como reel de respaldo
+  (`planLote` con `respaldoMarco`) y, al programar un video suyo, `reservarLugarDeMarco` le da el primer día sin capítulo ni
+  carrusel y corre el respaldo al primer día libre. El pedido del video sale igual (no cuenta el respaldo).

@@ -176,7 +176,9 @@ export async function pedirVideoMarco(admin: Admin, o: { sinEnviar?: boolean; fo
   let proximo: string | undefined
   for (const f of dias.filter((x) => x > hoy && (o.forzar || x <= sumarDias(hoy, 2)))) {
     const { data } = await admin.from('contenidos').select('id').eq('categoria', 'instagram').is('deleted_at', null)
-      .in('estado', ['aprobado', 'publicado']).eq('publicar_el', f).neq('instagram_formato', 'historia').limit(1)
+      .in('estado', ['aprobado', 'publicado']).eq('publicar_el', f).neq('instagram_formato', 'historia')
+      // Un reel de respaldo no cuenta: el pedido sale igual y su video lo reemplaza.
+      .not('reel_trabajo_id', 'is', null).limit(1)
     if (!(data ?? []).length) { proximo = f; break }
   }
   if (!proximo) return { pedido: false, motivo: 'Los próximos días de Marco ya tienen pieza o no hay en los próximos dos días' }

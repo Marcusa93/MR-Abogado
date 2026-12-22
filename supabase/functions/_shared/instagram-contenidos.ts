@@ -14,9 +14,10 @@
 
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import {
-  CONTENEDOR_MAX_MIN, errorDeContenedor, estadoContenedor, IgError, publicarContenedor, publicarEnInstagram,
+  coautoresDe, CONTENEDOR_MAX_MIN, errorDeContenedor, estadoContenedor, IgError, publicarContenedor, publicarEnInstagram,
   type ResultadoInstagram,
 } from './instagram.ts'
+import { avisar as avisarMarco } from './avisos.ts'
 import { controlEstetico } from './estetica.ts'
 import { textoFreno } from './estetica-core.ts'
 import { ERROR_CONEXION_VENCIDA, ERROR_SIN_CONEXION } from './instagram-textos.ts'
@@ -32,7 +33,7 @@ const FIRMA_SEGUNDOS = 6 * 3600
 export const COLUMNAS_CONTENIDO =
   'id, titulo, categoria, estado, cuerpo, hashtags, imagen_url, video_url, publicar_el, publicar_hora, ' +
   'publicado_at, created_by, asignado_a, instagram_media_id, instagram_error, instagram_container_id, instagram_publicando_at, ' +
-  'instagram_formato, imagenes'
+  'instagram_formato, imagenes, reel_trabajo_id'
 
 export interface ContenidoRow {
   id: string
@@ -55,6 +56,7 @@ export interface ContenidoRow {
   instagram_formato: string | null
   /** Placas del carrusel, en orden (instagram_formato 'carrusel'). */
   imagenes: string[] | null
+  reel_trabajo_id: string | null
 }
 
 export interface ConexionInstagram {
@@ -140,6 +142,21 @@ async function guardarResultado(admin: Admin, id: string, r: ResultadoInstagram)
   }
 }
 
+/** Instagram no siempre avisa la invitación de coautor: se le manda a Marco el link para aceptarla. Nunca corta la publicación. */
+async function avisarColaboracion(admin: Admin, c: ContenidoRow, r: ResultadoInstagram) {
+  if (r.estado !== 'publicado') return
+  const coautores = coautoresDe(c, Deno.env.get('IG_COAUTORES'))
+  if (!coautores.length) return
+  try {
+    await avisarMarco({
+      tipo: 'publicada', formato: 'reel', id: c.id, titulo: c.titulo, estado: 'Publicado en Instagram',
+      lineas: [`Para que salga también en ${coautores.map((u) => `@${u}`).join(' y ')}, abrí el reel desde esa cuenta y aceptá la invitación.`, r.permalink ?? ''],
+    }, { admin, sinCosto: true })
+  } catch (e) {
+    console.error('[instagram] aviso de colaboración:', e instanceof Error ? e.message : e)
+  }
+}
+
 /** Marca "publicando". false si ya se publicó, hay un video en proceso u otro intento en curso. */
 async function tomar(admin: Admin, id: string): Promise<boolean> {
   const vencida = new Date(Date.now() - MARCA_VENCIDA_MIN * 60_000).toISOString()
@@ -183,8 +200,10 @@ export async function publicarContenido(
     const r = await publicarEnInstagram(c, conn!.access_token, conn!.account_id!, {
       resolverUrl: resolverUrlStorage(admin, supabaseUrl),
       esperarMs,
+      coautores: coautoresDe(c, Deno.env.get('IG_COAUTORES')),
     })
     await guardarResultado(admin, c.id, r)
+    await avisarColaboracion(admin, c, r)
     return r
   } catch (e) {
     const msg = mensaje(e)
@@ -236,6 +255,7 @@ export async function continuarContenido(
     if (!(data ?? []).length) return { estado: 'ocupado' }
     const r = await publicarContenedor(igId, token, containerId)
     await guardarResultado(admin, c.id, r)
+    await avisarColaboracion(admin, c, r)
     return r
   } catch (e) {
     const msg = mensaje(e)

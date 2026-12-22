@@ -199,6 +199,16 @@ export async function recolectarMetricas(admin: Admin): Promise<ResumenMetricas>
           interacciones: m.total_interactions ?? null,
         })
         p.numeros.datos = { ...p.numeros.datos, insights: m }
+        // Retención (22/12/2026): tiempo medio de visión y cuántos se van en los primeros 3 segundos. Van en un pedido
+        // aparte: Meta los marca «en desarrollo» y, si los rechaza, no se pierden los demás números.
+        if (p.tipo === 'reel') {
+          try {
+            const r = leerInsights(await igGraph<Parameters<typeof leerInsights>[0]>(`${p.externo_id}/insights`, ig.access_token, 'la retención', {
+              query: { metric: 'ig_reels_avg_watch_time,reels_skip_rate' },
+            }))
+            p.numeros.datos = { ...p.numeros.datos, retencion: r }
+          } catch (e) { console.warn('[redes] retención:', e instanceof Error ? e.message : e) }
+        }
       })
       if (!ok) resumen.sin_insights.push('instagram')
       pubs.push(...propias)

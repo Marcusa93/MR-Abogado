@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   describirMezcla, diaCorto, diasDelLote, esDiaSinFeed, MEZCLA_HISTORIAS, MEZCLA_LOTE, mezclaDePlan, planLote, turnoHistoria, propuestasMensaje, propuestasSystem,
   proximosDias, proximosHabiles, puntajeResultado, rankingResultados, type ResultadoPublicacion,
-  textoTelegramPropuesta, validarPropuestas,
+  bloqueReemplazos, faltanteDelPlan, numeroDeCapitulo, textoTelegramPropuesta, validarPropuestas,
 } from '../../../supabase/functions/_shared/propuestas-core.ts'
 import { claveFondo, ordenarFondos, type FondoStock } from '../../../supabase/functions/_shared/stock-orden.ts'
 
@@ -267,5 +267,41 @@ describe('validarPropuestas con ganchos y temas a evitar', () => {
     const v = validar2(crudo, '2026-12-05')
     expect(v.ok && v.propuestas.find((p) => p.formato === 'reel')?.gancho).toBe('error')
     expect(Object.keys(GANCHOS)).toContain('pregunta')
+  })
+})
+
+describe('días que quedan sin propuesta', () => {
+  const plan = {
+    feed: [{ fecha: '2026-12-23', formato: 'carrusel' as const }, { fecha: '2026-12-26', formato: 'reel' as const }],
+    historias: [{ fecha: '2026-12-23', hora: '10:00' }, { fecha: '2026-12-23', hora: '18:00' }],
+  }
+  it('sin propuestas falta todo; completo no falta nada', () => {
+    expect(faltanteDelPlan(plan, [])).toEqual(plan)
+    const todas = [...plan.feed.map((x) => ({ formato: x.formato, publicar_el: x.fecha, publicar_hora: '12:00' })),
+      ...plan.historias.map((x) => ({ formato: 'historia', publicar_el: x.fecha, publicar_hora: x.hora }))]
+    expect(mezclaDePlan(faltanteDelPlan(plan, todas))).toEqual([])
+  })
+  it('la pieza filtrada por repetida deja su día en la lista y el reemplazo lo ocupa', () => {
+    const feed = { feed: plan.feed, historias: [] }
+    const reel = { ...base, formato: 'reel', titulo: 'Sin contrato firmado también hay derechos' }
+    const v = validarPropuestas(j({ propuestas: [base, reel] }), HOY, feed, ['Qué te corresponde si te despiden'])
+    if (!v.ok) throw new Error(v.motivo)
+    const falta = faltanteDelPlan(feed, v.propuestas)
+    expect(falta.feed).toHaveLength(1)
+    const w = validarPropuestas(j({ propuestas: [{ ...base, titulo: 'Compraste algo y vino fallado' }] }), HOY, falta, [])
+    if (!w.ok) throw new Error(w.motivo)
+    expect(mezclaDePlan(faltanteDelPlan(feed, [...v.propuestas, ...w.propuestas]))).toEqual([])
+  })
+  it('el pedido de reemplazos nombra lo que no hay que repetir', () => {
+    expect(bloqueReemplazos(['Despido sin causa'])).toContain('- Despido sin causa')
+  })
+})
+
+describe('número de capítulo de Martín', () => {
+  it('va por día de salida aunque la temporada se fabrique junta', () => {
+    const filas = [['c', '2026-12-18'], ['a', '2026-12-08'], ['d', '2026-12-22'], ['b', '2026-12-11']]
+      .map(([contenido_id, publicar_el]) => ({ contenido_id, publicar_el }))
+    expect(['a', 'b', 'c', 'd'].map((x) => numeroDeCapitulo(filas, x))).toEqual([1, 2, 3, 4])
+    expect(numeroDeCapitulo(filas, 'nuevo')).toBe(5)
   })
 })

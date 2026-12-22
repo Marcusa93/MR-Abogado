@@ -8,6 +8,7 @@
 // Sin APIs de Deno: lo testea vitest desde frontend/src/test/grabaciones.test.ts.
 
 import { cabecera } from './aviso-core.ts'
+import { comoSelfie } from './selfie-core.ts'
 
 /** Lo que hace falta de un guion (Guion de guion-reel-core, que no se importa: trae Deno y el build del frontend lo lee). */
 export interface GuionParaGrabar {
@@ -17,9 +18,13 @@ export interface GuionParaGrabar {
   escenas: { a_camara: string; visual?: string }[]
   cierre: string
   cta: string
+  /** 'selfie' (22/12/2026, selfie-core.ts): una sola toma hablada con sus palabras. Sin modo, la hoja por tomas de antes. */
+  modo?: string
+  lugar?: string
 }
 
-export const GUIONES_POR_SEMANA = 2
+/** Tarjetas selfie por semana: para elegir las que salgan y grabarlas todas juntas. */
+export const GUIONES_POR_SEMANA = 5
 /** Telegram deja bajar archivos de hasta 20 MB por la API de bots. */
 export const MAX_MB_TELEGRAM = 20
 /** Un guion usado de una fuente no se repite en este lapso. */
@@ -60,7 +65,11 @@ const APOYO_POR_DEFECTO = [
 ]
 
 /** Las tomas del guion, en el orden en que se mandan: gancho, explicación, cierre y, al final, las de apoyo. */
-export function hojaDeRodaje(g: { hooks?: string[]; escenas?: { a_camara?: string; visual?: string }[]; cierre?: string; cta?: string }): TomaHoja[] {
+export function hojaDeRodaje(g: { hooks?: string[]; escenas?: { a_camara?: string; visual?: string }[]; cierre?: string; cta?: string; modo?: string; lugar?: string }): TomaHoja[] {
+  if (g.modo === 'selfie') {
+    const dice = [g.hooks?.[0], ...(g.escenas ?? []).map((e) => e.a_camara), g.cierre].map((x) => (x ?? '').trim()).filter(Boolean).join(' ')
+    return dice ? [{ n: 1, tipo: 'explicacion', dice, segundos: segundosDe(dice), como: comoSelfie(g.lugar) }] : []
+  }
   const tomas: TomaHoja[] = []
   const gancho = (g.hooks?.[0] ?? '').trim()
   if (gancho) {
@@ -108,6 +117,7 @@ export const segundosHoja = (tomas: TomaHoja[]) => tomas.filter((t) => t.tipo !=
 
 /** Texto del guion para leer en el teléfono antes de grabar: la hoja de rodaje (Telegram corta en 4096 caracteres). */
 export function textoGuionParaGrabar(g: GuionParaGrabar, i?: number, total?: number, id?: string | null): string {
+  if (g.modo === 'selfie') return textoTarjetaSelfie(g, i, total, id)
   const tomas = hojaDeRodaje(g)
   const habla = tomas.filter((t) => t.tipo !== 'apoyo').length
   const apoyo = tomas.length - habla
@@ -119,6 +129,19 @@ export function textoGuionParaGrabar(g: GuionParaGrabar, i?: number, total?: num
   // Si no entra, se acortan las indicaciones de cómo grabar (lo que dice no se toca).
   if (cuerpo.length > 4000) cuerpo = armar(tomas.map((t) => [nombreToma(t), t.dice ? `Dice: «${t.dice}»` : t.como].join('\n')))
   return cuerpo.length <= 4000 ? cuerpo : `${cuerpo.slice(0, 3996 - COMO_MANDARLO.length)}…\n\n${COMO_MANDARLO}`
+}
+
+/** Tarjeta selfie: entra en la pantalla del teléfono sin deslizar. */
+function textoTarjetaSelfie(g: GuionParaGrabar, i?: number, total?: number, id?: string | null): string {
+  const ideas = g.escenas.map((e) => e.a_camara.trim()).filter(Boolean)
+  return [
+    [cabecera({ tipo: 'guion', id }), `«${g.titulo}»`, `Para grabar${i && total ? ` · ${i}/${total}` : ''} · una sola toma, menos de un minuto`].join('\n'),
+    comoSelfie(g.lugar),
+    `EMPEZÁ CON ${g.hooks.length > 1 ? 'UNA DE ESTAS' : 'ESTO'}\n${g.hooks.map((h) => `· ${h.trim()}`).join('\n')}`,
+    `CONTALO CON TUS PALABRAS\n${ideas.map((x) => `· ${x}`).join('\n')}`,
+    g.cierre.trim() ? `TERMINÁ CON\n${g.cierre.trim()}` : '',
+    'Si te trabás, seguí: los silencios se cortan solos. Respondé a este mensaje con el video, mandado como video (no como archivo).',
+  ].filter(Boolean).join('\n\n').slice(0, 4000)
 }
 
 /** El número de toma escrito en el texto del video («2», «toma 2»), o null. */
@@ -139,6 +162,7 @@ export const faltanHablar = (tomas: TomaHoja[], recibidas: number[]) =>
 
 /** Respuesta a cada toma recibida. */
 export function textoTomaRecibida(toma: TomaHoja, tomas: TomaHoja[], recibidas: number[]): string {
+  if (tomas.length === 1) return 'Recibí el video: armo el reel y te lo mando para programar.'
   const faltan = tomas.filter((t) => !recibidas.includes(t.n))
   const habla = faltanHablar(tomas, recibidas)
   const linea = `Recibí la toma ${toma.n} (${NOMBRE_TOMA[toma.tipo].toLowerCase()}) · ${recibidas.length}/${tomas.length}.`

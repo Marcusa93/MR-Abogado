@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   ahoraEnArgentina, armarCaption, contarHashtags, contarMenciones, elegirMedia, extracto, firmarState,
   firmaWebhookValida, hmacSha256Hex, IG_GRAPH, IG_GRAPH_VERSION, IgError, leerState, mensajeGraph,
-  normalizarHashtags, palabrasClaveEn, publicarEnInstagram, STATE_VIGENCIA_MS, sumarDias, tocaPublicar,
+  normalizarHashtags, palabrasClaveEn, coautoresDe, publicarEnInstagram, STATE_VIGENCIA_MS, sumarDias, tocaPublicar,
   urlAutorizacion, canjearCode, cuentasAsignadas, suscribirWebhooks,
 } from '../../../supabase/functions/_shared/instagram.ts'
 import {
@@ -308,6 +308,35 @@ describe('publicarEnInstagram', () => {
     try {
       const r = await publicarEnInstagram({ video_url: 'https://x/v.mp4' }, 'tok', 'ig-1', { esperarMs: 0 })
       expect(r).toEqual({ estado: 'en_proceso', containerId: 'cont-2' })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('coautores: solo en los reels que grabó Marco, limpios y hasta 3', () => {
+    const reel = { video_url: 'https://x/v.mp4', reel_trabajo_id: 't1' }
+    expect(coautoresDe(reel, '@Marquitorossi, marquitorossi, no vale')).toEqual(['marquitorossi'])
+    expect(coautoresDe(reel, 'a,b,c,d')).toHaveLength(3)
+    expect(coautoresDe(reel, undefined)).toEqual([])
+    expect(coautoresDe({ video_url: 'https://x/v.mp4' }, 'marquitorossi')).toEqual([])
+    expect(coautoresDe({ ...reel, instagram_formato: 'historia' }, 'marquitorossi')).toEqual([])
+  })
+
+  it('reel en colaboración: invita al coautor y, si Instagram lo rechaza, crea el reel sin él', async () => {
+    const pedidos: (string | null)[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: URL | string, init?: RequestInit) => {
+      const u = new URL(String(url))
+      if (u.pathname.endsWith('/media')) {
+        const co = new URLSearchParams(String(init?.body)).get('collaborators')
+        pedidos.push(co)
+        return co ? respuesta({ error: { message: 'Invalid collaborator', code: 100 } }, 400) : respuesta({ id: 'cont-c' })
+      }
+      return respuesta({ status_code: 'IN_PROGRESS' })
+    }))
+    try {
+      const r = await publicarEnInstagram({ video_url: 'https://x/v.mp4' }, 'tok', 'ig-1', { esperarMs: 0, coautores: ['marquitorossi'] })
+      expect(r).toEqual({ estado: 'en_proceso', containerId: 'cont-c' })
+      expect(pedidos).toEqual(['["marquitorossi"]', null])
     } finally {
       vi.unstubAllGlobals()
     }

@@ -29,3 +29,12 @@ describe('propuestas con mundos', () => {
     }
   })
 })
+
+describe('respaldo de los días de Marco', () => {
+  it('con respaldo, de lunes a sábado no queda ningún día vacío', () => {
+    const semana = ['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03']
+    const mundos = mundosDeDias(semana, { marco: { n: 9, indice: 3.35 } })
+    expect(planLote(semana, new Set(), new Set(), 'feed', mundos, true).feed.map((x) => x.fecha)).toEqual(semana.slice(0, 6))
+    expect(planLote(semana, new Set(), new Set(), 'feed', mundos).feed).toHaveLength(4)
+  })
+})

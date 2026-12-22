@@ -112,10 +112,11 @@ import { ARCHIVO_SYSTEM, leerArchivo, resumenArchivo, type TableroArchivo } from
 import { ELENCO_STICK, FONDOS_STICK, leerStickman, OBJETOS_STICK, CARAS_STICK, POSES_STICK, resumenStick, segundosStick, STICKMAN_SYSTEM, type PiezaStick } from '../_shared/stickman-core.ts'
 import {
   DIAS_VENCE_PROPUESTA, diasDelLote, describirMezcla, diaCorto, type FuentesPropuestas, horaDefecto, MEZCLA_HISTORIAS, MEZCLA_LOTE, mezclaDePlan, type TipoLote, turnoHistoria,
-  bloqueTemporada, capitulosDePlan, CONTEXTO_SERIE_MARTIN, pasosDeCapitulo, diasDeTemporada, type PlanLote, planTemporada, FICCION_SERIE_MARTIN, planLote, propuestasMensaje, bloquePedido, leerPedido, pedidoSystem, planDePedido, type PedidoPropuestas, resumenPedido, propuestasSystem, rankingResultados, textoTelegramPropuesta, validarPropuestas,
+  bloqueTemporada, capitulosDePlan, CONTEXTO_SERIE_MARTIN, pasosDeCapitulo, diasDeTemporada, type PlanLote, planTemporada, FICCION_SERIE_MARTIN, planLote, propuestasMensaje, bloquePedido, leerPedido, pedidoSystem, planDePedido, type PedidoPropuestas, resumenPedido, propuestasSystem, faltanteDelPlan, bloqueReemplazos, numeroDeCapitulo, rankingResultados, textoTelegramPropuesta, validarPropuestas,
 } from '../_shared/propuestas-core.ts'
-import { generarGuion, type Guion, guionAContenidoRow } from '../_shared/guion-reel-core.ts'
+import { type Guion, guionAContenidoRow } from '../_shared/guion-reel-core.ts'
 import { contextoDeGuion, DIAS_SIN_REPETIR_FUENTE, GUIONES_POR_SEMANA, hojaDeRodaje, textoGuionParaGrabar } from '../_shared/grabaciones.ts'
+import { EJES_SELFIE, ejesDeLaSemana, leerTarjetas, pedidoSelfie, SELFIE_SYSTEM } from '../_shared/selfie-core.ts'
 import { botonesPiezaProgramada, programarPieza } from '../_shared/ritmo-contenidos.ts'
 import { avisar, type Aviso, cabecera, codigo, costoPieza, llevaPush, pushDeAviso, pushMarco, teclado, textoAviso, urlPieza } from '../_shared/avisos.ts'
 import {
@@ -1823,9 +1824,9 @@ function lugarDeToma(m: Mundo3d, i: number): string {
  */
 /** Número del capítulo de «Los casos de Martín»: los capítulos que ya tienen pieza, más este. */
 async function capituloMartin(admin: Admin, id: string): Promise<number> {
-  const { count } = await admin.from('contenido_propuestas').select('id', { count: 'exact', head: true })
-    .eq('serie', 'martin').not('contenido_id', 'is', null).neq('contenido_id', id)
-  return (count ?? 0) + 1
+  const { data } = await admin.from('contenido_propuestas').select('contenido_id, publicar_el, estado')
+    .eq('serie', 'martin').neq('estado', 'descartada').limit(500)
+  return numeroDeCapitulo((data ?? []) as { contenido_id: string | null; publicar_el: string | null }[], id)
 }
 
 async function videoEscenario(
@@ -2580,7 +2581,7 @@ async function avisarPropuestas(filas: PropuestaFila[], lote: string, aPedido?: 
   await avisar({
     tipo: 'propuesta', formato: 'Feed de la semana', titulo: aPedido ? `Lo que pediste: ${aPedido}` : null,
     estado: `Espera tu OK · ${filas.length} propuestas del ${diaCorto(filas[0]?.publicar_el)} al ${diaCorto(filas[filas.length - 1]?.publicar_el)}`,
-    lineas: [resumenFeed(filas), aPedido ? null : 'El jueves queda para el reel que grabás y el domingo, libre.',
+    lineas: [resumenFeed(filas), aPedido ? null : 'Si mandás un video tuyo, sale primero y el reel de ese día se corre. El domingo queda libre.',
       'Lo que aprobás se arma y se programa solo; cada pieza te llega antes de salir.'],
   }, { admin, esperaOk: true })
   for (const [i, f] of filas.entries()) {
@@ -2600,68 +2601,63 @@ async function avisarPropuestas(filas: PropuestaFila[], lote: string, aPedido?: 
 }
 
 /**
- * 'guiones_semana' (cron contenido-guiones, sábados 10:30 AR): GUIONES_POR_SEMANA guiones para que Marco grabe con el
- * celular. Salen de las notas de la web y los artículos aprobados sin guion en los últimos DIAS_SIN_REPETIR_FUENTE días
- * (si no hay, de los temas de las consultas, sin cifras), con el enfoque de lo que mejor anduvo en Instagram. Cada uno
- * llega por el bot de contenidos; respondiendo con el video, se corta en reels.
+ * 'guiones_semana' (cron contenido-guiones, sábados 10:30 AR): GUIONES_POR_SEMANA tarjetas para que Marco se grabe en
+ * selfie, una sola toma cada una (selfie-core.ts), una por eje. Cada una llega por el bot de contenidos; respondiendo
+ * con el video, se arma el reel. Con { sin_enviar: true } devuelve las tarjetas sin guardarlas ni mandarlas.
  */
-async function guionesSemana(req: Request, admin: Admin, autorId: string) {
+async function guionesSemana(req: Request, admin: Admin, autorId: string, sinEnviar = false) {
   const apiKey = Deno.env.get('OPENROUTER_API_KEY')
   if (!apiKey) return json(req, { error: 'OPENROUTER_API_KEY no configurada' }, 500)
   const bot = botContenidos()
-  if (!bot) return json(req, { error: 'Falta el bot de contenidos' }, 500)
+  if (!bot && !sinEnviar) return json(req, { error: 'Falta el bot de contenidos' }, 500)
   const { fecha: hoy } = ahoraEnArgentina(new Date())
   const f = await juntarFuentes(admin, hoy)
-
-  const { data: previos } = await admin.from('contenidos').select('notas_internas').eq('categoria', 'video_guion')
-    .gte('created_at', new Date(Date.now() - DIAS_SIN_REPETIR_FUENTE * 86_400_000).toISOString()).limit(300)
-  const usadas = new Set(((previos ?? []) as { notas_internas: string | null }[])
-    .map((p) => p.notas_internas?.match(/^Fuente: (.+)$/m)?.[1]?.trim()).filter(Boolean))
-  // Una nota, un artículo, una nota… sin las que ya tuvieron guion.
-  const notas = f.notas.filter((n) => !usadas.has(n.titulo))
-  const arts = f.articulos.filter((a) => !usadas.has(a.titulo))
-  const fuentes: { titulo: string; material: string }[] = []
-  for (let i = 0; fuentes.length < GUIONES_POR_SEMANA && (i < notas.length || i < arts.length); i++) {
-    if (notas[i]) fuentes.push({ titulo: notas[i].titulo, material: `${notas[i].titulo}\n\n${notas[i].texto}` })
-    if (arts[i] && fuentes.length < GUIONES_POR_SEMANA) fuentes.push({ titulo: arts[i].titulo, material: `${arts[i].titulo}\n\n${arts[i].texto}` })
-  }
-  for (const t of f.temasConsultas) {
-    if (fuentes.length >= GUIONES_POR_SEMANA) break
-    const titulo = `Consultas: ${t.tema}`
-    if (usadas.has(titulo)) continue
-    fuentes.push({
-      titulo,
-      material: `Tema frecuente en las consultas del estudio: ${t.tema}. Explicá qué hacer, qué juntar y cuándo consultar. Sin cifras, plazos ni artículos de ley.`,
-    })
-  }
-  if (!fuentes.length) return json(req, { ok: true, guiones: 0, motivo: 'Sin material nuevo' })
-
+  const { data: previos } = await admin.from('contenidos').select('titulo').eq('categoria', 'video_guion')
+    .gte('created_at', new Date(Date.now() - DIAS_SIN_REPETIR_FUENTE * 86_400_000).toISOString())
+    .order('created_at', { ascending: false }).limit(60)
   const { mejores } = rankingResultados(f.resultados ?? [])
-  const contexto = [
-    'Es para que Marco lo grabe solo, a cámara, con el celular: de 30 a 60 segundos, sin tomas que necesiten a otra persona.',
-    mejores.length ? `En Instagram anduvieron mejor: ${mejores.slice(0, 3).map((m) => `«${m.tema}»`).join(', ')}. Usá un enfoque igual de práctico.` : '',
-  ].filter(Boolean).join(' ')
+  const pedido = pedidoSelfie({
+    ejes: ejesDeLaSemana(GUIONES_POR_SEMANA, Math.floor(Date.parse(hoy) / (7 * 86_400_000))),
+    temas: f.temasConsultas.map((t) => t.tema),
+    mejores: mejores.slice(0, 5).map((m) => m.tema),
+    repetidos: [...((previos ?? []) as { titulo: string }[]).map((p) => p.titulo), ...f.recientes].slice(0, 50),
+  })
+  const bytes = estimateBytes(SELFIE_SYSTEM + pedido)
+  const guard = await checkLlmGuard(admin, autorId, FUNCTION_NAME, bytes)
+  if (!guard.ok) return json(req, { error: guard.error }, guard.status)
+  const res = await fetchOpenRouter(`${FUNCTION_NAME}-selfie`, OPENROUTER_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, 'HTTP-Referer': 'https://app.marcorossi.com.ar', 'X-Title': 'MR Abogado Contenidos' },
+    body: JSON.stringify({
+      model: MODELO.preciso, max_tokens: 4000, reasoning: RAZONAMIENTO_BAJO, response_format: { type: 'json_object' },
+      messages: [{ role: 'system', content: SELFIE_SYSTEM }, { role: 'user', content: pedido }],
+    }),
+  })
+  logLlmCall(admin, autorId, FUNCTION_NAME, bytes)
+  const contenido = res.ok ? (await res.json() as { choices?: { message?: { content?: string } }[] }).choices?.[0]?.message?.content ?? '' : ''
+  let crudo: unknown = null
+  try { crudo = JSON.parse(contenido.slice(contenido.indexOf('{'), contenido.lastIndexOf('}') + 1)) } catch { crudo = null }
+  const tarjetas = leerTarjetas(crudo, GUIONES_POR_SEMANA)
 
-  const hechos: { id: string; guion: Guion }[] = []
-  for (const fu of fuentes) {
-    const bytes = estimateBytes(fu.material + contexto)
-    const guard = await checkLlmGuard(admin, autorId, FUNCTION_NAME, bytes)
-    if (!guard.ok) break
-    const g = await generarGuion(fu.material, contexto, apiKey)
-    logLlmCall(admin, autorId, FUNCTION_NAME, bytes)
-    if (!g) continue
-    const fila = guionAContenidoRow(g, autorId, null, fu.material)
+  const hechos: { id: string; guion: Guion & { modo: string; lugar: string } }[] = []
+  for (const t of tarjetas) {
+    const g = {
+      tema: EJES_SELFIE.find((e) => e.id === t.eje)?.nombre ?? '', titulo: t.titulo, duracion_estimada: 'menos de un minuto',
+      hooks: t.ganchos, escenas: t.ideas.map((a_camara, i) => ({ n: i + 1, a_camara, visual: '', texto_pantalla: '' })),
+      cierre: t.cierre, cta: '', notas_edicion: '', modo: 'selfie', lugar: t.lugar,
+    }
+    if (sinEnviar) { hechos.push({ id: '', guion: g }); continue }
     const { data: ins, error } = await admin.from('contenidos')
-      .insert({ ...fila, notas_internas: [g.notas_edicion, `Fuente: ${fu.titulo}`].filter(Boolean).join('\n\n') })
-      .select('id').single()
+      .insert({ ...guionAContenidoRow(g, autorId, null, ''), notas_internas: `Selfie · ${g.tema}` }).select('id').single()
     if (error || !ins) { console.error(`[${FUNCTION_NAME}] guion:`, error?.message); continue }
     hechos.push({ id: (ins as { id: string }).id, guion: g })
   }
   if (!hechos.length) return json(req, { error: 'La IA no armó guiones que sirvan' }, 502)
+  if (sinEnviar || !bot) return json(req, { ok: true, tarjetas: hechos.map((h, i) => textoGuionParaGrabar(h.guion, i + 1, hechos.length)) })
 
   await avisar({
-    tipo: 'guion', estado: `${hechos.length} guiones para grabar esta semana`,
-    lineas: ['Cuando grabes uno, respondé a su mensaje con el video y te mando los reels para programar.'],
+    tipo: 'guion', estado: `${hechos.length} ideas para grabarte en selfie`,
+    lineas: ['Una sola toma cada una, sin trípode. Elegí las que te salgan y grabalas seguidas: con 15 minutos alcanza. Respondé a cada mensaje con su video y te mando el reel armado.'],
   }, { admin, sinCosto: true })
   for (const [i, h] of hechos.entries()) {
     const r = await fetch(`https://api.telegram.org/bot${bot.token}/sendMessage`, {
@@ -2768,13 +2764,13 @@ async function proponer(
   const dias = pedido ? [...new Set(pedido.piezas.map((x) => x.fecha))].sort() : diasDelLote(hoy, origen === 'auto')
   const ocupados = pedido ? { feed: new Set<string>(), historias: new Set<string>() } : await diasOcupadosLote(admin, dias)
   // Lo que dicen los números y el mundo de cada día (mundos-core.ts): el acento de color de la semana va con su mundo
-  // y el día de la cara de Marco no se propone (lo graba él). No en los pedidos a medida.
+  // y los días de la cara de Marco llevan un reel de respaldo, que se corre si manda su video. No en los pedidos a medida.
   const aprendizaje = pedido ? null : await aprendizajeParaPropuestas(admin).catch((e) => {
     console.error(`[${FUNCTION_NAME}] medición:`, e)
     return null
   })
   const mundos = pedido || tipo !== 'feed' ? {} : mundosDeDias(dias, aprendizaje?.rend ?? {})
-  const plan = pedido ? planDePedido(pedido) : planLote(dias, ocupados.feed, ocupados.historias, tipo, mundos)
+  const plan = pedido ? planDePedido(pedido) : planLote(dias, ocupados.feed, ocupados.historias, tipo, mundos, true)
   const motivoMundos = dias.length ? acentoDeLaSemana(lunesDe(dias[0]), aprendizaje?.rend ?? {}).motivo : ''
   const extra = pedido && indicaciones ? `\n${bloquePedido(indicaciones, pedido.temas)}`
     : [bloqueMundos(plan.feed, motivoMundos), aprendizaje?.bloque ?? ''].filter(Boolean).map((b) => `\n\n${b}`).join('')
@@ -2822,46 +2818,68 @@ async function proponerConPlan(
   const mezcla = mezclaDePlan(plan)
   if (!mezcla.length) return json(req, { ok: true, lote: null, propuestas: 0, motivo: 'Esos días ya tienen piezas o propuestas' })
   const fuentes = await juntarFuentes(admin, hoy)
-  const system = propuestasSystem(mezcla, capitulosDePlan(plan), plan.feed.flatMap((x) => x.mundo ? [x.mundo] : []))
   // Reparto por área (no en los pedidos a medida, donde manda lo que pide Marco).
   const reparto = evitarDado === null ? await repartoDelLote(admin, hoy, mezcla) : ''
-  const mensaje = propuestasMensaje(fuentes, dias) + (reparto ? `\n\n${reparto}` : '') + extra
-  const inputBytes = estimateBytes(system + mensaje)
-  const guard = await checkLlmGuard(admin, autorId, FUNCTION_NAME, inputBytes)
-  if (!guard.ok) return json(req, { error: guard.error }, guard.status)
-  const res = await fetchOpenRouter(`${FUNCTION_NAME}-propuestas`, OPENROUTER_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`,
-      'HTTP-Referer': 'https://app.marcorossi.com.ar', 'X-Title': 'MR Abogado Contenidos',
-    },
-    body: JSON.stringify({
-      model: MODELO.equilibrado,
-      messages: [{ role: 'system', content: system }, { role: 'user', content: mensaje }],
-      max_tokens: 10000,
-      reasoning: RAZONAMIENTO_BAJO,
-      response_format: { type: 'json_object' },
-    }),
-  })
-  logLlmCall(admin, autorId, FUNCTION_NAME, inputBytes)
-  if (!res.ok) {
-    console.error(`[${FUNCTION_NAME}] IA propuestas ${res.status}:`, (await res.text().catch(() => '')).slice(0, 300))
-    return json(req, { error: 'La IA no respondió. Probá de nuevo en un rato.' }, 502)
-  }
-  const d = await res.json() as { choices?: { message?: { content?: string } }[] }
   // Lo que habla de un tema reciente (o descartado por el tema) se saca; lo que Marco pide a medida, no.
   const evitar = evitarDado ?? [
     ...fuentes.recientes,
     ...(fuentes.descartes ?? []).filter((x) => x.motivo === 'tema' || x.motivo === 'repetido').map((x) => x.titulo),
   ]
-  const v = validarPropuestas(d.choices?.[0]?.message?.content ?? null, hoy, plan, evitar)
-  if (!v.ok) return json(req, { error: v.motivo }, 422)
+  const pedirPiezas = async (parte: PlanLote, sinRepetir: string[], agregado: string) => {
+    const system = propuestasSystem(mezclaDePlan(parte), capitulosDePlan(parte), parte.feed.flatMap((x) => x.mundo ? [x.mundo] : []))
+    const mensaje = propuestasMensaje(fuentes, dias) + (reparto ? `\n\n${reparto}` : '') + extra + agregado
+    const inputBytes = estimateBytes(system + mensaje)
+    const guard = await checkLlmGuard(admin, autorId, FUNCTION_NAME, inputBytes)
+    if (!guard.ok) return { ok: false as const, motivo: guard.error ?? 'Límite de uso de la IA', status: guard.status ?? 429 }
+    const res = await fetchOpenRouter(`${FUNCTION_NAME}-propuestas`, OPENROUTER_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`,
+        'HTTP-Referer': 'https://app.marcorossi.com.ar', 'X-Title': 'MR Abogado Contenidos',
+      },
+      body: JSON.stringify({
+        model: MODELO.equilibrado,
+        messages: [{ role: 'system', content: system }, { role: 'user', content: mensaje }],
+        max_tokens: 10000,
+        reasoning: RAZONAMIENTO_BAJO,
+        response_format: { type: 'json_object' },
+      }),
+    })
+    logLlmCall(admin, autorId, FUNCTION_NAME, inputBytes)
+    if (!res.ok) {
+      console.error(`[${FUNCTION_NAME}] IA propuestas ${res.status}:`, (await res.text().catch(() => '')).slice(0, 300))
+      return { ok: false as const, motivo: 'La IA no respondió. Probá de nuevo en un rato.', status: 502 }
+    }
+    const d = await res.json() as { choices?: { message?: { content?: string } }[] }
+    const r = validarPropuestas(d.choices?.[0]?.message?.content ?? null, hoy, parte, sinRepetir)
+    return r.ok ? r : { ok: false as const, motivo: r.motivo, status: 422 }
+  }
+  const primera = await pedirPiezas(plan, evitar, '')
+  const propuestas = primera.ok ? [...primera.propuestas] : []
+  // Si el filtro sacó alguna, una segunda vuelta pide solo los días que faltan (22/12/2026: quedaban vacíos sin aviso).
+  let faltan = faltanteDelPlan(plan, propuestas)
+  if (evitarDado === null && mezclaDePlan(faltan).length && (primera.ok || primera.status === 422)) {
+    const usadosYa = [...evitar, ...propuestas.map((p) => p.titulo)]
+    const segunda = await pedirPiezas(faltan, usadosYa, bloqueReemplazos(usadosYa))
+      .catch((e) => { console.error(`[${FUNCTION_NAME}] reemplazos:`, e); return null })
+    if (segunda?.ok) propuestas.push(...segunda.propuestas)
+    faltan = faltanteDelPlan(plan, propuestas)
+  }
+  propuestas.sort((x, y) => x.publicar_el.localeCompare(y.publicar_el) || x.publicar_hora.localeCompare(y.publicar_hora))
+  if (origen === 'auto' && mezclaDePlan(faltan).length) {
+    const huecos = [...faltan.feed.map((x) => diaCorto(x.fecha)), ...faltan.historias.map((x) => diaCorto(x.fecha, x.hora))]
+    await avisar({
+      tipo: 'aviso', estado: `Quedaron ${huecos.length === 1 ? 'un lugar' : `${huecos.length} lugares`} sin propuesta la semana que viene`,
+      lineas: [huecos.join(', '), 'Pedí más con /propuestas o desde Contenidos.'],
+    }, { admin }).catch((e) => console.error(`[${FUNCTION_NAME}] aviso de huecos:`, e))
+  }
+  if (!propuestas.length) return json(req, { error: primera.ok ? 'Sin propuestas' : primera.motivo }, primera.ok ? 422 : primera.status)
 
   // Fondos para elegir: 4 por propuesta, sin repetir entre ellas ni con lo usado en 45 días.
   const usados = await fondosUsados(admin).catch(() => new Set<string>())
   const lote = ahora.toISOString()
   const filas: Record<string, unknown>[] = []
-  for (const p of v.propuestas) {
+  for (const p of propuestas) {
     // Los capítulos de la serie se renderizan en 3D: no llevan fondo.
     const fondos = p.serie || p.mundo ? [] : await candidatosFondo(admin, {
       tipo: esVideo(p.formato) ? 'video' : 'foto', busqueda: p.busqueda, busquedaEn: p.busqueda_en, cantidad: 4, conFotos: true,
@@ -3451,7 +3469,7 @@ async function atender(req: Request): Promise<Response> {
       }
       if (body.action === 'guiones_semana') {
         if (!esSistema) return json(req, { error: 'Solo el sistema' }, 403)
-        return await guionesSemana(req, admin, autor)
+        return await guionesSemana(req, admin, autor, (body as { sin_enviar?: boolean }).sin_enviar === true)
       }
       if (body.action === 'hacer_propuesta') return await hacerPropuesta(req, admin, autor, body)
       if (body.action === 'aprobar_lote') return await aprobarLote(req, admin, autor, body as { lote?: string })

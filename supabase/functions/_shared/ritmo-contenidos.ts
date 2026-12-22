@@ -141,6 +141,52 @@ export async function programarPieza(
   return { fecha: f, hora: h }
 }
 
+export interface PiezaDelDia { id: string; fecha: string; formato: string | null; deMarco: boolean; serie: boolean; publicada: boolean }
+
+/**
+ * Dónde va un video que grabó Marco (lo que más rinde): el primer día desde mañana sin capítulo ni carrusel. Si ese día
+ * tiene solo un reel de respaldo sin publicar, el de Marco ocupa su lugar y el otro se corre al primer día libre.
+ */
+export function lugarDeMarco(piezas: PiezaDelDia[], hoy: string): { fecha: string; mover: { id: string; fecha: string } | null } {
+  const ocupados = new Set(piezas.map((p) => p.fecha))
+  for (let i = 1; i <= 30; i++) {
+    const fecha = sumarDias(hoy, i)
+    if (esDiaSinFeed(fecha) || esDiaDeSerie(fecha)) continue
+    const delDia = piezas.filter((p) => p.fecha === fecha)
+    if (!delDia.length) return { fecha, mover: null }
+    const [p] = delDia
+    if (delDia.length === 1 && p.formato === 'reel' && !p.deMarco && !p.serie && !p.publicada) {
+      return { fecha, mover: { id: p.id, fecha: primerDiaLibre(ocupados, fecha, false, false) } }
+    }
+  }
+  return { fecha: primerDiaLibre(ocupados, hoy, false, false), mover: null }
+}
+
+/** Reserva el lugar del video de Marco (y corre el respaldo). null si la pieza no la grabó él. */
+export async function reservarLugarDeMarco(admin: Admin, id: string, hoy: string): Promise<string | null> {
+  const { data: c } = await admin.from('contenidos').select('reel_trabajo_id, instagram_formato').eq('id', id).maybeSingle()
+  if (!c?.reel_trabajo_id || c.instagram_formato !== 'reel') return null
+  const { data } = await admin.from('contenidos').select('id, publicar_el, instagram_formato, reel_trabajo_id, estado')
+    .eq('categoria', 'instagram').is('deleted_at', null).in('estado', ['aprobado', 'publicado'])
+    .gte('publicar_el', hoy).neq('id', id).limit(300)
+  const filas = ((data ?? []) as { id: string; publicar_el: string | null; instagram_formato: string | null; reel_trabajo_id: string | null; estado: string }[])
+    .filter((f) => f.publicar_el && !esHistoria(f.instagram_formato))
+  const { data: caps } = filas.length
+    ? await admin.from('contenido_propuestas').select('contenido_id').eq('serie', 'martin').in('contenido_id', filas.map((f) => f.id))
+    : { data: [] }
+  const serie = new Set(((caps ?? []) as { contenido_id: string }[]).map((x) => x.contenido_id))
+  const lugar = lugarDeMarco(filas.map((f) => ({
+    id: f.id, fecha: (f.publicar_el as string).slice(0, 10), formato: f.instagram_formato, deMarco: !!f.reel_trabajo_id,
+    serie: serie.has(f.id), publicada: f.estado === 'publicado',
+  })), hoy)
+  if (lugar.mover) {
+    const { data: movida } = await admin.from('contenidos').update({ publicar_el: lugar.mover.fecha })
+      .eq('id', lugar.mover.id).eq('estado', 'aprobado').is('instagram_publicando_at', null).select('id')
+    if (!(movida ?? []).length) return null
+  }
+  return lugar.fecha
+}
+
 /** Botones de una pieza ya programada (Telegram): publicarla ya, moverla, sacarla o descartarla. */
 export function botonesPiezaProgramada(id: string, formato: string | null | undefined): { text: string; callback_data: string }[][] {
   return [

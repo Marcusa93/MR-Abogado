@@ -302,6 +302,15 @@ export function diasDeTemporada(hoy: string, cantidad: number, conCapitulo: Set<
 export function planTemporada(dias: string[]): PlanLote {
   return { feed: dias.map((fecha) => ({ fecha, formato: 'reel' as FormatoPieza, serie: 'martin' as Serie })), historias: [] }
 }
+/**
+ * El número de capítulo por su día de salida (22/12/2026: contaba los ya creados, y una temporada aprobada junta salía
+ * entera como «CAP. 8»).
+ */
+export function numeroDeCapitulo(filas: { contenido_id: string | null; publicar_el: string | null }[], id: string): number {
+  const mia = filas.find((f) => f.contenido_id === id)
+  if (!mia?.publicar_el) return filas.filter((f) => f.contenido_id !== id && f.publicar_el).length + 1
+  return filas.filter((f) => f.contenido_id !== id && f.publicar_el && f.publicar_el < mia.publicar_el!).length + 1
+}
 /** Lo que se agrega al mensaje de la IA en una temporada. */
 export function bloqueTemporada(capitulosHechos: string[], temas = ''): string {
   return ['', `TEMPORADA DE «${SERIE_MARTIN}»: todas las piezas son capítulos (formato "serie3d"), uno por día de la lista.`,
@@ -336,11 +345,14 @@ export function planLote(
   dias: string[], ocupadosFeed: Set<string> = new Set(), ocupadosHistorias: Set<string> = new Set(), tipo: TipoLote = 'feed',
   /** El mundo de cada día (mundos-core.ts, mundosDeDias): los de color van con su mundo y el de Marco no se propone. */
   mundos: Record<string, Mundo> = {},
+  /** Los días de Marco llevan un reel de respaldo (22/12/2026: sin su video quedaban vacíos); si manda el suyo, lo corre. */
+  respaldoMarco = false,
 ): PlanLote {
   return {
     feed: tipo !== 'feed' ? [] : dias.flatMap((fecha) => {
       const slot = SEMANA_FEED[diaSemana(fecha)]
-      if (!slot || slot === 'grabado' || ocupadosFeed.has(fecha) || mundos[fecha] === 'marco') return []
+      if (!slot || ocupadosFeed.has(fecha)) return []
+      if (slot === 'grabado' || mundos[fecha] === 'marco') return respaldoMarco ? [{ fecha, formato: 'reel' as FormatoPieza }] : []
       const m = mundos[fecha]
       return [{ fecha, ...slot, ...(!slot.serie && (m === 'eslegal' || m === 'archivo') ? { mundo: m } : {}) }]
     }),
@@ -419,6 +431,23 @@ Devolvé SOLO un JSON: {"propuestas": [{
 function bloque(titulo: string, items: MaterialFuente[]): string {
   if (!items.length) return `${titulo}: (ninguno)`
   return `${titulo}:\n${items.map((m, i) => `${i + 1}. ${m.titulo}\n${m.texto}`).join('\n\n')}`
+}
+
+/**
+ * Los días y turnos del plan que quedaron sin propuesta (22/12/2026: el filtro de temas repetidos sacaba una pieza y el
+ * día quedaba vacío sin que nadie se enterara). Con eso 'proponer' le pide a la IA reemplazos una vez más.
+ */
+export function faltanteDelPlan(plan: PlanLote, propuestas: { formato: string; publicar_el: string; publicar_hora: string }[]): PlanLote {
+  const feed = new Set(propuestas.filter((p) => p.formato !== 'historia').map((p) => p.publicar_el))
+  const historias = new Set(propuestas.filter((p) => p.formato === 'historia').map((p) => `${p.publicar_el} ${p.publicar_hora}`))
+  return {
+    feed: plan.feed.filter((x) => !feed.has(x.fecha)),
+    historias: plan.historias.filter((x) => !historias.has(`${x.fecha} ${x.hora}`)),
+  }
+}
+/** Lo que se agrega al mensaje de la IA cuando se piden reemplazos. */
+export function bloqueReemplazos(evitar: string[]): string {
+  return `\n\nREEMPLAZOS: faltan piezas porque las anteriores repetían un tema. Proponé temas de otra área, distintos de todos estos:\n${evitar.map((t) => `- ${t}`).join('\n')}`
 }
 
 export function propuestasMensaje(f: FuentesPropuestas, dias?: string[]): string {

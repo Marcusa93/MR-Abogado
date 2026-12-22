@@ -30,8 +30,9 @@ import { transcribeAudio, extraerDeUrl, generarGuion, guionAContenidoRow, guionA
 import { ahoraEnArgentina } from '../_shared/instagram.ts'
 import { diaCorto, horaDefecto, proximosHabiles } from '../_shared/propuestas-core.ts'
 import { APP_URL as APP_AVISOS, botonVer, sinEmojis, teclado, textoAviso, textoHecho, textoNoSePudo } from '../_shared/avisos.ts'
-import { botonesPiezaProgramada, diaSinChoque, diasConPieza, esCapituloPieza, primerDiaLibre, primerTurnoLibre, turnosConHistoria } from '../_shared/ritmo-contenidos.ts'
+import { botonesPiezaProgramada, diaSinChoque, diasConPieza, esCapituloPieza, primerDiaLibre, primerTurnoLibre, reservarLugarDeMarco, turnosConHistoria } from '../_shared/ritmo-contenidos.ts'
 import { esFormato } from '../_shared/historias-core.ts'
+import { REELS_DURACION_MAX_TOMAS } from '../_shared/reels-core.ts'
 import { contextoDeGuion, esVideoTelegram, faltanHablar, hojaDeRodaje, MAX_MB_TELEGRAM, numeroDeToma, SEGUNDOS_VIDEO_ENTERO, textoTomaRecibida, textoVideoGrande, tomaQueSigue, type TomaHoja } from '../_shared/grabaciones.ts'
 import { callbackLinkedin, mensajeLinkedin } from '../_shared/linkedin-diario.ts'
 import { callbackGuia, mensajeGuia } from '../_shared/guias-bot.ts'
@@ -203,7 +204,7 @@ async function recibirGrabacion(token: string, admin: any, msg: NonNullable<TgUp
   })())
 }
 
-type GuionGuardado = { titulo?: string; hooks?: string[]; escenas?: { a_camara?: string; visual?: string }[]; cierre?: string; cta?: string }
+type GuionGuardado = { titulo?: string; hooks?: string[]; escenas?: { a_camara?: string; visual?: string }[]; cierre?: string; cta?: string; modo?: string; lugar?: string }
 type VideoTg = NonNullable<NonNullable<TgUpdate['message']>['video'] | NonNullable<TgUpdate['message']>['video_note'] | NonNullable<TgUpdate['message']>['document']>
 
 /** Llama a reels-fabrica 'armar_tomas': une las tomas del guion y corta el reel. */
@@ -236,7 +237,9 @@ async function recibirToma(token: string, admin: any, msg: NonNullable<TgUpdate[
   const previas = await leer()
   const escrita = numeroDeToma(msg.caption)
   const duracion = 'duration' in v ? v.duration : undefined
-  if (escrita == null && !previas.length && (duracion ?? 0) > SEGUNDOS_VIDEO_ENTERO) return false
+  // En selfie el video entero es la toma; pasado el tope de un reel, se corta como un crudo.
+  const tope = guion.modo === 'selfie' ? REELS_DURACION_MAX_TOMAS : SEGUNDOS_VIDEO_ENTERO
+  if (escrita == null && !previas.length && (duracion ?? 0) > tope) return false
 
   let toma: TomaHoja | null = null
   if (escrita != null) {
@@ -543,7 +546,8 @@ async function callbackInstagram(token: string, callbackId: string, chatId: numb
     if (formato === 'historia') {
       ;({ fecha, hora } = primerTurnoLibre(await turnosConHistoria(admin, hoy, id), hoy, ahoraEnArgentina(new Date()).hora, true))
     } else if (esFormato(formato)) {
-      fecha = primerDiaLibre(await diasConPieza(admin, false, hoy, id), hoy, false, capitulo)
+      // Lo que grabó Marco va primero: ocupa el lugar de un reel de respaldo, que se corre.
+      fecha = (await reservarLugarDeMarco(admin, id, hoy)) ?? primerDiaLibre(await diasConPieza(admin, false, hoy, id), hoy, false, capitulo)
       hora = horaDefecto(formato)
     } else { fecha = proximosHabiles(hoy, 1)[0]; hora = '10:00' }
   }

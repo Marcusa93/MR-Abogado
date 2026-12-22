@@ -484,6 +484,18 @@ export interface ContenidoInstagram {
   instagram_formato?: string | null
   /** Imágenes del carrusel, en orden. */
   imagenes?: string[] | null
+  /** Trabajo de reels del que salió: son los videos que grabó Marco. */
+  reel_trabajo_id?: string | null
+}
+
+/**
+ * Coautores de una publicación (22/12/2026): los reels que graba Marco salen en colaboración con su cuenta personal
+ * (`IG_COAUTORES`, usuarios separados por coma, hasta 3). Lo demás (Martín, carruseles, historias) sale solo del estudio.
+ */
+export function coautoresDe(c: ContenidoInstagram, config?: string | null): string[] {
+  if (!c.reel_trabajo_id || !c.video_url || c.instagram_formato === 'historia' || c.instagram_formato === 'carrusel') return []
+  const usuarios = (config ?? '').split(',').map((u) => u.trim().replace(/^@/, '').toLowerCase()).filter((u) => /^[a-z0-9._]{1,30}$/.test(u))
+  return [...new Set(usuarios)].slice(0, 3)
 }
 
 export type ResultadoInstagram =
@@ -495,6 +507,8 @@ export interface OpcionesPublicacion {
   resolverUrl?: (url: string) => Promise<string>
   /** Cuánto esperar a que Instagram procese un video antes de devolver 'en_proceso'. */
   esperarMs?: number
+  /** Usuarios invitados como coautores (coautoresDe). Cada uno acepta la invitación en Instagram. */
+  coautores?: string[]
   intervaloMs?: number
   dormir?: (ms: number) => Promise<void>
 }
@@ -577,7 +591,18 @@ export async function publicarEnInstagram(
   const portada = media.tipo === 'REELS' ? portadaDelReel(contenido) : null
   if (portada) form.cover_url = op.resolverUrl ? await op.resolverUrl(portada) : portada
   if (caption) form.caption = caption
-  const cont = await igGraph<{ id: string }>(`${igId}/media`, token, 'la imagen o el video', { method: 'POST', form })
+  const crear = (f: Record<string, string>) => igGraph<{ id: string }>(`${igId}/media`, token, 'la imagen o el video', { method: 'POST', form: f })
+  let cont: { id: string }
+  if (media.tipo === 'REELS' && op.coautores?.length) {
+    try {
+      cont = await crear({ ...form, collaborators: JSON.stringify(op.coautores) })
+    } catch (e) {
+      // Si Instagram rechaza la invitación, el reel sale igual, sin coautor: todavía no se publicó nada.
+      if (!(e instanceof IgError)) throw e
+      console.error('[instagram] sin coautores:', e.message)
+      cont = await crear(form)
+    }
+  } else cont = await crear(form)
   return await publicarOEsperar(igId, token, cont.id, media.tipo === 'IMAGE' || (media.tipo === 'STORIES' && !media.esVideo), op)
 }
 
