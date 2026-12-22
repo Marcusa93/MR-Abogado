@@ -5,6 +5,7 @@
 //             el video le llega a Marco por el bot de contenidos con el texto listo para pegar y un botón «Ya está en
 //             TikTok» (callback tt_ok en telegram-contenido-webhook); la fila queda 'pendiente' hasta que lo toca.
 //   youtube   Shorts por Upload-Post (redes-uploadpost.ts). UPLOAD_POST_MAX_MES pone un tope mensual (0 = sin tope).
+//             Se cargan de 05:15 a 09:00 AR y salen a las 19:00 (turnoYoutube: el cupo de Upload-Post es compartido).
 // TikTok y YouTube reciben solo los videos (reels y video largo), no historias ni placas.
 //
 // instagram-programados lo corre después de publicar en Instagram: toma lo publicado en Instagram en las últimas 48
@@ -20,7 +21,7 @@ import {
 import { armarCaption, IgError } from './instagram.ts'
 import { avisar as avisarMarco, botonVer, codigo, textoAviso } from './avisos.ts'
 import { esVideoSinTerminar, publicarEnFacebook, terminarVideo } from './redes-facebook.ts'
-import { cuentaTiktok, estadoSubida, subirATiktok, subirAYoutube, type UploadPost, uploadPostConfig, UploadPostError } from './redes-uploadpost.ts'
+import { cuentaTiktok, estadoSubida, subirATiktok, subirAYoutube, turnoYoutube, type UploadPost, uploadPostConfig, UploadPostError } from './redes-uploadpost.ts'
 import { textoParaYoutube, videoSinCierre } from './youtube-textos.ts'
 
 export type Red = 'facebook' | 'tiktok' | 'youtube'
@@ -133,7 +134,7 @@ async function mandarParaTikTok(bot: Bot, c: ContenidoRow, videoUrl: string): Pr
   if (!ok) throw new IgError('No se pudo mandar el video por Telegram.')
 }
 
-async function publicarEn(admin: Admin, supabaseUrl: string, ctx: Contexto, c: ContenidoRow): Promise<Publicado> {
+async function publicarEn(admin: Admin, supabaseUrl: string, ctx: Contexto, c: ContenidoRow, publicarEl?: string): Promise<Publicado> {
   const firmar = resolverUrlStorage(admin, supabaseUrl)
   if (ctx.red === 'facebook') {
     const r = await publicarEnFacebook(ctx.conn.account_id!, ctx.conn.access_token, c, { resolverUrl: firmar, bajar })
@@ -174,7 +175,7 @@ async function publicarEn(admin: Admin, supabaseUrl: string, ctx: Contexto, c: C
   // (en Shorts resta: la gente se va antes y el video no vuelve a empezar). youtube-textos.ts.
   const [texto, sinCierre] = await Promise.all([textoParaYoutube(c), videoSinCierre(admin, c.id, video)])
   const requestId = await subirAYoutube(ctx.up, {
-    videoUrl: sinCierre ?? video, titulo: texto.titulo, descripcion: texto.descripcion, tags: texto.tags,
+    videoUrl: sinCierre ?? video, titulo: texto.titulo, descripcion: texto.descripcion, tags: texto.tags, publicarEl,
   })
   return { estado: 'procesando', procesoId: requestId }
 }
@@ -201,7 +202,7 @@ async function capitulosPorSubir(admin: Admin, id: string): Promise<number | nul
 }
 
 /** Revisa un video en proceso: null si sigue. */
-async function terminarEn(ctx: Contexto, procesoId: string, f: FilaProceso): Promise<Publicado | null> {
+async function terminarEn(ctx: Contexto, procesoId: string, f: FilaProceso): Promise<Publicado | 'diferido' | 'sin_cupo' | null> {
   if (ctx.red === 'facebook') {
     const [tipo, videoId] = procesoId.includes(':') ? procesoId.split(':') as ['reel' | 'historia', string] : ['reel', procesoId] as const
     const descripcion = tipo === 'reel' ? [f.contenidos?.cuerpo, f.contenidos?.hashtags].filter(Boolean).join('\n\n') : ''
@@ -215,10 +216,17 @@ async function terminarEn(ctx: Contexto, procesoId: string, f: FilaProceso): Pro
   }
   if (ctx.up) {
     const st = await estadoSubida(ctx.up, procesoId, ctx.red)
-    if (st.estado === 'procesando') return null
+    // Reprogramado por Upload-Post («job:»): espera hasta el día siguiente, no cuenta para el límite de 4 horas.
+    if (st.estado === 'procesando') return procesoId.startsWith('job:') ? 'diferido' : null
+    if (st.estado === 'diferido') {
+      // Upload-Post lo sube solo a esa hora. Si pasaron seis horas y sigue igual, que lo mire una persona.
+      if (Date.now() < new Date(st.hasta).getTime() + 6 * 3600_000) return 'diferido'
+      throw new UploadPostError(`${NOMBRE_RED[ctx.red]} lo había reprogramado y no confirmó la subida. Mirá el canal antes de reintentar, para no repetirlo.`)
+    }
+    if (st.estado === 'sin_cupo') return 'sin_cupo'
     if (st.estado === 'error') throw new UploadPostError(st.error)
     // externo_id = el pedido de Upload-Post: con él se piden después las métricas.
-    return { estado: 'publicado', externoId: procesoId, url: st.url }
+    return { estado: 'publicado', externoId: procesoId.startsWith('job:') ? null : procesoId, url: st.url }
   }
   return null
 }
@@ -299,9 +307,9 @@ async function tomar(admin: Admin, contenidoId: string, red: Red, reintentar: bo
   return (d2 ?? []).length > 0
 }
 
-async function publicarTomado(admin: Admin, supabaseUrl: string, ctx: Contexto, c: ContenidoRow): Promise<ResultadoRed> {
+async function publicarTomado(admin: Admin, supabaseUrl: string, ctx: Contexto, c: ContenidoRow, publicarEl?: string): Promise<ResultadoRed> {
   try {
-    return await guardarResultado(admin, c.id, ctx.red, await publicarEn(admin, supabaseUrl, ctx, c))
+    return await guardarResultado(admin, c.id, ctx.red, await publicarEn(admin, supabaseUrl, ctx, c, publicarEl))
   } catch (e) {
     return await guardarError(admin, c, ctx.red, texto(e, ctx.red))
   }
@@ -325,6 +333,14 @@ async function terminarPendientes(admin: Admin, ctx: Contexto, hasta: number): P
     const c = { id: f.contenido_id, titulo: f.contenidos?.titulo ?? 'Contenido' }
     try {
       const r = await terminarEn(ctx, f.proceso_id, f)
+      if (r === 'diferido') { out.push({ contenido_id: c.id, red: ctx.red, estado: 'procesando' }); continue }
+      if (r === 'sin_cupo') {
+        if (turnoYoutube(new Date()).abierto) throw new UploadPostError('YouTube no tiene cupo hoy en Upload-Post. Reintentalo mañana a la mañana.')
+        // Sin la fila, el próximo turno de la madrugada lo manda de nuevo (si salió en las últimas 48 horas).
+        await admin.from('contenido_redes').delete().eq('contenido_id', c.id).eq('red', ctx.red).eq('estado', 'procesando')
+        out.push({ contenido_id: c.id, red: ctx.red, estado: 'pendiente' })
+        continue
+      }
       if (r) { out.push(await guardarResultado(admin, c.id, ctx.red, r)); continue }
       if (f.intentos + 1 >= MAX_INTENTOS_VIDEO) {
         out.push(await guardarError(admin, c, ctx.red, `${NOMBRE_RED[ctx.red]} no terminó de procesar el video en 4 horas.`))
@@ -348,6 +364,9 @@ export async function publicarOtrasRedes(admin: Admin, supabaseUrl: string, hast
     // Lo que ya está en proceso se termina aunque la red se haya apagado.
     out.push(...await terminarPendientes(admin, ctx, hasta))
     if (!activas.has(red)) continue
+    // YouTube: solo a la madrugada, cuando hay cupo, y sale a las 19:00 (turnoYoutube).
+    const turno = red === 'youtube' ? turnoYoutube(new Date()) : null
+    if (turno && !turno.abierto) continue
 
     // Lo publicado en Instagram y, en Facebook, también los posts de LinkedIn (07/12/2026).
     let q = admin.from('contenidos').select(`${COLUMNAS_CONTENIDO}, redes_omitidas`)
@@ -372,7 +391,7 @@ export async function publicarOtrasRedes(admin: Admin, supabaseUrl: string, hast
       if (hechos.has(c.id) || n >= MAX_POR_CORRIDA || Date.now() > hasta) continue
       if (!(await tomar(admin, c.id, red, false))) continue
       n++
-      out.push(await publicarTomado(admin, supabaseUrl, ctx, c))
+      out.push(await publicarTomado(admin, supabaseUrl, ctx, c, turno?.publicarEl))
     }
   }
   return out

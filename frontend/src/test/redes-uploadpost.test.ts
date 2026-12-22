@@ -3,7 +3,7 @@
 // Lectura de las respuestas de Upload-Post (supabase/functions/_shared/redes-uploadpost.ts): el formato exacto de
 // estado y métricas de YouTube no está documentado en detalle, así que se busca tolerante.
 import { describe, expect, it } from 'vitest'
-import { buscar, formTiktok, leerEstado, parteYoutube } from '../../../supabase/functions/_shared/redes-uploadpost'
+import { buscar, formTiktok, leerEstado, parteYoutube, turnoYoutube } from '../../../supabase/functions/_shared/redes-uploadpost'
 
 describe('parteYoutube', () => {
   it('encuentra YouTube en results como lista, como objeto o en la raíz', () => {
@@ -59,4 +59,22 @@ describe('TikTok por Upload-Post (22/12/2026)', () => {
 it('el motivo de un error se busca en cualquiera de sus campos', () => {
   expect(leerEstado({ status: 'failed', results: [{ platform: 'youtube', success: false, error: 'quotaExceeded' }] }))
     .toEqual({ estado: 'error', error: 'YouTube no lo aceptó: quotaExceeded' })
+})
+
+describe('cupo diario de YouTube en Upload-Post (22/12/2026)', () => {
+  const falla = (x: object) => leerEstado({ status: 'completed', results: [{ platform: 'youtube', success: false, error_code: 'youtube_project_daily_upload_limit', ...x }] })
+  it('reprogramado no es un error; sin reprogramar, hay que mandarlo de nuevo', () => {
+    expect(falla({ retry_at: '2026-12-23T08:44:39Z' })).toEqual({ estado: 'diferido', hasta: '2026-12-23T08:44:39Z' })
+    expect(falla({ retry_after: 60000 })).toEqual({ estado: 'sin_cupo' })
+  })
+  it('se carga de 05:15 a 09:00 de Argentina y sale a las 19:00', () => {
+    expect(turnoYoutube(new Date('2026-12-23T08:14:00Z')).abierto).toBe(false)
+    expect(turnoYoutube(new Date('2026-12-23T08:15:00Z'))).toEqual({ abierto: true, publicarEl: '2026-12-23T22:00:00Z' })
+    expect(turnoYoutube(new Date('2026-12-23T12:00:00Z')).abierto).toBe(false)
+    expect(turnoYoutube(new Date('2026-12-22T23:00:00Z')).abierto).toBe(false)
+  })
+  it('un texto en lugar del link no se guarda como link', () => {
+    expect(leerEstado({ status: 'completed', results: [{ platform: 'tiktok', success: true, post_url: 'Video sent to Inbox (No Public URL)' }] }, 'tiktok'))
+      .toMatchObject({ estado: 'publicado', url: null })
+  })
 })

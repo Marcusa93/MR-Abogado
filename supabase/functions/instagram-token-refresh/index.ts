@@ -26,7 +26,7 @@ import { IgError, leerCuenta, verificarAppMeta } from '../_shared/instagram.ts'
 import { type Admin, avisar } from '../_shared/instagram-contenidos.ts'
 import { AVISO_RECONECTAR_MENSAJE, AVISO_RECONECTAR_TITULO, completar } from '../_shared/instagram-textos.ts'
 import { recolectarMetricas } from '../_shared/redes-metricas.ts'
-import { canalYoutube, cuentaTiktok, perfilesUploadPost, uploadPostConfig } from '../_shared/redes-uploadpost.ts'
+import { canalYoutube, cuentaTiktok, perfilesUploadPost, subidasRecientes, uploadPostConfig } from '../_shared/redes-uploadpost.ts'
 import { elegirPagina, fb, paginasAsignadas } from '../_shared/redes-facebook.ts'
 import { controlAnuncios, proponerAnuncios, verificarAnuncios } from '../_shared/anuncios.ts'
 
@@ -140,7 +140,7 @@ Deno.serve(async (req) => {
   if (!secretoIgual(req.headers.get('x-cron-secret'), CRON_SECRET)) return json(req, { error: 'No autorizado' }, 401)
 
   const body = await req.json().catch(() => ({})) as {
-    dry_run?: boolean; verificar_app?: boolean; metricas?: boolean; verificar_upload_post?: boolean; conectar_facebook?: boolean
+    dry_run?: boolean; verificar_app?: boolean; metricas?: boolean; verificar_upload_post?: boolean; subidas_upload_post?: boolean; conectar_facebook?: boolean
     anuncios?: 'proponer' | 'control' | 'verificar'
   }
   const enSeco = body?.dry_run === true
@@ -156,6 +156,17 @@ Deno.serve(async (req) => {
       return json(req, { ...(await conectarFacebookSistema(admin, sistema)), ...pistas })
     } catch (e) {
       return json(req, { ok: false, error: e instanceof Error ? e.message : String(e), ...pistas })
+    }
+  }
+
+  // Qué pasó con las últimas subidas a YouTube y qué quedó reprogramado en Upload-Post.
+  if (body?.subidas_upload_post === true) {
+    const up = uploadPostConfig()
+    if (!up) return json(req, { ok: false, error: 'Faltan UPLOAD_POST_API_KEY o UPLOAD_POST_USER' })
+    try {
+      return json(req, { ok: true, ...(await subidasRecientes(up)) })
+    } catch (e) {
+      return json(req, { ok: false, error: e instanceof Error ? e.message : String(e) })
     }
   }
 

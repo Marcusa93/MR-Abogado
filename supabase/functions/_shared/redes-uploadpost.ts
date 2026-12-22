@@ -49,6 +49,18 @@ export interface PedidoYoutube {
   titulo: string
   descripcion: string
   tags: string[]
+  /** ISO: YouTube lo guarda en privado y lo publica a esa hora. Sin esto, sale público apenas sube. */
+  publicarEl?: string
+}
+
+/**
+ * El cupo diario de YouTube es de Upload-Post, compartido por todos sus clientes: se renueva a las 08:00 UTC y a la tarde
+ * suele estar agotado. Los Shorts automáticos se cargan entre las 05:15 y las 09:00 de Argentina y YouTube los publica a
+ * las 19:00 de ese día. Docs: https://docs.upload-post.com/guides/youtube-upload-limit
+ */
+export function turnoYoutube(ahora: Date): { abierto: boolean; publicarEl: string } {
+  const min = ahora.getUTCHours() * 60 + ahora.getUTCMinutes()
+  return { abierto: min >= 8 * 60 + 15 && min < 12 * 60, publicarEl: `${ahora.toISOString().slice(0, 10)}T22:00:00Z` }
 }
 
 /** Pide la subida (asíncrona). Devuelve el request_id para seguirla. */
@@ -59,7 +71,8 @@ export async function subirAYoutube(cfg: UploadPost, p: PedidoYoutube): Promise<
   f.append('video', p.videoUrl)
   f.append('title', p.titulo.slice(0, 100))
   f.append('youtube_description', p.descripcion.slice(0, 4900))
-  f.append('privacyStatus', 'public')
+  f.append('privacyStatus', p.publicarEl ? 'private' : 'public')
+  if (p.publicarEl) f.append('youtube_publish_at', p.publicarEl)
   f.append('categoryId', '27')
   f.append('selfDeclaredMadeForKids', 'false')
   for (const t of p.tags.slice(0, 10)) f.append('tags[]', t)
@@ -104,6 +117,10 @@ const NOMBRE_UP: Record<RedUp, string> = { youtube: 'YouTube', tiktok: 'TikTok' 
 
 export type EstadoYoutube =
   | { estado: 'procesando' }
+  /** Se agotó el cupo del día y Upload-Post lo sube solo a esa hora: reenviarlo lo duplicaría. */
+  | { estado: 'diferido'; hasta: string }
+  /** Se agotó el cupo del día y nadie lo reintenta: hay que mandarlo de nuevo después de la renovación. */
+  | { estado: 'sin_cupo' }
   | { estado: 'publicado'; url: string | null; videoId: string | null }
   | { estado: 'error'; error: string }
 
@@ -133,11 +150,17 @@ export function parteYoutube(r: unknown, red: RedUp = 'youtube'): unknown {
 export function leerEstado(r: { status?: string; message?: string; results?: unknown }, red: RedUp = 'youtube'): EstadoYoutube {
   const yt = parteYoutube(r, red) as { status?: string; success?: boolean; message?: string } | null
   const st = yt?.status ?? r.status
+  if (st === 'retryable') return { estado: 'procesando' }
   if (st === 'failed' || yt?.success === false) {
+    const hasta = buscar(yt, ['retry_at'], 'string') as string | null
+    if (hasta) return { estado: 'diferido', hasta }
+    if (buscar(yt, ['error_code'], 'string') === 'youtube_project_daily_upload_limit') return { estado: 'sin_cupo' }
     return { estado: 'error', error: `${NOMBRE_UP[red]} no lo aceptó: ${String(buscar(yt, ['message', 'error_message', 'error', 'error_code', 'reason'], 'string') ?? r.message ?? 'sin detalle').slice(0, 300)}` }
   }
   if (st === 'completed' || r.status === 'completed') {
-    const url = buscar(yt, ['post_url', 'url', 'video_url'], 'string') as string | null
+    const crudo = buscar(yt, ['post_url', 'url', 'video_url'], 'string') as string | null
+    // TikTok puede poner un texto en vez del link mientras modera el video.
+    const url = crudo?.startsWith('http') ? crudo : null
     const videoId = (buscar(yt, ['platform_post_id', 'video_id', 'post_id'], 'string') as string | null)
       ?? url?.match(/(?:shorts\/|v=|youtu\.be\/)([\w-]{6,})/)?.[1] ?? null
     if (red === 'tiktok') return { estado: 'publicado', url, videoId }
@@ -146,9 +169,12 @@ export function leerEstado(r: { status?: string; message?: string; results?: unk
   return { estado: 'procesando' }
 }
 
+/** `requestId`: el pedido, o «job:<id>» de algo que Upload-Post reprogramó. */
 export async function estadoSubida(cfg: UploadPost, requestId: string, red: RedUp = 'youtube'): Promise<EstadoYoutube> {
   const r = await llamar<{ status?: string; message?: string; results?: unknown }>(
-    cfg, `/uploadposts/status?request_id=${encodeURIComponent(requestId)}`,
+    cfg, requestId.startsWith('job:')
+      ? `/uploadposts/status?job_id=${encodeURIComponent(requestId.slice(4))}`
+      : `/uploadposts/status?request_id=${encodeURIComponent(requestId)}`,
   )
   return leerEstado(r, red)
 }
@@ -209,4 +235,13 @@ export async function perfilesUploadPost(cfg: UploadPost): Promise<{ plan: strin
 export async function suscriptoresYoutube(cfg: UploadPost, red: RedUp = 'youtube'): Promise<number | null> {
   const r = await llamar<unknown>(cfg, `/analytics/${encodeURIComponent(cfg.user)}?platforms=${red}`)
   return buscar(parteYoutube(r, red), ['followers', 'subscribers', 'subscriberCount'], 'number') as number | null
+}
+
+/** Últimas subidas a YouTube y lo que Upload-Post tiene reprogramado (para diagnosticar un error sin reenviar a ciegas). */
+export async function subidasRecientes(cfg: UploadPost): Promise<{ historial: unknown; programadas: unknown }> {
+  const [historial, programadas] = await Promise.all([
+    llamar<unknown>(cfg, '/uploadposts/history?platform=youtube&limit=10'),
+    llamar<unknown>(cfg, '/uploadposts/schedule').catch((e) => String(e)),
+  ])
+  return { historial, programadas }
 }

@@ -66,7 +66,7 @@ en `CLAUDE.md`.
   texto», `AccionesDescarga` en `reels.tsx`) para subirla a mano a TikTok. A las 18:00 AR, `instagram-programados` avisa si mañana no
   hay nada del feed, con las piezas listas para programar (`pz_vacio`) o «Pedir propuestas» (`cp_pedir`). Fondos:
   `_shared/stock-videos.ts` (fotos verticales para las placas, búsqueda en inglés y castellano, sin repetir 45 días:
-  `contenidos.fondo_stock`). Con 4 o 5 reels por semana se pasan los 10 Shorts del plan gratis de Upload-Post.
+  `contenidos.fondo_stock`). 
 - **Fondos del banco, no de Pixabay en vivo (01/12/2026):** la búsqueda en el momento traía paisajes, ríos y hasta autos
   en llamas (el filtro sacaba a las personas y quedaba eso). Ahora el banco se llena con fotos libres por tema:
   `reels-fabrica` action `banco_importar` `{ consulta (inglés), categoria (de Pixabay: business, people, computer…),
@@ -219,6 +219,11 @@ en `CLAUDE.md`.
   solo videos. `REDES_PUBLICAR_ACTIVO` es `true` o la lista de redes que salen solas (01/12/2026: `tiktok,youtube`). Al
   sumar una red, la fase 3 toma lo publicado en Instagram en las últimas 48 h: lo que no deba salir va a
   `contenidos.redes_omitidas` antes de prenderla.
+  **Cupo diario de YouTube (22/12/2026):** es de Upload-Post y compartido por todos sus clientes; se renueva 05:00 AR y a la
+  tarde se agota. Por eso los Shorts automáticos se cargan de 05:15 a 09:00 AR del día siguiente a Instagram y YouTube los
+  publica a las 19:00 (`turnoYoutube`). Un fallo con `retry_at` **no es error**: Upload-Post lo sube solo, y reenviarlo lo
+  duplica. Para mirar antes de reintentar: `instagram-token-refresh` `{ "subidas_upload_post": true }`. Una pieza suelta:
+  `instagram-programados` `{ "publicar_en_red": { "contenido_id", "red" } }`.
   **Shorts para el buscador (07/12/2026, Marco: «más views en Shorts»):** cada video que sale a YouTube lleva título y
   descripción escritos para la búsqueda (`_shared/youtube-core.ts` puro y testeado en `youtube-core.test.ts`;
   `youtube-textos.ts` con `MODELO.liviano`, uso `youtube-textos`): título de hasta 100 caracteres con « #Shorts», la
