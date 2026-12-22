@@ -20,6 +20,7 @@
 //
 // Interruptor: INSTAGRAM_PROGRAMADOS_ACTIVO. Si no es exactamente 'true', corre en seco: registra
 // qué publicaría, sin publicar ni marcar nada. Body opcional { "dry_run": true } fuerza la corrida en seco.
+// Body { "publicar_en_red": { "contenido_id", "red" } }: publica (o reintenta) una sola pieza en esa red ahora.
 //
 // Auth: header x-cron-secret == CRON_SECRET. Deploy con --no-verify-jwt (registrada en supabase/config.toml).
 
@@ -31,7 +32,7 @@ import {
   type Admin, avisar, COLUMNAS_CONTENIDO, conexionPara, type ContenidoRow, continuarContenido, publicarContenido,
   type Resultado, resolverUrlStorage,
 } from '../_shared/instagram-contenidos.ts'
-import { publicarOtrasRedes, type ResultadoRed } from '../_shared/redes-contenidos.ts'
+import { publicarOtrasRedes, publicarUnoEnRed, type Red, REDES, type ResultadoRed } from '../_shared/redes-contenidos.ts'
 import { avisoDiaVacio } from '../_shared/ritmo-contenidos.ts'
 import { avisoGrilla } from '../_shared/grilla-feed.ts'
 import { avisoEsteticaManana } from '../_shared/estetica.ts'
@@ -75,13 +76,29 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders(req) })
   if (!secretoIgual(req.headers.get('x-cron-secret'), CRON_SECRET)) return json(req, { error: 'No autorizado' }, 401)
 
-  const body = await req.json().catch(() => ({})) as { dry_run?: boolean; grilla?: 'dia' | 'semana'; sin_enviar?: boolean }
+  const body = await req.json().catch(() => ({})) as { dry_run?: boolean; grilla?: 'dia' | 'semana'; sin_enviar?: boolean; publicar_en_red?: { contenido_id?: string; red?: string } }
   const activo = Deno.env.get('INSTAGRAM_PROGRAMADOS_ACTIVO') === 'true'
   const enSeco = !activo || body?.dry_run === true
   const motivoSeco = !activo ? 'INSTAGRAM_PROGRAMADOS_ACTIVO no es true' : 'dry_run'
   const inicio = Date.now()
   const ahora = new Date()
   const admin: Admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false } })
+
+  // Una pieza en una red, ahora (lo mismo que el botón de la app, sin sesión): para lo que quedó afuera de la ventana.
+  if (body?.publicar_en_red) {
+    const { contenido_id, red } = body.publicar_en_red
+    if (!contenido_id || !(REDES as string[]).includes(red ?? '')) return json(req, { error: 'Falta contenido_id o la red' }, 400)
+    if (enSeco) return json(req, { ok: true, en_seco: motivoSeco })
+    try {
+      const { data } = await admin.from('contenidos').select('instagram_media_id, deleted_at').eq('id', contenido_id).maybeSingle()
+      const c = data as { instagram_media_id: string | null; deleted_at: string | null } | null
+      if (!c?.instagram_media_id || c.deleted_at) return json(req, { error: 'Primero tiene que haber salido en Instagram' }, 409)
+      return json(req, { ok: true, ...(await publicarUnoEnRed(admin, SUPABASE_URL, contenido_id, red as Red)) })
+    } catch (e) {
+      console.error(`[${FN}] publicar_en_red:`, e instanceof Error ? e.message : e)
+      return json(req, { error: 'Error interno' }, 500)
+    }
+  }
 
   // Control de la grilla a mano (no publica nada).
   if (body?.grilla === 'dia' || body?.grilla === 'semana') {
