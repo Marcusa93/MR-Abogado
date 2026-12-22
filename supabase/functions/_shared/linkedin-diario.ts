@@ -18,7 +18,7 @@ import { extraerDeUrl, transcribeAudio } from './guion-reel-core.ts'
 import { extracto, tocaPublicar } from './instagram.ts'
 import {
   aLittleText, ahoraEnArgentina, botonAprobarSemana, botonesBorrador, botonesProgramado, correccionManual, cuandoSale,
-  DIAS_VENCE_BORRADOR, diasLoteLinkedin, diaSemana, HORA_LINKEDIN,
+  DIAS_REPETIR_IDEA, DIAS_VENCE_BORRADOR, diasLoteLinkedin, IDEAS_LINKEDIN, preguntaHumano, diaSemana, HORA_LINKEDIN,
   esHabil, hashtagsDeTexto, HISTORIAS_SISTEMA, leerPost, mensajeCorregir, mensajeOtraVersion, mensajeRedactar,
   pedidoLinkedin, PILAR, pilarDelDia, sumarDias, textoBorrador, type Turno, turnoParaAprobar, vicios, VOZ_MARCO,
   type MaterialPost, type Origen, type Pilar, type PostLinkedin,
@@ -168,8 +168,11 @@ const TEMA_CONSULTA: Record<string, string> = {
 }
 
 async function fuentesUsadas(admin: Admin): Promise<Set<string>> {
-  const { data } = await admin.from('linkedin_posts').select('fuente').not('fuente', 'is', null).limit(2000)
-  return new Set(((data ?? []) as { fuente: string }[]).map((r) => r.fuente))
+  const { data } = await admin.from('linkedin_posts').select('fuente, created_at').not('fuente', 'is', null).limit(2000)
+  // Las ideas y las historias del sistema pueden volver pasado un tiempo; el resto, nunca.
+  const limite = new Date(Date.now() - DIAS_REPETIR_IDEA * 86_400_000).toISOString()
+  return new Set(((data ?? []) as { fuente: string; created_at: string }[])
+    .filter((r) => r.created_at >= limite || !/^(idea|sistema):/.test(r.fuente)).map((r) => r.fuente))
 }
 
 async function candidatos(admin: Admin, pilar: Pilar, hoy: string): Promise<MaterialPost[]> {
@@ -194,7 +197,17 @@ async function candidatos(admin: Admin, pilar: Pilar, hoy: string): Promise<Mate
       })),
     ]
   }
-  if (pilar === 'ia') {
+  if (['ia', 'gobiernos', 'productividad', 'humano'].includes(pilar)) {
+    // Rota por semana, para que no salgan siempre en el mismo orden.
+    const ideas = IDEAS_LINKEDIN.filter((i) => i.pilar === pilar)
+    const desde = Math.floor(Date.parse(hoy) / (7 * 86_400_000)) % ideas.length
+    return [...ideas.slice(desde), ...ideas.slice(0, desde)].map((i) => ({
+      ...base, fuente: `idea:${i.clave}`,
+      descripcion: 'una idea para que Marco la desarrolle como opinión. Es un punto de vista, no algo que le pasó: no inventes escenas, conversaciones, clientes, alumnos ni experiencias suyas, ni digas que hizo o vio algo. Bajala a tierra con una situación común contada en general («cuando alguien…»)',
+      texto: i.texto,
+    }))
+  }
+  if (pilar === 'sistema') {
     return HISTORIAS_SISTEMA.map((h) => ({
       ...base, fuente: `sistema:${h.clave}`, descripcion: 'un hecho real del sistema del estudio (no le agregues nada)', texto: h.texto,
     }))
@@ -254,7 +267,7 @@ async function candidatos(admin: Admin, pilar: Pilar, hoy: string): Promise<Mate
 export async function elegirMaterial(admin: Admin, pilar: Pilar, hoy: string, excluir: string[] = []): Promise<MaterialPost> {
   const usadas = await fuentesUsadas(admin)
   for (const x of excluir) usadas.add(x)
-  const orden: Pilar[] = [...new Set<Pilar>([pilar, 'actualidad', 'derecho', 'ia', 'consultas'])]
+  const orden: Pilar[] = [...new Set<Pilar>([pilar, 'sistema', 'ia', 'productividad', 'gobiernos', 'humano', 'actualidad'])]
   for (const p of orden) {
     const lista = await candidatos(admin, p, hoy).catch((e) => { console.error(`[${USO}] material ${p}`, e); return [] })
     const m = lista.find((c) => !c.fuente || !usadas.has(c.fuente))
@@ -472,11 +485,18 @@ export async function prepararDelDia(admin: Admin): Promise<Record<string, unkno
     .eq('contenidos.estado', 'en_revision').gte('created_at', new Date(ahora.getTime() - 20 * 3_600_000).toISOString()).limit(1)
   if ((pend ?? []).length) return { omitido: 'hay un borrador reciente sin responder', aviso }
 
-  const pilar = pilarDelDia(hoy) ?? 'actualidad'
+  const pilar = pilarDelDia(hoy) ?? 'ia'
   const material = await elegirMaterial(admin, pilar, hoy)
   const post = await pedirPost(mensajeRedactar(material, await recientes(admin)))
   const id = await guardarYMandar(admin, post, material)
   return { ok: true, contenido_id: id, pilar: material.pilar, fuente: material.fuente, aviso }
+}
+
+/** Un post de muestra de un tema: no guarda ni manda nada. */
+export async function muestraLinkedin(admin: Admin, pilar: Pilar): Promise<Record<string, unknown>> {
+  const { fecha: hoy } = ahoraEnArgentina(new Date())
+  const material = await elegirMaterial(admin, pilar, hoy)
+  return { pilar: material.pilar, fuente: material.fuente, ...(await pedirPost(mensajeRedactar(material, await recientes(admin)))) }
 }
 
 // ── Cron del sábado: los posts de la semana ───────────────────────────────────
@@ -514,10 +534,15 @@ export async function prepararSemana(admin: Admin, max = 1): Promise<Record<stri
   const errores: string[] = []
   for (const fecha of faltan.slice(0, max)) {
     try {
-      const material = await elegirMaterial(admin, pilarDelDia(fecha) ?? 'actualidad', hoy)
+      const material = await elegirMaterial(admin, pilarDelDia(fecha) ?? 'ia', hoy)
       const post = await pedirPost(mensajeRedactar(material, await recientes(admin)))
       const id = await guardarYMandar(admin, post, material, { fecha })
       hechos.push({ fecha, contenido_id: id, pilar: material.pilar })
+      // Lo vivido lo cuenta él: la pregunta queda atada a este borrador y su respuesta (audio o texto) lo reescribe.
+      if (material.pilar === 'humano') {
+        const m = await mandar(chat, `${cabecera({ tipo: 'linkedin', id })}\nEse post es una idea general. Queda mucho mejor con algo tuyo: ${preguntaHumano(fecha)}\n\nRespondé a este mensaje con un audio de un minuto y lo rehago con lo que cuentes. Si no, sale como está.`, { respuesta: 'Contalo como te salga' })
+        await anotarMensaje(admin, m, chat, id)
+      }
     } catch (e) {
       errores.push(`${fecha}: ${e instanceof Error ? e.message : String(e)}`)
     }
@@ -741,7 +766,7 @@ export async function callbackLinkedin(
       try {
         if (f.lp?.origen === 'sistema' || !f.lp?.material) {
           await admin.from('contenidos').update({ estado: 'archivado' }).eq('id', id)
-          const material = await elegirMaterial(admin, f.lp?.pilar && f.lp.pilar !== 'libre' ? f.lp.pilar : (pilarDelDia(hoy) ?? 'actualidad'), hoy, f.lp?.fuente ? [f.lp.fuente] : [])
+          const material = await elegirMaterial(admin, f.lp?.pilar && f.lp.pilar !== 'libre' ? f.lp.pilar : (pilarDelDia(hoy) ?? 'ia'), hoy, f.lp?.fuente ? [f.lp.fuente] : [])
           const post = await pedirPost(mensajeRedactar(material, await recientes(admin)))
           await guardarYMandar(admin, post, material)
         } else {

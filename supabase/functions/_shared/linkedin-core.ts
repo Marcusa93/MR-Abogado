@@ -20,23 +20,30 @@ export const HORA_LIMITE_HOY = '13:00'
 /** Un borrador del sistema sin respuesta en este lapso se archiva solo (los de Marco quedan). */
 export const DIAS_VENCE_BORRADOR = 4
 
-export type Pilar = 'actualidad' | 'ia' | 'consultas' | 'derecho' | 'semana' | 'libre'
+/**
+ * Temas de LinkedIn. Desde el 22/12/2026 (Marco: «para LinkedIn más lo vinculado con tecnología, IA, productividad,
+ * gobiernos locales, mi trabajo con MR System, humanidad, superación, anécdotas cortas») la semana es de los cinco
+ * propios; el derecho para el público general queda en Instagram. actualidad, consultas, derecho y semana siguen solo
+ * por los posts viejos y como último recurso.
+ */
+export type Pilar = 'ia' | 'gobiernos' | 'sistema' | 'productividad' | 'humano' | 'actualidad' | 'consultas' | 'derecho' | 'semana' | 'libre'
 export type Origen = 'telegram' | 'claude' | 'sistema' | 'app'
 
 export const PILAR: Record<Pilar, { nombre: string; enfoque: string }> = {
   actualidad: { nombre: 'Actualidad', enfoque: 'su mirada sobre una novedad jurídica: qué cambia en la práctica y qué piensa él' },
-  ia: { nombre: 'IA y derecho', enfoque: 'cómo usa la tecnología en su práctica, qué funciona, qué no y qué aprendió' },
+ia: { nombre: 'IA y trabajo', enfoque: 'qué cambia la inteligencia artificial en el trabajo de un profesional, qué hace bien, qué hace mal y qué sigue siendo de la persona' },
+  gobiernos: { nombre: 'IA en gobiernos locales', enfoque: 'cómo un municipio o una provincia puede usar la tecnología para atender mejor al vecino y qué cuidados exige. Sin partidos, sin nombrar gobiernos ni funcionarios, sin decir que un lugar concreto hace o no hace algo' },
+  sistema: { nombre: 'Lo que construyo', enfoque: 'su trabajo desarrollando MR System, el sistema de su estudio: qué problema resolvía, qué decisión tomó y qué aprendió. Para que le sirva a quien quiera armar algo propio, sin venderlo' },
+  productividad: { nombre: 'Productividad', enfoque: 'una forma concreta de trabajar mejor, con o sin tecnología: el tiempo, la atención, las tareas que se repiten, el equipo' },
+  humano: { nombre: 'Humanidad', enfoque: 'la persona detrás del trabajo: superación, errores, enseñar, escuchar, el tiempo. Corto, de 60 a 130 palabras (vale este largo, no el general), íntimo y sin moraleja ni frases de motivación' },
   consultas: { nombre: 'Lo que veo en las consultas', enfoque: 'qué le pregunta la gente, qué no sabe y qué le diría' },
   derecho: { nombre: 'Derecho práctico', enfoque: 'su reflexión de abogado sobre un tema que el estudio publicó en Instagram: qué ve en la práctica, qué no sabe la gente, qué le diría a un colega' },
   semana: { nombre: 'Detrás de escena', enfoque: 'su semana de trabajo y lo que le dejó' },
   libre: { nombre: 'Lo que contaste', enfoque: 'lo que Marco quiere contar, con sus palabras' },
 }
 
-/**
- * Tema de cada día hábil (0 domingo … 6 sábado). Desde 01/12/2026, martes y viernes son reflexiones sobre lo que el
- * estudio publicó en Instagram esa semana (derecho práctico); los otros días, actualidad, IA y consultas.
- */
-const PILAR_DEL_DIA: Record<number, Pilar> = { 1: 'actualidad', 2: 'derecho', 3: 'ia', 4: 'consultas', 5: 'derecho' }
+/** Tema de cada día hábil (0 domingo … 6 sábado), desde el 22/12/2026. */
+const PILAR_DEL_DIA: Record<number, Pilar> = { 1: 'ia', 2: 'gobiernos', 3: 'sistema', 4: 'productividad', 5: 'humano' }
 
 export function diaSemana(fecha: string): number {
   return new Date(`${fecha.slice(0, 10)}T12:00:00Z`).getUTCDay()
@@ -71,7 +78,7 @@ export function pilarDelDia(fecha: string): Pilar | null {
 
 // ── Voz ─────────────────────────────────────────────────────────────────────
 
-export const VOZ_MARCO = `Escribís en nombre de Marco Rossi, en primera persona, un post para su perfil personal de LinkedIn. Marco es abogado en Tucumán (civil, laboral, familia y previsional), dirige su estudio, es docente universitario e investiga sobre inteligencia artificial aplicada al derecho y prueba electrónica. El sistema con el que trabaja su estudio lo armó él, con IA.
+export const VOZ_MARCO = `Escribís en nombre de Marco Rossi, en primera persona, un post para su perfil personal de LinkedIn. Marco es abogado en Tucumán (civil, laboral, familia y previsional), dirige su estudio, es docente universitario e investiga sobre inteligencia artificial aplicada al derecho y prueba electrónica. El sistema con el que trabaja su estudio (MR System) lo armó él, con IA. En LinkedIn habla de tecnología, inteligencia artificial, productividad, gobiernos locales, lo que construye y lo humano del trabajo, para profesionales de cualquier rubro: el derecho aparece como el lugar desde donde mira, no como el tema.
 
 Cómo escribe Marco:
 - Como habla en una charla con colegas: frases enteras, prosa corrida y fluida, con ritmo natural. Cuenta algo que le pasó, que vio o que piensa, y lo lleva a una idea. Nada de tono de folleto, de manual ni de posteo automático.
@@ -396,7 +403,7 @@ export function pedidoLinkedin(texto: string | null | undefined): string | null 
   return m ? (texto ?? '').trim().slice(m[0].length).trim() : null
 }
 
-// ── Historias del sistema (para el tema «IA y derecho») ─────────────────────────
+// ── Historias del sistema (para el tema «Lo que construyo») ─────────────────────────
 // Hechos reales del sistema del estudio, contados por Marco. La IA los cuenta en primera persona sin agregar nada.
 
 export const HISTORIAS_SISTEMA: { clave: string; texto: string }[] = [
@@ -410,5 +417,61 @@ export const HISTORIAS_SISTEMA: { clave: string; texto: string }[] = [
   { clave: 'consultas-sin-datos', texto: 'Cuando el sistema usa las consultas del estudio para proponer temas, toma solo las áreas del derecho y cuántas hubo. Nunca datos de nadie.' },
   { clave: 'permisos', texto: 'En el sistema del estudio los permisos no dependen de la pantalla: viven en la base de datos. Cada persona del equipo ve solo los expedientes en los que trabaja, aunque alguien intente entrar por otro lado.' },
   { clave: 'telegram', texto: 'Muchas cosas del estudio las hago desde Telegram en el celular: mando un audio con una idea y vuelve armado el guion para un video.' },
+  { clave: 'agentes', texto: 'El sistema del estudio tiene agentes de IA que miran las notificaciones y las tareas. Lo interno, que se puede deshacer, lo hacen solos, como cargar un vencimiento en la agenda del abogado que lleva la causa. Lo que sale hacia afuera queda como propuesta y alguien del equipo lo aprueba.' },
+  { clave: 'control-textos', texto: 'Antes de mostrarme un texto escrito por la IA, el sistema lo revisa: si aparece una fecha, un monto, un teléfono o un mail que no estaba en los datos, o si promete un resultado, lo manda a rehacer una vez. Si vuelve a salir mal, no lo propone.' },
+  { clave: 'respaldo', texto: 'La base del sistema del estudio se respalda sola todos los días en dos lugares, y un vigía revisa cada hora que todo funcione y me avisa por Telegram si algo falla. Un sistema que se rompe en silencio es peor que no tenerlo.' },
   { clave: 'linkedin', texto: 'Estos posts los armo con un sistema propio: a la mañana me llega un borrador por Telegram, lo corrijo con un audio si hace falta, y solo sale si lo apruebo.' },
 ]
+
+// ── Ideas para los otros temas (22/12/2026) ─────────────────────────────────────
+// Puntos de vista generales, sin experiencias de Marco: lo vivido lo cuenta él (PREGUNTAS_HUMANO). Una idea puede
+// volver después de DIAS_REPETIR_IDEA.
+
+export const DIAS_REPETIR_IDEA = 150
+
+export const IDEAS_LINKEDIN: { pilar: Pilar; clave: string; texto: string }[] = [
+  { pilar: 'ia', clave: 'seguridad-error', texto: 'La IA se equivoca con la misma seguridad con la que acierta. El trabajo del profesional se corre de escribir a revisar, y revisar bien exige saber más, no menos.' },
+  { pilar: 'ia', clave: 'aprendices', texto: 'Si las tareas simples las hace la IA, hay que pensar cómo van a aprender los que recién empiezan, porque antes se aprendía haciendo justamente esas tareas.' },
+  { pilar: 'ia', clave: 'contexto', texto: 'La diferencia entre una respuesta genérica y una útil suele estar en el contexto que uno le da a la IA: para quién es, qué ya se probó, qué no puede faltar. Pedir bien obliga a pensar bien.' },
+  { pilar: 'ia', clave: 'examen', texto: 'Pedirle a la IA que te tome examen enseña más que pedirle un resumen: el resumen da la sensación de saber y la pregunta muestra lo que falta.' },
+  { pilar: 'ia', clave: 'datos-ajenos', texto: 'Antes de pegar un documento en un chat de IA conviene sacarle los datos de las personas. Casi nunca hacen falta para la respuesta, y no son nuestros.' },
+  { pilar: 'ia', clave: 'que-no-delegar', texto: 'Elegir qué no delegarle a la IA es una decisión profesional: la conversación difícil, la firma y el criterio final siguen siendo de una persona.' },
+  { pilar: 'ia', clave: 'empezar-chico', texto: 'Para empezar con IA en un trabajo alcanza con una tarea que se repite todas las semanas, con un resultado fácil de controlar. Los proyectos enormes suelen morir antes de servirle a alguien.' },
+  { pilar: 'gobiernos', clave: 'turno', texto: 'Para el vecino, innovar puede ser no tener que ir tres veces a la misma oficina. La tecnología pública se mide en viajes, filas y formularios que dejan de existir.' },
+  { pilar: 'gobiernos', clave: 'primero-orden', texto: 'Poner IA sobre un trámite desordenado hace más rápido el desorden. Primero hay que mirar el trámite, sacar los pasos que sobran y ordenar los datos.' },
+  { pilar: 'gobiernos', clave: 'explicar-decision', texto: 'Cuando un sistema interviene en una decisión que afecta a un vecino, alguien tiene que poder explicarla con palabras simples y revisarla. Esa responsabilidad no se puede pasar a un programa.' },
+  { pilar: 'gobiernos', clave: 'empleados', texto: 'El que más sabe de un trámite es el empleado que lo atiende todos los días. Si la tecnología se diseña sin esa persona, falla en lo que nadie había escrito.' },
+  { pilar: 'gobiernos', clave: 'nadie-afuera', texto: 'Digitalizar también puede dejar gente afuera: quien no tiene datos en el celular, quien no ve bien, quien no entiende la pantalla. Tiene que quedar siempre una puerta con una persona.' },
+  { pilar: 'gobiernos', clave: 'ventaja-local', texto: 'Un gobierno local tiene una ventaja para probar tecnología: está cerca. Puede empezar con un trámite, medir en pocas semanas, corregir y recién después crecer.' },
+  { pilar: 'gobiernos', clave: 'datos-vecino', texto: 'Los datos que un vecino entrega para un trámite son un préstamo. Saber para qué se usan, quién los ve y cuánto se guardan tendría que estar claro antes de sumar cualquier herramienta de IA.' },
+  { pilar: 'productividad', clave: 'dos-veces', texto: 'Una tarea que se repite todas las semanas merece media hora para pensar cómo dejar de hacerla a mano. Cuesta arrancar porque hacerla parece siempre más rápido que mejorarla.' },
+  { pilar: 'productividad', clave: 'interrupciones', texto: 'Una hora sin interrupciones rinde más que una mañana cortada por mensajes. Proteger esa hora es una decisión incómoda, porque alguien va a tener que esperar.' },
+  { pilar: 'productividad', clave: 'anotar', texto: 'La cabeza sirve para pensar y es mala como agenda. Lo que se anota en un lugar confiable deja de dar vueltas a la noche.' },
+  { pilar: 'productividad', clave: 'herramienta-equipo', texto: 'La mejor herramienta es la que el equipo usa un martes con apuro. Si hay que insistir para que la usen, el problema suele estar en la herramienta.' },
+  { pilar: 'productividad', clave: 'decir-que-no', texto: 'Muchas veces la productividad es decir que no a tiempo: a una reunión, a un trabajo que no se puede hacer bien, a una función que nadie pidió.' },
+  { pilar: 'productividad', clave: 'delegar', texto: 'Delegar bien lleva más tiempo la primera vez, porque hay que explicar el para qué. Con una IA pasa lo mismo que con una persona: si no se entiende el objetivo, vuelve algo que no sirve.' },
+  { pilar: 'productividad', clave: 'tiempo-ganado', texto: 'Cuando la tecnología ahorra tiempo, ese tiempo se llena solo con más trabajo si nadie decide antes para qué era. Puede ser para escuchar mejor a alguien o para llegar temprano a casa.' },
+  { pilar: 'humano', clave: 'escuchar', texto: 'La gente que llega con un problema necesita primero que alguien la escuche hasta el final. La solución entra mejor después.' },
+  { pilar: 'humano', clave: 'no-saber', texto: 'Decir no sé, lo averiguo, da más confianza que una respuesta rápida. Cuesta más en los primeros años, cuando uno siente que tiene que demostrar.' },
+  { pilar: 'humano', clave: 'tiempo-pesa', texto: 'El tiempo se puede contar en horas, pero también pesa: hay una hora que no deja nada y otra que se recuerda años.' },
+  { pilar: 'humano', clave: 'empezar-de-nuevo', texto: 'Aprender algo nuevo de grande obliga a volver a ser el que no entiende. Es incómodo y también saca un peso de encima.' },
+  { pilar: 'humano', clave: 'ensenar', texto: 'Al enseñar se descubre qué parte de lo que uno sabe entendió de verdad y qué parte solo repetía.' },
+  { pilar: 'humano', clave: 'fin-de-anio', texto: 'A fin de año uno repasa lo que no llegó a hacer y le cuesta ver lo que sostuvo. Sostener también es un logro, aunque no tenga foto.' },
+]
+
+/** Lo que el sistema le pregunta a Marco para el post del viernes: su respuesta lo reescribe con algo vivido. */
+export const PREGUNTAS_HUMANO: string[] = [
+  'Contame algo que te haya dicho una persona este año y que todavía te acordás.',
+  'Contame una vez que algo te salió mal y qué hiciste al día siguiente.',
+  'Contame la primera cosa que programaste con IA: qué querías resolver y qué pasó.',
+  'Contame algo que te enseñó un alumno.',
+  'Contame un momento en que pensaste en dejar algo y seguiste.',
+  'Contame cómo te preparaste para el concurso de juez y qué te dejó.',
+  'Contame a quién le debés algo de lo que sabés hoy.',
+  'Contame una noche en que te quedaste arreglando algo del sistema.',
+]
+
+/** La pregunta de un viernes: rota por semana. */
+export function preguntaHumano(fecha: string): string {
+  return PREGUNTAS_HUMANO[Math.floor(Date.parse(`${fecha.slice(0, 10)}T12:00:00Z`) / (7 * 86_400_000)) % PREGUNTAS_HUMANO.length]
+}

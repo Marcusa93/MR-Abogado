@@ -235,7 +235,7 @@ en `CLAUDE.md`.
   de Meta: fila `facebook` de `social_connections` con `access_token = 'upload-post'` y `account_id` = la página. La cuenta de
   Marco administra ocho páginas (gastronomía y clientes incluidos): `facebook_page_id` va siempre explícito (`pedidoFacebook` falla
   si falta) y la página se elige con `instagram-token-refresh` `{ "verificar_upload_post": true, "pagina_facebook": "<id>" }`.
-  Reels, fotos, carruseles, historias y posts de LinkedIn. Activo desde el 22/12/2026 con el OK de Marco (`REDES_PUBLICAR_ACTIVO=tiktok,youtube,facebook`).
+  Reels, fotos, carruseles e historias (los posts de LinkedIn, solo con el botón). Activo desde el 22/12/2026 con el OK de Marco (`REDES_PUBLICAR_ACTIVO=tiktok,youtube,facebook`).
 - **Guiones para grabar y origen de las consultas (02/12/2026):** los sábados 10:30 AR (cron `contenido-guiones`)
   `reels-fabrica` action `guiones_semana` manda por el bot de contenidos dos guiones para que Marco grabe con el
   celular (`_shared/grabaciones.ts`; fuentes sin guion en 60 días y el enfoque de lo que mejor anduvo). Respondiendo
@@ -304,6 +304,13 @@ en `CLAUDE.md`.
   `linkedin_posts` y `linkedin_telegram`. El token de LinkedIn dura 60 días y no se renueva: aviso por Telegram 7 días
   antes. La API exige una `LinkedIn-Version` vigente (`_shared/linkedin-api.ts`, 202611; `{ action: 'probar' }` lo
   prueba sin publicar; la 202412 ya no anda) y el texto va en little text (`aLittleText`: reservados escapados).
+- **Cada red con su público (22/12/2026, Marco):** LinkedIn (perfil personal) habla de tecnología, IA, productividad, gobiernos
+  locales, MR System y lo humano; el derecho para el público general queda en el Instagram del estudio. Semana de LinkedIn
+  (`PILAR_DEL_DIA`, `linkedin-core.ts`): lun IA y trabajo, mar gobiernos locales, mié lo que construyo, jue productividad, vie
+  humanidad (corto). Material: `HISTORIAS_SISTEMA` (hechos reales) e `IDEAS_LINKEDIN` (opiniones, sin vivencias; vuelven a los
+  150 días). Las anécdotas las cuenta Marco: con el post del viernes le llega una pregunta por Telegram y su respuesta lo
+  reescribe. Muestra sin guardar: `linkedin-publish` `{ "action": "muestra", "pilar": "gobiernos" }`. Los posts de LinkedIn ya no
+  se copian solos a la página de Facebook.
 - **Conexión con Instagram (30/11/2026):** inicio de sesión unificado (Unified Login, Facebook Login for Business), no
   "Instagram Login": Meta ya no lo habilita en apps nuevas. App de Meta "MR Abogado Contenidos" del portfolio comercial
   "Marco Rossi Abogado", en modo desarrollo (alcanza para la cuenta propia). Secretos `META_APP_ID`, `META_APP_SECRET`,

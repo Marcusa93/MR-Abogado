@@ -4,7 +4,7 @@
 // largos ni hashtags en el cuerpo), lectura de la respuesta de la IA, turnos de publicación y formato de la API.
 import { describe, expect, it } from 'vitest'
 import {
-  aLittleText, aplicarCambios, botonAprobarSemana, botonesBorrador, diasLoteLinkedin, correccionManual, cuandoSale, esVersionCompleta, hashtagsDeTexto,
+  aLittleText, aplicarCambios, botonAprobarSemana, botonesBorrador, diasLoteLinkedin, correccionManual, cuandoSale, esVersionCompleta, hashtagsDeTexto, HISTORIAS_SISTEMA, IDEAS_LINKEDIN, preguntaHumano, PREGUNTAS_HUMANO,
   leerCambios, leerPost, limpiarHashtags, limpiarPost, pedidoLinkedin, pilarDelDia, turnoParaAprobar, vicios,
 } from '../../../supabase/functions/_shared/linkedin-core'
 
@@ -68,10 +68,9 @@ describe('textos', () => {
     expect(cuandoSale({ fecha: '2026-12-04', hora: '09:00' }, '2026-12-01')).toBe('el vie 4/12 a las 9:00')
   })
   it('tema de cada día hábil', () => {
-    expect(pilarDelDia('2026-12-07')).toBe('actualidad')
-    expect(pilarDelDia('2026-12-01')).toBe('derecho')
-    expect(pilarDelDia('2026-12-02')).toBe('ia')
-    expect(pilarDelDia('2026-12-04')).toBe('derecho')
+    // Del lunes 7 al viernes 11: los cinco temas propios de LinkedIn, sin derecho (22/12/2026).
+    expect(['07', '08', '09', '10', '11'].map((d) => pilarDelDia(`2026-12-${d}`)))
+      .toEqual(['ia', 'gobiernos', 'sistema', 'productividad', 'humano'])
     expect(pilarDelDia('2026-12-05')).toBeNull()
   })
   it('pedido por Telegram', () => {
@@ -151,5 +150,16 @@ describe('lote semanal', () => {
   })
   it('botón para aprobar la semana', () => {
     expect(botonAprobarSemana('2026-12-07', 5)).toEqual([[{ text: 'Aprobar los 5', callback_data: 'li_semana:20261207' }]])
+  })
+})
+
+describe('ideas de LinkedIn', () => {
+  it('cada tema tiene para más de un mes y ninguna clave se repite', () => {
+    for (const p of ['ia', 'gobiernos', 'productividad', 'humano']) expect(IDEAS_LINKEDIN.filter((i) => i.pilar === p).length).toBeGreaterThanOrEqual(6)
+    for (const l of [IDEAS_LINKEDIN, HISTORIAS_SISTEMA]) expect(new Set(l.map((i) => i.clave)).size).toBe(l.length)
+  })
+  it('la pregunta del viernes cambia cada semana', () => {
+    expect(PREGUNTAS_HUMANO).toContain(preguntaHumano('2026-12-25'))
+    expect(preguntaHumano('2026-12-25')).not.toBe(preguntaHumano('2027-01-01'))
   })
 })

@@ -398,11 +398,9 @@ export async function publicarOtrasRedes(admin: Admin, supabaseUrl: string, hast
     const turno = red === 'youtube' ? turnoYoutube(new Date()) : null
     if (turno && !turno.abierto) continue
 
-    // Lo publicado en Instagram y, en Facebook, también los posts de LinkedIn (07/12/2026).
-    let q = admin.from('contenidos').select(`${COLUMNAS_CONTENIDO}, redes_omitidas`)
-    q = red === 'facebook'
-      ? q.or('instagram_media_id.not.is.null,and(categoria.eq.linkedin,estado.eq.publicado)')
-      : q.not('instagram_media_id', 'is', null)
+    // Solo lo publicado en Instagram. Los posts de LinkedIn no van a la página del estudio (22/12/2026, Marco pidió
+    // separar los públicos: LinkedIn es su perfil personal); a mano, con el botón, se puede.
+    const q = admin.from('contenidos').select(`${COLUMNAS_CONTENIDO}, redes_omitidas`).not('instagram_media_id', 'is', null)
     const { data, error } = await q
       .gte('publicado_at', new Date(desdeDe(ctx)).toISOString())
       .is('deleted_at', null)
