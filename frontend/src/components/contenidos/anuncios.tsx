@@ -16,14 +16,15 @@ import { formatDate } from '@/lib/utils/date-helpers'
 
 interface Config {
   tope_mes: number; presupuesto_diario: number; dias: number; edad_min: number; edad_max: number
-  objetivo: 'alcance' | 'interaccion'; propuestas_semana: number; moneda: string; cuenta_nombre: string | null
+  objetivo: 'alcance' | 'interaccion' | 'consultas'; propuestas_semana: number; moneda: string; cuenta_nombre: string | null
   geo_nombre: string | null; verificado_at: string | null
   verificacion: { problemas?: string[] } | null
 }
 interface Anuncio {
   id: string; titulo: string | null; url: string | null; motivo: string | null; objetivo: string
   presupuesto_diario: number; dias: number; estado: string; error: string | null; inicio_at: string | null
-  fin_at: string | null; gasto: number; alcance: number; interacciones: number; visitas_perfil: number; created_at: string
+  fin_at: string | null; gasto: number; alcance: number; interacciones: number; visitas_perfil: number
+  clics: number; consultas: number; created_at: string
 }
 
 const ESTADO: Record<string, { texto: string; clase: string }> = {
@@ -68,7 +69,7 @@ function useAnuncios() {
       const sb = createClient() as any
       const [cfg, lista] = await Promise.all([
         sb.from('anuncios_config').select('*').eq('id', 1).maybeSingle(),
-        sb.from('anuncios').select('id, titulo, url, motivo, objetivo, presupuesto_diario, dias, estado, error, inicio_at, fin_at, gasto, alcance, interacciones, visitas_perfil, created_at, aprobado_at')
+        sb.from('anuncios').select('id, titulo, url, motivo, objetivo, presupuesto_diario, dias, estado, error, inicio_at, fin_at, gasto, alcance, interacciones, visitas_perfil, clics, consultas, created_at, aprobado_at')
           .neq('estado', 'descartado').order('created_at', { ascending: false }).limit(30),
       ])
       if (cfg.error) throw cfg.error
@@ -128,8 +129,14 @@ function Configuracion({ config, puede }: { config: Config; puede: boolean }) {
         >
           <option value="alcance">Que la vea más gente</option>
           <option value="interaccion">Que más gente interactúe</option>
+          <option value="consultas">Que me consulten</option>
         </select>
       </label>
+      {f.objetivo === 'consultas' && (
+        <p className="text-[11px] text-zinc-500 sm:col-span-4">
+          El anuncio lleva un botón a «Contanos tu caso». Vale para las propuestas nuevas; las que ya están conservan su objetivo.
+        </p>
+      )}
       {puede && (
         <div className="flex items-end">
           <button onClick={() => guardar.mutate()} disabled={guardar.isPending} className="btn btn-sm btn-primary w-full">
@@ -220,13 +227,15 @@ export function AnunciosPanel() {
                     {a.url ? <a href={a.url} target="_blank" rel="noreferrer" className="hover:underline">{a.titulo}</a> : a.titulo}
                   </p>
                   <p className="text-[11.5px] text-zinc-600 dark:text-zinc-400">
-                    {plata(a.presupuesto_diario, config.moneda)} por día · {a.dias} días ({plata(a.presupuesto_diario * a.dias, config.moneda)})
+                    {plata(a.presupuesto_diario, config.moneda)} por día · {a.dias} días ({plata(a.presupuesto_diario * a.dias, config.moneda)}){a.objetivo === 'consultas' && ' · para que te consulten'}
                     {a.fin_at && ` · hasta el ${formatDate(a.fin_at)}`}
                   </p>
                   {a.estado === 'propuesto' && a.motivo && <p className="text-[11.5px] text-zinc-500">Por qué: {a.motivo}.</p>}
                   {['activo', 'pausado', 'terminado'].includes(a.estado) && (
                     <p className="text-[11.5px] tabular-nums text-zinc-700 dark:text-zinc-300">
-                      Gastó {plata(a.gasto, config.moneda)} · llegó a {a.alcance.toLocaleString('es-AR')} cuentas · {a.interacciones} interacciones
+                      Gastó {plata(a.gasto, config.moneda)} · llegó a {a.alcance.toLocaleString('es-AR')} cuentas · {a.objetivo === 'consultas'
+                        ? `${a.clics} clics · ${a.consultas} consultas${a.consultas ? ` (${plata(a.gasto / a.consultas, config.moneda)} cada una)` : ''}`
+                        : `${a.interacciones} interacciones`}
                       {a.visitas_perfil ? ` · ${a.visitas_perfil} visitas al perfil` : ''}
                     </p>
                   )}

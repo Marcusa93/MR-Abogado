@@ -26,7 +26,25 @@ export const ADS_GRAPH = 'https://graph.facebook.com/v27.0'
 const SIN_CENTAVOS = new Set(['CLP', 'COP', 'CRC', 'HUF', 'ISK', 'IDR', 'JPY', 'KRW', 'PYG', 'TWD', 'VND'])
 export const unidadMenor = (monto: number, moneda: string) => Math.round(monto * (SIN_CENTAVOS.has(moneda) ? 1 : 100))
 
-export type Objetivo = 'alcance' | 'interaccion'
+export type Objetivo = 'alcance' | 'interaccion' | 'consultas'
+
+/** Para qué es cada objetivo, como se le cuenta a Marco. */
+export const PARA_QUE: Record<Objetivo, string> = {
+  alcance: 'para que la vea más gente',
+  interaccion: 'para que más gente interactúe',
+  consultas: 'con un botón a «Contanos tu caso», para que te consulten',
+}
+
+/** Página de destino del objetivo «consultas» (recepción de la web; con www, así no pasa por la redirección). */
+const URL_CONSULTAS = 'https://www.marcorossi.com.ar/contanos-tu-caso'
+
+/** utm_campaign de un anuncio: con esto se cuentan las consultas que trajo (consultas.origen_web). */
+export const campanaDe = (anuncioId: string) => `anuncio-${anuncioId}`
+
+export function enlaceConsultas(anuncioId: string): string {
+  const q = new URLSearchParams({ utm_source: 'instagram', utm_medium: 'paid', utm_campaign: campanaDe(anuncioId) })
+  return `${URL_CONSULTAS}?${q}`
+}
 
 export class AdsError extends Error {
   code?: number
@@ -168,6 +186,7 @@ export interface PedidoAnuncio {
   edadMin: number
   edadMax: number
   geoKey: string | null        // sin clave: toda la Argentina
+  enlace?: string              // destino del botón; obligatorio con el objetivo «consultas»
   validar?: boolean            // solo valida la campaña (no crea nada)
 }
 
@@ -176,6 +195,7 @@ export interface AnuncioCreado { campaign_id: string; adset_id: string; creative
 const ESPEC: Record<Objetivo, { objective: string; optimization_goal: string; billing_event: string; destination_type?: string }> = {
   alcance: { objective: 'OUTCOME_AWARENESS', optimization_goal: 'REACH', billing_event: 'IMPRESSIONS' },
   interaccion: { objective: 'OUTCOME_ENGAGEMENT', optimization_goal: 'POST_ENGAGEMENT', billing_event: 'IMPRESSIONS', destination_type: 'ON_POST' },
+  consultas: { objective: 'OUTCOME_TRAFFIC', optimization_goal: 'LINK_CLICKS', billing_event: 'IMPRESSIONS', destination_type: 'WEBSITE' },
 }
 
 export function segmentacion(p: Pick<PedidoAnuncio, 'geoKey' | 'edadMin' | 'edadMax'>) {
@@ -185,6 +205,17 @@ export function segmentacion(p: Pick<PedidoAnuncio, 'geoKey' | 'edadMin' | 'edad
     age_max: p.edadMax,
     publisher_platforms: ['instagram'],
     instagram_positions: ['stream', 'story', 'reels', 'explore'],
+  }
+}
+
+/** El creativo: la publicación tal cual y, para «consultas», el botón «Más información» al sitio. */
+export function creativo(p: Pick<PedidoAnuncio, 'nombre' | 'igUserId' | 'mediaId' | 'objetivo' | 'enlace'>) {
+  if (p.objetivo === 'consultas' && !p.enlace) throw new AdsError('Falta el enlace del anuncio para recibir consultas.')
+  return {
+    name: `${p.nombre.slice(0, 360)} · creativo`,
+    instagram_user_id: p.igUserId,
+    source_instagram_media_id: p.mediaId,
+    ...(p.objetivo === 'consultas' ? { call_to_action: { type: 'LEARN_MORE', value: { link: p.enlace } } } : {}),
   }
 }
 
@@ -223,20 +254,16 @@ export async function crearAnuncio(c: AdsConfig, p: PedidoAnuncio): Promise<Anun
       ...(e.destination_type ? { destination_type: e.destination_type } : {}),
       targeting: segmentacion(p),
     })
-    const creativo = await adsPost<{ id: string }>(c, `act_${c.cuenta}/adcreatives`, {
-      name: `${p.nombre.slice(0, 360)} · creativo`,
-      instagram_user_id: p.igUserId,
-      source_instagram_media_id: p.mediaId,
-    })
+    const creado = await adsPost<{ id: string }>(c, `act_${c.cuenta}/adcreatives`, creativo(p))
     const ad = await adsPost<{ id: string }>(c, `act_${c.cuenta}/ads`, {
       name: p.nombre.slice(0, 380),
       adset_id: adset.id,
-      creative: { creative_id: creativo.id },
+      creative: { creative_id: creado.id },
       status: 'ACTIVE',
     })
     await adsPost(c, adset.id, { status: 'ACTIVE' })
     await adsPost(c, campaignId, { status: 'ACTIVE' })
-    return { campaign_id: campaignId, adset_id: adset.id, creative_id: creativo.id, ad_id: ad.id, inicio: inicio.toISOString(), fin: fin.toISOString() }
+    return { campaign_id: campaignId, adset_id: adset.id, creative_id: creado.id, ad_id: ad.id, inicio: inicio.toISOString(), fin: fin.toISOString() }
   } catch (err) {
     if (campaignId) await adsDelete(c, campaignId)
     throw err
@@ -252,6 +279,7 @@ export async function reanudarCampana(c: AdsConfig, campaignId: string) {
 
 export interface MetricasAnuncio {
   gasto: number; alcance: number; impresiones: number; interacciones: number; visitas_perfil: number
+  clics: number                 // toques en el enlace del anuncio
   estado_meta: string | null; crudo: Record<string, unknown>
 }
 
@@ -274,6 +302,7 @@ export async function metricasCampana(c: AdsConfig, campaignId: string): Promise
     interacciones: sumar(acciones, ['post_engagement']) ||
       sumar(acciones, ['like', 'comment', 'post', 'post_reaction', 'onsite_conversion.post_save']),
     visitas_perfil: sumar(acciones, ['ig_profile_visit', 'profile_visit', 'instagram_profile_visit']),
+    clics: sumar(acciones, ['link_click']),
     estado_meta: camp.effective_status ?? null,
     crudo: f,
   }

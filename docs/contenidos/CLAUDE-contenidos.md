@@ -182,7 +182,10 @@ en `CLAUDE.md`.
   `instagram-token-refresh` `{ anuncios }`; la app usa `instagram-publish` `{ anuncio: { accion, id } }` (aprobar,
   pausar y reanudar solo Marco); Telegram `an_ok`, `an_mit`, `an_no`. Panel en Contenidos › Resultados.
   Credenciales aparte del token de Instagram (ese no tiene permisos de anuncios): `META_ADS_TOKEN` (usuario del
-  sistema, lo carga Marco) y `META_AD_ACCOUNT_ID`. Pasos y prompt en `docs/redes/prompt-meta-ads.md`. Mientras
+  sistema, lo carga Marco) y `META_AD_ACCOUNT_ID`. Pasos y prompt en `docs/redes/prompt-meta-ads.md`.
+  Objetivos: `alcance`, `interaccion` y `consultas` (22/12/2026: OUTCOME_TRAFFIC con botón a
+  www.marcorossi.com.ar/contanos-tu-caso y `utm_campaign=anuncio-<id>`; el control guarda `clics` de Meta y
+  `consultas` contadas por `consultas.origen_web`, y pausa por falta de clics, no de interacciones). Mientras
   falten, el cron de los sábados le recuerda a Marco por Telegram que conecte la cuenta.
 - **Control de Contenidos (02/12/2026):** «Revisar de a una» arriba de Para revisar (`components/contenidos/revision-sabado.tsx`):
   propuestas, piezas listas, LinkedIn y guías en una sola fila, con teclado (A, D, flechas, Esc); aprobar una propuesta

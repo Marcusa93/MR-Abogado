@@ -7,6 +7,7 @@
 //              anuncio en la cuenta publicitaria (_shared/meta-ads.ts). Solo Marco (can_admin_caja / su chat).
 //   control    (cron diario) trae gasto, alcance e interacciones; termina lo vencido; si se llegó al tope, pausa todo;
 //              si un anuncio gastó un cuarto de su presupuesto sin que nadie interactúe, lo pausa y avisa.
+//              Con el objetivo «consultas» mira los clics, y cuenta las consultas que entraron con su utm_campaign.
 //   verificar  revisa credenciales, cuenta, medio de pago, Instagram vinculado y la provincia, sin gastar.
 //
 // Tablas anuncios y anuncios_config (migración 20261205203756_anuncios_meta.sql). Llaman: instagram-token-refresh
@@ -19,8 +20,8 @@ import { APP_URL, type Aviso, pushDeAviso, pushMarco, textoAviso, textoHecho, te
 const URL_ANUNCIOS = `${APP_URL}/contenidos?tab=resultados`
 const BOTON_VER = { text: 'Ver en Contenidos', url: URL_ANUNCIOS }
 import {
-  type AdsConfig, adsConfig, AdsError, buscarTucuman, crearAnuncio, instagramDeLaCuenta, leerCuentaAds,
-  metricasCampana, type Objetivo, pausarCampana, permisosToken, pistasCredenciales, reanudarCampana,
+  type AdsConfig, adsConfig, AdsError, buscarTucuman, campanaDe, crearAnuncio, enlaceConsultas, instagramDeLaCuenta,
+  leerCuentaAds, metricasCampana, type Objetivo, PARA_QUE, pausarCampana, permisosToken, pistasCredenciales, reanudarCampana,
 } from './meta-ads.ts'
 
 export interface ConfigAnuncios {
@@ -123,7 +124,7 @@ export async function verificarAnuncios(admin: Admin): Promise<Record<string, un
   if (!geo) problemas.push('No se encontró la provincia de Tucumán en la segmentación: los anuncios irían a toda la Argentina.')
   try {
     await crearAnuncio(c, {
-      nombre: 'Prueba de validación (no se crea)', igUserId: ig ?? '', mediaId: '', objetivo: 'alcance',
+      nombre: 'Prueba de validación (no se crea)', igUserId: ig ?? '', mediaId: '', objetivo: (await leerConfig(admin)).objetivo,
       presupuestoDiario: 1000, moneda, dias: 1, edadMin: 25, edadMax: 65, geoKey: geo?.key ?? null, validar: true,
     })
     r.validacion_campana = 'ok'
@@ -233,7 +234,7 @@ function avisoPropuesta(a: Anuncio, cfg: ConfigAnuncios, mes?: { gastado: number
   const lugar = cfg.geo_nombre ? `Tucumán` : 'toda la Argentina'
   const lineas = [
     a.motivo ? `Por qué: ${a.motivo}.` : '',
-    `Propuesta: ${plata(a.presupuesto_diario, cfg.moneda)} por día durante ${a.dias} días (${plata(total, cfg.moneda)} en total), ${lugar}, ${a.edad_min} a ${a.edad_max} años, ${a.objetivo === 'alcance' ? 'para que la vea más gente' : 'para que más gente interactúe'}.`,
+    `Propuesta: ${plata(a.presupuesto_diario, cfg.moneda)} por día durante ${a.dias} días (${plata(total, cfg.moneda)} en total), ${lugar}, ${a.edad_min} a ${a.edad_max} años, ${PARA_QUE[a.objetivo]}.`,
     mes && cfg.tope_mes > 0 ? `Del tope del mes (${plata(cfg.tope_mes, cfg.moneda)}) quedan ${plata(Math.max(cfg.tope_mes - mes.gastado - mes.comprometido, 0), cfg.moneda)}.` : '',
     a.url ?? '',
   ]
@@ -334,6 +335,7 @@ export async function aprobarAnuncio(admin: Admin, id: string, o: { usuario?: st
     const r = await crearAnuncio(c, {
       nombre: `Estudio · ${a.titulo ?? a.externo_id}`, igUserId: ig, mediaId: a.externo_id, objetivo: a.objetivo,
       presupuestoDiario: diario, moneda: cfg.moneda, dias, edadMin: a.edad_min, edadMax: a.edad_max, geoKey: cfg.geo_key,
+      ...(a.objetivo === 'consultas' ? { enlace: enlaceConsultas(a.id) } : {}),
     })
     if (!('campaign_id' in r)) throw new AdsError('Meta no devolvió la campaña.')
     await admin.from('anuncios').update({
@@ -384,6 +386,14 @@ export async function reanudarAnuncio(admin: Admin, id: string): Promise<Resulta
 
 // ── Control diario ──────────────────────────────────────────────────────────
 
+/** Consultas que entraron a MR System desde este anuncio (utm_campaign que guardó la web). */
+async function consultasDe(admin: Admin, id: string): Promise<number> {
+  const { count, error } = await admin.from('consultas').select('id', { count: 'exact', head: true })
+    .eq('origen_web->>utm_campaign', campanaDe(id))
+  if (error) throw error
+  return count ?? 0
+}
+
 export async function controlAnuncios(admin: Admin): Promise<Record<string, unknown>> {
   const c = adsConfig()
   if (!c) return { ok: true, revisados: 0, motivo: 'Sin cuenta publicitaria.' }
@@ -396,20 +406,24 @@ export async function controlAnuncios(admin: Admin): Promise<Record<string, unkn
     if (!a.campaign_id) continue
     try {
       const m = await metricasCampana(c, a.campaign_id)
+      const paraConsultas = a.objetivo === 'consultas'
+      const consultas = paraConsultas ? await consultasDe(admin, a.id) : 0
       const terminado = (a.fin_at && new Date(a.fin_at).getTime() < Date.now()) || ['COMPLETED', 'DELETED', 'ARCHIVED'].includes(m.estado_meta ?? '')
       const cambios: Record<string, unknown> = {
         gasto: m.gasto, alcance: m.alcance, impresiones: m.impresiones, interacciones: m.interacciones,
-        visitas_perfil: m.visitas_perfil, metricas: { ...m.crudo, estado_meta: m.estado_meta }, metricas_at: new Date().toISOString(),
+        visitas_perfil: m.visitas_perfil, clics: m.clics, consultas, metricas: { ...m.crudo, estado_meta: m.estado_meta }, metricas_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       }
       if (terminado) {
         cambios.estado = 'terminado'
-        avisos.push(`Terminó «${a.titulo}»: gastó ${plata(m.gasto, cfg.moneda)}, llegó a ${m.alcance.toLocaleString('es-AR')} cuentas y ${m.interacciones} interacciones.`)
+        avisos.push(`Terminó «${a.titulo}»: gastó ${plata(m.gasto, cfg.moneda)}, llegó a ${m.alcance.toLocaleString('es-AR')} cuentas y ${paraConsultas
+          ? `trajo ${m.clics} clics y ${consultas} consultas${consultas ? ` (${plata(m.gasto / consultas, cfg.moneda)} cada una)` : ''}`
+          : `${m.interacciones} interacciones`}.`)
       } else if (a.estado === 'activo' && a.inicio_at && Date.now() - new Date(a.inicio_at).getTime() > 48 * 3600_000 &&
-        m.gasto >= 0.25 * a.presupuesto_diario * a.dias && m.interacciones === 0) {
+        m.gasto >= 0.25 * a.presupuesto_diario * a.dias && (paraConsultas ? m.clics : m.interacciones) === 0) {
         await pausarCampana(c, a.campaign_id)
         cambios.estado = 'pausado'
-        avisos.push(`Pausé «${a.titulo}»: gastó ${plata(m.gasto, cfg.moneda)} y nadie interactuó. Se reanuda desde Contenidos › Resultados.`)
+        avisos.push(`Pausé «${a.titulo}»: gastó ${plata(m.gasto, cfg.moneda)} y nadie ${paraConsultas ? 'tocó el botón' : 'interactuó'}. Se reanuda desde Contenidos › Resultados.`)
       }
       await admin.from('anuncios').update(cambios).eq('id', a.id)
     } catch (e) {
