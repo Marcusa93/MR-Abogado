@@ -11,7 +11,7 @@
 import type { Admin } from './instagram-contenidos.ts'
 import { ahoraEnArgentina, igGraph } from './instagram.ts'
 import { fb, leerInsights, seguidoresFacebook } from './redes-facebook.ts'
-import { conexionRed } from './redes-contenidos.ts'
+import { conexionRed, TOKEN_UPLOAD_POST } from './redes-contenidos.ts'
 import { cuentaTiktok, numerosYoutube, suscriptoresYoutube, uploadPostConfig } from './redes-uploadpost.ts'
 
 const DIAS = 60
@@ -231,7 +231,8 @@ export async function recolectarMetricas(admin: Admin): Promise<ResumenMetricas>
 
   // ── Facebook ──
   const pagina = await conexionRed(admin, 'facebook')
-  if (pagina?.account_id) {
+  const paginaUp = pagina?.access_token === TOKEN_UPLOAD_POST ? pagina.account_id : null
+  if (pagina?.account_id && !paginaUp) {
     try {
       const posts = await publicacionesFacebook(pagina.account_id, pagina.access_token, desde)
       const { data: cr } = await admin.from('contenido_redes').select('contenido_id, externo_id')
@@ -272,10 +273,11 @@ export async function recolectarMetricas(admin: Admin): Promise<ResumenMetricas>
     }
   }
 
-  // ── YouTube y TikTok (por Upload-Post): solo lo que subió MR System ──
+  // ── YouTube, TikTok y Facebook (por Upload-Post): solo lo que subió MR System ──
   const up = uploadPostConfig()
-  for (const red of up ? (['youtube', 'tiktok'] as const) : []) {
+  for (const red of up ? (['youtube', 'tiktok', 'facebook'] as const) : []) {
     if (!up) break
+    if (red === 'facebook' && !paginaUp) continue
     const { data, error } = await admin.from('contenido_redes')
       .select('contenido_id, externo_id, url, publicado_at, contenidos(titulo)')
       .eq('red', red).eq('estado', 'publicado').not('externo_id', 'is', null)
@@ -299,7 +301,7 @@ export async function recolectarMetricas(admin: Admin): Promise<ResumenMetricas>
     })
     try {
       if (red === 'tiktok' && !(await cuentaTiktok(up))) continue
-      const s = await suscriptoresYoutube(up, red)
+      const s = await suscriptoresYoutube(up, red, red === 'facebook' ? paginaUp : null)
       resumen.seguidores[red] = s
       if (s != null) await admin.from('redes_seguidores').upsert({ red, fecha, cuenta: up.user, seguidores: s }, { onConflict: 'red,fecha' })
     } catch (e) {

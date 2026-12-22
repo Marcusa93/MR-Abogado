@@ -1,6 +1,7 @@
 // Publicar en las otras redes lo que ya salió en Instagram.
 //
-//   facebook  la página del estudio, automático (redes-facebook.ts; conexión en social_connections)
+//   facebook  la página del estudio. Por Upload-Post si la fila de social_connections dice access_token 'upload-post'
+//             (22/12/2026; account_id = la página elegida); si no, directo con Meta (redes-facebook.ts).
 //   tiktok    automático por Upload-Post si la cuenta está conectada en el perfil (22/12/2026). Si no lo está, a mano:
 //             el video le llega a Marco por el bot de contenidos con el texto listo para pegar y un botón «Ya está en
 //             TikTok» (callback tt_ok en telegram-contenido-webhook); la fila queda 'pendiente' hasta que lo toca.
@@ -18,10 +19,10 @@
 import {
   type Admin, avisar, COLUMNAS_CONTENIDO, type ContenidoRow, equipoInstagram, resolverUrlStorage,
 } from './instagram-contenidos.ts'
-import { armarCaption, IgError } from './instagram.ts'
+import { armarCaption, elegirMedia, IgError } from './instagram.ts'
 import { avisar as avisarMarco, botonVer, codigo, textoAviso } from './avisos.ts'
 import { esVideoSinTerminar, publicarEnFacebook, terminarVideo } from './redes-facebook.ts'
-import { cuentaTiktok, estadoSubida, subirATiktok, subirAYoutube, turnoYoutube, type UploadPost, uploadPostConfig, UploadPostError } from './redes-uploadpost.ts'
+import { cuentaTiktok, estadoSubida, type PedidoFacebook, subirAFacebook, subirATiktok, subirAYoutube, turnoYoutube, type UploadPost, uploadPostConfig, UploadPostError } from './redes-uploadpost.ts'
 import { textoParaYoutube, videoSinCierre } from './youtube-textos.ts'
 
 export type Red = 'facebook' | 'tiktok' | 'youtube'
@@ -58,6 +59,9 @@ export async function conexionRed(admin: Admin, red: 'facebook'): Promise<Conexi
   return ((data ?? []) as ConexionRed[])[0] ?? null
 }
 
+/** access_token de las redes que salen por Upload-Post: no hay token propio que guardar. */
+export const TOKEN_UPLOAD_POST = 'upload-post'
+
 // ── Destinos ────────────────────────────────────────────────────────────────
 
 type Publicado =
@@ -69,7 +73,7 @@ type Publicado =
 interface Bot { token: string; chat: number }
 
 type Contexto =
-  | { red: 'facebook'; conn: ConexionRed }
+  | { red: 'facebook'; conn: ConexionRed; up: UploadPost | null }
   | { red: 'tiktok'; bot: Bot | null; up: UploadPost | null }
   | { red: 'youtube'; up: UploadPost }
 
@@ -77,7 +81,10 @@ type Contexto =
 async function contexto(admin: Admin, red: Red): Promise<Contexto | null> {
   if (red === 'facebook') {
     const conn = await conexionRed(admin, 'facebook')
-    return conn?.account_id ? { red, conn } : null
+    if (!conn?.account_id) return null
+    if (conn.access_token !== TOKEN_UPLOAD_POST) return { red, conn, up: null }
+    const up = uploadPostConfig()
+    return up ? { red, conn, up } : null
   }
   if (red === 'tiktok') {
     const chat = Number(Deno.env.get('TELEGRAM_MARCO_CHAT_ID') ?? '')
@@ -134,9 +141,32 @@ async function mandarParaTikTok(bot: Bot, c: ContenidoRow, videoUrl: string): Pr
   if (!ok) throw new IgError('No se pudo mandar el video por Telegram.')
 }
 
+/** Qué se le pide a Upload-Post para la página, con los links listos para bajar. */
+async function piezaFacebook(pagina: string, c: ContenidoRow, firmar: (u: string) => Promise<string>): Promise<PedidoFacebook> {
+  const base = { pagina, titulo: c.titulo, texto: armarCaption(c.cuerpo, c.hashtags) }
+  if (c.categoria === 'linkedin') {
+    const urls = (c.imagenes?.length ? c.imagenes : c.imagen_url ? [c.imagen_url] : [])
+      .filter((u): u is string => typeof u === 'string' && u.startsWith('https://')).slice(0, 10)
+    if (urls.length) return { ...base, tipo: 'fotos', fotos: await Promise.all(urls.map(firmar)) }
+    if (!base.texto.trim()) throw new IgError('El post no tiene texto.')
+    return { ...base, tipo: 'texto' }
+  }
+  const media = elegirMedia(c)
+  const hechoConIa = !c.reel_trabajo_id
+  if (media.tipo === 'REELS') return { ...base, tipo: 'reel', videoUrl: await firmar(media.url), hechoConIa }
+  if (media.tipo === 'STORIES') {
+    const url = await firmar(media.url)
+    return media.esVideo ? { ...base, tipo: 'historia', videoUrl: url, hechoConIa } : { ...base, tipo: 'historia', fotos: [url] }
+  }
+  return { ...base, tipo: 'fotos', fotos: await Promise.all((media.urls ?? [media.url]).map(firmar)) }
+}
+
 async function publicarEn(admin: Admin, supabaseUrl: string, ctx: Contexto, c: ContenidoRow, publicarEl?: string): Promise<Publicado> {
   const firmar = resolverUrlStorage(admin, supabaseUrl)
   if (ctx.red === 'facebook') {
+    if (ctx.up) {
+      return { estado: 'procesando', procesoId: await subirAFacebook(ctx.up, await piezaFacebook(ctx.conn.account_id!, c, firmar)) }
+    }
     const r = await publicarEnFacebook(ctx.conn.account_id!, ctx.conn.access_token, c, { resolverUrl: firmar, bajar })
     return r.estado === 'publicado'
       ? { estado: 'publicado', externoId: r.externoId, url: r.url }
@@ -203,7 +233,7 @@ async function capitulosPorSubir(admin: Admin, id: string): Promise<number | nul
 
 /** Revisa un video en proceso: null si sigue. */
 async function terminarEn(ctx: Contexto, procesoId: string, f: FilaProceso): Promise<Publicado | 'diferido' | 'sin_cupo' | null> {
-  if (ctx.red === 'facebook') {
+  if (ctx.red === 'facebook' && !ctx.up) {
     const [tipo, videoId] = procesoId.includes(':') ? procesoId.split(':') as ['reel' | 'historia', string] : ['reel', procesoId] as const
     const descripcion = tipo === 'reel' ? [f.contenidos?.cuerpo, f.contenidos?.hashtags].filter(Boolean).join('\n\n') : ''
     try {

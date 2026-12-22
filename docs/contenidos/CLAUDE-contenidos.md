@@ -231,6 +231,11 @@ en `CLAUDE.md`.
   fábrica de contenidos lo corta (`POST /sin-cierre`, compara el final con `cierre.mp4` por SSIM y corta solo si
   coincide) y lo deja en `contenidos-media/youtube/<id>.mp4`. Si algo falla, sale como antes. `YOUTUBE_TEXTO_IA=no` y
   `YOUTUBE_SIN_CIERRE=no` los apagan.
+- **Facebook por Upload-Post (22/12/2026):** la página «Marco Rossi Abogado» sale por Upload-Post, sin los permisos de páginas
+  de Meta: fila `facebook` de `social_connections` con `access_token = 'upload-post'` y `account_id` = la página. La cuenta de
+  Marco administra ocho páginas (gastronomía y clientes incluidos): `facebook_page_id` va siempre explícito (`pedidoFacebook` falla
+  si falta) y la página se elige con `instagram-token-refresh` `{ "verificar_upload_post": true, "pagina_facebook": "<id>" }`.
+  Reels, fotos, carruseles, historias y posts de LinkedIn. Sale solo si `REDES_PUBLICAR_ACTIVO` incluye `facebook`.
 - **Guiones para grabar y origen de las consultas (02/12/2026):** los sábados 10:30 AR (cron `contenido-guiones`)
   `reels-fabrica` action `guiones_semana` manda por el bot de contenidos dos guiones para que Marco grabe con el
   celular (`_shared/grabaciones.ts`; fuentes sin guion en 60 días y el enfoque de lo que mejor anduvo). Respondiendo
@@ -250,7 +255,7 @@ en `CLAUDE.md`.
   anécdotas: las pide entre corchetes. El guion guarda `modo: 'selfie'`; `hojaDeRodaje` devuelve una toma y al llegar el
   video se arma el reel solo. Los guiones viejos siguen por tomas. Muestra sin mandar ni guardar: `{ "sin_enviar": true }`.
   Tarjetas ya escritas (sin IA, mismo control): `reels-fabrica` `{ "action": "guiones_semana", "tarjetas": [...], "sin_enviar": true }`
-  para verlas y sin `sin_enviar` para mandarlas (22/12/2026: tres de IA, lo que mejor anda en su TikTok @dr.marcorossi).
+  para verlas y sin `sin_enviar` para mandarlas (22/12/2026: tres de IA; en su TikTok los de IA llegaron a 63.900-83.800 vistas, pero entre 12/2024 y 08/2025).
 - **Colaboración con la cuenta personal (22/12/2026):** @marquitorossi (personal, 22,9 mil seguidores) y @marcorossi.estudio
   (1.031) van en colaboración en los reels que graba Marco (`reel_trabajo_id`); Martín, carruseles e historias, solo del
   estudio. Secreto `IG_COAUTORES=marquitorossi` (sin él no cambia nada). El sistema publica desde el estudio e invita;

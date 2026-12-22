@@ -3,7 +3,7 @@
 // Lectura de las respuestas de Upload-Post (supabase/functions/_shared/redes-uploadpost.ts): el formato exacto de
 // estado y métricas de YouTube no está documentado en detalle, así que se busca tolerante.
 import { describe, expect, it } from 'vitest'
-import { buscar, formTiktok, leerEstado, parteYoutube, turnoYoutube } from '../../../supabase/functions/_shared/redes-uploadpost'
+import { buscar, formTiktok, leerEstado, parteYoutube, pedidoFacebook, turnoYoutube } from '../../../supabase/functions/_shared/redes-uploadpost'
 
 describe('parteYoutube', () => {
   it('encuentra YouTube en results como lista, como objeto o en la raíz', () => {
@@ -76,5 +76,30 @@ describe('cupo diario de YouTube en Upload-Post (22/12/2026)', () => {
   it('un texto en lugar del link no se guarda como link', () => {
     expect(leerEstado({ status: 'completed', results: [{ platform: 'tiktok', success: true, post_url: 'Video sent to Inbox (No Public URL)' }] }, 'tiktok'))
       .toMatchObject({ estado: 'publicado', url: null })
+  })
+})
+
+describe('página de Facebook por Upload-Post (22/12/2026)', () => {
+  const cfg = { key: 'k', user: 'default' }
+  const base = { pagina: '123', texto: 'Texto entero', titulo: 'Título' }
+  it('nunca publica sin una página elegida', () => {
+    expect(() => pedidoFacebook(cfg, { ...base, pagina: '', tipo: 'texto' })).toThrow('Falta elegir la página')
+    for (const p of [{ ...base, tipo: 'texto' as const }, { ...base, tipo: 'fotos' as const, fotos: ['a'] }, { ...base, tipo: 'reel' as const, videoUrl: 'v', hechoConIa: true }]) {
+      expect(pedidoFacebook(cfg, p).form.get('facebook_page_id')).toBe('123')
+    }
+  })
+  it('cada formato va a su ruta', () => {
+    const reel = pedidoFacebook(cfg, { ...base, tipo: 'reel', videoUrl: 'v', hechoConIa: true })
+    expect([reel.ruta, reel.form.get('facebook_media_type'), reel.form.get('facebook_description'), reel.form.get('facebook_is_ai_generated')])
+      .toEqual(['/upload', 'REELS', 'Texto entero', 'true'])
+    const car = pedidoFacebook(cfg, { ...base, tipo: 'fotos', fotos: ['a', 'b'] })
+    expect([car.ruta, car.form.getAll('photos[]'), car.form.get('title')]).toEqual(['/upload_photos', ['a', 'b'], 'Texto entero'])
+    const his = pedidoFacebook(cfg, { ...base, tipo: 'historia', fotos: ['a'] })
+    expect([his.ruta, his.form.get('facebook_media_type'), his.form.get('title')]).toEqual(['/upload_photos', 'STORIES', null])
+    expect(pedidoFacebook(cfg, { ...base, tipo: 'texto' }).ruta).toBe('/upload_text')
+  })
+  it('no inventa un link de YouTube', () => {
+    expect(leerEstado({ status: 'completed', results: [{ platform: 'facebook', success: true, post_id: '123_456' }] }, 'facebook'))
+      .toEqual({ estado: 'publicado', url: null, videoId: '123_456' })
   })
 })

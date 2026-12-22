@@ -111,9 +111,64 @@ export async function subirATiktok(cfg: UploadPost, p: PedidoTiktok): Promise<st
   return r.request_id
 }
 
+export type PedidoFacebook = { pagina: string; texto: string; titulo: string } & (
+  | { tipo: 'reel' | 'historia'; videoUrl: string; hechoConIa: boolean }
+  | { tipo: 'fotos' | 'historia'; fotos: string[] }
+  | { tipo: 'texto' })
+
+/**
+ * Página de Facebook (22/12/2026): Meta no nos dio los permisos de páginas y Upload-Post ya los tiene. La página va
+ * siempre explícita: sin facebook_page_id, Upload-Post publica en la primera que administre la cuenta.
+ */
+export function pedidoFacebook(cfg: UploadPost, p: PedidoFacebook): { ruta: string; form: FormData } {
+  if (!/^\d+$/.test(p.pagina)) throw new UploadPostError('Falta elegir la página de Facebook.')
+  const f = new FormData()
+  f.append('user', cfg.user)
+  f.append('platform[]', 'facebook')
+  f.append('facebook_page_id', p.pagina)
+  f.append('async_upload', 'true')
+  if ('videoUrl' in p) {
+    f.append('video', p.videoUrl)
+    f.append('facebook_media_type', p.tipo === 'historia' ? 'STORIES' : 'REELS')
+    f.append('facebook_is_ai_generated', String(p.hechoConIa))
+    if (p.tipo === 'reel') {
+      f.append('title', p.titulo.slice(0, 250))
+      f.append('facebook_description', p.texto || p.titulo)
+    }
+    return { ruta: '/upload', form: f }
+  }
+  if ('fotos' in p) {
+    for (const u of p.fotos) f.append('photos[]', u)
+    f.append('facebook_media_type', p.tipo === 'historia' ? 'STORIES' : 'POSTS')
+    if (p.tipo === 'fotos') f.append('title', p.texto || p.titulo)
+    return { ruta: '/upload_photos', form: f }
+  }
+  f.append('title', p.texto)
+  return { ruta: '/upload_text', form: f }
+}
+
+/** Pide la publicación en la página (asíncrona). Devuelve el request_id para seguirla. */
+export async function subirAFacebook(cfg: UploadPost, p: PedidoFacebook): Promise<string> {
+  const { ruta, form } = pedidoFacebook(cfg, p)
+  const r = await llamar<{ request_id?: string }>(cfg, ruta, { method: 'POST', body: form })
+  if (!r.request_id) throw new UploadPostError('Upload-Post no devolvió el número de pedido.')
+  return r.request_id
+}
+
+export interface PaginaUp { id: string; nombre: string; seguidores: number | null }
+
+/** Las páginas de Facebook que administra la cuenta conectada en el perfil. */
+export async function paginasFacebook(cfg: UploadPost): Promise<PaginaUp[]> {
+  const r = await llamar<{ pages?: { id?: string | number; name?: string; followers?: number | null }[] }>(
+    cfg, `/uploadposts/facebook/pages?profile=${encodeURIComponent(cfg.user)}`,
+  )
+  return (r.pages ?? []).filter((p) => p.id != null)
+    .map((p) => ({ id: String(p.id), nombre: p.name ?? '', seguidores: p.followers ?? null }))
+}
+
 /** Redes que salen por Upload-Post. */
-export type RedUp = 'youtube' | 'tiktok'
-const NOMBRE_UP: Record<RedUp, string> = { youtube: 'YouTube', tiktok: 'TikTok' }
+export type RedUp = 'youtube' | 'tiktok' | 'facebook'
+const NOMBRE_UP: Record<RedUp, string> = { youtube: 'YouTube', tiktok: 'TikTok', facebook: 'Facebook' }
 
 export type EstadoYoutube =
   | { estado: 'procesando' }
@@ -141,7 +196,7 @@ export function buscar(obj: unknown, claves: string[], tipo: 'string' | 'number'
 
 /** La parte de una red en una respuesta (results: [{platform:'youtube'…}] o { youtube: … }); si no, toda. */
 export function parteYoutube(r: unknown, red: RedUp = 'youtube'): unknown {
-  const o = r as { results?: unknown; youtube?: unknown; tiktok?: unknown } | null
+  const o = r as { results?: unknown; youtube?: unknown; tiktok?: unknown; facebook?: unknown } | null
   if (o?.[red]) return o[red]
   const lista = Array.isArray(o?.results) ? o.results : o?.results && typeof o.results === 'object' ? Object.values(o.results) : []
   return (lista as { platform?: string }[]).find((x) => x?.platform === red) ?? r
@@ -163,7 +218,7 @@ export function leerEstado(r: { status?: string; message?: string; results?: unk
     const url = crudo?.startsWith('http') ? crudo : null
     const videoId = (buscar(yt, ['platform_post_id', 'video_id', 'post_id'], 'string') as string | null)
       ?? url?.match(/(?:shorts\/|v=|youtu\.be\/)([\w-]{6,})/)?.[1] ?? null
-    if (red === 'tiktok') return { estado: 'publicado', url, videoId }
+    if (red !== 'youtube') return { estado: 'publicado', url, videoId }
     return { estado: 'publicado', url: url ?? (videoId ? `https://www.youtube.com/shorts/${videoId}` : null), videoId }
   }
   return { estado: 'procesando' }
@@ -232,8 +287,9 @@ export async function perfilesUploadPost(cfg: UploadPost): Promise<{ plan: strin
   return { plan: typeof r.plan === 'string' ? r.plan : null, perfiles }
 }
 
-export async function suscriptoresYoutube(cfg: UploadPost, red: RedUp = 'youtube'): Promise<number | null> {
-  const r = await llamar<unknown>(cfg, `/analytics/${encodeURIComponent(cfg.user)}?platforms=${red}`)
+/** Seguidores. `pagina`: obligatorio en Facebook. */
+export async function suscriptoresYoutube(cfg: UploadPost, red: RedUp = 'youtube', pagina?: string | null): Promise<number | null> {
+  const r = await llamar<unknown>(cfg, `/analytics/${encodeURIComponent(cfg.user)}?platforms=${red}${pagina ? `&page_id=${encodeURIComponent(pagina)}` : ''}`)
   return buscar(parteYoutube(r, red), ['followers', 'subscribers', 'subscriberCount'], 'number') as number | null
 }
 

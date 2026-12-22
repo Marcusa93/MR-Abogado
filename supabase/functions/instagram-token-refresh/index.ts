@@ -26,7 +26,7 @@ import { IgError, leerCuenta, verificarAppMeta } from '../_shared/instagram.ts'
 import { type Admin, avisar } from '../_shared/instagram-contenidos.ts'
 import { AVISO_RECONECTAR_MENSAJE, AVISO_RECONECTAR_TITULO, completar } from '../_shared/instagram-textos.ts'
 import { recolectarMetricas } from '../_shared/redes-metricas.ts'
-import { canalYoutube, cuentaTiktok, perfilesUploadPost, subidasRecientes, uploadPostConfig } from '../_shared/redes-uploadpost.ts'
+import { canalYoutube, cuentaTiktok, paginasFacebook, perfilesUploadPost, subidasRecientes, uploadPostConfig } from '../_shared/redes-uploadpost.ts'
 import { elegirPagina, fb, paginasAsignadas } from '../_shared/redes-facebook.ts'
 import { controlAnuncios, proponerAnuncios, verificarAnuncios } from '../_shared/anuncios.ts'
 
@@ -140,7 +140,7 @@ Deno.serve(async (req) => {
   if (!secretoIgual(req.headers.get('x-cron-secret'), CRON_SECRET)) return json(req, { error: 'No autorizado' }, 401)
 
   const body = await req.json().catch(() => ({})) as {
-    dry_run?: boolean; verificar_app?: boolean; metricas?: boolean; verificar_upload_post?: boolean; subidas_upload_post?: boolean; conectar_facebook?: boolean
+    dry_run?: boolean; verificar_app?: boolean; metricas?: boolean; verificar_upload_post?: boolean; pagina_facebook?: string; subidas_upload_post?: boolean; conectar_facebook?: boolean
     anuncios?: 'proponer' | 'control' | 'verificar'
   }
   const enSeco = body?.dry_run === true
@@ -187,19 +187,24 @@ Deno.serve(async (req) => {
       // Todos los perfiles con sus redes: si YouTube quedó en otro perfil, se ve acá (solo nombres, nada secreto).
       const { plan, perfiles } = await perfilesUploadPost(up).catch(() => ({ plan: null, perfiles: [] }))
       const tiktok = await cuentaTiktok(up)
-      const conectadas = [['youtube', canal], ['tiktok', tiktok]].filter((x): x is [string, string] => !!x[1])
+      // Facebook: solo se marca con la página elegida a mano ({ pagina_facebook: id }); la cuenta puede administrar varias.
+      const paginas = await paginasFacebook(up).catch((e) => String(e instanceof Error ? e.message : e))
+      const elegida = Array.isArray(paginas) ? paginas.find((p) => p.id === String(body.pagina_facebook ?? '')) : undefined
+      if (body.pagina_facebook && !elegida) return json(req, { ok: false, error: 'Esa página no está entre las de la cuenta conectada', paginas_facebook: paginas })
+      const conectadas = [['youtube', canal, up.user], ['tiktok', tiktok, up.user], ['facebook', elegida?.nombre, elegida?.id]]
+        .filter((x): x is [string, string, string] => !!x[1] && !!x[2])
       if (conectadas.length) {
         const admin: Admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false } })
         const { data: dir } = await admin.from('profiles').select('id').eq('rol', 'DIRECTOR').eq('activo', true)
           .order('created_at', { ascending: true }).limit(1).maybeSingle()
-        const { error } = await admin.from('social_connections').upsert(conectadas.map(([red, cuenta]) => ({
-          user_id: (dir as { id: string } | null)?.id, provider: red, account_id: up.user, account_name: cuenta,
+        const { error } = await admin.from('social_connections').upsert(conectadas.map(([red, cuenta, id]) => ({
+          user_id: (dir as { id: string } | null)?.id, provider: red, account_id: id, account_name: cuenta,
           access_token: 'upload-post', refresh_token: null, expires_at: null, scope: 'upload-post',
           updated_at: new Date().toISOString(),
         })), { onConflict: 'user_id,provider' })
         if (error) return json(req, { ok: false, error: `No se pudieron marcar las redes como conectadas: ${error.message}`, ...pistas })
       }
-      return json(req, { ok: true, perfil: up.user, canal_youtube: canal, cuenta_tiktok: tiktok, plan, perfiles, ...pistas })
+      return json(req, { ok: true, perfil: up.user, canal_youtube: canal, cuenta_tiktok: tiktok, paginas_facebook: paginas, plan, perfiles, ...pistas })
     } catch (e) {
       return json(req, { ok: false, error: e instanceof Error ? e.message : String(e), ...pistas })
     }
