@@ -249,6 +249,8 @@ en `CLAUDE.md`.
   por eje (`EJES_SELFIE`: tribunales, injusticias, IA y derecho, IA en gobiernos locales, oficio). La IA no inventa
   anécdotas: las pide entre corchetes. El guion guarda `modo: 'selfie'`; `hojaDeRodaje` devuelve una toma y al llegar el
   video se arma el reel solo. Los guiones viejos siguen por tomas. Muestra sin mandar ni guardar: `{ "sin_enviar": true }`.
+  Tarjetas ya escritas (sin IA, mismo control): `reels-fabrica` `{ "action": "guiones_semana", "tarjetas": [...], "sin_enviar": true }`
+  para verlas y sin `sin_enviar` para mandarlas (22/12/2026: tres de IA, lo que mejor anda en su TikTok @dr.marcorossi).
 - **Colaboración con la cuenta personal (22/12/2026):** @marquitorossi (personal, 22,9 mil seguidores) y @marcorossi.estudio
   (1.031) van en colaboración en los reels que graba Marco (`reel_trabajo_id`); Martín, carruseles e historias, solo del
   estudio. Secreto `IG_COAUTORES=marquitorossi` (sin él no cambia nada). El sistema publica desde el estudio e invita;

@@ -2604,39 +2604,42 @@ async function avisarPropuestas(filas: PropuestaFila[], lote: string, aPedido?: 
  * 'guiones_semana' (cron contenido-guiones, sábados 10:30 AR): GUIONES_POR_SEMANA tarjetas para que Marco se grabe en
  * selfie, una sola toma cada una (selfie-core.ts), una por eje. Cada una llega por el bot de contenidos; respondiendo
  * con el video, se arma el reel. Con { sin_enviar: true } devuelve las tarjetas sin guardarlas ni mandarlas.
+ * Con { tarjetas: [...] } (22/12/2026) manda esas, ya escritas, sin pedirle nada a la IA; pasan el mismo control.
  */
-async function guionesSemana(req: Request, admin: Admin, autorId: string, sinEnviar = false) {
+async function guionesSemana(req: Request, admin: Admin, autorId: string, sinEnviar = false, escritas?: unknown) {
   const apiKey = Deno.env.get('OPENROUTER_API_KEY')
   if (!apiKey) return json(req, { error: 'OPENROUTER_API_KEY no configurada' }, 500)
   const bot = botContenidos()
   if (!bot && !sinEnviar) return json(req, { error: 'Falta el bot de contenidos' }, 500)
-  const { fecha: hoy } = ahoraEnArgentina(new Date())
-  const f = await juntarFuentes(admin, hoy)
-  const { data: previos } = await admin.from('contenidos').select('titulo').eq('categoria', 'video_guion')
-    .gte('created_at', new Date(Date.now() - DIAS_SIN_REPETIR_FUENTE * 86_400_000).toISOString())
-    .order('created_at', { ascending: false }).limit(60)
-  const { mejores } = rankingResultados(f.resultados ?? [])
-  const pedido = pedidoSelfie({
-    ejes: ejesDeLaSemana(GUIONES_POR_SEMANA, Math.floor(Date.parse(hoy) / (7 * 86_400_000))),
-    temas: f.temasConsultas.map((t) => t.tema),
-    mejores: mejores.slice(0, 5).map((m) => m.tema),
-    repetidos: [...((previos ?? []) as { titulo: string }[]).map((p) => p.titulo), ...f.recientes].slice(0, 50),
-  })
-  const bytes = estimateBytes(SELFIE_SYSTEM + pedido)
-  const guard = await checkLlmGuard(admin, autorId, FUNCTION_NAME, bytes)
-  if (!guard.ok) return json(req, { error: guard.error }, guard.status)
-  const res = await fetchOpenRouter(`${FUNCTION_NAME}-selfie`, OPENROUTER_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, 'HTTP-Referer': 'https://app.marcorossi.com.ar', 'X-Title': 'MR Abogado Contenidos' },
-    body: JSON.stringify({
-      model: MODELO.preciso, max_tokens: 4000, reasoning: RAZONAMIENTO_BAJO, response_format: { type: 'json_object' },
-      messages: [{ role: 'system', content: SELFIE_SYSTEM }, { role: 'user', content: pedido }],
-    }),
-  })
-  logLlmCall(admin, autorId, FUNCTION_NAME, bytes)
-  const contenido = res.ok ? (await res.json() as { choices?: { message?: { content?: string } }[] }).choices?.[0]?.message?.content ?? '' : ''
-  let crudo: unknown = null
-  try { crudo = JSON.parse(contenido.slice(contenido.indexOf('{'), contenido.lastIndexOf('}') + 1)) } catch { crudo = null }
+  let crudo: unknown = escritas ? { tarjetas: escritas } : null
+  if (!escritas) {
+    const { fecha: hoy } = ahoraEnArgentina(new Date())
+    const f = await juntarFuentes(admin, hoy)
+    const { data: previos } = await admin.from('contenidos').select('titulo').eq('categoria', 'video_guion')
+      .gte('created_at', new Date(Date.now() - DIAS_SIN_REPETIR_FUENTE * 86_400_000).toISOString())
+      .order('created_at', { ascending: false }).limit(60)
+    const { mejores } = rankingResultados(f.resultados ?? [])
+    const pedido = pedidoSelfie({
+      ejes: ejesDeLaSemana(GUIONES_POR_SEMANA, Math.floor(Date.parse(hoy) / (7 * 86_400_000))),
+      temas: f.temasConsultas.map((t) => t.tema),
+      mejores: mejores.slice(0, 5).map((m) => m.tema),
+      repetidos: [...((previos ?? []) as { titulo: string }[]).map((p) => p.titulo), ...f.recientes].slice(0, 50),
+    })
+    const bytes = estimateBytes(SELFIE_SYSTEM + pedido)
+    const guard = await checkLlmGuard(admin, autorId, FUNCTION_NAME, bytes)
+    if (!guard.ok) return json(req, { error: guard.error }, guard.status)
+    const res = await fetchOpenRouter(`${FUNCTION_NAME}-selfie`, OPENROUTER_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, 'HTTP-Referer': 'https://app.marcorossi.com.ar', 'X-Title': 'MR Abogado Contenidos' },
+      body: JSON.stringify({
+        model: MODELO.preciso, max_tokens: 4000, reasoning: RAZONAMIENTO_BAJO, response_format: { type: 'json_object' },
+        messages: [{ role: 'system', content: SELFIE_SYSTEM }, { role: 'user', content: pedido }],
+      }),
+    })
+    logLlmCall(admin, autorId, FUNCTION_NAME, bytes)
+    const contenido = res.ok ? (await res.json() as { choices?: { message?: { content?: string } }[] }).choices?.[0]?.message?.content ?? '' : ''
+    try { crudo = JSON.parse(contenido.slice(contenido.indexOf('{'), contenido.lastIndexOf('}') + 1)) } catch { crudo = null }
+  }
   const tarjetas = leerTarjetas(crudo, GUIONES_POR_SEMANA)
 
   const hechos: { id: string; guion: Guion & { modo: string; lugar: string } }[] = []
@@ -3469,7 +3472,7 @@ async function atender(req: Request): Promise<Response> {
       }
       if (body.action === 'guiones_semana') {
         if (!esSistema) return json(req, { error: 'Solo el sistema' }, 403)
-        return await guionesSemana(req, admin, autor, (body as { sin_enviar?: boolean }).sin_enviar === true)
+        return await guionesSemana(req, admin, autor, (body as { sin_enviar?: boolean }).sin_enviar === true, (body as { tarjetas?: unknown[] }).tarjetas)
       }
       if (body.action === 'hacer_propuesta') return await hacerPropuesta(req, admin, autor, body)
       if (body.action === 'aprobar_lote') return await aprobarLote(req, admin, autor, body as { lote?: string })
