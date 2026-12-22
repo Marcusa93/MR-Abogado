@@ -235,7 +235,7 @@ en `CLAUDE.md`.
   de Meta: fila `facebook` de `social_connections` con `access_token = 'upload-post'` y `account_id` = la página. La cuenta de
   Marco administra ocho páginas (gastronomía y clientes incluidos): `facebook_page_id` va siempre explícito (`pedidoFacebook` falla
   si falta) y la página se elige con `instagram-token-refresh` `{ "verificar_upload_post": true, "pagina_facebook": "<id>" }`.
-  Reels, fotos, carruseles, historias y posts de LinkedIn. Sale solo si `REDES_PUBLICAR_ACTIVO` incluye `facebook`.
+  Reels, fotos, carruseles, historias y posts de LinkedIn. Activo desde el 22/12/2026 con el OK de Marco (`REDES_PUBLICAR_ACTIVO=tiktok,youtube,facebook`).
 - **Guiones para grabar y origen de las consultas (02/12/2026):** los sábados 10:30 AR (cron `contenido-guiones`)
   `reels-fabrica` action `guiones_semana` manda por el bot de contenidos dos guiones para que Marco grabe con el
   celular (`_shared/grabaciones.ts`; fuentes sin guion en 60 días y el enfoque de lo que mejor anduvo). Respondiendo
