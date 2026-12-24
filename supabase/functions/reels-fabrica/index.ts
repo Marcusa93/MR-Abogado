@@ -133,6 +133,7 @@ import {
   escribirPieza, esFormato, esVideo, type FormatoPieza, HISTORIAS_BUCKET, leerAvisoPiezas, llevaCaption, NOMBRE_FORMATO, piezaSystem,
   PLANTILLA_HISTORIA, PLANTILLA_PLACA, placasDe, rutasPieza, textoPlaca, type PiezaTextos,
 } from '../_shared/historias-core.ts'
+import { bloquePreguntas, preguntasDeLaGente } from '../_shared/preguntas-gente.ts'
 import { configR2, subidaMedio, urlMedio } from '../_shared/r2-deno.ts'
 import { subidaR2, urlFirmada, urlPublicaR2 } from '../_shared/r2.ts'
 import {
@@ -2826,7 +2827,12 @@ async function proponerConPlan(
 ) {
   const mezcla = mezclaDePlan(plan)
   if (!mezcla.length) return json(req, { ok: true, lote: null, propuestas: 0, motivo: 'Esos días ya tienen piezas o propuestas' })
-  const fuentes = await juntarFuentes(admin, hoy)
+  // Lo que la gente busca en Google esta semana (no en los pedidos a medida, donde el tema lo pone Marco).
+  const [fuentes, preguntas] = await Promise.all([
+    juntarFuentes(admin, hoy), evitarDado === null ? preguntasDeLaGente(hoy) : Promise.resolve([]),
+  ])
+  const busquedas = bloquePreguntas(preguntas)
+  if (evitarDado === null) console.log(`[${FUNCTION_NAME}] búsquedas de la gente: ${preguntas.reduce((n, p) => n + p.busquedas.length, 0)}`)
   // Reparto por área (no en los pedidos a medida, donde manda lo que pide Marco).
   const reparto = evitarDado === null ? await repartoDelLote(admin, hoy, mezcla) : ''
   // Lo que habla de un tema reciente (o descartado por el tema) se saca; lo que Marco pide a medida, no.
@@ -2836,7 +2842,7 @@ async function proponerConPlan(
   ]
   const pedirPiezas = async (parte: PlanLote, sinRepetir: string[], agregado: string) => {
     const system = propuestasSystem(mezclaDePlan(parte), capitulosDePlan(parte), parte.feed.flatMap((x) => x.mundo ? [x.mundo] : []))
-    const mensaje = propuestasMensaje(fuentes, dias) + (reparto ? `\n\n${reparto}` : '') + extra + agregado
+    const mensaje = propuestasMensaje(fuentes, dias) + (reparto ? `\n\n${reparto}` : '') + (busquedas ? `\n\n${busquedas}` : '') + extra + agregado
     const inputBytes = estimateBytes(system + mensaje)
     const guard = await checkLlmGuard(admin, autorId, FUNCTION_NAME, inputBytes)
     if (!guard.ok) return { ok: false as const, motivo: guard.error ?? 'Límite de uso de la IA', status: guard.status ?? 429 }

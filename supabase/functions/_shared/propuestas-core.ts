@@ -418,7 +418,7 @@ Devolvé SOLO un JSON: {"propuestas": [{
   "tema": "el tema en 1 a 3 palabras, para no repetirlo en el lote",
   "material": "40 a 700 caracteres (en serie3d, los seis pasos numerados): lo que tiene que decir la pieza, con los datos de la fuente. En un carrusel, un punto por línea",
   "por_que": "una línea para Marco: por qué conviene publicarla ahora",
-  "fuente": "Artículo: <título>" | "Nota web: <título>" | "Consultas: <tema>" | "Idea del equipo: <título>" | "Fecha: <cuál>" | "Servicio del estudio",
+  "fuente": "Artículo: <título>" | "Nota web: <título>" | "Consultas: <tema>" | "Búsquedas: <la búsqueda>" | "Idea del equipo: <título>" | "Fecha: <cuál>" | "Servicio del estudio",
   "con_voz": true | false,
   "publicar_hora": "HH:MM entre 09:00 y 20:00 (el día lo reparte el sistema)",
   "busqueda": "2 a 4 palabras en español para el fondo de stock: algo visual y neutro, sin personas reconocibles ni marcas",
