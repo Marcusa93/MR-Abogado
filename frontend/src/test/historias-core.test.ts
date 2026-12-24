@@ -2,7 +2,7 @@
 // placas del carrusel y aviso de la fábrica de contenidos de la VPS. Sin APIs de Deno.
 import { describe, expect, it } from 'vitest'
 import {
-  CIERRES, leerAvisoPiezas, limpiarHashtags, normalizarResalto, piezaSystem, placasDe, rutasPieza, textoPlaca,
+  CIERRES, escribirPieza, INTENTOS_PIEZA, leerAvisoPiezas, limpiarHashtags, normalizarResalto, piezaSystem, placasDe, rutasPieza, textoPlaca,
   validarPieza,
 } from '../../../supabase/functions/_shared/historias-core.ts'
 
@@ -97,7 +97,7 @@ describe('validarPieza', () => {
   it('errores de la IA', () => {
     expect(validarPieza('historia', null)).toEqual({ ok: false, motivo: 'La IA no respondió' })
     expect(validarPieza('historia', 'no es json')).toEqual({ ok: false, motivo: 'La IA no devolvió JSON' })
-    expect(validarPieza('historia', j({ error: 'no hay dato' }))).toEqual({ ok: false, motivo: 'La IA no encontró un dato concreto: no hay dato' })
+    expect(validarPieza('historia', j({ error: 'no hay dato' }))).toEqual({ ok: false, motivo: 'La IA no encontró un dato concreto: no hay dato', definitivo: true })
   })
 })
 
@@ -123,7 +123,7 @@ describe('auxiliares', () => {
   it('aviso de la fábrica con la cantidad de placas', () => {
     const id = '5efc6b45-0000-4000-8000-000000000000'
     expect(leerAvisoPiezas({ tipo: 'piezas', trabajo: 't', piezas: [{ id, estado: 'listo', segundos: 20, placas: 6 }, { id: 'x' }] }))
-      .toEqual({ trabajo: 't', piezas: [{ id, listo: true, error: null, segundos: 20, placas: 6, voz: null, gpu: null, cuadros: [] }] })
+      .toEqual({ trabajo: 't', piezas: [{ id, listo: true, error: null, segundos: 20, placas: 6, voz: null, gpu: null, cuadros: [], paginas: null }] })
     expect(leerAvisoPiezas({ tipo: 'clips' })).toBeNull()
   })
 
@@ -139,5 +139,38 @@ describe('auxiliares', () => {
     const voz = { de: 'marco', proveedor: 'elevenlabs', modelo: 'eleven_v4', caracteres: 812 }
     expect(leerAvisoPiezas({ tipo: 'piezas', trabajo: 't', piezas: [{ id, estado: 'listo', voz }] })?.piezas[0].voz)
       .toEqual({ proveedor: 'elevenlabs', modelo: 'eleven_v4', caracteres: 812 })
+  })
+})
+
+describe('la placa nunca sale cortada y se reintenta', () => {
+  const bien = { titulo: 'Si te despidieron, juntá esto', cuerpo: 'Telegrama, recibos y todo lo que pruebe el [despido].' }
+  const larga = { ...bien, cuerpo: Array(24).fill('dato').join(' ') }
+
+  it('rechaza lo que antes cortaba a la mitad de una palabra', () => {
+    const cuerpo = 'Según tu caso, pueden corresponderte varios rubros: preaviso, integración y remuneración del mes, aguinaldo, vacaciones y rubros del convenio.'
+    expect(cuerpo.length).toBeGreaterThan(140)
+    expect(validarPieza('historia', j({ ...bien, cuerpo })).ok).toBe(false)
+    expect(validarPieza('historia', j({ ...bien, fuente: 'Art. 1, '.repeat(12) })).ok).toBe(false)
+  })
+
+  it('pide de nuevo diciendo qué falló y se queda con la que entra', async () => {
+    const pedidos: string[] = []
+    const v = await escribirPieza('historia', async (a) => { pedidos.push(a); return j(pedidos.length === 1 ? larga : bien) })
+    expect(v.ok).toBe(true)
+    expect(pedidos).toHaveLength(2)
+    expect(pedidos[0]).toBe('')
+    expect(pedidos[1]).toContain('El dato es demasiado largo')
+  })
+
+  it('corta: por intentos, por tiempo o si el material no alcanza', async () => {
+    const cuenta = async (r: unknown, seguir?: () => boolean) => {
+      let n = 0
+      const v = await escribirPieza('historia', async () => { n++; return j(r) }, seguir)
+      expect(v.ok).toBe(false)
+      return n
+    }
+    expect(await cuenta(larga)).toBe(INTENTOS_PIEZA)
+    expect(await cuenta(larga, () => false)).toBe(1)
+    expect(await cuenta({ error: 'no hay dato' })).toBe(1)
   })
 })

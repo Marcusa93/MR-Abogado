@@ -130,8 +130,8 @@ import { aprendizajeParaPropuestas, datosMedicion, informeSemana, pedirVideoMarc
 import { ANONIMIZAR_SYSTEM, leerAnonimo, nombresDelCaso, restos, tapar } from '../_shared/caso-anonimo.ts'
 import { motivoBloqueo, pideStoryboard, resumenAuditoria, type TextosAuditables } from '../_shared/auditoria-core.ts'
 import {
-  esFormato, esVideo, type FormatoPieza, HISTORIAS_BUCKET, leerAvisoPiezas, llevaCaption, NOMBRE_FORMATO, piezaSystem,
-  PLANTILLA_HISTORIA, PLANTILLA_PLACA, placasDe, rutasPieza, textoPlaca, validarPieza, type PiezaTextos,
+  escribirPieza, esFormato, esVideo, type FormatoPieza, HISTORIAS_BUCKET, leerAvisoPiezas, llevaCaption, NOMBRE_FORMATO, piezaSystem,
+  PLANTILLA_HISTORIA, PLANTILLA_PLACA, placasDe, rutasPieza, textoPlaca, type PiezaTextos,
 } from '../_shared/historias-core.ts'
 import { configR2, subidaMedio, urlMedio } from '../_shared/r2-deno.ts'
 import { subidaR2, urlFirmada, urlPublicaR2 } from '../_shared/r2.ts'
@@ -730,9 +730,12 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
   const guard = await checkLlmGuard(admin, autorId, FUNCTION_NAME, inputBytes)
   if (!guard.ok) return json(req, { error: guard.error }, guard.status)
 
-  const salida = await pedirPieza(apiKey, formato, mensaje)
-  logLlmCall(admin, autorId, FUNCTION_NAME, inputBytes)
-  const v = validarPieza(formato, salida)
+  const t0 = Date.now()
+  const escribir = (pedido = '') => escribirPieza(formato, (agregado) => {
+    logLlmCall(admin, autorId, FUNCTION_NAME, inputBytes)
+    return pedirPieza(apiKey, formato, [mensaje, pedido, agregado].filter(Boolean).join('\n\n'))
+  }, () => Date.now() - t0 < REINTENTO_HASTA_MS)
+  const v = await escribir()
   if (!v.ok) return json(req, { error: v.motivo }, 422)
   let h = v.h
 
@@ -744,7 +747,7 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
       material,
       textos: (x) => textosAuditables(x, captionPropio),
       reescribir: async (pedido) => {
-        const otra = validarPieza(formato, await pedirPieza(apiKey, formato, `${mensaje}\n\n${pedido}`))
+        const otra = await escribir(pedido)
         return otra.ok ? otra.h : null
       },
     })
@@ -2684,6 +2687,9 @@ async function vencerPropuestas(admin: Admin, ahora = new Date()) {
     .eq('estado', 'propuesta').lt('created_at', new Date(ahora.getTime() - DIAS_VENCE_PROPUESTA * 86_400_000).toISOString())
   await admin.from('contenido_propuestas').update({ estado: 'descartada', error: 'Pasó su día sin respuesta', updated_at: ahora.toISOString() })
     .eq('estado', 'propuesta').lt('publicar_el', hoy)
+  // Las que fallaron ya se avisaron: a la semana de su día dejan de figurar como pendientes (queda el motivo).
+  await admin.from('contenido_propuestas').update({ estado: 'descartada', updated_at: ahora.toISOString() })
+    .eq('estado', 'error').lt('publicar_el', new Date(Date.parse(hoy) - 7 * 86_400_000).toISOString().slice(0, 10))
 }
 
 /**
@@ -3004,6 +3010,8 @@ async function aprobarLote(req: Request, admin: Admin, autorId: string, body: { 
 
 const COLA_POR_CORRIDA = 2
 const MAX_ARMANDOSE = 3
+/** Marca en `error` de la propuesta que ya volvió una vez a la cola (así no se reintenta sin fin). */
+const REINTENTO_COLA = 'Reintento automático'
 
 /**
  * 'cola' (cron contenido-cola, cada 2 minutos): manda a la fábrica las propuestas aprobadas en lote, las de fecha más
@@ -3016,9 +3024,9 @@ async function cola(req: Request, admin: Admin) {
     .eq('reel_estado', 'procesando').gte('updated_at', hace2h)
   const lugar = MAX_ARMANDOSE - (count ?? 0)
   if (lugar <= 0) return json(req, { ok: true, armandose: count, mandadas: 0 })
-  const { data } = await admin.from('contenido_propuestas').select('id, decidido_por, serie, mundo').eq('estado', 'en_cola')
+  const { data } = await admin.from('contenido_propuestas').select('id, titulo, formato, error, decidido_por, serie, mundo').eq('estado', 'en_cola')
     .order('publicar_el', { ascending: true }).order('publicar_hora', { ascending: true }).limit(Math.min(lugar, COLA_POR_CORRIDA))
-  const filas = (data ?? []) as { id: string; decidido_por: string | null; serie: string | null; mundo: string | null }[]
+  const filas = (data ?? []) as { id: string; titulo: string; formato: FormatoPieza; error: string | null; decidido_por: string | null; serie: string | null; mundo: string | null }[]
   if (!filas.length) return json(req, { ok: true, mandadas: 0 })
   let director: string | null = null
   const out: { id: string; ok: boolean; error?: string }[] = []
@@ -3033,7 +3041,22 @@ async function cola(req: Request, admin: Admin) {
     const autor = f.decidido_por ?? director
     if (!autor) { out.push({ id: f.id, ok: false, error: 'sin autor' }); continue }
     const r = await conCostoDe(null, () => hacerPropuesta(req, admin, autor, { propuesta_id: f.id }))
-    const j = await r.clone().json().catch(() => ({})) as { error?: string }
+    const j = await r.clone().json().catch(() => ({})) as { error?: string; contenido?: string }
+    // Una falla no se pierde en silencio (24/12/2026): vuelve una vez a la cola y, si falla de nuevo, se avisa. Si ya
+    // quedó un borrador no se repite, para no duplicar la pieza; el 409 es que otro la tomó antes.
+    if (!r.ok && r.status !== 409) {
+      const motivo = (j.error ?? `HTTP ${r.status}`).slice(0, 400)
+      if (!j.contenido && !f.error?.startsWith(REINTENTO_COLA)) {
+        await admin.from('contenido_propuestas')
+          .update({ estado: 'en_cola', error: `${REINTENTO_COLA}: ${motivo}`, updated_at: new Date().toISOString() })
+          .eq('id', f.id).eq('estado', 'error')
+      } else {
+        await avisar({
+          tipo: 'error', formato: f.formato, titulo: f.titulo, estado: 'No se pudo fabricar una idea aprobada',
+          lineas: [motivo, 'Podés cambiar el texto o reintentar en Contenidos › En marcha.'],
+        }, { admin }).catch((e) => console.error(`[${FUNCTION_NAME}] aviso de cola:`, e))
+      }
+    }
     out.push({ id: f.id, ok: r.ok, ...(r.ok ? {} : { error: j.error }) })
     // Un capítulo 3D usa casi todo el tiempo de la llamada (guion, auditoría y director): uno por corrida.
     if (f.serie) break

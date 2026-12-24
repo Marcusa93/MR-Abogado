@@ -185,8 +185,11 @@ export function limpiarHashtags(s: string): string {
   return salida.join(' ')
 }
 
+/** `definitivo`: el material no da para la pieza; pedirla de nuevo no cambia nada. */
+export type ResultadoPieza = { ok: true; h: PiezaTextos } | { ok: false; motivo: string; definitivo?: boolean }
+
 /** Valida y limpia lo que devolvió la IA para un formato. Devuelve los textos o el motivo por el que no sirve. */
-export function validarPieza(formato: FormatoPieza, crudo: string | null): { ok: true; h: PiezaTextos } | { ok: false; motivo: string } {
+export function validarPieza(formato: FormatoPieza, crudo: string | null): ResultadoPieza {
   if (!crudo) return { ok: false, motivo: 'La IA no respondió' }
   let j: Record<string, unknown>
   try {
@@ -194,8 +197,9 @@ export function validarPieza(formato: FormatoPieza, crudo: string | null): { ok:
   } catch {
     return { ok: false, motivo: 'La IA no devolvió JSON' }
   }
-  if (typeof j.error === 'string' && j.error) return { ok: false, motivo: `La IA no encontró un dato concreto: ${j.error}` }
-  const txt = (k: string, max: number) => sinEmojis(String(j[k] ?? '')).slice(0, max)
+  if (typeof j.error === 'string' && j.error) return { ok: false, motivo: `La IA no encontró un dato concreto: ${j.error}`, definitivo: true }
+  const entero = (k: string) => sinEmojis(String(j[k] ?? ''))
+  const txt = (k: string, max: number) => entero(k).slice(0, max)
   const carrusel = formato === 'carrusel'
 
   const h: PiezaTextos = {
@@ -218,8 +222,12 @@ export function validarPieza(formato: FormatoPieza, crudo: string | null): { ok:
   }
 
   if (!h.titulo || (!h.cuerpo && !carrusel)) return { ok: false, motivo: 'Faltan el título o el dato' }
-  if (palabras(h.titulo) > (carrusel ? 9 : 8)) return { ok: false, motivo: 'El título es demasiado largo para la placa' }
-  if (palabras(h.cuerpo) > 20) return { ok: false, motivo: 'El dato es demasiado largo para la placa' }
+  // Lo que se lee en la placa nunca se corta (21/12/2026 salió una historia que terminaba en «rubros del conve»): si no
+  // entra, la pieza no sirve y escribirPieza la pide más corta.
+  const campoCuerpo = carrusel ? 'bajada' : 'cuerpo'
+  if (entero('fuente').length > 80) return { ok: false, motivo: 'La fuente es demasiado larga para la placa' }
+  if (entero('titulo').length > 70 || palabras(h.titulo) > (carrusel ? 9 : 8)) return { ok: false, motivo: 'El título es demasiado largo para la placa' }
+  if (entero(campoCuerpo).length > 140 || palabras(h.cuerpo) > 20) return { ok: false, motivo: 'El dato es demasiado largo para la placa' }
   h.cuerpo = normalizarResalto(h.cuerpo)
 
   if (carrusel) {
@@ -227,18 +235,18 @@ export function validarPieza(formato: FormatoPieza, crudo: string | null): { ok:
     for (const p of crudos) {
       if (!p || typeof p !== 'object') continue
       const o = p as Record<string, unknown>
-      const titulo = sinEmojis(String(o.titulo ?? '')).slice(0, 60)
-      const texto = normalizarResalto(sinEmojis(String(o.texto ?? '')).slice(0, 220))
-      if (!titulo || !texto || palabras(titulo) > 8 || palabras(texto) > 32) continue
+      const titulo = sinEmojis(String(o.titulo ?? ''))
+      const texto = normalizarResalto(sinEmojis(String(o.texto ?? '')))
+      if (titulo.length > 60 || texto.length > 220 || !titulo || !texto || palabras(titulo) > 8 || palabras(texto) > 32) continue
       h.puntos.push({ titulo, texto })
       if (h.puntos.length === 5) break
     }
     if (h.puntos.length < 2) return { ok: false, motivo: 'El material no da para un carrusel (hacen falta al menos dos puntos): probá con una publicación.' }
-    if (!h.pregunta_cierre || palabras(h.pregunta_cierre) > 9) h.pregunta_cierre = '¿Tenés dudas con tu caso?'
-    if (palabras(h.texto_cierre) > 20) h.texto_cierre = ''
+    if (!h.pregunta_cierre || entero('pregunta_cierre').length > 60 || palabras(h.pregunta_cierre) > 9) h.pregunta_cierre = '¿Tenés dudas con tu caso?'
+    if (entero('texto_cierre').length > 120 || palabras(h.texto_cierre) > 20) h.texto_cierre = ''
   }
 
-  if (palabras(h.locucion) > 60) h.locucion = '' // demasiado larga: sin voz antes que cortada
+  if (entero('locucion').length > 420 || palabras(h.locucion) > 60) h.locucion = '' // demasiado larga: sin voz antes que cortada
   if (llevaCaption(h.formato) && h.caption.length < 60) {
     // Sin texto de publicación que sirva: va el de la placa y el equipo lo completa en Contenidos.
     h.caption = textoPlaca(h)
@@ -246,6 +254,32 @@ export function validarPieza(formato: FormatoPieza, crudo: string | null): { ok:
   if (!h.eyebrow) h.eyebrow = 'Estudio Jurídico'
   if (!h.busqueda) h.busqueda = 'oficina documentos'
   return { ok: true, h }
+}
+
+/** Cuántas veces se le pide a la IA una pieza que entre en la placa. */
+export const INTENTOS_PIEZA = 3
+
+/**
+ * Pide la pieza y, si no pasa la validación (24/12/2026: un dato de más de 20 palabras tiraba la idea aprobada), la
+ * vuelve a pedir diciendo qué falló y qué había escrito. `seguir` corta los reintentos cuando no queda tiempo.
+ */
+export async function escribirPieza(
+  formato: FormatoPieza, pedir: (agregado: string) => Promise<string | null>, seguir: () => boolean = () => true,
+): Promise<ResultadoPieza> {
+  let agregado = ''
+  for (let intento = 1; ; intento++) {
+    const crudo = await pedir(agregado)
+    const v = validarPieza(formato, crudo)
+    if (v.ok || v.definitivo || intento >= INTENTOS_PIEZA || !seguir()) return v
+    agregado = [
+      `Tu versión anterior no sirvió: ${v.motivo}.`,
+      crudo ? `Era esta:\n${crudo.slice(0, 5000)}` : '',
+      'Escribila de nuevo completa, con la misma forma JSON. Límites de la placa: título hasta 6 palabras y 60 caracteres;'
+        + ' dato o bajada en una sola frase entera de hasta 14 palabras y 110 caracteres; fuente hasta 70 caracteres;'
+        + ' cada punto del carrusel, título de hasta 5 palabras y texto de hasta 22 palabras.'
+        + ' Acortá sacando detalles, no condiciones ni excepciones que cambien lo que dice la norma, y no agregues datos.',
+    ].filter(Boolean).join('\n\n')
+  }
 }
 
 /** Compatibilidad: la validación de las historias de antes. */

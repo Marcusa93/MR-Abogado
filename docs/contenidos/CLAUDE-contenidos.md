@@ -59,7 +59,10 @@ en `CLAUDE.md`.
   (artículos aprobados, notas publicadas, áreas de las consultas sin datos de nadie, ideas del equipo) y 4 fondos para
   elegir. Tabla `contenido_propuestas`; se confirman en Contenidos («Propuestas para Instagram», «Aprobar todas») o por
   Telegram (bot de contenidos, callbacks `cp_*`, `cp_todas` al final del lote). «Aprobar todas» (`aprobar_lote`) las deja
-  `en_cola` y el cron `contenido-cola` (cada 2 min, action `cola`) las manda a la fábrica de a dos. **Lo confirmado se
+  `en_cola` y el cron `contenido-cola` (cada 2 min, action `cola`) las manda a la fábrica de a dos. **Fallas (24/12/2026):**
+  `escribirPieza` (`_shared/historias-core.ts`) le pide a la IA hasta 3 veces un texto que entre en la placa, y lo que se lee
+  nunca se corta a la fuerza (el 21/12 salió una historia terminada en «rubros del conve»); si la fábrica falla, la idea
+  vuelve una vez a la cola (`Reintento automático` en `error`) y, si falla de nuevo, llega un aviso. **Lo confirmado se
   programa solo**: al terminar, la pieza queda aprobada para su día (`_shared/ritmo-contenidos.ts`, `programarPieza`;
   si su hora pasó, el primer día libre) y llega por Telegram con «Publicar ya» (`pz_ya`), «Otro día» u «Otro turno» si es historia (`pz_otro`: el primer libre después del que tenía), «No publicar» (`pz_borr`) y «Descartar» (`botonesPiezaProgramada`, 05/12/2026). Las piezas
   hechas a mano siguen con Programar / Descartar (`pz_prog`); cada una se descarga desde Contenidos (video o placas, «Copiar
