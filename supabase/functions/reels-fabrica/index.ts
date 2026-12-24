@@ -1840,7 +1840,12 @@ function lugarDeToma(m: Mundo3d, i: number): string {
 async function capituloMartin(admin: Admin, id: string): Promise<number> {
   const { data } = await admin.from('contenido_propuestas').select('contenido_id, publicar_el, estado')
     .eq('serie', 'martin').neq('estado', 'descartada').limit(500)
-  return numeroDeCapitulo((data ?? []) as { contenido_id: string | null; publicar_el: string | null }[], id)
+  const props = (data ?? []) as { contenido_id: string | null; publicar_el: string | null }[]
+  // La fecha que vale es la de la pieza: puede haberse corrido después de la propuesta y el número saldría salteado.
+  const { data: piezas } = await admin.from('contenidos').select('id, publicar_el')
+    .in('id', props.map((p) => p.contenido_id).filter(Boolean))
+  const fecha = new Map(((piezas ?? []) as { id: string; publicar_el: string | null }[]).map((c) => [c.id, c.publicar_el]))
+  return numeroDeCapitulo(props.map((p) => ({ ...p, publicar_el: fecha.get(p.contenido_id ?? '') ?? p.publicar_el })), id)
 }
 
 async function videoEscenario(
