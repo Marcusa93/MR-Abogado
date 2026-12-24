@@ -341,7 +341,7 @@ async function pedirTemporada(token: string, admin: any, chatId: number, resto: 
   const m = resto.match(/^(\d{1,2})\b\s*(.*)$/s)
   const cantidad = Math.min(12, Math.max(1, m ? Number(m[1]) : 8))
   const temas = (m ? m[2] : resto).trim()
-  await tgSend(token, chatId, `Armo ${cantidad} capítulos de «Los casos de Martín» para los próximos martes y viernes libres. Te llegan acá en un par de minutos para aprobarlos juntos.`)
+  await tgSend(token, chatId, `Armo ${cantidad} capítulos de «Los casos de Martín» para los próximos martes y sábado libres. Te llegan acá en un par de minutos para aprobarlos juntos.`)
   // @ts-ignore EdgeRuntime existe en Supabase Edge Functions
   EdgeRuntime.waitUntil((async () => {
     const res = await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/reels-fabrica`, {
@@ -678,7 +678,7 @@ Deno.serve(async (req) => {
 
     const textoPedido = (msg.text ?? '').trim()
     // Temporada de «Los casos de Martín»: '/temporada 8' (o '/temporada 8 despidos, alquileres…'): capítulos para los
-    // próximos martes y viernes libres, para aprobar todos juntos.
+    // próximos martes y sábado libres, para aprobar todos juntos.
     if (/^\/?temporada\b/i.test(textoPedido)) {
       await pedirTemporada(token, admin, chatId, textoPedido.replace(/^\/?temporada(@\w+)?/i, '').trim())
       return new Response('ok')

@@ -21,7 +21,7 @@ export function esHistoria(formato: string | null | undefined): boolean {
   return formato === 'historia'
 }
 
-/** Martes y viernes: los días de «Los casos de Martín» en la semana tipo (SEMANA_FEED). */
+/** Martes y sábado: los días de «Los casos de Martín» en la semana tipo (SEMANA_FEED). */
 export function esDiaDeSerie(fecha: string): boolean {
   const slot = SEMANA_FEED[diaSemana(fecha.slice(0, 10))]
   return !!(slot && slot !== 'grabado' && slot.serie)
@@ -30,7 +30,7 @@ export function esDiaDeSerie(fecha: string): boolean {
 /**
  * El primer día del feed desde `desde` (incluido si `incluirDesde`) que no está en `ocupados`, hasta 30 días adelante.
  * Salta los días sin feed de la semana tipo (el domingo). Desde el 05/12/2026 respeta la grilla: un capítulo de la
- * serie (`capitulo` true) solo va martes o viernes, y lo demás (false) deja esos días para los capítulos; con null, el
+ * serie (`capitulo` true) solo va martes o sábado, y lo demás (false) deja esos días para los capítulos; con null, el
  * primer día libre cualquiera (lo que Marco pide para un día puntual). Si en 30 días no hay lugar así, el primero libre.
  */
 export function primerDiaLibre(ocupados: Set<string>, desde: string, incluirDesde = false, capitulo: boolean | null = null): string {
@@ -104,7 +104,7 @@ export async function diaSinChoque(
     return { ...primerTurnoLibre(turnos, fecha.slice(0, 10), turnoHistoria(hora), true), movida: true }
   }
   const ocupados = await diasConPieza(admin, esHistoria(formato), fecha.slice(0, 10), id)
-  // Un capítulo, además, tiene que caer martes o viernes.
+  // Un capítulo, además, tiene que caer martes o sábado.
   if (!ocupados.has(fecha.slice(0, 10)) && (capitulo !== true || esDiaDeSerie(fecha))) return { fecha: fecha.slice(0, 10), hora, movida: false }
   return {
     fecha: primerDiaLibre(ocupados, fecha.slice(0, 10), false, capitulo),

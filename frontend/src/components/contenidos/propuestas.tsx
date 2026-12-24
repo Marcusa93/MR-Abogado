@@ -294,7 +294,7 @@ function PedirConIndicaciones() {
   )
 }
 
-/** Temporada de «Los casos de Martín»: varios capítulos de una vez, uno por cada martes y viernes libre. */
+/** Temporada de «Los casos de Martín»: varios capítulos de una vez, uno por cada martes y sábado libre. */
 function PedirTemporada() {
   const pedir = usePedirPropuestas()
   const [cantidad, setCantidad] = useState(8)
@@ -313,7 +313,7 @@ function PedirTemporada() {
     <div className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/[0.04] p-3">
       <p className="text-[12px] font-bold text-zinc-900 dark:text-white">Temporada de «Los casos de Martín»</p>
       <p className="text-[11.5px] text-zinc-600 dark:text-zinc-400">
-        Propone varios capítulos de una vez, uno por cada martes y viernes libre. Los aprobás juntos, se fabrican de a dos
+        Propone varios capítulos de una vez, uno por cada martes y sábado libre. Los aprobás juntos, se fabrican de a dos
         y cada uno queda programado para su día. Salen también en YouTube Shorts (tienen prioridad en el cupo del mes).
       </p>
       <div className="flex flex-wrap items-center gap-2">

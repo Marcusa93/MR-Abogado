@@ -24,28 +24,31 @@ en `CLAUDE.md`.
 - **Propuestas de Instagram (30/11/2026; ritmo semanal desde 01/12/2026):** como Editorial, nada se fabrica sin
   confirmar. Para crecer, una pieza del feed y una historia por día: cron `contenido-propuestas` (sábados 10:00 AR:
   Marco revisa todo junto el fin de semana) → `reels-fabrica` action `proponer` (`_shared/propuestas-core.ts`): el lote
-  de la semana que viene según la **plantilla semanal (05/12/2026, `SEMANA_FEED`)**: lunes reel corto con voz, martes y
-  viernes capítulo 3D de «Los casos de Martín» (`serie: 'martin'`, formato `serie3d` para la IA; se fabrica con `video`
+  de la semana que viene según la **plantilla semanal (`SEMANA_FEED`; desde el 24/12/2026)**: lunes y viernes reel corto con voz, martes y
+  sábado capítulo 3D de «Los casos de Martín» (`serie: 'martin'`, formato `serie3d` para la IA; se fabrica con `video`
   `universo: 'escenario'` y `CONTEXTO_SERIE_MARTIN`; la cola manda uno por vuelta), miércoles carrusel para guardar,
-  jueves el reel que graba Marco (guiones de los sábados) y sábado reel corto; el domingo no hay feed (`esDiaSinFeed`,
+  jueves el reel que graba Marco (guiones de los sábados); el domingo no hay feed (`esDiaSinFeed`,
   que `primerDiaLibre` y `avisoDiaVacio` respetan). `ORDEN_FEED` queda solo para los pedidos a medida (`inicioLote`;
-  pedido a mano en la semana, desde mañana). Columna `contenido_propuestas.serie`. Feed versión B (05/12/2026, elegida por Marco: «que no sea
-  soso»; muestras en `docs/redes/muestra-feed-*.jpg`), cada formato con su cara y todas con el logo (`hacerPortada` en
-  la VPS; `PORTADA_TITULO=no` la apaga): reels cortos, portada tipográfica navy con una palabra en mostaza
-  (`palabraDestacada`: la sigla o la palabra más larga) y el logo blanco abajo; videos por escenas y Escenario, el cuadro
-  nítido con banda oscura y título abajo, logo arriba y la etiqueta «LOS CASOS DE MARTÍN · CAP. N» (`capituloMartin`)
-  o «MARCO ROSSI · ABOGADO»; publicación y portada del carrusel, placa crema con la foto 3D recortada arriba, título navy,
-  logo azul y «GUARDALO · 1/N →» (clase `crema` de `vps/plantillas-video/placa`; el resto de las láminas sigue navy).
-  Con la semana tipo, los capítulos caen siempre en la columna del medio del perfil. **Control de la grilla**
-  (`_shared/grilla-feed.ts`, 05/12/2026): `instagram-programados` a las 18:00 AR avisa por Telegram lo que la corre hoy
-  o mañana (una pieza de más, en domingo, un capítulo fuera de martes y viernes, algo subido desde el celular, que
+  pedido a mano en la semana, desde mañana). Columna `contenido_propuestas.serie`. **Feed ordenado (24/12/2026,
+  Marco: «quiero un feed ordenado»; muestra en `docs/redes/feed-ordenado-muestra.jpg`):** el perfil alterna portada con
+  imagen y portada azul plena, como un tablero. `portada.mjs` (el mismo archivo en `vps/fabrica-contenidos` y
+  `vps/fabrica-reels`: si cambia uno, copiarlo al otro) dibuja las dos caras: `imagen` (cuadro limpio arriba, panel navy
+  abajo con «MARTÍN · CAP. N» o el área y el título) y `azul` (título grande arriba, `palabraDestacada` en celeste). Logo
+  siempre abajo a la izquierda; arriba a la derecha nada, ahí va el ícono de reel de Instagram. La cara natural es imagen
+  para Martín y Marco, azul para lo demás (publicaciones y carruseles van siempre en azul; `crema` quedó sin uso). Cada
+  reel sube las dos (`portada` y `portada_b`): `contenidos.imagen_url` es la que sale, `portada_alt` la otra y
+  `portada_cara` cuál es la primera. `ordenarPortadas` (`_shared/portadas.ts`; la cuenta, pura y testeada, en
+  `portadas-core.ts`) corre en `instagram-programados` cada 15 minutos antes de publicar y cambia la cara de lo
+  programado para que no queden dos iguales juntas; lo publicado no se toca. Los reels cortos con fondo de foto no tienen
+  segunda portada. Rehacer las de un reel ya hecho: `reels-fabrica` `{ "action": "rehacer_portadas", "contenido_id", "seg",
+  "area", "titulo" }` con el secreto de cron (`seg`: un momento sin cartel arriba). **Control de la grilla**
+  (`_shared/grilla-feed.ts`, 05/12/2026): `instagram-programados` a las 18:00 AR avisa por Telegram lo que sale de la semana tipo hoy
+  o mañana (una pieza de más, en domingo, un capítulo fuera de martes y sábado, algo subido desde el celular, que
   `redes_publicaciones` trae sin `contenido_id`), con «No publicar» (`pz_borr`); los domingos, la semana que viene
-  entera (las propuestas sin aprobar ocupan su día). A mano: `{ "grilla": "semana" | "dia", "sin_enviar": true }`. El
-  reel que graba Marco lleva portada versión B (`hacerPortadaReel` en `vps/fabrica-reels`: cuadro limpio de la fuente,
-  banda, título, «MARCO ROSSI · ABOGADO» y logo). **Temporadas de Martín (05/12/2026):** `proponer` con
+  entera (las propuestas sin aprobar ocupan su día). A mano: `{ "grilla": "semana" | "dia", "sin_enviar": true }`. **Temporadas de Martín (05/12/2026):** `proponer` con
   `{ temporada: N, temas? }` (hasta 12; Telegram `/temporada 8 …`; recuadro en Contenidos › Ideas) propone N capítulos
-  para los próximos martes y viernes sin capítulo (`diasDeTemporada`, `capitulosOcupados`), sin repetir los hechos. Un
-  capítulo se programa siempre martes o viernes y lo demás deja esos días libres (`primerDiaLibre`/`diaSinChoque`/
+  para los próximos martes y sábados sin capítulo (`diasDeTemporada`, `capitulosOcupados`), sin repetir los hechos. Un
+  capítulo se programa siempre martes o sábado y lo demás deja esos días libres (`primerDiaLibre`/`diaSinChoque`/
   `programarPieza` con `capitulo`; `esCapituloPieza` = tiene propuesta con `serie`). En Shorts los capítulos van
   primero: otro video solo usa el cupo que sobra después de los capítulos del mes (`capitulosPorSubir`). Invitaciones (`sumarInvitacion` en `reels-core.ts`): los capítulos invitan a seguir la
   cuenta y los carruseles a guardar y compartir; si la palabra `CASO` está activa (creada apagada, link a WhatsApp),
@@ -160,9 +163,9 @@ en `CLAUDE.md`.
 - **Mundos, medición y video de Marco (10/12/2026, Marco: «variedad sin perder la estética del feed», «que el sistema
   me diga: Marco, mandame un video tuyo», «terminar con la intuición»):** `_shared/mundos-core.ts` (puro, testeado en
   `mundos-core.test.ts`) decide el mundo de cada día sobre `SEMANA_FEED`: un solo acento de color por semana
-  («¿Es legal si…?» stickman el lunes o «Archivo» el sábado, alternados; el que rinde 30 % más va dos de cada tres
-  semanas, el que rinde menos de la mitad se pausa), Martín martes y viernes, carrusel miércoles, Marco jueves (y el
-  día de reel sin acento si su cara rinde 30 % más). `planLote(…, mundos)` le pone `mundo` al acento y no propone los
+  («¿Es legal si…?» stickman o «Archivo», el viernes, alternados; el que rinde 30 % más va dos de cada tres
+  semanas, el que rinde menos de la mitad se pausa), Martín martes y sábado, carrusel miércoles, Marco jueves (y el
+  lunes si su cara rinde 30 % más). `planLote(…, mundos)` le pone `mundo` al acento y no propone los
   días de Marco; columna `contenido_propuestas.mundo` (`eslegal` | `archivo`), formatos `eslegal`/`archivo` para la
   IA; la cola los fabrica con `video` universo `stickman` (seis pasos: sin otro OK) o `archivo` (guion con OK).
   Medición: `_shared/medicion-core.ts` (puntaje guardar/compartir 3, comentar 2, me gusta 1; a los 2 días; índice

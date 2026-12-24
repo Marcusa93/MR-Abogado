@@ -60,7 +60,7 @@ export const FICCION_SERIE_MARTIN = `NOTA PARA LA AUDITORÍA: la pieza es un cap
 export type SlotFeed = { formato: FormatoPieza; serie?: Serie } | 'grabado' | null
 /**
  * Semana tipo (05/12/2026, decidida por Marco para crecer con un feed prolijo), por día de la semana (0 = domingo):
- * lunes reel corto con su voz, martes y viernes un capítulo 3D de «Los casos de Martín», miércoles carrusel para
+ * lunes y viernes reel corto con su voz, martes y sábado un capítulo 3D de «Los casos de Martín», miércoles carrusel para
  * guardar, jueves el reel que graba Marco con el guion del sábado (no se propone), sábado reel corto y domingo libre.
  */
 export const SEMANA_FEED: Record<number, SlotFeed> = {
@@ -68,8 +68,8 @@ export const SEMANA_FEED: Record<number, SlotFeed> = {
   2: { formato: 'reel', serie: 'martin' },
   3: { formato: 'carrusel' },
   4: 'grabado',
-  5: { formato: 'reel', serie: 'martin' },
-  6: { formato: 'reel' },
+  5: { formato: 'reel' },
+  6: { formato: 'reel', serie: 'martin' },
   0: null,
 }
 /** Días de la semana sin feed (domingo): no se propone, no se programa solo y no avisa el control de día vacío. */
@@ -284,7 +284,7 @@ export function diasDesde(inicio: string, cantidad: number): string[] {
 }
 
 /**
- * Temporada de «Los casos de Martín» (05/12/2026): varios capítulos de una vez, uno por cada martes y viernes libre
+ * Temporada de «Los casos de Martín» (05/12/2026): varios capítulos de una vez, uno por cada martes y sábado libre
  * desde mañana (`conCapitulo`: días que ya tienen capítulo programado o propuesto). Se aprueban juntos y la cola los
  * fabrica y los programa solos para su día.
  */

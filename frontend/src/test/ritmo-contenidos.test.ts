@@ -36,15 +36,15 @@ describe('primerTurnoLibre (historias: dos por día)', () => {
 })
 
 describe('lugar del video de Marco', () => {
-  // Martes 22/12/2026: miércoles carrusel, jueves respaldo, viernes capítulo, sábado respaldo.
+  // Martes 22/12/2026: miércoles carrusel, jueves respaldo, viernes respaldo, sábado capítulo.
   const p = (id: string, fecha: string, formato = 'reel', mas = {}) => ({ id, fecha, formato, deMarco: false, serie: false, publicada: false, ...mas })
-  const semana = [p('c', '2026-12-23', 'carrusel'), p('j', '2026-12-24'), p('m', '2026-12-25', 'reel', { serie: true }), p('s', '2026-12-26')]
+  const semana = [p('c', '2026-12-23', 'carrusel'), p('j', '2026-12-24'), p('s', '2026-12-25'), p('m', '2026-12-26', 'reel', { serie: true })]
   it('ocupa el lugar del respaldo y lo corre al primer día libre', () => {
     expect(lugarDeMarco(semana, '2026-12-22')).toEqual({ fecha: '2026-12-24', mover: { id: 'j', fecha: '2026-12-28' } })
   })
   it('un día vacío se usa sin mover nada, y no pisa otro video suyo ni un capítulo', () => {
     expect(lugarDeMarco(semana.slice(1), '2026-12-22')).toEqual({ fecha: '2026-12-23', mover: null })
     const conMarco = semana.map((x) => x.id === 'j' ? { ...x, deMarco: true } : x)
-    expect(lugarDeMarco(conMarco, '2026-12-22').fecha).toBe('2026-12-26')
+    expect(lugarDeMarco(conMarco, '2026-12-22').fecha).toBe('2026-12-25')
   })
 })

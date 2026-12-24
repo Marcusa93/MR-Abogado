@@ -51,7 +51,7 @@
 //    Banco del estudio (_shared/banco-propio.ts, tabla banco_medios): crea la fila y el link de subida; después la VPS
 //    saca la miniatura y una IA etiqueta el archivo. La fábrica busca ahí antes que en el stock.
 //  POST { action: 'proponer' }   (cron de los sábados con x-cron-secret, o "Pedir propuestas" con el JWT)
-//    { temporada: N, temas? }: N capítulos de «Los casos de Martín» (hasta 12), uno por martes y viernes libre.
+//    { temporada: N, temas? }: N capítulos de «Los casos de Martín» (hasta 12), uno por martes y sábado libre.
 //    Propuestas de piezas como las de Editorial (_shared/propuestas-core.ts): el lote de la semana que viene (de lunes
 //    a domingo, para revisarlo el fin de semana; pedido en la semana, desde mañana), una del feed y una historia por día (4 reels, 2 carruseles, 1 publicación y 7 historias), con material real (artículos
 //    aprobados, notas de la web, áreas de las consultas, ideas del equipo) y 4 fondos para elegir en cada una.
@@ -117,7 +117,8 @@ import {
 import { type Guion, guionAContenidoRow } from '../_shared/guion-reel-core.ts'
 import { contextoDeGuion, DIAS_SIN_REPETIR_FUENTE, GUIONES_POR_SEMANA, hojaDeRodaje, textoGuionParaGrabar } from '../_shared/grabaciones.ts'
 import { EJES_SELFIE, ejesDeLaSemana, leerTarjetas, pedidoSelfie, SELFIE_SYSTEM } from '../_shared/selfie-core.ts'
-import { botonesPiezaProgramada, programarPieza } from '../_shared/ritmo-contenidos.ts'
+import { ordenarPortadas, urlSiExiste } from '../_shared/portadas.ts'
+import { botonesPiezaProgramada, esCapituloPieza, programarPieza } from '../_shared/ritmo-contenidos.ts'
 import { avisar, type Aviso, cabecera, codigo, costoPieza, llevaPush, pushDeAviso, pushMarco, teclado, textoAviso, urlPieza } from '../_shared/avisos.ts'
 import {
   auditarConCorreccion, auditarPaso, auditoriaActiva, guardarExpediente, guardarManifiesto, revisarCitas, type EstadoAuditoria,
@@ -360,10 +361,11 @@ async function iniciar(req: Request, admin: Admin, userId: string, body: { path?
     try {
       pedidoClips = await Promise.all(clips.map(async (c, i) => {
         const rutas = rutasReel(ids[i])
-        const [v, p] = await Promise.all([
+        const [v, p, pb] = await Promise.all([
           subidaMedio(admin, REELS_BUCKET, rutas.video).then((signedUrl) => ({ data: { signedUrl }, error: null }),
             (e: Error) => ({ data: null, error: e })),
           admin.storage.from(REELS_BUCKET).createSignedUploadUrl(rutas.portada, { upsert: true }),
+          admin.storage.from(REELS_BUCKET).createSignedUploadUrl(rutas.portada_b, { upsert: true }),
         ])
         if (v.error || !v.data?.signedUrl || p.error || !p.data?.signedUrl) {
           throw new Error(`no se pudo preparar la subida (${v.error?.message ?? p.error?.message ?? 'sin link'})`)
@@ -381,6 +383,7 @@ async function iniciar(req: Request, admin: Admin, userId: string, body: { path?
           efectos: c.efectos,
           subir_video_a: v.data.signedUrl,
           subir_portada_a: p.data.signedUrl,
+          subir_portada_b_a: pb.data?.signedUrl,
         }
       }))
     } catch (e) {
@@ -579,6 +582,8 @@ async function aviso(req: Request, admin: Admin) {
       const { error } = await admin.from('contenidos').update({
         video_url: await urlMedio(SUPABASE_URL, REELS_BUCKET, rutas.video),
         imagen_url: urlStorage(SUPABASE_URL, REELS_BUCKET, rutas.portada),
+        portada_alt: await urlSiExiste(admin, SUPABASE_URL, rutas.portada_b),
+        portada_cara: 'imagen',
         reel_estado: 'listo',
         instagram_error: null,
       }).eq('id', r.id)
@@ -868,7 +873,7 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
     }
     let piezaVps: Record<string, unknown>
     if (esVideo(formato)) {
-      const [video, portada] = await Promise.all([subida(rutas.video), subida(rutas.portada)])
+      const [video, portada, portadaB] = await Promise.all([subida(rutas.video), subida(rutas.portada), formato === 'historia' ? undefined : subida(rutas.portada_b)])
       piezaVps = {
         id,
         plantilla: PLANTILLA_HISTORIA,
@@ -881,6 +886,7 @@ async function pieza(req: Request, admin: Admin, autorId: string, body: PedidoPi
         musica: await elegirMusica(admin, 'institucional').catch(() => null) ?? undefined,
         subir_video_a: video,
         subir_portada_a: portada,
+        subir_portada_b_a: portadaB,
       }
     } else {
       const urls = await Promise.all(placas.map((_, i) => subida(rutas.placa(i + 1))))
@@ -1029,6 +1035,10 @@ async function avisoPiezas(req: Request, admin: Admin, cuerpo: unknown) {
       if (esVideo(formato)) {
         cambios.video_url = cambiosVideo = await urlMedio(SUPABASE_URL, HISTORIAS_BUCKET, rutas.video)
         cambios.imagen_url = urlStorage(SUPABASE_URL, HISTORIAS_BUCKET, rutas.portada)
+        if (formato !== 'historia') {
+          cambios.portada_alt = await urlSiExiste(admin, SUPABASE_URL, rutas.portada_b)
+          cambios.portada_cara = await esCapituloPieza(admin, p.id) ? 'imagen' : 'azul'
+        }
       } else {
         cambios.imagen_url = urlStorage(SUPABASE_URL, HISTORIAS_BUCKET, placas[0])
         if (formato === 'carrusel') cambios.imagenes = placas.map((r) => urlStorage(SUPABASE_URL, HISTORIAS_BUCKET, r))
@@ -1058,7 +1068,7 @@ async function avisoPiezas(req: Request, admin: Admin, cuerpo: unknown) {
     // Si salió de una propuesta (Marco ya la confirmó), se programa sola para su día; si no, queda para programar.
     const { data: deProp } = await admin.from('contenido_propuestas').select('id, serie')
       .eq('contenido_id', p.id).eq('estado', 'en_fabrica').limit(1)
-    // Un capítulo de la serie va siempre martes o viernes (la columna del medio de la grilla).
+    // Un capítulo de la serie va siempre martes o sábado.
     const esCap = ((deProp ?? []) as { serie: string | null }[]).some((x) => x.serie === 'martin')
     const programada = listo && (deProp ?? []).length
       ? await programarPieza(admin, p.id, formato, c.publicar_el, c.publicar_hora, esCap).catch((e) => {
@@ -1674,7 +1684,7 @@ async function video(
     const { visuales, detalle, primerStock, rutasIA } = await fondosDeEscenas(admin, id, g, estilo, estiloVisual, universo)
     const rutas = rutasPieza(id)
     const subida = (ruta: string) => subidaMedio(admin, HISTORIAS_BUCKET, ruta)
-    const [subirVideo, subirPortada] = await Promise.all([subida(rutas.video), subida(rutas.portada)])
+    const [subirVideo, subirPortada, subirPortadaB] = await Promise.all([subida(rutas.video), subida(rutas.portada), subida(rutas.portada_b)])
     await admin.from('contenidos').update({
       fondo_stock: primerStock ? claveFondo(primerStock) : null,
       notas_internas: [g.por_que, notaAuditoria, notaEstilo, `Guion (voz ${vozVideos() === 'marco' ? 'de Marco' : 'de Daniela'}):\n${guionTexto(g)}`,
@@ -1686,7 +1696,7 @@ async function video(
       escenas: g.escenas.map((e, i) => ({ texto: e.locucion, visual: visuales[i] ?? undefined })),
       voz_de: vozVideos(),
       musica: await elegirMusica(admin, universo).catch(() => null) ?? undefined,
-      subir_video_a: subirVideo, subir_portada_a: subirPortada,
+      subir_video_a: subirVideo, subir_portada_a: subirPortada, subir_portada_b_a: subirPortadaB,
     }
     const ia = visuales.filter((x) => x?.tipo === 'imagen' && x.url.includes('.supabase.co')).length
     await guardarManifiesto(admin, {
@@ -1866,7 +1876,7 @@ async function videoEscenario(
   try {
     const rutas = rutasPieza(id)
     const subida = (ruta: string) => subidaMedio(admin, HISTORIAS_BUCKET, ruta)
-    const [subirVideo, subirPortada] = await Promise.all([subida(rutas.video), subida(rutas.portada)])
+    const [subirVideo, subirPortada, subirPortadaB] = await Promise.all([subida(rutas.video), subida(rutas.portada), subida(rutas.portada_b)])
     // Tres cuadros limpios del capítulo (sin subtítulos ni gráficos) van al banco: fondos 3D para historias y placas.
     const cuadrosBanco = (await Promise.all([0, 1, 2].map(async () => {
       const base = `${BANCO_CARPETA}/${crypto.randomUUID()}`
@@ -1891,7 +1901,7 @@ async function videoEscenario(
         ...sinEtiquetas(mundo),
         ...(mundo.partes ? { partes: mundo.partes.map(sinEtiquetas) } : {}),
       }, musica, voz_de: vozVideos(),
-      subir_video_a: subirVideo, subir_portada_a: subirPortada, cuadros_banco: cuadrosBanco,
+      subir_video_a: subirVideo, subir_portada_a: subirPortada, subir_portada_b_a: subirPortadaB, cuadros_banco: cuadrosBanco,
     }
     await guardarManifiesto(admin, {
       contenido_id: id, formato: 'video', universo: 'escenario', material: o.material,
@@ -2002,13 +2012,13 @@ async function videoArchivo(
     if (hechas < Math.min(3, pedidas)) return await fallar(`Se dibujaron ${hechas} de ${pedidas} recortes.`)
     const rutas = rutasPieza(id)
     const subida = (ruta: string) => subidaMedio(admin, HISTORIAS_BUCKET, ruta)
-    const [subirVideo, subirPortada] = await Promise.all([subida(rutas.video), subida(rutas.portada)])
+    const [subirVideo, subirPortada, subirPortadaB] = await Promise.all([subida(rutas.video), subida(rutas.portada), subida(rutas.portada_b)])
     const musica = await elegirMusica(admin, 'archivo').catch(() => null) ?? undefined
     const pieza = {
       id, tipo: 'archivo' as const, titulo: g.titulo,
       escenas: g.escenas.map((e) => ({ texto: e.locucion })),
       archivo: { tomas }, musica, voz_de: vozVideos(),
-      subir_video_a: subirVideo, subir_portada_a: subirPortada,
+      subir_video_a: subirVideo, subir_portada_a: subirPortada, subir_portada_b_a: subirPortadaB,
     }
     const resumen = resumenArchivo(tablero)
     await guardarManifiesto(admin, {
@@ -2084,13 +2094,13 @@ async function videoStickman(
   try {
     const rutas = rutasPieza(id)
     const subida = (ruta: string) => subidaMedio(admin, HISTORIAS_BUCKET, ruta)
-    const [subirVideo, subirPortada] = await Promise.all([subida(rutas.video), subida(rutas.portada)])
+    const [subirVideo, subirPortada, subirPortadaB] = await Promise.all([subida(rutas.video), subida(rutas.portada), subida(rutas.portada_b)])
     const musica = await elegirMusica(admin, 'stickman').catch(() => null) ?? undefined
     const pieza = {
       id, tipo: 'stickman' as const, titulo: g.titulo,
       escenas: g.escenas.map((e) => ({ texto: e.locucion })),
       stickman: tomas, musica, voz_de: vozVideos(),
-      subir_video_a: subirVideo, subir_portada_a: subirPortada,
+      subir_video_a: subirVideo, subir_portada_a: subirPortada, subir_portada_b_a: subirPortadaB,
     }
     const resumen = resumenStick(tomas)
     await guardarManifiesto(admin, {
@@ -2299,6 +2309,42 @@ async function reproducir(req: Request, admin: Admin, body: { contenido_id?: str
   })
 }
 
+interface PedidoPortadas { contenido_id?: string; seg?: number; titulo?: string; area?: string }
+/**
+ * 'rehacer_portadas' (24/12/2026, solo el sistema): vuelve a armar las dos portadas de un reel ya hecho con el diseño
+ * nuevo, sin tocar el video. `seg`: de qué segundo sale el cuadro (sin cartel arriba). El archivo lleva la hora en el
+ * nombre para que ninguna copia vieja quede en caché.
+ */
+async function rehacerPortadas(req: Request, admin: Admin, b: PedidoPortadas) {
+  const id = String(b.contenido_id ?? '')
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return json(req, { error: 'contenido_id inválido' }, 400)
+  const { data } = await admin.from('contenidos').select('titulo, video_url, instagram_media_id, reel_trabajo_id')
+    .eq('id', id).eq('instagram_formato', 'reel').is('deleted_at', null).maybeSingle()
+  const c = data as { titulo: string; video_url: string | null; instagram_media_id: string | null; reel_trabajo_id: string | null } | null
+  if (!c?.video_url || c.instagram_media_id) return json(req, { error: 'No es un reel terminado sin publicar' }, 409)
+  const capitulo = await esCapituloPieza(admin, id)
+  const natural = capitulo || c.reel_trabajo_id ? 'imagen' : 'azul'
+  const base = `piezas/${id}/portada-${Date.now()}`
+  const [a, otra] = await Promise.all([`${base}.jpg`, `${base}-b.jpg`].map((r) => subidaMedio(admin, HISTORIAS_BUCKET, r)))
+  const r = await fetch(`${(Deno.env.get('FABRICA_CONTENIDOS_URL') || CONTENIDOS_DEFAULT).replace(/\/$/, '')}/portada`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${Deno.env.get('FABRICA_REELS_TOKEN') ?? ''}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      url: c.video_url, seg: b.seg, titulo: b.titulo ?? c.titulo, area: b.area,
+      ...(capitulo ? { serie: 'martin', capitulo: await capituloMartin(admin, id) } : {}),
+      subir_portada_a: a, subir_portada_b_a: capitulo || c.reel_trabajo_id ? otra : undefined,
+    }),
+    signal: AbortSignal.timeout(90_000),
+  })
+  if (!r.ok) return json(req, { error: `La fábrica no pudo: ${(await r.text()).slice(0, 200)}` }, 502)
+  const URL_SB = Deno.env.get('SUPABASE_URL')!
+  const { error } = await admin.from('contenidos').update({
+    imagen_url: urlStorage(URL_SB, HISTORIAS_BUCKET, `${base}.jpg`), portada_alt: await urlSiExiste(admin, URL_SB, `${base}-b.jpg`), portada_cara: natural,
+  }).eq('id', id).is('instagram_media_id', null)
+  if (error) return json(req, { error: error.message }, 500)
+  return json(req, { ok: true, cara: natural, orden: await ordenarPortadas(admin) })
+}
+
 /** 'storyboard_corregir': el director rehace el mundo con el pedido de Marco y vuelve a llegar el storyboard. */
 async function storyboardCorregir(req: Request, admin: Admin, autorId: string, body: { storyboard_id?: string; cambio?: string }) {
   const cambio = String(body.cambio ?? '').trim().slice(0, 3000)
@@ -2358,7 +2404,7 @@ interface PiezaEscenas {
   escenas: { texto: string; visual?: VisualVps & { sostener?: boolean } }[]
   voz_de?: 'marco' | 'daniela'
   musica?: { url: string; volumen: number }
-  subir_video_a: string; subir_portada_a: string
+  subir_video_a: string; subir_portada_a: string; subir_portada_b_a?: string
 }
 
 /** Manda el video por escenas a la VPS. Devuelve el trabajo o tira error. */
@@ -2757,7 +2803,7 @@ async function proponer(
   // ya haya algo esos días. Si no: el lote del sábado (o pedido el fin de semana) cubre la semana que viene, de lunes a
   // domingo; pedido en la semana, de mañana al domingo. Sin los días que ya tienen pieza o propuesta pendiente.
   let pedido: PedidoPropuestas | null = null
-  // Temporada de «Los casos de Martín»: N capítulos, uno por martes y viernes libre.
+  // Temporada de «Los casos de Martín»: N capítulos, uno por martes y sábado libre.
   const capsHechos = temporada ? await capitulosOcupados(admin, hoy) : null
   if (temporada && capsHechos) {
     const diasT = diasDeTemporada(hoy, temporada.cantidad, capsHechos.dias)
@@ -3424,6 +3470,7 @@ async function atender(req: Request): Promise<Response> {
       return json(req, { ...e, ruta, bytes: bytes.length })
     }
     if (body?.action === 'animaciones' && esSistema) return await animaciones(req, admin)
+    if (body?.action === 'rehacer_portadas' && esSistema) return await rehacerPortadas(req, admin, body as PedidoPortadas)
     if (body?.action === 'cola' && esSistema) return await cola(req, admin)
     if (body?.action === 'revisar_propuestas' && esSistema) {
       enSegundoPlano(revisarPropuestas(req, admin, body as { lote?: string; entendido?: string | null })
@@ -3491,7 +3538,7 @@ async function atender(req: Request): Promise<Response> {
       if (body.action === 'proponer') {
         const tipo: TipoLote = (body as { tipo?: string }).tipo === 'historias' ? 'historias' : 'feed'
         const indicaciones = String((body as { indicaciones?: string }).indicaciones ?? '').trim().slice(0, 3000)
-        // { temporada: 8, temas?: '…' }: capítulos de «Los casos de Martín» para los próximos martes y viernes libres.
+        // { temporada: 8, temas?: '…' }: capítulos de «Los casos de Martín» para los próximos martes y sábado libres.
         const t = Number((body as { temporada?: unknown }).temporada)
         if (t > 0) {
           const temas = String((body as { temas?: string }).temas ?? '').trim().slice(0, 1500)

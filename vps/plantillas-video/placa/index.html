@@ -185,7 +185,8 @@
     const tipo = ['publicacion', 'portada', 'punto', 'cierre'].includes(p.tipo) ? p.tipo : 'publicacion';
     const sec = el('section', `placa tipo-${tipo}`);
     // Fondo: la foto solo detrás de la publicación o la portada.
-    const crema = conFoto && i === 0 && (tipo === 'publicacion' || tipo === 'portada');
+    // Desde el 24/12/2026 la grilla alterna imagen y azul pleno: las placas van siempre en azul (crema queda para volver).
+    const crema = conFoto && i === 0 && p.crema === true;
     logo = () => logoDe(crema ? 'azul' : 'blanco');
     if (crema) {
       sec.classList.add('crema');

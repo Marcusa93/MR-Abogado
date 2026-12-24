@@ -34,6 +34,7 @@ import {
 } from '../_shared/instagram-contenidos.ts'
 import { publicarOtrasRedes, publicarUnoEnRed, type Red, REDES, type ResultadoRed } from '../_shared/redes-contenidos.ts'
 import { avisoDiaVacio } from '../_shared/ritmo-contenidos.ts'
+import { ordenarPortadas } from '../_shared/portadas.ts'
 import { avisoGrilla } from '../_shared/grilla-feed.ts'
 import { avisoEsteticaManana } from '../_shared/estetica.ts'
 import { AVISO_ERROR_PROGRAMADO_MENSAJE, AVISO_ERROR_PROGRAMADO_TITULO, completar } from '../_shared/instagram-textos.ts'
@@ -120,6 +121,9 @@ Deno.serve(async (req) => {
       .limit(20)
     if (pErr) throw pErr
     const enProceso = (pend ?? []) as unknown as ContenidoRow[]
+
+    // Las portadas de lo programado, alternadas (antes de publicar: la que sale contrasta con la última).
+    if (!enSeco) await ordenarPortadas(admin).catch((e) => console.error(`[${FN}] portadas:`, e instanceof Error ? e.message : e))
 
     // 2. Programados que ya tocan
     const hoy = ahoraEnArgentina(ahora).fecha

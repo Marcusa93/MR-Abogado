@@ -23,8 +23,9 @@ export const MUNDOS: Record<Mundo, { nombre: string; que: string; paleta: 'navy'
 /** Las reglas que sostienen la estética del perfil (se muestran en la app y van en el informe). */
 export const REGLAS_ESTETICA = [
   'La grilla es navy con el logo: todas las portadas salen con el diseño del estudio, sea cual sea el mundo.',
-  'Un solo mundo de color por semana: «¿Es legal si…?» (amarillo) el lunes o «Archivo» (kraft) el sábado, nunca los dos.',
-  'Martín martes y viernes (la columna del medio de la grilla), carrusel el miércoles y la cara de Marco el jueves.',
+  'Un solo mundo de color por semana: «¿Es legal si…?» (amarillo) o «Archivo» (kraft), el viernes, nunca los dos.',
+  'Martín martes y sábado, carrusel el miércoles y la cara de Marco el jueves.',
+  'Las portadas se alternan, una con imagen y una azul: nunca dos iguales juntas mientras haya con qué elegir.',
   'Nunca el mismo mundo dos días seguidos; el domingo no hay feed.',
 ]
 
@@ -72,9 +73,9 @@ export function videosDeMarco(rend: RendMundo = {}): 1 | 2 {
 }
 
 /**
- * El mundo de cada día de la semana que empieza el lunes `lunes` (fecha → mundo; el domingo no va). Lunes reel o
- * «¿Es legal si…?», martes Martín, miércoles carrusel, jueves Marco, viernes Martín, sábado reel o «Archivo». Si la
- * cara de Marco rinde mucho, el día de reel sin acento pasa a ser suyo también.
+ * El mundo de cada día de la semana que empieza el lunes `lunes` (fecha → mundo; el domingo no va). Lunes reel, martes
+ * Martín, miércoles carrusel, jueves Marco, viernes el mundo de color (o un reel) y sábado Martín. Si la cara de Marco
+ * rinde mucho, el lunes también es suyo.
  */
 export function mundosDeLaSemana(lunes: string, rend: RendMundo = {}): { dias: Record<string, Mundo>; acento: Acento | null; motivo: string; videosMarco: 1 | 2 } {
   const dia = (i: number) => {
@@ -84,16 +85,13 @@ export function mundosDeLaSemana(lunes: string, rend: RendMundo = {}): { dias: R
   }
   const { acento, motivo } = acentoDeLaSemana(lunes, rend)
   const videosMarco = videosDeMarco(rend)
-  // El segundo video de Marco (si su cara rinde) va al día de reel que no lleva el acento: sábado, o lunes si el
-  // acento es «Archivo».
-  const segundo = videosMarco === 2 ? (acento === 'archivo' ? 0 : 5) : -1
   const dias: Record<string, Mundo> = {
-    [dia(0)]: acento === 'eslegal' ? 'eslegal' : segundo === 0 ? 'marco' : 'reel',
+    [dia(0)]: videosMarco === 2 ? 'marco' : 'reel',
     [dia(1)]: 'martin',
     [dia(2)]: 'carrusel',
     [dia(3)]: 'marco',
-    [dia(4)]: 'martin',
-    [dia(5)]: acento === 'archivo' ? 'archivo' : segundo === 5 ? 'marco' : 'reel',
+    [dia(4)]: acento ?? 'reel',
+    [dia(5)]: 'martin',
   }
   return { dias, acento, motivo, videosMarco }
 }

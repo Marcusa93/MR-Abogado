@@ -127,13 +127,13 @@ describe('validarPropuestas', () => {
     const v = validarPropuestas(j({ propuestas: [...historias, ...feed, { ...base, formato: 'reel', titulo: 'De más' }] }), HOY)
     expect(v.ok).toBe(true)
     if (!v.ok) return
-    // Semana tipo desde el viernes 4: vie capítulo, sáb reel, (dom libre), lun reel, mar capítulo, mié carrusel.
+    // Semana tipo desde el viernes 4: vie reel, sáb capítulo, (dom libre), lun reel, mar capítulo, mié carrusel.
     expect(v.propuestas).toHaveLength(5)
     expect(v.propuestas.some((p) => p.formato === 'historia')).toBe(false)
     const delFeed = v.propuestas.filter((p) => p.formato !== 'historia')
     expect(delFeed.map((p) => p.publicar_el)).toEqual(['2026-12-04', '2026-12-05', '2026-12-07', '2026-12-08', '2026-12-09'])
     expect(delFeed.map((p) => p.formato)).toEqual(['reel', 'reel', 'reel', 'reel', 'carrusel'])
-    expect(delFeed.map((p) => p.serie)).toEqual(['martin', null, null, 'martin', null])
+    expect(delFeed.map((p) => p.serie)).toEqual([null, 'martin', null, 'martin', null])
     expect(delFeed[0].con_voz).toBe(true)
     expect(delFeed[0].publicar_hora).toBe('19:00') // 23:30 está fuera de rango: la del reel
     expect(v.propuestas.some((p) => p.titulo === 'De más')).toBe(false)

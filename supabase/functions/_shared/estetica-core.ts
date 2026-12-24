@@ -63,6 +63,8 @@ La identidad del estudio:
   gráficos. (La piel, el pelo, la madera, la ropa o los objetos de una foto o de una escena 3D no cuentan.)
 - El logo «MR · Marco Rossi» visible (blanco o azul), chico, en una esquina o abajo.
 - Un título claro, en Montserrat gruesa, que se lee entero.
+- Las dos portadas de los reels, que se alternan en el perfil: una imagen arriba con un panel azul marino abajo, o azul
+  marino pleno con el título arriba y el logo abajo a la izquierda. El espacio azul libre entre los dos es a propósito.
 
 Marcá como GRAVE (frena la publicación):
 - "colores": un texto, título, cifra o gráfico dorado, amarillo, mostaza o naranja.

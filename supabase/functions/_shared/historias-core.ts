@@ -41,6 +41,8 @@ export function rutasPieza(contenidoId: string) {
   return {
     video: `piezas/${contenidoId}/video.mp4`,
     portada: `piezas/${contenidoId}/portada.jpg`,
+    /** La otra cara (portadas-core.ts). */
+    portada_b: `piezas/${contenidoId}/portada-b.jpg`,
     placa: (n: number) => `piezas/${contenidoId}/placa-${n}.jpg`,
   }
 }

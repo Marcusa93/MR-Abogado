@@ -85,6 +85,7 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { claveTomas, claveVoz, crearReuso } from './reuso.mjs';
+import { portadaEstudio } from './portada.mjs';
 
 const PORT = Number(process.env.PORT || 8725);
 const TOKEN = process.env.FABRICA_TOKEN || '';
@@ -178,26 +179,7 @@ async function leerJson(req, max = 512 * 1024) {
   return JSON.parse(Buffer.concat(partes).toString('utf8') || '{}');
 }
 
-// Portada de los reels (05/12/2026): el mismo diseño en todos para que la grilla del perfil se vea prolija. Un cuadro
-// del video (sin subtítulos cuando se puede; si el cuadro ya trae texto, desenfocado), oscurecido, con el título en
-// una caja navy en el centro y «MARCO ROSSI · ABOGADO» en celeste arriba. Instagram muestra en la grilla el centro
-// 3:4 de la portada 9:16: todo va ahí. Sin título, el cuadro solo (como antes). PORTADA_TITULO=no lo apaga.
-// Portadas del feed (05/12/2026, versión B que eligió Marco: cada formato con su cara, todas con el logo).
-//   'tipografica' (reels cortos e historias): fondo navy liso, título grande con una palabra en celeste (hasta el 07/12/2026, mostaza).
-//   'imagen' (videos por escenas y el Escenario 3D): el cuadro nítido, una banda oscura abajo con el título y arriba
-//   «LOS CASOS DE MARTÍN · CAP. N» en la serie o «MARCO ROSSI · ABOGADO». La grilla del perfil muestra el centro 3:4
-//   (y de 240 a 1680): todo lo importante va adentro.
-const NO_DESTACAR = new Set(['para', 'como', 'cuando', 'donde', 'desde', 'hasta', 'sobre', 'entre', 'porque', 'pueden',
-  'puede', 'tenés', 'tiene', 'cosas', 'estas', 'todos', 'todas', 'antes', 'después', 'tenes', 'queda', 'hacer', 'cuánto', 'cuanto']);
-function palabraDestacada(titulo) {
-  const palabras = String(titulo ?? '').split(/\s+/).map((p) => p.replace(/[¿?¡!.,:;«»"()]/g, '')).filter(Boolean);
-  // Una sigla (ART, ANSES, LCT) gana; si no, la palabra más larga que no sea de relleno (la última si empatan).
-  const sigla = palabras.filter((p) => /^[A-ZÁÉÍÓÚÑ]{2,6}$/.test(p)).pop();
-  if (sigla) return sigla;
-  let mejor = '';
-  for (const p of palabras) if (p.length >= 4 && !NO_DESTACAR.has(p.toLowerCase()) && p.length >= mejor.length) mejor = p;
-  return mejor;
-}
+// Portadas del feed: portada.mjs (dos caras, 'imagen' y 'azul'). PORTADA_TITULO=no deja el cuadro solo.
 let logoBlanco = null;
 async function logoParaPortada() {
   if (logoBlanco && existsSync(logoBlanco)) return logoBlanco;
@@ -210,56 +192,33 @@ async function logoParaPortada() {
 }
 const ass = (s) => String(s ?? '').replace(/[{}\\]/g, '').replace(/\s+/g, ' ').trim();
 
-async function hacerPortada(video, dir, seg, titulo, { estilo = 'imagen', serie = null, capitulo = null } = {}) {
-  const portada = join(dir, 'portada.jpg');
-  const limpio = ass(titulo);
-  if (!limpio || process.env.PORTADA_TITULO === 'no') {
+async function hacerPortada(video, dir, seg, titulo, { cara = 'azul', serie = null, capitulo = null, area = null, desde } = {}) {
+  const portada = join(dir, `portada-${cara}.jpg`);
+  if (!ass(titulo) || process.env.PORTADA_TITULO === 'no') {
     await correr('ffmpeg', ['-y', '-loglevel', 'error', '-ss', String(seg), '-i', video, '-frames:v', '1', '-q:v', '3', portada]);
     return portada;
   }
-  const navy = '&H0029190A';
-  const celeste = '&H00CCAC66'; // celeste del estudio (#66ACCC): nada dorado ni mostaza (Marco, 07/12/2026)
-  const blanco = '&H00FFFFFF';
-  const estilos = [
-    `Style: Ante,Montserrat ExtraBold,34,${celeste},${celeste},&H00000000,&H00000000,-1,0,0,0,100,100,6,0,1,0,0,7,90,90,0,1`,
-    `Style: Pill,Montserrat ExtraBold,36,${navy},${navy},${celeste},${celeste},-1,0,0,0,100,100,4,0,3,16,0,7,70,70,0,1`,
-    `Style: Grande,Montserrat ExtraBold,${limpio.length > 46 ? 92 : 108},${blanco},${blanco},&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,4,90,90,0,1`,
-    `Style: Banda,Montserrat ExtraBold,${limpio.length > 46 ? 76 : 88},${blanco},${blanco},&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,0,4,1,80,80,0,1`,
-  ];
-  let eventos;
-  if (estilo === 'tipografica') {
-    const clave = palabraDestacada(limpio);
-    const k = clave ? limpio.indexOf(clave) : -1;
-    const texto = k < 0 ? limpio : `${limpio.slice(0, k)}{\\c${celeste}&}${clave}{\\c${blanco}&}${limpio.slice(k + clave.length)}`;
-    eventos = [['Ante', '{\\an7\\pos(90,330)}MARCO ROSSI · ABOGADO'], ['Grande', `{\\an4\\pos(90,930)}${texto}`]];
-  } else {
-    const ante = serie === 'martin' ? `LOS CASOS DE MARTÍN${capitulo ? ` · CAP. ${capitulo}` : ''}` : 'MARCO ROSSI · ABOGADO';
-    eventos = [['Pill', `{\\an7\\pos(70,300)}${ante}`], ['Banda', `{\\an1\\pos(80,1600)}${limpio}`]];
+  const ante = serie === 'martin' ? `MARTÍN${capitulo ? ` · CAP. ${capitulo}` : ''}` : area;
+  return portadaEstudio({ cara, video, seg, desde, titulo, ante, salida: portada, dir, correr, fuentes: FUENTES, logo: await logoParaPortada() });
+}
+
+/**
+ * Las dos portadas de un reel: la de su cara de siempre (Martín, 'imagen'; lo demás, 'azul') en subir_portada_a y la
+ * otra en subir_portada_b_a, para que en el perfil no queden dos iguales juntas. Sin la primera la pieza no sale (si la
+ * de imagen falla va la azul, nunca un cuadro suelto); la segunda es de más.
+ */
+async function subirPortadas(pieza, dir, { video, seg, titulo }) {
+  const natural = pieza.serie === 'martin' ? 'imagen' : 'azul';
+  const datos = { serie: pieza.serie, capitulo: pieza.capitulo, area: pieza.area ?? pieza.variables?.eyebrow };
+  const una = (cara) => hacerPortada(video, dir, seg, titulo, { ...datos, cara });
+  const portada = await una(natural).catch(async () => una('azul'));
+  await subir(pieza.subir_portada_a, portada, 'image/jpeg');
+  if (!pieza.subir_portada_b_a || !video) return;
+  try {
+    await subir(pieza.subir_portada_b_a, await una(natural === 'azul' ? 'imagen' : 'azul'), 'image/jpeg');
+  } catch (e) {
+    console.warn(`[contenidos] segunda portada de ${pieza.id}: ${String(e.message || e).slice(0, 160)}`);
   }
-  const a = join(dir, 'portada.ass');
-  writeFileSync(a, [
-    '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 1080', 'PlayResY: 1920', 'WrapStyle: 0', '',
-    '[V4+ Styles]',
-    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    ...estilos, '',
-    '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
-    ...eventos.map(([st, tx], i) => `Dialogue: ${i},0:00:00.00,0:00:05.00,${st},,0,0,0,,${tx}`),
-  ].join('\n'));
-  const logo = await logoParaPortada();
-  const tipografica = estilo === 'tipografica';
-  const entradas = tipografica ? ['-f', 'lavfi', '-i', 'color=c=0x0a1929:s=1080x1920'] : ['-ss', String(seg), '-i', video];
-  const base = tipografica ? '[0:v]null' : '[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,'
-    + 'eq=contrast=1.08:saturation=1.12,vignette=PI/5,drawbox=y=1180:w=iw:h=740:color=black@0.45:t=fill';
-  // El logo: abajo a la izquierda en la tipográfica, arriba a la derecha sobre la imagen.
-  const pos = tipografica ? 'x=90:y=1480' : 'x=W-w-80:y=290';
-  const grafo = logo
-    ? `${base},ass=${a}:fontsdir=${FUENTES}[b];[1:v]format=rgba[l];[b][l]overlay=${pos}`
-    : `${base},ass=${a}:fontsdir=${FUENTES}`;
-  await correr('ffmpeg', [
-    '-y', '-loglevel', 'error', ...entradas, ...(logo ? ['-i', logo] : []), '-frames:v', '1',
-    '-filter_complex', grafo, '-q:v', '3', portada,
-  ]);
-  return portada;
 }
 
 function correr(cmd, args, opciones = {}, entrada = null) {
@@ -346,6 +305,11 @@ async function locucionMarco(texto, dir, salida, pieza) {
   rmSync(cruda, { force: true });
   REUSO.guardarVoz(clave, salida);
   return duracionDe(salida);
+}
+
+/** Un video terminado del estudio: en Cloudflare R2 (media.marcorossi.com.ar) o en Supabase. */
+function videoPropio(url) {
+  return /^https:\/\/media\.marcorossi\.com\.ar\//.test(url) || (hostPermitido(url) && /\.supabase\.co$/.test(new URL(url).hostname));
 }
 
 function hostPermitido(url) {
@@ -528,12 +492,9 @@ async function hacerPieza(pieza, dirTrabajo) {
   const conMusica = await mezclarMusica(salida, pieza.musica, dir);
   await subir(pieza.subir_video_a, salida, 'video/mp4');
   if (pieza.subir_portada_a) {
-    // Reels cortos e historias: portada tipográfica navy con el logo (el cuadro ya trae los textos de la plantilla).
-    // Sin portada del estudio no sale (el cuadro suelto rompía la grilla): si falla, se reintenta una vez.
-    const tituloP = pieza.variables?.titulo ?? pieza.titulo;
-    const portada = await hacerPortada(salida, dir, 7, tituloP, { estilo: 'tipografica' })
-      .catch(async () => hacerPortada(salida, dir, 7, tituloP, { estilo: 'tipografica' }));
-    await subir(pieza.subir_portada_a, portada, 'image/jpeg');
+    // La de imagen sale del fondo limpio (el video terminado ya trae los textos de la plantilla).
+    const fondo = join(dir, 'assets', 'fondo.mp4');
+    await subirPortadas(pieza, dir, { video: variables.fondo_video && existsSync(fondo) ? fondo : null, seg: 2, titulo: pieza.variables?.titulo ?? pieza.titulo });
   }
   return { duracion, segundos: Math.round((Date.now() - inicio) / 1000), musica: conMusica };
 }
@@ -1048,11 +1009,8 @@ async function hacerEscenas(pieza, dirTrabajo) {
   if (pieza.subir_portada_a) {
     // Del video sin subtítulos (mudo), en la mitad de la primera escena: el 3D o el dibujo, limpio, bajo el título.
     const seg = Math.max(0.8, Math.min(4, (pieza.escenas?.[0]?.duracion ?? 3) / 2));
-    // Si la portada con imagen falla, la tipográfica (no depende del cuadro); nunca el cuadro suelto sin título.
     // portada_de: un clip limpio aparte (stickman: el cuadro de la escena trae su subtítulo dibujado).
-    const portada = await hacerPortada(pieza.portada_de || mudo, dir, pieza.portada_de ? 1.2 : seg, pieza.titulo, { estilo: 'imagen', serie: pieza.serie, capitulo: pieza.capitulo })
-      .catch(async () => hacerPortada(salida, dir, 1.2, pieza.titulo, { estilo: 'tipografica' }));
-    await subir(pieza.subir_portada_a, portada, 'image/jpeg');
+    await subirPortadas(pieza, dir, { video: pieza.portada_de || mudo, seg: pieza.portada_de ? 1.2 : seg, titulo: pieza.titulo });
   }
   return { duracion: Number(total.toFixed(1)), segundos: Math.round((Date.now() - inicio) / 1000), escenas: pieza.escenas.length, musica: conMusica };
 }
@@ -1665,7 +1623,7 @@ http
       } catch (e) {
         return json(res, 400, { error: e.message });
       }
-      if (!hostPermitido(pedido.url || '') || !/^https:\/\//.test(pedido.subir_a || '')) return json(res, 400, { error: 'faltan url o subir_a' });
+      if (!videoPropio(pedido.url || '') || !/^https:\/\//.test(pedido.subir_a || '')) return json(res, 400, { error: 'faltan url o subir_a' });
       if (!existsSync(CIERRE_LOGO)) return json(res, 200, { recortado: false, motivo: 'sin cierre en la fábrica' });
       const dir = join(DIR, `sincierre-${randomUUID()}`);
       mkdirSync(dir, { recursive: true });
@@ -1689,6 +1647,30 @@ http
         await subir(pedido.subir_a, corto, 'video/mp4');
         console.log(`[contenidos] sin cierre: ${dur.toFixed(1)} s → ${hasta.toFixed(1)} s (ssim ${ssim.toFixed(2)})`);
         return json(res, 200, { recortado: true, duracion: Number(hasta.toFixed(2)), ssim });
+      } catch (e) {
+        return json(res, 500, { error: String(e.message || e).slice(0, 300) });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+
+    // Portadas de un reel ya hecho (24/12/2026, rápido, sin cola): { url, seg?, titulo, serie?, capitulo?, area?,
+    // subir_portada_a, subir_portada_b_a? }. `seg` conviene en un momento sin cartel arriba; el subtítulo queda tapado.
+    if (req.method === 'POST' && url.pathname === '/portada') {
+      let pedido;
+      try {
+        pedido = await leerJson(req);
+      } catch (e) {
+        return json(res, 400, { error: e.message });
+      }
+      if (!videoPropio(pedido.url || '') || !/^https:\/\//.test(pedido.subir_portada_a || '') || !ass(pedido.titulo)) return json(res, 400, { error: 'faltan url, titulo o subir_portada_a' });
+      const dir = join(DIR, `portada-${randomUUID()}`);
+      mkdirSync(dir, { recursive: true });
+      try {
+        const original = join(dir, 'original.mp4');
+        await descargar(pedido.url, original);
+        await subirPortadas({ ...pedido, id: 'portada' }, dir, { video: original, seg: Math.max(0, Math.min(120, Number(pedido.seg) || 2)), titulo: pedido.titulo });
+        return json(res, 200, { ok: true });
       } catch (e) {
         return json(res, 500, { error: String(e.message || e).slice(0, 300) });
       } finally {

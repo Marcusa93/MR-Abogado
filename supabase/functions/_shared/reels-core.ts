@@ -607,8 +607,8 @@ export function subtitulosDelClip(segmentos: Segmento[], inicio: number, fin: nu
 
 // ── Storage ─────────────────────────────────────────────────────────────────
 
-export function rutasReel(contenidoId: string): { video: string; portada: string } {
-  return { video: `reels/${contenidoId}.mp4`, portada: `reels/${contenidoId}.jpg` }
+export function rutasReel(contenidoId: string): { video: string; portada: string; portada_b: string } {
+  return { video: `reels/${contenidoId}.mp4`, portada: `reels/${contenidoId}.jpg`, portada_b: `reels/${contenidoId}-b.jpg` }
 }
 
 /**
@@ -696,7 +696,7 @@ export type TipoInvitacion = 'serie' | 'carrusel'
 export function lineasInvitacion(tipo: TipoInvitacion, palabra?: string | null): string[] {
   const comentar = palabra ? `¿Te pasó algo parecido? Comentá ${palabra.toUpperCase()} y te escribo por privado.` : ''
   return tipo === 'serie'
-    ? ['Martín vuelve con otro caso cada martes y viernes: seguí la cuenta para no perderte el próximo.', comentar].filter(Boolean)
+    ? ['Martín vuelve con otro caso cada martes y sábado: seguí la cuenta para no perderte el próximo.', comentar].filter(Boolean)
     : ['Guardalo para tenerlo a mano y mandáselo a quien le sirva.', comentar].filter(Boolean)
 }
 

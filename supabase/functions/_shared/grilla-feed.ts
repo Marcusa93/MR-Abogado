@@ -1,7 +1,6 @@
-// Control de la grilla del perfil (05/12/2026). La semana tipo tiene 6 publicaciones del feed (lunes a sábado) y el
-// perfil 3 columnas: cada semana ocupa dos filas justas y los capítulos de «Los casos de Martín» (martes y viernes)
-// caen siempre en la columna del medio. Una pieza de más o de menos corre todo un lugar desde ahí para atrás. Este
-// módulo revisa la semana contra la plantilla (SEMANA_FEED) y le avisa a Marco por Telegram con cómo arreglarlo.
+// Control del ritmo del feed (05/12/2026; desde el 24/12/2026 el orden visual no depende de contar piezas: las portadas
+// se alternan solas, portadas-core.ts). La semana tipo tiene 6 publicaciones (lunes a sábado), con «Los casos de Martín»
+// martes y sábado. Este módulo revisa la semana contra la plantilla (SEMANA_FEED) y le avisa a Marco por Telegram.
 //
 // revisarSemana es pura (la prueba vitest); avisoGrilla corre en instagram-programados a las 18:00 AR:
 //   - todos los días, lo que rompe la grilla hoy (algo subido fuera del plan) o mañana (una pieza de más, en domingo
@@ -48,7 +47,7 @@ export function lunesDe(fecha: string): string {
 
 /**
  * Revisa una semana (de lunes a domingo) contra la plantilla. Con dos piezas el mismo día, se queda la que encaja con
- * el día (el capítulo en martes y viernes; lo publicado antes que lo programado) y la otra es la que sobra.
+ * el día (el capítulo en martes y sábado; lo publicado antes que lo programado) y la otra es la que sobra.
  */
 export function revisarSemana(lunes: string, piezas: PiezaGrilla[]): ProblemaGrilla[] {
   const problemas: ProblemaGrilla[] = []
@@ -71,10 +70,10 @@ export function revisarSemana(lunes: string, piezas: PiezaGrilla[]): ProblemaGri
     const [queda, ...sobran] = orden
     for (const p of sobran) problemas.push({ tipo: 'sobra', fecha, pieza: p, texto: `${diaCorto(fecha)}: ${nombre(p)} es una segunda pieza del feed ese día.` })
     if (esSerie && queda.serie !== 'martin') {
-      problemas.push({ tipo: 'sin_capitulo', fecha, texto: `${diaCorto(fecha)}: va ${nombre(queda)} en lugar de un capítulo de Martín (la columna del medio queda sin la serie).` })
+      problemas.push({ tipo: 'sin_capitulo', fecha, texto: `${diaCorto(fecha)}: va ${nombre(queda)} en lugar de un capítulo de Martín .` })
     }
     if (!esSerie && queda.serie === 'martin') {
-      problemas.push({ tipo: 'capitulo_fuera', fecha, pieza: queda, texto: `${diaCorto(fecha)}: el capítulo ${nombre(queda)} sale fuera de martes y viernes (no cae en la columna del medio).` })
+      problemas.push({ tipo: 'capitulo_fuera', fecha, pieza: queda, texto: `${diaCorto(fecha)}: el capítulo ${nombre(queda)} sale fuera de martes y sábado .` })
     }
   }
   return problemas
@@ -95,10 +94,10 @@ export function avisoDeGrilla(titulo: string, problemas: ProblemaGrilla[]): Avis
   const corre = corrimiento(problemas)
   const publicadas = problemas.some((p) => p.pieza?.publicada && (p.tipo === 'sobra' || p.tipo === 'domingo'))
   const consejo = [
-    corre !== 0 ? `Así la grilla se corre ${Math.abs(corre)} lugar${Math.abs(corre) === 1 ? '' : 'es'} y Martín deja de caer en la columna del medio.` : '',
+    corre !== 0 ? 'Las portadas se acomodan solas para que no queden dos iguales juntas.' : '',
     problemas.some((p) => p.pieza?.id && !p.pieza.publicada && (p.tipo === 'sobra' || p.tipo === 'domingo' || p.tipo === 'capitulo_fuera'))
-      ? 'Con «Sacar» la pieza vuelve a borrador y la grilla queda como estaba.' : '',
-    publicadas ? 'Lo que ya salió no se puede sacar: para volver al ritmo, sumá dos piezas más antes del próximo capítulo (por ejemplo, el lunes) o dejalo así; desde la semana siguiente vuelve a quedar todo en su lugar para los capítulos nuevos.' : '',
+      ? 'Con «Sacar» la pieza vuelve a borrador.' : '',
+    publicadas ? 'Lo que ya salió no se puede sacar; no hace falta que hagas nada.' : '',
     problemas.some((p) => p.pieza?.propuesta) ? 'Lo marcado como propuesta todavía no está aprobado: descartala o cambiale el día en Contenidos.' : '',
     problemas.some((p) => p.tipo === 'falta') ? 'Para un día vacío podés pedir propuestas o programar una pieza lista.' : '',
   ].filter(Boolean).join(' ')
@@ -169,7 +168,7 @@ export async function avisoGrilla(
     problemas = []
     for (const l of semanas) problemas.push(...revisarSemana(l, await piezasDeSemana(admin, l)))
     problemas = problemas.filter((p) => (p.fecha === hoy && p.pieza?.publicada) || (p.fecha === manana && p.tipo !== 'falta'))
-    titulo = 'La grilla de Instagram se corre:'
+    titulo = 'Una pieza de más o fuera de su día en Instagram:'
   }
   if (!problemas.length) return { enviado: false, problemas: 0, motivo: 'grilla en orden' }
   const texto = textoGrilla(titulo, problemas)
