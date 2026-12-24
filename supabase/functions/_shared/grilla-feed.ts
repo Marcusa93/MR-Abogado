@@ -97,7 +97,7 @@ export function avisoDeGrilla(titulo: string, problemas: ProblemaGrilla[]): Avis
   const consejo = [
     corre !== 0 ? `Así la grilla se corre ${Math.abs(corre)} lugar${Math.abs(corre) === 1 ? '' : 'es'} y Martín deja de caer en la columna del medio.` : '',
     problemas.some((p) => p.pieza?.id && !p.pieza.publicada && (p.tipo === 'sobra' || p.tipo === 'domingo' || p.tipo === 'capitulo_fuera'))
-      ? 'Con «No publicar» la pieza vuelve a borrador y la grilla queda como estaba.' : '',
+      ? 'Con «Sacar» la pieza vuelve a borrador y la grilla queda como estaba.' : '',
     publicadas ? 'Lo que ya salió no se puede sacar: para volver al ritmo, sumá dos piezas más antes del próximo capítulo (por ejemplo, el lunes) o dejalo así; desde la semana siguiente vuelve a quedar todo en su lugar para los capítulos nuevos.' : '',
     problemas.some((p) => p.pieza?.propuesta) ? 'Lo marcado como propuesta todavía no está aprobado: descartala o cambiale el día en Contenidos.' : '',
     problemas.some((p) => p.tipo === 'falta') ? 'Para un día vacío podés pedir propuestas o programar una pieza lista.' : '',
@@ -184,7 +184,7 @@ export async function avisoGrilla(
   teclado.push(...problemas
     .filter((p) => p.pieza?.id && !p.pieza.publicada && (p.tipo === 'sobra' || p.tipo === 'domingo' || p.tipo === 'capitulo_fuera'))
     .slice(0, 4)
-    .map((p) => [{ text: `No publicar «${(p.pieza!.titulo ?? '').slice(0, 24)}» ${codigo(p.pieza!.id)}`.trim(), callback_data: `pz_borr:${p.pieza!.id}` }]))
+    .map((p) => [{ text: `Sacar «${(p.pieza!.titulo ?? '').slice(0, 24)}» ${codigo(p.pieza!.id)}`.trim(), callback_data: `pz_borr:${p.pieza!.id}` }]))
   const ids = [...new Set(problemas.map((p) => p.pieza?.id).filter((x): x is string => !!x))]
   const app = (env('APP_URL') ?? 'https://app.marcorossi.com.ar').replace(/\/$/, '')
   teclado.push([botonVer(app, ids.length === 1 ? ids[0] : null)])

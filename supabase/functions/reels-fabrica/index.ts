@@ -620,7 +620,7 @@ async function aviso(req: Request, admin: Admin) {
       }, {
         admin, esperaOk: true, medio: { video: c.video_url ?? undefined },
         botones: [
-          [{ text: 'Programar', callback_data: `pz_prog:${c.id}` }, { text: 'Publicar ya', callback_data: `pz_ya:${c.id}` }],
+          [{ text: 'Programar', callback_data: `pz_prog:${c.id}` }, { text: 'Publicar ahora mismo', callback_data: `pz_ya:${c.id}` }],
           [{ text: 'Descartar', callback_data: `pz_no:${c.id}` }],
         ],
       })
@@ -980,7 +980,7 @@ async function avisarPieza(req: Request, admin: Admin, b: { contenido_id?: strin
     botones: [
       [
         { text: cuando ? `Programar ${cuando}` : 'Programar', callback_data: `pz_prog:${id}` },
-        { text: 'Publicar ya', callback_data: `pz_ya:${id}` },
+        { text: 'Publicar ahora mismo', callback_data: `pz_ya:${id}` },
       ],
       [{ text: 'Descartar', callback_data: `pz_no:${id}` }],
     ],
@@ -1078,7 +1078,7 @@ async function avisoPiezas(req: Request, admin: Admin, cuerpo: unknown) {
     const aviso: Aviso = listo
       ? {
         tipo: 'pieza', formato, id: p.id, titulo: c.titulo,
-        estado: programada ? `Sale sola: ${diaCorto(programada.fecha, programada.hora)}` : `Para programar${cuando ? ` (sugerida: ${cuando})` : ''}`,
+        estado: programada ? `Ya está programada: sale sola el ${diaCorto(programada.fecha, programada.hora)}. No tenés que hacer nada.` : `Para programar${cuando ? ` (sugerida: ${cuando})` : ''}`,
         lineas: [formato === 'carrusel' && placas.length > 1 ? `${placas.length} placas` : null],
       }
       : { tipo: 'error', formato, id: p.id, titulo: c.titulo, estado: 'No se pudo armar', lineas: [p.error ?? 'no se pudo guardar'] }
@@ -1088,7 +1088,7 @@ async function avisoPiezas(req: Request, admin: Admin, cuerpo: unknown) {
       : [
         [
           { text: cuando ? `Programar ${cuando}` : 'Programar', callback_data: `pz_prog:${p.id}` },
-          { text: 'Publicar ya', callback_data: `pz_ya:${p.id}` },
+          { text: 'Publicar ahora mismo', callback_data: `pz_ya:${p.id}` },
         ],
         [{ text: 'Descartar', callback_data: `pz_no:${p.id}` }],
       ]

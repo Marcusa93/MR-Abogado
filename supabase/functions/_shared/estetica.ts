@@ -98,7 +98,7 @@ export async function avisoEsteticaManana(
       tipo: 'aviso', formato: c.instagram_formato, id: c.id, titulo: c.titulo,
       estado: 'Mañana no saldría: no pasa el control estético.',
       lineas: r.problemas.filter((p) => p.grave).map((p) => `· ${p.detalle}`),
-    }, { admin, sinCosto: true, esperaOk: true, botones: [[{ text: 'No publicar', callback_data: `pz_borr:${c.id}` }]] })
+    }, { admin, sinCosto: true, esperaOk: true, botones: [[{ text: 'Sacar del calendario', callback_data: `pz_borr:${c.id}` }]] })
       .catch(() => null)
   }
   return { revisadas: (data ?? []).length, con_problemas: con }

@@ -69,7 +69,7 @@ en `CLAUDE.md`.
   nunca se corta a la fuerza (el 21/12 salió una historia terminada en «rubros del conve»); si la fábrica falla, la idea
   vuelve una vez a la cola (`Reintento automático` en `error`) y, si falla de nuevo, llega un aviso. **Lo confirmado se
   programa solo**: al terminar, la pieza queda aprobada para su día (`_shared/ritmo-contenidos.ts`, `programarPieza`;
-  si su hora pasó, el primer día libre) y llega por Telegram con «Publicar ya» (`pz_ya`), «Otro día» u «Otro turno» si es historia (`pz_otro`: el primer libre después del que tenía), «No publicar» (`pz_borr`) y «Descartar» (`botonesPiezaProgramada`, 05/12/2026). Las piezas
+  si su hora pasó, el primer día libre) y llega por Telegram con «Publicar ahora mismo» (`pz_ya`), «Cambiar de día» (`pz_otro`: el primer día o turno libre después del que tenía), «Sacar del calendario» (`pz_borr`; nombres del 24/12/2026: los de antes confundían a Marco) y «Descartar» (`botonesPiezaProgramada`, 05/12/2026). Las piezas
   hechas a mano siguen con Programar / Descartar (`pz_prog`); cada una se descarga desde Contenidos (video o placas, «Copiar
   texto», `AccionesDescarga` en `reels.tsx`) para subirla a mano a TikTok. A las 18:00 AR, `instagram-programados` avisa si mañana no
   hay nada del feed, con las piezas listas para programar (`pz_vacio`) o «Pedir propuestas» (`cp_pedir`). Fondos:

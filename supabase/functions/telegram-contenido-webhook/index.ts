@@ -469,7 +469,7 @@ async function callbackInstagram(token: string, callbackId: string, chatId: numb
     const { data } = await admin.from('contenidos').update({ estado: 'borrador' }).eq('id', id).eq('estado', 'aprobado').select('id')
     await tgAnswerCallback(token, callbackId, (data ?? []).length ? 'No se publica' : 'Ya no estaba programada')
     await tgSinBotones(token, chatId, messageId)
-    if ((data ?? []).length) await tgSend(token, chatId, textoHecho(id, `No se publica «${cont.titulo}». Queda como borrador`),
+    if ((data ?? []).length) await tgSend(token, chatId, textoHecho(id, `Saqué del calendario «${cont.titulo}»: no se publica y queda como borrador`),
       [[{ text: 'Programar', callback_data: `pz_prog:${id}` }], [botonVer(APP_AVISOS, id)]])
     return true
   }
@@ -483,7 +483,7 @@ async function callbackInstagram(token: string, callbackId: string, chatId: numb
     await tgAnswerCallback(token, callbackId, error ? 'No se pudo' : 'Sale ya')
     if (error) return true
     await tgSinBotones(token, chatId, messageId)
-    await tgSend(token, chatId, textoHecho(id, `Sale ya «${cont.titulo}»: se publica en los próximos 15 minutos`))
+    await tgSend(token, chatId, textoHecho(id, `«${cont.titulo}» se publica hoy, en los próximos 15 minutos`))
     return true
   }
 

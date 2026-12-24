@@ -30,7 +30,7 @@ describe('grilla del feed', () => {
     expect(r[0].tipo).toBe('sobra')
     expect(r[0].pieza?.id).toBe('x')
     expect(corrimiento(r)).toBe(1)
-    expect(textoGrilla('t', r)).toContain('No publicar')
+    expect(textoGrilla('t', r)).toContain('«Sacar»')
   })
 
   it('con dos piezas el martes se queda el capítulo y sobra la otra', () => {
@@ -43,7 +43,7 @@ describe('grilla del feed', () => {
     const p = [...semanaTipo(), { fecha: '2026-12-10', formato: 'reel', titulo: 'Del celu', publicada: true, fuera: true }]
     const r = revisarSemana(L, p)
     expect(r.map((x) => x.pieza?.id)).toEqual(['d'])
-    expect(textoGrilla('t', r)).toContain('No publicar')
+    expect(textoGrilla('t', r)).toContain('«Sacar»')
   })
 
   it('si lo de más ya salió, explica cómo compensar', () => {

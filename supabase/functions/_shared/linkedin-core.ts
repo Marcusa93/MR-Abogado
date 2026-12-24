@@ -394,7 +394,7 @@ export function botonesBorrador(id: string, origen: Origen): BotonTg[][] {
 }
 
 export function botonesProgramado(id: string): BotonTg[][] {
-  return [[{ text: 'Publicar ya', callback_data: `li_ya:${id}` }, { text: 'Cancelar', callback_data: `li_cancel:${id}` }]]
+  return [[{ text: 'Publicar ahora mismo', callback_data: `li_ya:${id}` }, { text: 'Cancelar', callback_data: `li_cancel:${id}` }]]
 }
 
 /** ¿El mensaje de Telegram pide un post de LinkedIn? '/linkedin …' o 'linkedin: …'. Devuelve el resto (o ''). */

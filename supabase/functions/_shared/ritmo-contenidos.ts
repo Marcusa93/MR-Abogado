@@ -188,10 +188,10 @@ export async function reservarLugarDeMarco(admin: Admin, id: string, hoy: string
 }
 
 /** Botones de una pieza ya programada (Telegram): publicarla ya, moverla, sacarla o descartarla. */
-export function botonesPiezaProgramada(id: string, formato: string | null | undefined): { text: string; callback_data: string }[][] {
+export function botonesPiezaProgramada(id: string, _formato?: string | null): { text: string; callback_data: string }[][] {
   return [
-    [{ text: 'Publicar ya', callback_data: `pz_ya:${id}` }, { text: esHistoria(formato) ? 'Otro turno' : 'Otro día', callback_data: `pz_otro:${id}` }],
-    [{ text: 'No publicar', callback_data: `pz_borr:${id}` }, { text: 'Descartar', callback_data: `pz_no:${id}` }],
+    [{ text: 'Publicar ahora mismo', callback_data: `pz_ya:${id}` }, { text: 'Cambiar de día', callback_data: `pz_otro:${id}` }],
+    [{ text: 'Sacar del calendario', callback_data: `pz_borr:${id}` }, { text: 'Descartar', callback_data: `pz_no:${id}` }],
   ]
 }
 
