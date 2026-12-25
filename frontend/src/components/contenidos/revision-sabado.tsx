@@ -42,6 +42,7 @@ const pendientesDe = (contenidos: Contenido[], propuestas: PropuestaContenido[],
     // Una por pieza: de las versiones repetidas, solo la más nueva (las demás se archivan desde su tarjeta).
     ...agruparVersiones(vivos.filter((c) => c.categoria === 'instagram' && c.reel_estado === 'listo' && (c.estado === 'borrador' || c.estado === 'en_revision')))
       .map((g) => g.pieza).sort(porFecha).map((c) => ({ tipo: 'pieza' as const, id: c.id })),
+    ...vivos.filter((c) => c.categoria === 'facebook' && c.estado === 'en_revision').sort(porFecha).map((c) => ({ tipo: 'pieza' as const, id: c.id })),
     ...vivos.filter((c) => c.categoria === 'linkedin' && c.estado === 'en_revision')
       .sort(porFecha).map((c) => ({ tipo: 'linkedin' as const, id: c.id })),
     ...guias.filter((g) => g.estado === 'en_aprobacion').map((g) => ({ tipo: 'guia' as const, id: g.id })),
@@ -268,6 +269,7 @@ function TarjetaContenido({ c, registrar, onAbrir, onDecidida }: {
   const [hashtags, setHashtags] = useState(c.hashtags ?? '')
   const [trabajando, setTrabajando] = useState(false)
   const esLinkedin = c.categoria === 'linkedin'
+  const esFacebook = c.categoria === 'facebook'
   const cambiado = cuerpo !== (c.cuerpo ?? '') || hashtags !== (c.hashtags ?? '')
 
   const guardarTexto = async () => {
@@ -283,6 +285,10 @@ function TarjetaContenido({ c, registrar, onAbrir, onDecidida }: {
         const r = await aprobarLinkedin(c.id)
         toast.success(`Aprobado: sale el ${r.fecha ? formatDate(r.fecha) : 'próximo día hábil'} a las ${r.hora ?? '09:00'}.`)
         qc.invalidateQueries({ queryKey: ['contenidos'] })
+      } else if (esFacebook) {
+        // Facebook diario: ya tiene su día y su hora.
+        await actualizar.mutateAsync({ id: c.id, estado: 'aprobado' })
+        toast.success(`Aprobada: sale en Facebook el ${c.publicar_el ? formatDate(c.publicar_el) : 'día que le toca'}.`)
       } else {
         const ocupados = await ocupadosDesde(hoyAR())
         const { dia, hora } = diaPara(c, ocupados[tipoDe(c)])
@@ -310,7 +316,7 @@ function TarjetaContenido({ c, registrar, onAbrir, onDecidida }: {
       <div className="flex flex-wrap items-center gap-2">
         <span className={cn('inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold',
           esLinkedin ? 'border-sky-500/30 bg-sky-500/10 text-sky-800 dark:text-sky-200' : 'border-pink-500/30 bg-pink-500/10 text-pink-800 dark:text-pink-200')}>
-          {esLinkedin ? <><Linkedin className="h-3.5 w-3.5" /> LinkedIn</> : (c.instagram_formato ?? 'Instagram')}
+          {esLinkedin ? <><Linkedin className="h-3.5 w-3.5" /> LinkedIn</> : esFacebook ? 'Facebook' : (c.instagram_formato ?? 'Instagram')}
         </span>
         <span className="text-[11.5px] text-zinc-500">{c.publicar_el ? `Para el ${formatDate(c.publicar_el)}` : 'Va al primer día libre'}</span>
       </div>

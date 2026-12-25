@@ -117,6 +117,7 @@ import {
 import { type Guion, guionAContenidoRow } from '../_shared/guion-reel-core.ts'
 import { contextoDeGuion, DIAS_SIN_REPETIR_FUENTE, GUIONES_POR_SEMANA, hojaDeRodaje, textoGuionParaGrabar } from '../_shared/grabaciones.ts'
 import { EJES_SELFIE, ejesDeLaSemana, leerTarjetas, pedidoSelfie, SELFIE_SYSTEM } from '../_shared/selfie-core.ts'
+import { facebookSemana } from '../_shared/facebook-diario.ts'
 import { ordenarPortadas, urlSiExiste } from '../_shared/portadas.ts'
 import { botonesPiezaProgramada, esCapituloPieza, programarPieza } from '../_shared/ritmo-contenidos.ts'
 import { avisar, type Aviso, cabecera, codigo, costoPieza, llevaPush, pushDeAviso, pushMarco, teclado, textoAviso, urlPieza } from '../_shared/avisos.ts'
@@ -3475,6 +3476,7 @@ async function atender(req: Request): Promise<Response> {
       return json(req, { ...e, ruta, bytes: bytes.length })
     }
     if (body?.action === 'animaciones' && esSistema) return await animaciones(req, admin)
+    if (body?.action === 'facebook_semana' && esSistema) return json(req, await facebookSemana(admin, body as Parameters<typeof facebookSemana>[1]))
     if (body?.action === 'rehacer_portadas' && esSistema) return await rehacerPortadas(req, admin, body as PedidoPortadas)
     if (body?.action === 'cola' && esSistema) return await cola(req, admin)
     if (body?.action === 'revisar_propuestas' && esSistema) {

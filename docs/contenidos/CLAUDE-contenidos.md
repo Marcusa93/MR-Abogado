@@ -242,6 +242,11 @@ en `CLAUDE.md`.
   fábrica de contenidos lo corta (`POST /sin-cierre`, compara el final con `cierre.mp4` por SSIM y corta solo si
   coincide) y lo deja en `contenidos-media/youtube/<id>.mp4`. Si algo falla, sale como antes. `YOUTUBE_TEXTO_IA=no` y
   `YOUTUBE_SIN_CIERRE=no` los apagan.
+  **Cola de Shorts (25/12/2026, Marco: «los shorts también, cómo hago para crecer»):** `contenido_redes.programado_para` en
+  filas `pendiente` de YouTube: `siguienteDeLaCola` sube una por día en el turno de la madrugada y sale a las 19:00, además
+  de lo del feed; sin cupo vuelve a la cola. Un reel subido a mano a Instagram se trae como pieza con `instagram-programados`
+  `{ "recuperar_reel": { "media_id", "titulo" } }` (`_shared/recuperar-reel.ts`; omite Facebook y TikTok, no publica). Así
+  quedaron en fila los ocho de octubre, del 26/12/2026 al 02/01/2027.
 - **Facebook por Upload-Post (22/12/2026):** la página «Marco Rossi Abogado» sale por Upload-Post, sin los permisos de páginas
   de Meta: fila `facebook` de `social_connections` con `access_token = 'upload-post'` y `account_id` = la página. La cuenta de
   Marco administra ocho páginas (gastronomía y clientes incluidos): `facebook_page_id` va siempre explícito (`pedidoFacebook` falla
@@ -609,3 +614,12 @@ en `CLAUDE.md`.
   reserva dos días por semana, que quedaban vacíos si no mandaba el video. Ahora esos días se proponen como reel de respaldo
   (`planLote` con `respaldoMarco`) y, al programar un video suyo, `reservarLugarDeMarco` le da el primer día sin capítulo ni
   carrusel y corre el respaldo al primer día libre. El pedido del video sale igual (no cuenta el respaldo).
+
+- **Facebook diario (24/12/2026, Marco: «quiero todos los días»):** además de lo que se copia de Instagram, la página
+  «Marco Rossi Abogado» tiene una publicación propia por día a las 13:30 (categoría `facebook`, tabla `facebook_posts`).
+  Plan, reglas y controles en `_shared/facebook-core.ts` (puro, con tests); IA, auditor legal, placa azul, Telegram y
+  publicación en `_shared/facebook-diario.ts`. El cron `facebook-semana` (sábado 12:00 a 13:50 AR, una por corrida)
+  llama a `reels-fabrica` `{ "action": "facebook_semana" }`; `{ "muestra": "AAAA-MM-DD" }` escribe y audita sin guardar.
+  Sin el OK de Marco no sale (botones `fb_ok`, `fb_otra`, `fb_no`, `fb_sem`, o la revisión del sábado en la app). Lo que el
+  auditor no aprueba queda archivado y no se le manda. Publica `instagram-programados` por `contenido_redes`. Nada de
+  pedir «me gusta» o etiquetas: los textos invitan a pasárselo a quien le sirva. En Navidad y Año Nuevo, tema amable.

@@ -49,6 +49,8 @@ function Fila({ red, fila, publicadoEnInstagram, contenidoId, tiktokConectado }:
     )
   } else if (fila?.estado === 'procesando') {
     cuerpo = <span className="flex items-center gap-1 text-zinc-600 dark:text-zinc-400"><Loader2 className="h-3 w-3 animate-spin" /> {nombre} está procesando el video</span>
+  } else if (fila?.estado === 'pendiente' && red === 'youtube') {
+    cuerpo = <span className="text-zinc-700 dark:text-zinc-300">En fila para YouTube: sale uno por día, a las 19:00.</span>
   } else if (fila?.estado === 'pendiente') {
     cuerpo = <><span className="text-zinc-700 dark:text-zinc-300">Te llegó por Telegram para subirlo a TikTok.</span>{boton(tiktokConectado ? 'Todavía no está: subirlo ahora' : 'Reenviar', Send)}</>
   } else if (fila?.estado === 'error' || fila?.estado === 'omitido') {

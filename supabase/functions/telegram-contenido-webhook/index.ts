@@ -35,6 +35,7 @@ import { esFormato } from '../_shared/historias-core.ts'
 import { REELS_DURACION_MAX_TOMAS } from '../_shared/reels-core.ts'
 import { contextoDeGuion, esVideoTelegram, faltanHablar, hojaDeRodaje, MAX_MB_TELEGRAM, numeroDeToma, SEGUNDOS_VIDEO_ENTERO, textoTomaRecibida, textoVideoGrande, tomaQueSigue, type TomaHoja } from '../_shared/grabaciones.ts'
 import { callbackLinkedin, mensajeLinkedin } from '../_shared/linkedin-diario.ts'
+import { callbackFacebook } from '../_shared/facebook-diario.ts'
 import { callbackGuia, mensajeGuia } from '../_shared/guias-bot.ts'
 import { callbackAnuncio } from '../_shared/anuncios.ts'
 import { callbackGuionVideo, mensajeGuionVideo } from '../_shared/guiones-video-bot.ts'
@@ -574,6 +575,10 @@ async function handleCallback(token: string, apiKey: string, callbackId: string,
   if (await callbackInstagram(token, callbackId, chatId, messageId, accion, id)) return
   const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
   if (await callbackLinkedin(admin, callbackId, chatId, messageId, accion, id)) return
+  if (await callbackFacebook(admin, accion, id, {
+    responder: (t) => tgAnswerCallback(token, callbackId, t), sinBotones: () => tgSinBotones(token, chatId, messageId),
+    decir: (t) => tgSend(token, chatId, t),
+  })) return
   if (await callbackGuia(admin, callbackId, chatId, messageId, accion, id)) return
   if (await callbackAnuncio(admin, callbackId, chatId, messageId, accion, id)) return
   if (await callbackGuionVideo(admin, callbackId, chatId, messageId, accion, id)) return

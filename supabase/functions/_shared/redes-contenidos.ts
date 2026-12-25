@@ -19,7 +19,7 @@
 import {
   type Admin, avisar, COLUMNAS_CONTENIDO, type ContenidoRow, equipoInstagram, resolverUrlStorage,
 } from './instagram-contenidos.ts'
-import { armarCaption, elegirMedia, IgError } from './instagram.ts'
+import { ahoraEnArgentina, armarCaption, elegirMedia, IgError } from './instagram.ts'
 import { avisar as avisarMarco, botonVer, codigo, textoAviso } from './avisos.ts'
 import { esVideoSinTerminar, publicarEnFacebook, terminarVideo } from './redes-facebook.ts'
 import { cuentaTiktok, estadoSubida, type PedidoFacebook, subirAFacebook, subirATiktok, subirAYoutube, turnoYoutube, type UploadPost, uploadPostConfig, UploadPostError } from './redes-uploadpost.ts'
@@ -144,7 +144,7 @@ async function mandarParaTikTok(bot: Bot, c: ContenidoRow, videoUrl: string): Pr
 /** Qué se le pide a Upload-Post para la página, con los links listos para bajar. */
 async function piezaFacebook(pagina: string, c: ContenidoRow, firmar: (u: string) => Promise<string>): Promise<PedidoFacebook> {
   const base = { pagina, titulo: c.titulo, texto: armarCaption(c.cuerpo, c.hashtags) }
-  if (c.categoria === 'linkedin') {
+  if (c.categoria === 'linkedin' || c.categoria === 'facebook') {
     const urls = (c.imagenes?.length ? c.imagenes : c.imagen_url ? [c.imagen_url] : [])
       .filter((u): u is string => typeof u === 'string' && u.startsWith('https://')).slice(0, 10)
     if (urls.length) return { ...base, tipo: 'fotos', fotos: await Promise.all(urls.map(firmar)) }
@@ -309,11 +309,11 @@ async function guardarError(admin: Admin, c: { id: string; titulo: string }, red
   // A Marco, con el formato único (Telegram y push: los errores siempre).
   await avisarMarco({
     tipo: 'error', formato: red, id: c.id, titulo: c.titulo,
-    estado: `Salió en Instagram pero ${NOMBRE_RED[red]} no lo tomó.`, lineas: [msg.slice(0, 300)],
+    estado: `${NOMBRE_RED[red]} no lo tomó.`, lineas: [msg.slice(0, 300)],
   }, { admin, sinCosto: true }).catch(() => null)
   await avisar(admin, await equipoInstagram(admin), {
     titulo: `No salió en ${NOMBRE_RED[red]}: ${c.titulo}`.slice(0, 200),
-    mensaje: `Salió en Instagram pero ${NOMBRE_RED[red]} no lo tomó: ${msg}`,
+    mensaje: `${NOMBRE_RED[red]} no lo tomó: ${msg}`,
     prioridad: 'MEDIA',
     payload: { contenido_id: c.id, red, url: `${APP_URL}/contenidos` },
   })
@@ -349,12 +349,13 @@ interface FilaProceso {
   contenido_id: string
   proceso_id: string
   intentos: number
+  programado_para: string | null
   contenidos: { titulo: string; cuerpo: string | null; hashtags: string | null } | null
 }
 
 async function terminarPendientes(admin: Admin, ctx: Contexto, hasta: number): Promise<ResultadoRed[]> {
   const { data, error } = await admin.from('contenido_redes')
-    .select('contenido_id, proceso_id, intentos, contenidos(titulo, cuerpo, hashtags)')
+    .select('contenido_id, proceso_id, intentos, programado_para, contenidos(titulo, cuerpo, hashtags)')
     .eq('red', ctx.red).eq('estado', 'procesando').not('proceso_id', 'is', null).limit(10)
   if (error) throw error
   const out: ResultadoRed[] = []
@@ -365,6 +366,12 @@ async function terminarPendientes(admin: Admin, ctx: Contexto, hasta: number): P
       const r = await terminarEn(ctx, f.proceso_id, f)
       if (r === 'diferido') { out.push({ contenido_id: c.id, red: ctx.red, estado: 'procesando' }); continue }
       if (r === 'sin_cupo') {
+        // De la cola de Shorts: vuelve a la cola, sale en el próximo turno de la madrugada.
+        if (f.programado_para) {
+          await guardar(admin, c.id, ctx.red, { estado: 'pendiente', proceso_id: null, tomado_at: null })
+          out.push({ contenido_id: c.id, red: ctx.red, estado: 'pendiente' })
+          continue
+        }
         if (turnoYoutube(new Date()).abierto) throw new UploadPostError('YouTube no tiene cupo hoy en Upload-Post. Reintentalo mañana a la mañana.')
         // Sin la fila, el próximo turno de la madrugada lo manda de nuevo (si salió en las últimas 48 horas).
         await admin.from('contenido_redes').delete().eq('contenido_id', c.id).eq('red', ctx.red).eq('estado', 'procesando')
@@ -385,6 +392,28 @@ async function terminarPendientes(admin: Admin, ctx: Contexto, hasta: number): P
   return out
 }
 
+/**
+ * Cola de Shorts (25/12/2026): filas 'pendiente' de YouTube con programado_para. Sale una por día aunque haya
+ * atrasadas; la carga el turno de la madrugada y YouTube la publica a las 19:00.
+ */
+async function siguienteDeLaCola(admin: Admin): Promise<ContenidoRow | null> {
+  const hoy = ahoraEnArgentina(new Date()).fecha
+  const { count, error: e1 } = await admin.from('contenido_redes').select('id', { count: 'exact', head: true })
+    .eq('red', 'youtube').not('programado_para', 'is', null).in('estado', ['procesando', 'publicado', 'error'])
+    .gte('tomado_at', `${hoy}T00:00:00-03:00`)
+  if (e1) throw e1
+  if (count) return null
+  const { data, error } = await admin.from('contenido_redes').select('contenido_id')
+    .eq('red', 'youtube').eq('estado', 'pendiente').lte('programado_para', hoy)
+    .order('programado_para', { ascending: true }).limit(1).maybeSingle()
+  if (error) throw error
+  if (!data) return null
+  const { data: c, error: e2 } = await admin.from('contenidos').select(COLUMNAS_CONTENIDO)
+    .eq('id', (data as { contenido_id: string }).contenido_id).is('deleted_at', null).maybeSingle()
+  if (e2) throw e2
+  return c as unknown as ContenidoRow | null
+}
+
 /** Lo que corre instagram-programados: termina videos y publica lo nuevo de Instagram en las redes activas. */
 export async function publicarOtrasRedes(admin: Admin, supabaseUrl: string, hasta: number, activas = redesActivas()): Promise<ResultadoRed[]> {
   const out: ResultadoRed[] = []
@@ -397,6 +426,12 @@ export async function publicarOtrasRedes(admin: Admin, supabaseUrl: string, hast
     // YouTube: solo a la madrugada, cuando hay cupo, y sale a las 19:00 (turnoYoutube).
     const turno = red === 'youtube' ? turnoYoutube(new Date()) : null
     if (turno && !turno.abierto) continue
+    if (turno && Date.now() < hasta) {
+      const deLaCola = await siguienteDeLaCola(admin)
+      if (deLaCola && await tomar(admin, deLaCola.id, red, true)) {
+        out.push(await publicarTomado(admin, supabaseUrl, ctx, deLaCola, turno.publicarEl))
+      }
+    }
 
     // Solo lo publicado en Instagram. Los posts de LinkedIn no van a la página del estudio (22/12/2026, Marco pidió
     // separar los públicos: LinkedIn es su perfil personal); a mano, con el botón, se puede.

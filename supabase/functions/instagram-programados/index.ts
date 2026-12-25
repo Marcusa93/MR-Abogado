@@ -21,6 +21,7 @@
 // Interruptor: INSTAGRAM_PROGRAMADOS_ACTIVO. Si no es exactamente 'true', corre en seco: registra
 // qué publicaría, sin publicar ni marcar nada. Body opcional { "dry_run": true } fuerza la corrida en seco.
 // Body { "publicar_en_red": { "contenido_id", "red" } }: publica (o reintenta) una sola pieza en esa red ahora.
+// Body { "recuperar_reel": { "media_id", "titulo" } }: trae un reel subido a mano a Instagram (_shared/recuperar-reel.ts).
 //
 // Auth: header x-cron-secret == CRON_SECRET. Deploy con --no-verify-jwt (registrada en supabase/config.toml).
 
@@ -33,8 +34,10 @@ import {
   type Resultado, resolverUrlStorage,
 } from '../_shared/instagram-contenidos.ts'
 import { publicarOtrasRedes, publicarUnoEnRed, type Red, REDES, type ResultadoRed } from '../_shared/redes-contenidos.ts'
+import { recuperarReel } from '../_shared/recuperar-reel.ts'
 import { avisoDiaVacio } from '../_shared/ritmo-contenidos.ts'
 import { ordenarPortadas } from '../_shared/portadas.ts'
+import { publicarFacebookDiario } from '../_shared/facebook-diario.ts'
 import { avisoGrilla } from '../_shared/grilla-feed.ts'
 import { avisoEsteticaManana } from '../_shared/estetica.ts'
 import { AVISO_ERROR_PROGRAMADO_MENSAJE, AVISO_ERROR_PROGRAMADO_TITULO, completar } from '../_shared/instagram-textos.ts'
@@ -77,7 +80,7 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders(req) })
   if (!secretoIgual(req.headers.get('x-cron-secret'), CRON_SECRET)) return json(req, { error: 'No autorizado' }, 401)
 
-  const body = await req.json().catch(() => ({})) as { dry_run?: boolean; grilla?: 'dia' | 'semana'; sin_enviar?: boolean; publicar_en_red?: { contenido_id?: string; red?: string } }
+  const body = await req.json().catch(() => ({})) as { dry_run?: boolean; grilla?: 'dia' | 'semana'; sin_enviar?: boolean; publicar_en_red?: { contenido_id?: string; red?: string }; recuperar_reel?: { media_id?: string; titulo?: string } }
   const activo = Deno.env.get('INSTAGRAM_PROGRAMADOS_ACTIVO') === 'true'
   const enSeco = !activo || body?.dry_run === true
   const motivoSeco = !activo ? 'INSTAGRAM_PROGRAMADOS_ACTIVO no es true' : 'dry_run'
@@ -98,6 +101,21 @@ Deno.serve(async (req) => {
     } catch (e) {
       console.error(`[${FN}] publicar_en_red:`, e instanceof Error ? e.message : e)
       return json(req, { error: 'Error interno' }, 500)
+    }
+  }
+
+  // Un reel subido a mano a Instagram pasa a ser pieza del sistema (no publica nada).
+  if (body?.recuperar_reel) {
+    const { media_id, titulo } = body.recuperar_reel
+    if (!/^\d+$/.test(media_id ?? '') || !titulo?.trim()) return json(req, { error: 'Falta media_id o titulo' }, 400)
+    try {
+      const conn = await conexionPara(admin, [])
+      if (!conn) return json(req, { error: 'Instagram no está conectado' }, 409)
+      return json(req, { ok: true, ...(await recuperarReel(admin, SUPABASE_URL, conn, conn.user_id, { media_id: media_id!, titulo: titulo.trim() })) })
+    } catch (e) {
+      const m = e instanceof Error ? e.message : JSON.stringify(e)
+      console.error(`[${FN}] recuperar_reel:`, m)
+      return json(req, { error: m }, 500)
     }
   }
 
@@ -179,6 +197,15 @@ Deno.serve(async (req) => {
         otrasRedes = await publicarOtrasRedes(admin, SUPABASE_URL, inicio + PRESUPUESTO_MS)
       } catch (e) {
         console.error(`[${FN}] otras redes:`, e instanceof Error ? e.message : e)
+      }
+    }
+
+    // La publicación propia de Facebook de hoy (_shared/facebook-diario.ts).
+    if (Date.now() - inicio < PRESUPUESTO_MS) {
+      try {
+        otrasRedes.push(...await publicarFacebookDiario(admin, SUPABASE_URL))
+      } catch (e) {
+        console.error(`[${FN}] Facebook diario:`, e instanceof Error ? e.message : e)
       }
     }
 

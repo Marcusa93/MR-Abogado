@@ -27,6 +27,11 @@ export function cuadritosDe(c: Pick<Contenido, 'categoria' | 'estado' | 'publica
     const est: EstadoRed = c.estado === 'publicado' ? 'publicado' : c.estado === 'aprobado' && c.publicar_el ? 'programado' : 'falta'
     return [hacer('linkedin', est, c.publicado_url)]
   }
+  if (c.categoria === 'facebook') {
+    const f = filas.find((x) => x.red === 'facebook')
+    const est: EstadoRed = f ? (f.estado === 'procesando' ? 'en_curso' : f.estado) : c.estado === 'aprobado' && c.publicar_el ? 'programado' : 'falta'
+    return [hacer('facebook', est, f?.url, f?.error)]
+  }
   const enIg = !!c.instagram_media_id || c.estado === 'publicado'
   const ig: EstadoRed = enIg ? 'publicado' : c.instagram_error ? 'error' : c.estado === 'aprobado' && c.publicar_el ? 'programado' : 'falta'
   const lista = [hacer('instagram', ig, c.publicado_url, c.instagram_error)]
@@ -38,7 +43,7 @@ export function cuadritosDe(c: Pick<Contenido, 'categoria' | 'estado' | 'publica
     let est: EstadoRed
     if (omitidas.has(red)) est = 'omitido'
     else if (!f) est = ig === 'programado' ? 'programado' : 'falta'
-    else est = f.estado === 'procesando' ? 'en_curso' : f.estado === 'omitido' ? 'omitido' : f.estado
+    else est = f.estado === 'procesando' ? 'en_curso' : f.estado === 'omitido' ? 'omitido' : red === 'youtube' && f.estado === 'pendiente' ? 'programado' : f.estado
     lista.push(hacer(red, est, f?.url, f?.error))
   }
   return lista

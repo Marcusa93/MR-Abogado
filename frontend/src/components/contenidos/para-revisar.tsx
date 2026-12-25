@@ -114,6 +114,7 @@ function SemanaVistazo({ contenidos }: { contenidos: Contenido[] }) {
   const filas = [
     { label: 'Feed', corto: 'Feed', celdas: fila((c) => c.categoria === 'instagram' && !esHistoria(c)) },
     { label: 'Historias', corto: 'Hist.', celdas: fila((c) => c.categoria === 'instagram' && esHistoria(c), false, TURNOS_HISTORIA.length) },
+    { label: 'Facebook', corto: 'FB', celdas: fila((c) => c.categoria === 'facebook') },
     { label: 'LinkedIn', corto: 'In', celdas: fila((c) => c.categoria === 'linkedin', true) },
   ]
   const huecos = filas.reduce((n, f) => n + f.celdas.filter((c) => c.estado === 'vacio').length, 0)
@@ -349,7 +350,7 @@ export function pasosDe(contenidos: Contenido[]) {
     armando: vivos.filter((c) => c.reel_estado === 'procesando'),
     conError: vivos.filter((c) => c.reel_estado === 'error' || !!c.instagram_error),
     programados: vivos.filter((c) => c.estado === 'aprobado' && !!c.publicar_el && c.publicar_el.slice(0, 10) >= hoy
-      && (c.categoria === 'instagram' || c.categoria === 'linkedin') && c.reel_estado !== 'procesando' && c.reel_estado !== 'error')
+      && ['instagram', 'linkedin', 'facebook'].includes(c.categoria) && c.reel_estado !== 'procesando' && c.reel_estado !== 'error')
       .sort((a, b) => `${a.publicar_el}${a.publicar_hora ?? ''}`.localeCompare(`${b.publicar_el}${b.publicar_hora ?? ''}`)),
   }
 }
@@ -410,12 +411,12 @@ function FilaProgramada({ c, costo, onAbrir, filas }: { c: Contenido; costo?: Co
   const actualizar = useUpdateContenido()
   const sacar = async () => {
     if (!(await confirmar({ titulo: '¿No publicar esta pieza?', descripcion: 'Vuelve a Pendientes para programarla otro día; no se borra.', confirmar: 'No publicar', variante: 'warning' }))) return
-    actualizar.mutate({ id: c.id, estado: c.categoria === 'linkedin' ? 'en_revision' : 'borrador' }, {
+    actualizar.mutate({ id: c.id, estado: c.categoria === 'linkedin' || c.categoria === 'facebook' ? 'en_revision' : 'borrador' }, {
       onSuccess: () => toast.success('Sacada de la programación. Queda en Pendientes.'),
       onError: (e) => toast.error(e instanceof Error ? e.message : 'No se pudo sacar'),
     })
   }
-  const tipo = c.categoria === 'linkedin' ? 'LinkedIn' : FORMATO[c.instagram_formato ?? ''] ?? 'Instagram'
+  const tipo = c.categoria === 'linkedin' ? 'LinkedIn' : c.categoria === 'facebook' ? 'Facebook' : FORMATO[c.instagram_formato ?? ''] ?? 'Instagram'
   const d = new Date(`${c.publicar_el!.slice(0, 10)}T12:00:00Z`)
   return (
     <li id={`pieza-${c.id}`} className="flex scroll-mt-24 flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-zinc-200 px-3 py-2 dark:border-white/10">
@@ -640,7 +641,7 @@ export function piezasDeHoy(contenidos: Contenido[], hoy = hoyAR()) {
 }
 
 function FilaHoy({ c, filas, onAbrir }: { c: Contenido; filas?: PublicacionEnRed[]; onAbrir: (c: Contenido) => void }) {
-  const tipo = c.categoria === 'linkedin' ? 'LinkedIn' : FORMATO[c.instagram_formato ?? ''] ?? 'Publicación'
+  const tipo = c.categoria === 'linkedin' ? 'LinkedIn' : c.categoria === 'facebook' ? 'Facebook' : FORMATO[c.instagram_formato ?? ''] ?? 'Publicación'
   return (
     <li className="flex flex-wrap items-center gap-x-2.5 gap-y-1 py-1.5">
       <span className="w-11 shrink-0 text-[12px] font-semibold tabular-nums text-zinc-700 dark:text-zinc-200">{(c.publicar_hora ?? '10:00').slice(0, 5)}</span>
