@@ -5,15 +5,16 @@
 // POST { tipo: 'recepcion_audio_descartar', id } → borra el audio que la persona no quiso mandar.
 // POST { tipo: 'recepcion_turno', id, mensajes, datos, completo, con_audio } → { ok, consulta_id, completada, nombre, telefono }
 //   Con el primer mensaje crea la consulta (o usa la abierta con el mismo teléfono). `completada` es true una sola vez.
-// POST { tipo: 'recepcion_mantenimiento' } (la web lo llama cada 15 minutos): avisa las que quedaron a medias y borra los
-//   audios sin enviar de más de 24 h, los de más de 30 días de quien no pasó a ser cliente y las recepciones vacías.
+// POST { tipo: 'recepcion_mantenimiento' } (la web lo llama cada 15 minutos): avisa las que quedaron a medias
+//   (las devuelve en `cortadas` y la web manda el Telegram) y borra los audios sin enviar de más de 24 h, los de más de
+//   30 días de quien no pasó a ser cliente y las recepciones vacías.
 
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { checkLlmGuard, logLlmCall } from '../_shared/llm-guard.ts'
 import { registrarCosto } from '../_shared/openrouter.ts'
 import { type Atribucion, leerAtribucion } from '../_shared/web-atribucion.ts'
 import {
-  codigoRecepcion, DIAS_AUDIO, leerInicio, leerMensajes, lineasNota, MAX_AUDIOS_POR_RECEPCION, MAX_BYTES_AUDIO,
+  codigoRecepcion, datosAviso, DIAS_AUDIO, leerInicio, leerMensajes, lineasNota, MAX_AUDIOS_POR_RECEPCION, MAX_BYTES_AUDIO,
   MAX_SEGUNDOS_AUDIO, MINUTOS_A_MEDIAS, PREFIJO_AUDIO, textoDeSegmentos, tipoAudio,
 } from '../_shared/recepcion-web.ts'
 
@@ -183,6 +184,8 @@ async function turno(admin: Admin, b: Any, c: Consultas): Promise<Salida> {
 }
 
 async function mantenimiento(admin: Admin, c: Consultas): Promise<Salida> {
+  // La web manda por Telegram las que vienen en `cortadas` (server/conservacion.ts): el bot de avisos es suyo.
+  const avisos: ReturnType<typeof datosAviso>[] = []
   const hecho = { a_medias: 0, audios_sin_enviar: 0, audios_vencidos: 0, vacias: 0 }
 
   const { data: cortadas, error } = await admin.from('recepciones_web').select('*')
@@ -193,8 +196,11 @@ async function mantenimiento(admin: Admin, c: Consultas): Promise<Salida> {
     const { data: mia } = await admin.from('recepciones_web').update({ avisada_at: ahora() })
       .eq('id', r.id).is('avisada_at', null).select('id')
     if (!mia?.length) continue
-    await c.sumarNota(r.consulta_id, 'Recepción de la web a medias', lineasNota(r, false))
-    await c.avisar(r.consulta_id, `Consulta web a medias: ${r.nombre}`, 'Empezó a contar su caso y se fue antes de terminar. Dejó su WhatsApp.')
+    avisos.push(datosAviso(r)) // ya quedó marcada como avisada: no se repite
+    try {
+      await c.sumarNota(r.consulta_id, 'Recepción de la web a medias', lineasNota(r, false))
+      await c.avisar(r.consulta_id, `Consulta web a medias: ${r.nombre}`, 'Empezó a contar su caso y se fue antes de terminar. Dejó su WhatsApp.')
+    } catch (e) { console.error('[recepcion] a medias:', e instanceof Error ? e.message : e) } // que no se pierda el Telegram
     hecho.a_medias++
   }
 
@@ -228,7 +234,7 @@ async function mantenimiento(admin: Admin, c: Consultas): Promise<Salida> {
   const { data: vacias } = await admin.from('recepciones_web').delete()
     .is('consulta_id', null).is('audio_pendiente', null).lt('created_at', hace(7 * 86_400_000)).select('id')
   hecho.vacias = vacias?.length ?? 0
-  return { estado: 200, cuerpo: { ok: true, ...hecho } }
+  return { estado: 200, cuerpo: { ok: true, ...hecho, cortadas: avisos } }
 }
 
 export async function manejarRecepcion(admin: Admin, b: Any, c: Consultas): Promise<Salida> {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  codigoRecepcion, leerInicio, leerMensajes, lineasNota, textoDeSegmentos, tipoAudio,
+  codigoRecepcion, datosAviso, leerInicio, leerMensajes, lineasNota, textoDeSegmentos, tipoAudio,
 } from '../../../supabase/functions/_shared/recepcion-web'
 
 describe('recepción de la web', () => {
@@ -28,5 +28,10 @@ describe('recepción de la web', () => {
     expect(nota).toContain('sin confirmar; código MR-AAAAA')
     expect(nota).toContain('Se fue antes de terminar')
     expect(nota).toContain('Lo que contó: Me echaron')
+  })
+  it('el aviso de una a medias lleva lo que contó aunque la IA no haya respondido', () => {
+    const r = { nombre: 'Ana', telefono: '+549381', mensajes: leerMensajes([{ role: 'user', content: 'Me echaron' }, { role: 'assistant', content: '¿Cuándo?' }]), datos: null }
+    expect(datosAviso(r)).toEqual({ nombre: 'Ana', telefono: '+549381', area: '', urgente: false, resumen: '', dicho: 'Me echaron' })
+    expect(datosAviso({ ...r, datos: { area: 'laboral', resumen: ' Despido ', urgente: true } })).toMatchObject({ area: 'laboral', resumen: 'Despido', urgente: true })
   })
 })

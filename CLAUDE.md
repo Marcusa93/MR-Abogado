@@ -173,7 +173,7 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   WhatsApp y aceptación antes de escuchar; el caso se cuenta por escrito o por audio (hasta 3 minutos, la persona corrige la
   transcripción antes de enviar). Cada paso queda en `recepciones_web` por `ingesta-web/recepcion.ts` (tipos `recepcion_*`
   y el audio en multipart); la consulta se crea con el primer mensaje, así las que se cortan también quedan (aviso «a
-  medias» a los 30 minutos). El número vale como confirmado solo cuando llega el código MR-XXXXX por WhatsApp desde ese
+  medias» a los 30 minutos: campana, push y Telegram, que lo manda la web con `cortadas`). El número vale como confirmado solo cuando llega el código MR-XXXXX por WhatsApp desde ese
   número y alguien lo marca en la ficha (`recepcion_confirmar`). Los audios (`recepcion-web-*` en adjuntos) se borran a los
   30 días si no pasó a ser cliente: lo hace `recepcion_mantenimiento`, que llama el servidor de la web cada 15 minutos, y lo
   promete /privacidad: si cambia el plazo, cambiarlo en los dos lados.

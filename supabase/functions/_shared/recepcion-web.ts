@@ -64,6 +64,16 @@ export function lineasNota(r: { nombre: string; telefono: string; codigo: string
   ].filter(Boolean)
 }
 
+/** Lo que la web necesita para avisar por Telegram una recepción a medias. */
+export function datosAviso(r: { nombre: string; telefono: string; mensajes: MensajeRecepcion[]; datos: Datos | null }) {
+  const texto = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
+  const dicho = r.mensajes.filter((m) => m.role === 'user').map((m) => m.content.trim()).join('\n')
+  return {
+    nombre: r.nombre, telefono: r.telefono, area: texto(r.datos?.area), urgente: r.datos?.urgente === true,
+    resumen: texto(r.datos?.resumen).slice(0, 900), dicho: dicho.slice(0, 900),
+  }
+}
+
 const INVENTOS = [
   /subt[ií]tulos? (realizados|hechos|por)/i, /amara\.org/i, /gracias por (ver|mirar)/i, /suscr[ií]bete/i,
   /^\s*(\.|…|gracias\.?|m[uú]sica|\[.*\])\s*$/i,
