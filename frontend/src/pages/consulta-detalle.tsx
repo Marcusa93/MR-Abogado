@@ -31,6 +31,7 @@ import { useConsultaContextos } from '@/hooks/use-consulta-contextos'
 import { ConsultaHechosOrdenados } from '@/components/consultas/consulta-hechos-ordenados'
 import { ConsultaSolicitudDocs } from '@/components/consultas/consulta-solicitud-docs'
 import { ConsultaPipeline } from '@/components/consultas/consulta-pipeline'
+import { RecepcionesWeb } from '@/components/consultas/recepcion-web'
 import { ConsultaAdjuntos } from '@/components/consultas/consulta-adjuntos'
 import { DocumentacionRequerida } from '@/components/shared/documentacion-requerida'
 import { cn } from '@/lib/utils'
@@ -1481,6 +1482,8 @@ export default function ConsultaDetallePage() {
           onConvertir={handleConvertir}
         />
       )}
+
+      <RecepcionesWeb consultaId={consulta.id} />
 
       {/* 1. Entrevista y apuntes: lo primero cuando el cliente está presente */}
       <div className="app-card space-y-3 p-5">

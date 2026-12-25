@@ -50,6 +50,8 @@
 //   → { ok, id }: queda «nueva» en opiniones_estudio y le avisa a Marco. Se publica a mano.
 // POST { tipo: 'opiniones_publicadas' } → { ok, opiniones: [{ nombre, estrellas, texto, fecha, origen }], total, promedio }
 //
+// Recepción de la web (marcorossi.com.ar/contanos-tu-caso): tipos `recepcion_*` y el audio en multipart, ver ./recepcion.ts.
+//
 // Deploy con --no-verify-jwt.
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
@@ -57,6 +59,7 @@ import { corsHeaders } from '../_shared/cors.ts'
 import { secretoIgual } from '../_shared/secreto.ts'
 import { manejarInforme, TIPOS_INFORME } from '../_shared/informes-integridad.ts'
 import { ETIQUETA_ORIGEN, leerOpinion, nombrePublico } from '../_shared/opiniones-estudio.ts'
+import { type Consultas, manejarRecepcion, recepcionAudio, TIPOS_RECEPCION } from './recepcion.ts'
 import { type Atribucion, describirOrigen, leerAtribucion, origenDeAtribucion } from '../_shared/web-atribucion.ts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -714,6 +717,45 @@ async function avisarEquipo(admin: Admin, consultaId: string, titulo: string, me
   }))
 }
 
+// ── Recepción de la web ────────────────────────────────────────────────────
+
+function consultasDeRecepcion(admin: Admin, prueba: boolean): Consultas {
+  return {
+    ownerId: OWNER_ID,
+    async abrir({ nombre, telefono, atribucion }) {
+      const abierta = await abiertaPorTelefono(admin, telefono)
+      if (abierta) {
+        const cambios = origenSiFalta(abierta, atribucion)
+        await actualizar(admin, abierta.id, cambios)
+        return { id: abierta.id, nueva: false }
+      }
+      const partes = dividirNombre(nombre)
+      const id = await insertar(admin, {
+        ...partes, telefono, canal: 'web', tipo_asunto: 'otro', areas_derecho: ['otro'],
+        notas_libres: bloqueNota('Recepción de la web', [
+          'Está contando su caso en la web: la conversación se ve en la tarjeta «Recepción de la web».',
+          describirOrigen(atribucion),
+        ]),
+        origen_web: atribucion, origen: origenDeAtribucion(atribucion),
+      })
+      if (!id) throw new Error('No se pudo crear la consulta')
+      return { id, nueva: true }
+    },
+    async sumarNota(consultaId, titulo, lineas) {
+      const { data, error } = await admin.from('consultas').select('notas_libres').eq('id', consultaId).single()
+      if (error) throw error
+      await actualizar(admin, consultaId, { notas_libres: anexar(data.notas_libres, bloqueNota(titulo, lineas)) })
+    },
+    async avisar(consultaId, titulo, mensaje) {
+      const tarea = avisarEquipo(admin, consultaId, titulo, mensaje, prueba).catch((e) => console.error('[ingesta-web] aviso:', e))
+      // deno-lint-ignore no-explicit-any
+      const runtime = (globalThis as any).EdgeRuntime
+      if (runtime?.waitUntil) runtime.waitUntil(tarea)
+      else await tarea
+    },
+  }
+}
+
 // ── Opiniones ──────────────────────────────────────────────────────────────
 
 async function opinionNueva(admin: Admin, body: Record<string, unknown>, prueba: boolean) {
@@ -769,10 +811,31 @@ Deno.serve(async (req) => {
   if (!secretoIgual(req.headers.get('x-ingesta-secret'), INGESTA_SECRET)) return json(req, { error: 'No autorizado' }, 401)
   if (!OWNER_ID) return json(req, { error: 'WEB_INGEST_OWNER_ID no configurado' }, 500)
 
+  const admin: Admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY)
+
+  // El único multipart es el audio de la recepción de la web.
+  if (req.headers.get('content-type')?.includes('multipart/form-data')) {
+    try {
+      const r = await recepcionAudio(admin, await req.formData(), OWNER_ID)
+      return json(req, r.cuerpo, r.estado)
+    } catch (e) {
+      console.error('[ingesta-web] recepcion_audio:', e instanceof Error ? e.message : e)
+      return json(req, { ok: false, error: 'No pudimos procesar el audio.' }, 500)
+    }
+  }
+
   const body = await req.json().catch(() => null)
   if (!body || typeof body !== 'object') return json(req, { error: 'Body inválido' }, 400)
 
-  const admin: Admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY)
+  if (TIPOS_RECEPCION.has(body.tipo)) {
+    try {
+      const r = await manejarRecepcion(admin, body, consultasDeRecepcion(admin, req.headers.get('x-ingesta-prueba') === '1'))
+      return json(req, r.cuerpo, r.estado)
+    } catch (e) {
+      console.error(`[ingesta-web] ${body.tipo}:`, e instanceof Error ? e.message : e)
+      return json(req, { ok: false, error: 'Error interno' }, 500)
+    }
+  }
 
   // Registro de informes del hasheador: aparte del circuito de consultas.
   if (TIPOS_INFORME.has(body.tipo)) {

@@ -169,6 +169,14 @@ Usar siempre los términos del dominio en español: `expediente`, `actuación`, 
   (el informe se muestra con advertencias). Cerrar una tarea exige la fecha de un movimiento real del SAE; un plazo
   judicial no se reprograma; la guardia no carga sola plazos en fin de semana, feriado, a más de 120 días o repetidos.
   Los datos del estudio salen solo de `ESTUDIO` (copia de `webabogado src/data/estudio.ts`): si cambian ahí, cambialos acá.
+- **Recepción de la web con nombre y WhatsApp primero (25/12/2026):** marcorossi.com.ar/contanos-tu-caso pide nombre,
+  WhatsApp y aceptación antes de escuchar; el caso se cuenta por escrito o por audio (hasta 3 minutos, la persona corrige la
+  transcripción antes de enviar). Cada paso queda en `recepciones_web` por `ingesta-web/recepcion.ts` (tipos `recepcion_*`
+  y el audio en multipart); la consulta se crea con el primer mensaje, así las que se cortan también quedan (aviso «a
+  medias» a los 30 minutos). El número vale como confirmado solo cuando llega el código MR-XXXXX por WhatsApp desde ese
+  número y alguien lo marca en la ficha (`recepcion_confirmar`). Los audios (`recepcion-web-*` en adjuntos) se borran a los
+  30 días si no pasó a ser cliente: lo hace `recepcion_mantenimiento`, que llama el servidor de la web cada 15 minutos, y lo
+  promete /privacidad: si cambia el plazo, cambiarlo en los dos lados.
 - **Migraciones con fecha sin hora (11/12/2026):** las 12 de agosto de 2026 se renombraron a `AAAAMMDD0000NN_*` y se
   registraron en producción con esa versión; todas las nuevas, con `supabase migration new`.
 - **Antes de pushear algo de `frontend/`**, `cd frontend && npm run build` tiene que pasar. **Después**, verificá que la Action quedó en verde: `gh run list --workflow deploy-frontend-cloudflare.yml -L 1`. Si falla, producción sigue con la versión anterior sin avisar a nadie.
